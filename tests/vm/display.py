@@ -22,6 +22,8 @@ def see(text, seconds=30):
     while text not in (now := screen()):
         if time.time() > end or "was not installed" in now:
             shown = "\n".join(line for i in range(0, len(now), 80) if (line := now[i:i + 80].strip()))
+            log = subprocess.run([*ssh, "sudo -S -p '' journalctl -b --no-pager -n 80"], input=password + "\n", capture_output=True, text=True)
+            print(log.stdout)
             sys.exit(f"FAIL  the display never showed {text!r}, but:\n{shown}")
         time.sleep(1)
 

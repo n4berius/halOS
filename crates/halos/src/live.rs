@@ -5,6 +5,7 @@
 //! picked once is used again at the next network start: it carries a folder that says so.
 
 use std::fs;
+use std::io::Write;
 use std::path::Path;
 use std::process::Command;
 
@@ -185,6 +186,8 @@ fn make_admin() -> Result<()> {
 
 fn run_script(what: &str, answers: Option<&str>) -> Result<()> {
     ensure!(is_live(), "halOS is installed here already");
+    // What is still held back here, such as clearing the display, would wipe what the script says.
+    std::io::stdout().flush()?;
     let done = Command::new(SCRIPT).arg(what).args(answers).status()?;
     if let Some(file) = answers {
         fs::remove_file(file)?;
