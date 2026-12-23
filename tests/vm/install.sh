@@ -121,6 +121,10 @@ check() { # stage
   sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
     || { echo "halos_admin couldn't sign in" >&2; tail -n 60 "$out/$1.log"; exit 1; }
   root bash /tmp/check.sh "$1"
+  # GRUB draws its menu on the serial port too.
+  sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$out/$1.log" | grep -a 'halOS [0-9.]* (ostree:0)' > /dev/null \
+    || { echo "FAIL  the start menu doesn't show halOS" >&2; head -c 6000 "$out/$1.log"; exit 1; }
+  echo "ok    the start menu shows halOS"
   # From outside, through the firewall.
   curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
     || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }

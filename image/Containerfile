@@ -55,6 +55,9 @@ RUN set -eu; \
       firewall-offline-cmd --add-service=http --add-service=https; \
     fi; \
     rm -rf /tmp/crates; \
+    : 'What the start menu and the list of the firmware call it. The ID stays, for tools that ask.'; \
+    sed -i "s/^NAME=.*/NAME=halOS/; s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; \
+    rm -f /etc/system-release; echo 'halOS release' > /etc/system-release; \
     halos version; halos engine list > /dev/null
 
 RUN set -eu; \

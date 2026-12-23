@@ -59,6 +59,8 @@ if [ "$what" = install ]; then
   systemd-run --quiet --collect --wait --pipe \
     /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
 
+  cp /usr/share/halos/start-menu.cfg "$root/boot/grub2/custom.cfg"
+
   # The admin account. What the image says about accounts stays as it is.
   system="$(find "$root/ostree/deploy/default/deploy" -mindepth 1 -maxdepth 1 -type d)"
   data="$root/ostree/deploy/default/var"
