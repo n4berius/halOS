@@ -383,6 +383,12 @@ class State:
             while len(self.held) > 28 or (len(self.held) > 1 and sum(t for _, t in self.held) > self.c.pool):
                 self.held.pop(0)
                 self.n["evicted"] += 1
+            if ENV.get("HALOGEN_CACHE_DIR"):
+                # Like the real one: a folder for each build and setting.
+                kept = os.path.join(host(ENV["HALOGEN_CACHE_DIR"]), "0123456789abcdef")
+                os.makedirs(kept, exist_ok=True)
+                with open(os.path.join(kept, "conversations"), "w") as f:
+                    json.dump(self.held, f)
 
 
 class Gone(Exception):

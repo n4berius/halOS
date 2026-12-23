@@ -265,7 +265,7 @@ fn fits(app: &App, new: &Engine) -> Result<()> {
 }
 
 /// Restarts into what is downloaded: at once, or at a time.
-fn restart(app: &Shared, id: &str, at: Option<u64>) -> Result<()> {
+pub fn restart(app: &Shared, id: &str, at: Option<u64>) -> Result<()> {
     if let Some(at) = at {
         ensure!(at > now(), "that time is in the past");
         if app.env.dev() {
@@ -334,6 +334,10 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
 pub async fn check(State(app): State<Shared>, _: Admin) -> Json_ {
     blocking(move || {
         look(&app).map_err(bad)?;
+        // The page is about halOS and its engines. Models have their own button for problems.
+        if let Err(e) = crate::newer::look(&app) {
+            eprintln!("halosd: {e:#}");
+        }
         Ok(Json(list(&app)))
     })
     .await

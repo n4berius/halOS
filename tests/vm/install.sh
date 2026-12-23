@@ -159,12 +159,24 @@ iommu() { # stage
   root systemctl poweroff || true
   wait_off 180 "iommu-$1"
 }
+shares() {
+  echo "=== shares"
+  sudo "$here/share-servers.sh" start /srv/halos-shares
+  vm shares
+  signed_in shares
+  send "$here/shares.sh"
+  root bash /tmp/shares.sh "'$password'" /srv/halos-shares/nas/llm
+  root systemctl poweroff || true
+  wait_off 180 shares
+  sudo "$here/share-servers.sh" stop /srv/halos-shares
+}
 old_system old-system
 on_display install-display
 in_browser install false true
 first_visit setup
 check first
 check restarted
+shares
 # The password isn't set again after this: it comes back with the settings.
 in_browser reinstall true false
 check reinstalled

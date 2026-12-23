@@ -439,6 +439,15 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    for (id, name) in app.newer.news() {
+        add(
+            format!("model-{id}"),
+            "info",
+            format!("{name} has a newer version"),
+            "See how large it is and choose when to update.".into(),
+            "/models/installed",
+        );
+    }
     if let Some(why) = crate::https::problem(app) {
         add(
             format!("https-{}", short_hash(&why)),

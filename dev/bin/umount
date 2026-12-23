@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for umount: takes back what dev/bin/mount did.
+for last; do :; done
+[ -L "$last" ] || exec /usr/bin/umount "$@"
+rm "$last"; mkdir "$last"

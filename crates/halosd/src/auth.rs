@@ -54,6 +54,8 @@ pub struct Web {
     pub peak_watts: BTreeMap<String, f64>,
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
+    pub copies: Vec<crate::jobs::Saved>,
+    pub shares: Vec<crate::shares::Share>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -155,6 +157,7 @@ pub struct Kept {
     hf_token: String,
     hf_account: Option<crate::hub::Account>,
     mail: Option<crate::mail::Account>,
+    shares: Vec<crate::shares::Share>,
 }
 
 impl Web {
@@ -166,6 +169,7 @@ impl Web {
             hf_token: self.hf_token.clone(),
             hf_account: self.hf_account.clone(),
             mail: self.mail.clone(),
+            shares: self.shares.clone(),
         }
     }
 
@@ -176,6 +180,7 @@ impl Web {
         self.hf_token = k.hf_token;
         self.hf_account = k.hf_account;
         self.mail = k.mail;
+        self.shares = k.shares;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
     }

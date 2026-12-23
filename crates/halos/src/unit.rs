@@ -3,11 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 
 use crate::config::Choice;
-use crate::engine::{Engine, Model};
+use crate::engine::{CACHE, Engine, Model};
+use crate::model::cache_dir;
 use crate::system::MODELS;
 
 /// One engine runs at a time, always under this name.
@@ -55,6 +57,15 @@ pub fn variables(
         env.insert(k.clone(), api_key.to_owned());
     }
     Ok(env)
+}
+
+/// Whether the user turned on something that keeps files over a restart, by a switch or by name.
+pub fn keeps_cache(engine: &Engine, choice: &Choice) -> bool {
+    let by_switch = choice.settings.iter().any(|(k, v)| {
+        let s = engine.setting(k);
+        s.is_ok_and(|s| s.env_value(v).as_deref() == Some(CACHE))
+    });
+    by_switch || choice.extra.values().any(|v| v == CACHE)
 }
 
 /// Podman takes each line as it stands, quotes included.
@@ -118,6 +129,10 @@ pub fn quadlet(
     }
     if !choice.npu_models.is_empty() {
         writeln!(u, "Volume={MODELS}/npu:/models/npu:ro,z")?;
+    }
+    if keeps_cache(engine, choice) {
+        let dir = cache_dir(Path::new(MODELS), &engine.id);
+        writeln!(u, "Volume={}:{CACHE}:rw,z", dir.display())?;
     }
     if !engine.command.is_empty() {
         writeln!(u, "Exec={}", engine.command.join(" "))?;
@@ -245,6 +260,31 @@ mod tests {
         ] {
             assert!(u.lines().any(|l| l == want), "{want} is not in:\n{u}");
         }
+    }
+
+    #[test]
+    fn the_cache_has_a_folder_only_when_it_is_on() {
+        let e = halogen();
+        let line = "Volume=/var/lib/halos/models/.cache/halogen:/cache:rw,z\n";
+        let mut c = choice("qwen3.8-27b", &[]);
+        let m = chosen_model(&e, &c).unwrap();
+        let unit = |c: &Choice| quadlet(&e, m, c, "/e").unwrap();
+        assert!(!unit(&c).contains("/cache"));
+        assert!(
+            !variables(&e, m, &c, "k", 128)
+                .unwrap()
+                .contains_key("HALOGEN_CACHE_DIR")
+        );
+        c.settings.insert("HALOGEN_CACHE_DIR".into(), "on".into());
+        assert!(unit(&c).contains(line));
+        assert_eq!(
+            variables(&e, m, &c, "k", 128).unwrap()["HALOGEN_CACHE_DIR"],
+            "/cache"
+        );
+        // Written by hand, before there was a switch.
+        c.settings.clear();
+        c.extra.insert("HALOGEN_CACHE_DIR".into(), "/cache".into());
+        assert!(unit(&c).contains(line));
     }
 
     #[test]

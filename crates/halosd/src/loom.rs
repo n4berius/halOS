@@ -31,8 +31,8 @@ pub struct Program {
     pub size: u64,
     /// Files on GitHub: path in the model's folder.
     own: Vec<String>,
-    folder: String,
-    commit: String,
+    pub folder: String,
+    pub commit: String,
 }
 
 fn get(url: &str) -> Result<Vec<u8>> {

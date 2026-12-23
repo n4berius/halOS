@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use halos::config::Choice;
 use halos::engine::{Engine, Model};
-use halos::model::{bytes_in, folder_in, free_bytes, is_complete};
+use halos::model::{bytes_in, folder_in, free_bytes, is_here};
 use halos::run;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,18 +29,26 @@ pub fn hub(app: &Shared) -> Hub {
 }
 
 pub fn installed(app: &App, e: &Engine, m: &Model) -> bool {
-    is_complete(&folder_in(&app.env.models, e, m), m)
+    is_here(&folder_in(&app.env.models, e, m), m)
+}
+
+/// Whether the engine is set to run it.
+pub fn in_use(e: &Engine, choice: &Choice, id: &str) -> bool {
+    choice.model.as_deref() == Some(id)
+        || e.npu_files_for(&choice.npu_models)
+            .is_ok_and(|n| n.iter().any(|x| x.id == id))
 }
 
 pub fn disk(app: &App) -> Value {
     let (mut total, mut free) = space(&app.env.models);
-    let models = bytes_in(&app.env.models);
+    let cache = bytes_in(&app.env.models.join(".cache"));
+    let models = bytes_in(&app.env.models) - cache;
     if app.env.fake_files {
         // The pretend machine has a 2 TB drive too, or its small downloads would seem not to fit.
         total = 2_000_000_000_000;
-        free = total - models;
+        free = total - models - cache;
     }
-    json!({ "total": total, "free": free, "models": models })
+    json!({ "total": total, "free": free, "models": models, "cache": cache })
 }
 
 pub fn space(path: &std::path::Path) -> (u64, u64) {
@@ -63,11 +71,7 @@ fn list(app: &Shared) -> Answer<Value> {
     let mut here = Vec::new();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let in_use = |m: &Model| {
-            choice.model.as_deref() == Some(&m.id)
-                || e.npu_files_for(&choice.npu_models)
-                    .is_ok_and(|n| n.iter().any(|x| x.id == m.id))
-        };
+        let in_use = |m: &Model| in_use(&e, &choice, &m.id);
         for m in e.all_models() {
             let ready = installed(app, &e, m);
             let npu = e.is_npu_model(&m.id);
@@ -76,9 +80,11 @@ fn list(app: &Shared) -> Answer<Value> {
                 .any(|a| a.id == m.id);
             if ready {
                 here.push(json!({
-                    "id": m.id, "name": m.name, "source": "huggingface", "repo": m.repo, "engine": e.id,
+                    "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
+                    "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
+                    "previous": crate::newer::previous_size(app, &m.id),
                 }));
             }
             if npu || from_user {
@@ -289,10 +295,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         }
         let conf = app.config()?;
         let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let used = c.model.as_deref() == Some(&id)
-            || e.npu_files_for(&c.npu_models)
-                .is_ok_and(|n| n.iter().any(|x| x.id == id));
-        if used {
+        if in_use(&e, &c, &id) {
             return refuse(
                 StatusCode::CONFLICT,
                 format!(
@@ -314,6 +317,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        crate::newer::forget_previous(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {
             added.retain(|a| a.id != id);

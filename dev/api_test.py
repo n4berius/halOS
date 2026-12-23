@@ -289,6 +289,22 @@ class Test:
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
         check(self.engine()["state"] == "running", "the engine is not running after the restart")
 
+    def cache(self):
+        a = self.admin
+        step("Keep conversations over a restart, then turn it off")
+        d = a.api("GET", "/engines/halogen")["config"]
+        used = lambda: a.api("GET", "/models")["disk"]["cache"]
+        for on in ("1", "0"):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", {**d, "values": {**d["values"], "HALOGEN_CACHE_DIR": on, "HALOGEN_CACHE_DISK_GIB": "32"}})
+            self.running(after=t)
+            command = a.api("GET", "/engines/halogen/command")["text"]
+            check((":/cache:rw" in command) == (on == "1") == ("HALOGEN_CACHE_DIR=/cache" in command.replace("'", "")), f"switch {on}:\n{command}")
+            if on == "1":
+                "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "Remember this"}]})[0])
+                wait("something kept", used, 10)
+        check(used() == 0, "turning it off should delete what was kept")
+
     def keys(self):
         a, nobody = self.admin, Client(self.base)
         ask = {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 20}
@@ -411,6 +427,56 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
+        step("A newer version of a model: offered only when its files changed, and back again")
+        row = lambda: next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
+        look = lambda **o: (self.fake(**o), a.api("POST", "/models/check"), row())[2]
+        first = look()
+        check(first["update"] is None and first["previous"] is None, f"nothing is newer: {first}")
+        check(look(touch=gated)["update"] is None, "a new description isn't a newer model")
+        a.api("POST", f"/models/{first['id']}/update", {}, expect=404)
+        new = look(publish=gated)
+        check(0 < new["update"]["download"] < new["size"] / 2, f"only the changed file should download: {new}")
+        check(any(x["id"].startswith("model-") for x in a.api("GET", "/overview")["alerts"]), "the bell should tell")
+        self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
+        check((m := row())["update"] is None and 0 <= m["previous"] - new["update"]["download"] < 100 and m["size"] == first["size"], f"the new one, with the old one kept: {m}")
+        a.api("POST", f"/models/{first['id']}/back")
+        check((m := row())["update"] and m["previous"] is None, f"it should be offered again: {m}")
+        step("Update the model the engine runs with: it goes on until the restart")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": first["id"]})
+        self.running(after=t)
+        later = self.finish(a.api("POST", f"/models/{first['id']}/update", {"at": int(time.time()) + 3600})["job"])
+        check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
+        u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
+        check(u()["restart_at"], "the restart should wait")
+        time.sleep(1.1)
+        a.api("DELETE", f"/models/{first['id']}/previous", expect=409)
+        a.api("POST", "/updates/halogen/cancel")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/restart")
+        self.running(after=t)
+        a.api("DELETE", f"/models/{first['id']}/previous")
+        check(row()["previous"] is None, "the earlier version is gone")
+        look(publish=gated)
+        t = int(time.time())
+        self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
+        self.running(after=t)
+        t = int(time.time())
+        a.api("POST", f"/models/{first['id']}/back")
+        self.running(after=t)
+        step("Stop an update halfway: the version that is here stays")
+        self.fake(rate=2_000_000)
+        look()
+        job = a.api("POST", f"/models/{first['id']}/update", {})["job"]
+        wait("progress", lambda: self.job(job)["done"] > 0, 20)
+        a.api("DELETE", f"/models/{first['id']}", expect=409)
+        a.api("POST", f"/jobs/{job}/cancel")
+        wait("the end", lambda: self.job(job)["state"] == "cancelled", 10)
+        self.fake(rate=0)
+        check((m := row())["size"] == first["size"] and m["in_use"] and m["update"], f"it should be as before: {m}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
         step("Create a recovery key")
         asks = lambda: any(x["id"] == "recovery-key" for x in a.api("GET", "/overview")["alerts"])
         check(a.api("GET", "/recovery-key")["made"] is False and asks(), "halOS should ask for one")
@@ -524,7 +590,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
