@@ -1,7 +1,7 @@
 #!/bin/bash
-# Installs halOS from its USB image in a virtual machine with Secure Boot, a TPM and no internet, by
-# answering the questions on its display. Restarts it, then reinstalls it from the web UI, keeping
-# the data. Usage: tests/vm/install.sh <USB image> <new folder for the logs>
+# Installs halOS from its USB image in a virtual machine with Secure Boot, a TPM and no internet:
+# by answering the questions on its display, then from the web UI. Sets it up on the first visit,
+# restarts it, then reinstalls it from the web UI, keeping the data. Usage: tests/vm/install.sh <USB image> <new folder for the logs>
 set -euo pipefail
 usb="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -49,16 +49,16 @@ signed_in() { # name of the serial log
   echo "halos_admin couldn't sign in" >&2
   return 1
 }
-# The start password is normally random. Here the machine's firmware, which QEMU plays, sets one.
-from_usb() { # name of the serial log
-  echo "=== $1"
-  offline=on vm "$1" -drive "file=$usb,format=raw,if=none,id=usb,readonly=on" -device qemu-xhci \
-    -device usb-storage,drive=usb,bootindex=0 \
-    -smbios "type=11,value=io.systemd.credential:halos.admin-password=$password"
-  signed_in "$1"
+from_usb() { # name of the serial log, more arguments...
+  local log="$1"; shift
+  echo "=== $log"
+  offline=on vm "$log" -drive "file=$usb,format=raw,if=none,id=usb,readonly=on" -device qemu-xhci \
+    -device usb-storage,drive=usb,bootindex=0 "$@"
 }
+# Reading the display needs a sign-in. The machine's firmware, which QEMU plays, sets a password.
 on_display() {
-  from_usb "$1"
+  from_usb "$1" -smbios "type=11,value=io.systemd.credential:halos.admin-password=$password"
+  signed_in "$1"
   PASSWORD="$password" python3 "$here/display.py" "$out/$1.monitor" || { shot "$1"; exit 1; }
   root systemctl poweroff || true
   wait_off 180 "$1"
@@ -67,11 +67,26 @@ web() { # path, JSON to send
   curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' \
     "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"}
 }
-in_browser() {
+answers() { # name of the serial log
+  for _ in $(seq 60); do
+    if web session > /dev/null 2>&1; then return; fi
+    sleep 5
+  done
+  echo "FAIL  the web UI never answered" >&2; shot "$1"; exit 1
+}
+refused() { # why nobody can sign in with SSH yet
+  if remote true 2> /dev/null; then echo "FAIL  SSH lets halos_admin in $1" >&2; exit 1; fi
+  echo "ok    SSH refuses halos_admin $1"
+}
+# As a person would who has only a browser: nobody gave this machine a password.
+in_browser() { # name of the serial log, keep, erase
   from_usb "$1"
-  web login "{\"name\": \"halos_admin\", \"password\": \"$password\"}" > /dev/null
-  web live/disks; echo
-  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": true, \"erase\": false}"
+  rm -f "$out/cookies"
+  answers "$1"
+  web session | jq -e '.state == "ready"' > /dev/null || { echo "FAIL  trying halOS asks for a password: $(web session)" >&2; exit 1; }
+  echo "ok    trying halOS asks for no password"
+  refused "without a password"
+  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3}" > /dev/null
   local said state=running
   for _ in $(seq 120); do
     said="$(web live || true)"; state="$(jq -r .job.state <<< "$said" || true)"
@@ -80,6 +95,21 @@ in_browser() {
   done
   [ "$state" = "done" ] || { echo "FAIL  the install from the web UI: $said" >&2; shot "$1"; exit 1; }
   echo "ok    the web UI installs"
+  python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"system_powerdown\n"); time.sleep(1)' "$out/$1.monitor"
+  wait_off 180 "$1"
+}
+first_visit() { # name of the serial log
+  echo "=== $1"
+  vm "$1"
+  rm -f "$out/cookies"
+  answers "$1"
+  web session | jq -e '.state == "setup"' > /dev/null || { echo "FAIL  the first visit doesn't ask for a password: $(web session)" >&2; exit 1; }
+  refused "before the first visit"
+  web setup "{\"password\": \"$password\"}" > /dev/null
+  if web setup '{"password": "another password"}' > /dev/null 2>&1; then echo "FAIL  a second visitor can set the password" >&2; exit 1; fi
+  signed_in "$1"
+  echo "ok    the first visit sets the password, once"
   root systemctl poweroff || true
   wait_off 180 "$1"
 }
@@ -102,9 +132,12 @@ check() { # stage
   wait_off 180 "$1"
 }
 
-on_display install
+on_display install-display
+in_browser install false true
+first_visit setup
 check first
 check restarted
-in_browser reinstall
+# The password isn't set again after this: it comes back with the settings.
+in_browser reinstall true false
 check reinstalled
 echo "All of it works."
