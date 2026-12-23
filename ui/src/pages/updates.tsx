@@ -92,7 +92,7 @@ export function PowerPanel() {
     <section class="pn c">
       <div><h2>Performance mode</h2><p class="mut sm">How much power the whole machine may use. It changes at once, without a restart.{data.watts ? ` Now using ${Math.round(data.watts)} W.` : ''}</p></div>
       {data.modes.length ? (
-        <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+        <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' }}>
           {data.modes.map((m) => (
             <button key={m.id} type="button" class="pick" aria-pressed={data.mode === m.id} onClick={() => put('/power', { mode: m.id }).then(() => { reload(); say(m.name + ' mode is on') }, (e) => say(e.message, true))}>
               <span class="r"><b>{m.name}</b>{m.recommended && <Chip kind="ok">Recommended</Chip>}</span>

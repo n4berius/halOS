@@ -18,9 +18,9 @@ export function SystemPage() {
     set({ power: action })
   }
   return (
-    <>
+    <div class="flow">
       {s ? (
-        <div class="g2 even">
+        <>
           <section class="pn c">
             <h2>{s.name}</h2>
             <dl class="rows">
@@ -43,7 +43,7 @@ export function SystemPage() {
               ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
             </dl>
           </section>
-        </div>
+        </>
       ) : <Wait error={error} retry={reload} />}
       <Recovery name={s?.hostname ?? 'halos'} />
       <BackupPanel name={s?.hostname ?? 'halos'} />
@@ -52,7 +52,6 @@ export function SystemPage() {
       <MailPanel />
       <UpdatesPanel />
       <PowerPanel />
-      <div class="g2">
         <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
         <section class="pn c">
           <h2>Power</h2>
@@ -62,9 +61,8 @@ export function SystemPage() {
             <button type="button" class="b d" onClick={() => ask({ title: 'Shut down the machine?', text: 'You need to press its power button to start it again.', ok: 'Shut down', danger: true, run: power('shutdown') })}>Shut down</button>
           </div>
         </section>
-      </div>
       <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
-    </>
+    </div>
   )
 }
 
@@ -82,7 +80,7 @@ function Recovery({ name }: { name: string }) {
   return (
     <section class="pn c">
       <div class="r">
-        <div class="fill"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
+        <div class="grow"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
         {data.made
           ? <><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => ask({ title: 'Create a new recovery key?', text: 'The one you saved before stops working.', ok: 'Create', run: make })}>Create a new one</button></>
           : <><Chip kind="wa">Not created yet</Chip><Btn kind="p" busy="Creating" run={make}>Create recovery key</Btn></>}

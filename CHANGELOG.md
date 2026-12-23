@@ -12,6 +12,8 @@
 - Keeps a model usable when an engine update names a newer version of it.
 - Shows the start menu for five seconds on machines installed before 0.0.4 too.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
+- Uses the whole width of a large screen, with a chat beside every page that you can hide.
+- Has a logo, and a button to report an issue.
 
 ## 0.0.4
 
