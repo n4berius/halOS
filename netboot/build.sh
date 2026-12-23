@@ -12,7 +12,7 @@ mkdir -p "$out"
 if [ "${2:-}" != menu ]; then
   podman build -t localhost/halos-netboot -f netboot/Containerfile --build-arg "HALOS_IMAGE=$image" .
   podman run --rm --privileged --security-opt label=disable -v "$PWD/$out:/out" \
-    --mount "type=image,source=$image,target=/image,rw=true" \
+    --mount "type=image,source=$image,target=/image" \
     localhost/halos-netboot bash /usr/libexec/halos-pack ghcr.io/n4berius/halos:edge
   chmod a+r "$out"/*
 fi
