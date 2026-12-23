@@ -7,6 +7,7 @@ mod dns;
 mod engines;
 mod estimate;
 mod gateway;
+mod health;
 mod https;
 mod hub;
 mod jobs;
@@ -270,6 +271,7 @@ async fn main() -> Result<()> {
         machine::sample(a);
         updates::note_power(a);
     });
+    every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
     every(&app, Duration::from_secs(12 * 3600), |a| {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };

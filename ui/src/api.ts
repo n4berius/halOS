@@ -79,7 +79,17 @@ export interface System {
   gpu: { present: boolean; name: string; supported: boolean }
   npu: { present: boolean }
   disk: { total: number; free: number; models: number }
-  addresses: string[] // "http://192.168.1.40"
+  drives: Drive[] // the NVMe drives that tell their health
+  addresses: string[] // "http://halos.local", "http://192.168.1.40"
+}
+export interface Drive {
+  id: string
+  name: string
+  temp_c: number
+  worn: number // percent of the writes the maker planned for, can pass 100
+  hours: number // switched on
+  lost: number // times that data couldn't be read back
+  problem: string // plain sentence, or empty
 }
 // POST /api/system/power {action: "restart" | "shutdown"} -> {}
 
