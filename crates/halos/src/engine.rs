@@ -599,12 +599,18 @@ impl Setting {
     /// What the engine is given for this value, or nothing when the variable stays unset.
     pub fn env_value(&self, value: &str) -> Option<String> {
         match (self.kind, value) {
+            // A switch for a folder that halOS provides.
+            (Kind::Bool, "on") if self.env.ends_with("_DIR") => Some(CACHE.into()),
             (Kind::Bool, "on") => Some("1".into()),
             (Kind::Bool, _) => self.off_value.clone(),
             _ => Some(value.into()),
         }
     }
 }
+
+/// Where an engine finds the folder that outlives it, if a variable of it says so. By its value and
+/// not by an entry in the engine file, which an earlier halOS wouldn't read any more.
+pub const CACHE: &str = "/cache";
 
 /// Every engine in these folders. A broken file is reported and skipped, so it can't take the
 /// others down. The first file with an id wins.

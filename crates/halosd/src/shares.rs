@@ -360,12 +360,13 @@ impl Mounted {
     pub fn remove(&self, path: &str) -> Result<()> {
         let path = path.trim_matches('/');
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        ensure!(!name.is_empty() && name != "..", "no file to delete");
         let dir = self.at(folder, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
         let c = CString::new(name)?;
-        // SAFETY: dir and c outlive the call. It removes a link itself, never what it leads to.
+        // SAFETY: c outlives the call. A link itself is deleted, never what it leads to.
         if unsafe { libc::unlinkat(dir.as_raw_fd(), c.as_ptr(), 0) } != 0 {
-            return Err(std::io::Error::last_os_error())
-                .with_context(|| format!("{path} can't be deleted"));
+            let e = std::io::Error::last_os_error();
+            return Err(e).with_context(|| format!("{path} couldn't be deleted"));
         }
         Ok(())
     }
@@ -629,8 +630,9 @@ mod tests {
         m.write("sub/new", b"x").unwrap();
         assert!(m.write("outside", b"x").is_err());
         m.remove("sub/new").unwrap();
-        assert!(!dir.join("share/sub/new").exists());
+        m.remove("outside").unwrap();
         assert!(m.remove("../secret").is_err() && m.remove("sub").is_err());
+        assert!(!dir.join("share/sub/new").exists());
         assert_eq!(fs::read(dir.join("secret")).unwrap(), b"secret");
         std::mem::forget(m);
         fs::remove_dir_all(dir).unwrap();

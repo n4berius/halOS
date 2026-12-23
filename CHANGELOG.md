@@ -5,6 +5,7 @@
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
 - Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
 - Copies models you already have from an SMB or NFS share, under Models. It checks them like a download and only reads from the share.
+- Can keep conversations on the drive, so that long ones go on quickly after the engine restarts. A switch and a size in Halogen's settings, off by default because the files aren't encrypted.
 - Keeps a model usable when an engine update names a newer version of it.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
 

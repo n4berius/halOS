@@ -41,13 +41,14 @@ pub fn in_use(e: &Engine, choice: &Choice, id: &str) -> bool {
 
 pub fn disk(app: &App) -> Value {
     let (mut total, mut free) = space(&app.env.models);
-    let models = bytes_in(&app.env.models);
+    let cache = bytes_in(&app.env.models.join(".cache"));
+    let models = bytes_in(&app.env.models) - cache;
     if app.env.fake_files {
         // The pretend machine has a 2 TB drive too, or its small downloads would seem not to fit.
         total = 2_000_000_000_000;
-        free = total - models;
+        free = total - models - cache;
     }
-    json!({ "total": total, "free": free, "models": models })
+    json!({ "total": total, "free": free, "models": models, "cache": cache })
 }
 
 pub fn space(path: &std::path::Path) -> (u64, u64) {
