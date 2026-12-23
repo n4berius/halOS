@@ -3,6 +3,8 @@
 ## 0.0.5
 
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
+- Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
+- Keeps a model usable when an engine update names a newer version of it.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
 
 ## 0.0.4

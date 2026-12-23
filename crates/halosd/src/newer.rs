@@ -1,0 +1,461 @@
+//! Newer versions of the models on this machine: find them, and put one in place of the other. The
+//! version that is here keeps working until the new one is whole, and stays for going back.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context, Result, ensure};
+use axum::Json;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::StatusCode;
+use halos::engine::{Engine, Model};
+use halos::model::{folder_in, is_complete};
+use halos::{run, system};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, bad, blocking, lock, now, refuse};
+use crate::auth::Admin;
+use crate::hub::Hub;
+use crate::jobs::{Plan, What, sizes};
+use crate::models::{hub, in_use, installed};
+use crate::{Body, Shared, engines, updates};
+
+/// Folders beside the models: for what isn't whole yet, and for the versions before.
+pub const NEW: &str = ".new";
+const OLD: &str = ".old";
+
+#[derive(Default)]
+pub struct Newer {
+    found: Mutex<BTreeMap<String, Found>>,
+}
+
+#[derive(Clone)]
+struct Found {
+    plan: Plan,
+    what: What,
+    download: u64,
+    /// Where the maker's changes are listed.
+    changes: String,
+}
+
+/// What an update did, to go back. It is with the settings, where no engine can write.
+#[derive(Serialize, Deserialize)]
+struct Swap {
+    before: Model,
+    after: Model,
+}
+
+impl Newer {
+    pub fn json(&self, id: &str) -> Value {
+        lock(&self.found).get(id).map_or(
+            Value::Null,
+            |f| json!({ "download": f.download, "changes": f.changes }),
+        )
+    }
+
+    /// Names of the models with a newer version, for the bell.
+    pub fn news(&self) -> Vec<(String, String)> {
+        let found = lock(&self.found);
+        let last = |f: &Found| f.plan.models.last().cloned();
+        found
+            .values()
+            .filter_map(last)
+            .map(|m| (format!("{}-{}", m.id, &version(&m)[..12]), m.name))
+            .collect()
+    }
+}
+
+/// Changes with any file.
+fn version(m: &Model) -> String {
+    use sha2::{Digest, Sha256};
+    let mut all: Vec<_> = m.files.iter().map(|f| (&f.path, &f.sha256)).collect();
+    all.sort();
+    system::hex(&Sha256::digest(format!("{all:?}")))
+}
+
+pub fn staged(app: &App, id: &str) -> PathBuf {
+    app.env.models.join(NEW).join(id)
+}
+
+fn kept(app: &App, id: &str) -> PathBuf {
+    app.env.models.join(OLD).join(id)
+}
+
+fn swap_file(app: &App, id: &str) -> PathBuf {
+    app.env
+        .secure
+        .join("models/previous")
+        .join(format!("{id}.json"))
+}
+
+fn last_swap(app: &App, id: &str) -> Option<Swap> {
+    let text = fs::read_to_string(swap_file(app, id)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn is_added(app: &App, e: &Engine, id: &str) -> bool {
+    run::added_models(&app.env.secure, &e.id)
+        .iter()
+        .any(|a| a.id == id)
+}
+
+// ---- Looking ---------------------------------------------------------------------------------------
+
+/// Looks at the source of every model here. What can't be read is skipped, unless that is all.
+pub fn look(app: &Shared) -> Result<()> {
+    let hub = hub(app);
+    let mut problem = None;
+    let mut worked = false;
+    for e in app.engines() {
+        for m in e.all_models() {
+            if !installed(app, &e, m) || app.jobs.downloading(&m.id) {
+                continue;
+            }
+            match newest(app, &hub, &e, m) {
+                Ok(found) => {
+                    worked = true;
+                    let mut all = lock(&app.newer.found);
+                    match found {
+                        Some(f) => all.insert(m.id.clone(), f),
+                        None => all.remove(&m.id),
+                    };
+                }
+                Err(err) => {
+                    eprintln!("halosd: a newer {}: {err:#}", m.id);
+                    problem = Some(err);
+                }
+            }
+        }
+    }
+    lock(&app.newer.found).retain(|id, _| {
+        let has = |e: &Arc<Engine>| e.any_model(id).is_ok_and(|m| installed(app, e, m));
+        app.engines().iter().any(has)
+    });
+    match problem {
+        Some(e) if !worked => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn newest(app: &Shared, hub: &Hub, e: &Arc<Engine>, m: &Model) -> Result<Option<Found>> {
+    let added = is_added(app, e, &m.id);
+    let dir = folder_in(&app.env.models, e, m);
+    let mut changes = format!("https://huggingface.co/{}/commits/main", m.repo);
+    let (new, what, total) = if !added {
+        // The engine's own file says which version it wants.
+        if is_complete(&dir, m) {
+            return Ok(None);
+        }
+        let what = What::Known {
+            engine: e.id.clone(),
+            model: m.id.clone(),
+        };
+        (m.clone(), what, None)
+    } else if let Some(p) = app.programs.find(&m.id) {
+        changes = format!(
+            "https://github.com/peonist-ai/textiles/commits/main/{}",
+            p.folder
+        );
+        let what = What::Loom {
+            program: m.id.clone(),
+        };
+        (crate::loom::ready(app, &p)?, what, Some(p.size))
+    } else {
+        let t = hub.tree(&m.repo, None)?;
+        if t.commit == m.revision {
+            return Ok(None);
+        }
+        let Some(new) = same_variant(hub, e, m, &t)? else {
+            return Ok(None);
+        };
+        let what = What::Repo {
+            repo: m.repo.clone(),
+            files: m.files.iter().map(|f| f.path.clone()).collect(),
+        };
+        (new, what, None)
+    };
+    if added && version(&new) == version(m) {
+        return Ok(None);
+    }
+    let sizes = sizes(hub, &new)?;
+    let all: u64 = sizes.values().sum();
+    let total = total.unwrap_or(all);
+    // A file with another hash is new. Which hashes an engine's file had before isn't known.
+    let here = |path: &String, size: u64| {
+        let sha = |m: &Model| {
+            let f = m.files.iter().find(|f| f.path == *path);
+            f.map(|f| f.sha256.clone())
+        };
+        fs::metadata(dir.join(path)).is_ok_and(|x| x.len() == size)
+            && (!added || sha(m) == sha(&new))
+    };
+    let same: u64 = sizes
+        .iter()
+        .filter(|(p, n)| here(p, **n))
+        .map(|(_, n)| n)
+        .sum();
+    Ok(Some(Found {
+        plan: Plan {
+            engine: e.id.clone(),
+            models: vec![new],
+            added,
+            total,
+            update: true,
+            restart_at: None,
+        },
+        what,
+        download: total.saturating_sub(same),
+        changes,
+    }))
+}
+
+/// The same version of the model, such as the same size, in the newest state of its repository.
+fn same_variant(hub: &Hub, e: &Engine, m: &Model, t: &crate::hub::Tree) -> Result<Option<Model>> {
+    // Without itself, or it would be taken for its own family.
+    let mut others = e.clone();
+    others.models.retain(|x| x.id != m.id);
+    for v in hub.variants(&others, t)? {
+        if v.format != m.format {
+            continue;
+        }
+        let mut new = hub.model(&others, t, &v, &m.id)?;
+        if new.env == m.env {
+            new.name = m.name.clone();
+            return Ok(Some(new));
+        }
+    }
+    Ok(None)
+}
+
+// ---- Putting it in place ---------------------------------------------------------------------------
+
+/// Files that may not have changed don't download again. Both versions share them on the drive, and
+/// each one's hash is checked like that of a download.
+pub fn reuse(app: &App, e: &Engine, m: &Model) -> Result<()> {
+    let (from, to) = (folder_in(&app.env.models, e, m), staged(app, &m.id));
+    let before = run::added_models(&app.env.secure, &e.id);
+    let before = before.iter().find(|a| a.id == m.id);
+    for f in &m.files {
+        let (old, new) = (from.join(&f.path), to.join(&f.path));
+        let changed = before.is_some_and(|b| {
+            b.files
+                .iter()
+                .any(|x| x.path == f.path && x.sha256 != f.sha256)
+        });
+        let plain = fs::symlink_metadata(&old).is_ok_and(|x| x.is_file());
+        if changed || !plain || new.exists() {
+            continue;
+        }
+        fs::create_dir_all(new.parent().context("no folder")?)?;
+        fs::hard_link(&old, &new)?;
+    }
+    Ok(())
+}
+
+/// Whether the new version is in place already, after a stop in the middle.
+pub fn swapped(app: &App, e: &Engine, m: &Model) -> bool {
+    !staged(app, &m.id).exists()
+        && kept(app, &m.id).exists()
+        && is_complete(&folder_in(&app.env.models, e, m), m)
+        && last_swap(app, &m.id).is_some_and(|s| version(&s.after) == version(m))
+}
+
+/// The new version is whole: it takes the place of the other, which stays for going back. An engine
+/// that runs keeps the files it has open until it restarts.
+pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
+    let e = app.engine(&plan.engine)?;
+    let m = plan.models.last().context("no model")?;
+    let dir = folder_in(&app.env.models, &e, m);
+    if !swapped(app, &e, m) {
+        let old = kept(app, &m.id);
+        if dir.exists() {
+            if old.exists() {
+                fs::remove_dir_all(&old)?;
+            }
+            let before = e.any_model(&m.id)?.clone();
+            let after = m.clone();
+            fs::create_dir_all(app.env.secure.join("models/previous"))?;
+            system::write_file(
+                &swap_file(app, &m.id),
+                &serde_json::to_vec(&Swap { before, after })?,
+                0o600,
+            )?;
+            fs::create_dir_all(app.env.models.join(OLD))?;
+            fs::rename(&dir, &old)?;
+        }
+        fs::rename(staged(app, &m.id), &dir)?;
+    }
+    if plan.added {
+        describe(app, &e, m)?;
+    }
+    lock(&app.newer.found).remove(&m.id);
+    let conf = app.config()?;
+    let used = conf
+        .engines
+        .get(&e.id)
+        .is_some_and(|c| in_use(&e, c, &m.id));
+    if let (true, Some(at)) = (used, plan.restart_at) {
+        // The download may have taken longer than until then.
+        updates::restart(app, &e.id, Some(at).filter(|at| *at > now()))?;
+    }
+    Ok(())
+}
+
+/// Keeps what an added model consists of.
+fn describe(app: &App, e: &Engine, m: &Model) -> Result<()> {
+    let mut all = run::added_models(&app.env.secure, &e.id);
+    match all.iter_mut().find(|a| a.id == m.id) {
+        Some(a) => *a = m.clone(),
+        None => all.push(m.clone()),
+    }
+    run::save_added_models(&app.env.secure, &e.id, &all)
+}
+
+fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
+    let old = kept(app, id);
+    ensure!(old.exists(), "the version before isn't here any more");
+    let swap = last_swap(app, id).context("halOS doesn't know the version before any more")?;
+    let m = e.any_model(id)?;
+    let (dir, aside) = (folder_in(&app.env.models, e, m), staged(app, id));
+    if aside.exists() {
+        fs::remove_dir_all(&aside)?;
+    }
+    fs::create_dir_all(app.env.models.join(NEW))?;
+    fs::rename(&dir, &aside)?;
+    fs::rename(&old, &dir)?;
+    if is_added(app, e, id) {
+        swap.before.check(e)?;
+        describe(app, e, &swap.before)?;
+    }
+    fs::remove_dir_all(&aside)?;
+    fs::remove_file(swap_file(app, id))?;
+    Ok(())
+}
+
+pub fn forget_previous(app: &App, id: &str) -> Result<()> {
+    let old = kept(app, id);
+    if old.exists() {
+        fs::remove_dir_all(old)?;
+    }
+    let _ = fs::remove_file(swap_file(app, id));
+    Ok(())
+}
+
+/// What deleting the version before would free. Files that both versions share stay.
+pub fn previous_size(app: &App, id: &str) -> Option<u64> {
+    fn own(dir: &Path) -> u64 {
+        let files = fs::read_dir(dir).into_iter().flatten().flatten();
+        files
+            .filter_map(|f| Some((f.path(), f.metadata().ok()?)))
+            .map(|(p, m)| match m.is_dir() {
+                true => own(&p),
+                false if m.nlink() > 1 => 0,
+                false => m.len(),
+            })
+            .sum()
+    }
+    let old = kept(app, id);
+    old.exists().then(|| own(&old))
+}
+
+// ---- Routes ----------------------------------------------------------------------------------------
+
+type Json_ = Answer<Json<Value>>;
+
+pub async fn check(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        if let Err(e) = crate::loom::look(&app) {
+            eprintln!("halosd: {e:#}");
+        }
+        look(&app).map_err(bad)?;
+        Ok(Json(json!({ "found": lock(&app.newer.found).len() })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct When {
+    /// When an engine that runs with it restarts, in Unix seconds. None: as soon as it is here.
+    at: Option<u64>,
+}
+
+pub async fn update(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+    Body(w): Body<When>,
+) -> Json_ {
+    blocking(move || {
+        if w.at.is_some_and(|at| at <= now()) {
+            return refuse(StatusCode::BAD_REQUEST, "That time is in the past.");
+        }
+        let Some(mut f) = lock(&app.newer.found).get(&id).cloned() else {
+            return refuse(StatusCode::NOT_FOUND, "There is no newer version of it.");
+        };
+        f.plan.restart_at = Some(w.at.unwrap_or(0));
+        let name = f.plan.models.last().map(|m| m.name.clone());
+        let title = format!("{}, newer version", name.unwrap_or_default());
+        let job = app.jobs.start(&app, f.what, title, Some(f.plan))?;
+        Ok(Json(json!({ "job": job })))
+    })
+    .await
+}
+
+fn owner(app: &App, id: &str) -> Answer<Arc<Engine>> {
+    let e = app.engines().into_iter().find(|e| e.any_model(id).is_ok());
+    if app.jobs.downloading(id) {
+        return refuse(
+            StatusCode::CONFLICT,
+            "It is being updated. Wait or cancel that first.",
+        );
+    }
+    match e {
+        Some(e) => Ok(e),
+        None => refuse(StatusCode::NOT_FOUND, "That model isn't here."),
+    }
+}
+
+/// To the version before the update. An engine that runs with it restarts at once.
+pub async fn back(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        let e = owner(&app, &id)?;
+        go_back(&app, &e, &id).map_err(bad)?;
+        let conf = app.config()?;
+        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
+        if in_use(&e, &c, &id) && conf.active.as_deref() == Some(&e.id) {
+            engines::launch(&app, &e.id)?;
+        }
+        // The newer one is on offer again.
+        std::thread::spawn(move || look(&app));
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+/// Deletes the version before the update.
+pub async fn forget(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        let e = owner(&app, &id)?;
+        let conf = app.config()?;
+        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
+        let swapped = fs::metadata(swap_file(&app, &id))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |t| t.as_secs());
+        if in_use(&e, &c, &id) && engines::running_since(&app).is_some_and(|t| t < swapped) {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("{} still runs with it. Restart {0} first.", e.name),
+            );
+        }
+        forget_previous(&app, &id)?;
+        Ok(Json(json!({})))
+    })
+    .await
+}

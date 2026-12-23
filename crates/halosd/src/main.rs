@@ -17,6 +17,7 @@ mod machine;
 mod mail;
 mod models;
 mod network;
+mod newer;
 mod recovery;
 mod updates;
 
@@ -117,7 +118,11 @@ fn routes(app: Shared) -> Router {
         .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
+        .route("/models/check", post(newer::check))
         .route("/models/{id}", delete(models::remove))
+        .route("/models/{id}/update", post(newer::update))
+        .route("/models/{id}/back", post(newer::back))
+        .route("/models/{id}/previous", delete(newer::forget))
         .route("/engines/{id}", get(engines::get))
         .route("/engines/{id}/estimate", post(engines::estimate_route))
         .route("/engines/{id}/config", put(engines::set_config))
@@ -276,7 +281,7 @@ async fn main() -> Result<()> {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };
         std::thread::sleep(Duration::from_secs(wait));
-        for r in [updates::look(a), loom::look(a)] {
+        for r in [updates::look(a), loom::look(a), newer::look(a)] {
             if let Err(e) = r {
                 eprintln!("halosd: {e:#}");
             }

@@ -273,7 +273,14 @@ export interface InstalledModel {
   kind: 'main' | 'npu'
   format: 'native' | 'loom'
   tags: string[]
+  update: { download: number; changes: string } | null // a newer version: bytes to fetch, and a page with what changed
+  updating: boolean
+  previous: number | null // bytes that deleting the version before the update would free
 }
+// POST /api/models/check -> {found}            looks for newer versions now
+// POST /api/models/{id}/update {at?} -> {job}  downloads it; an engine that runs with it restarts then, or at that time
+// POST /api/models/{id}/back -> {}             to the version before the update; the engine restarts
+// DELETE /api/models/{id}/previous -> {}
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}

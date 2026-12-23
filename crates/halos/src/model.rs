@@ -48,7 +48,13 @@ pub fn marker(dir: &Path) -> PathBuf {
 }
 
 pub fn is_downloaded(engine: &Engine, model: &Model) -> bool {
-    is_complete(&folder(engine, model), model)
+    is_here(&folder(engine, model), model)
+}
+
+/// Whether the engine can run it: the version its file names, or one that was whole before an update
+/// of the engine named a newer one. So an update never leaves the engine without its model.
+pub fn is_here(dir: &Path, model: &Model) -> bool {
+    marker(dir).is_file() && model.files.iter().all(|f| dir.join(&f.path).is_file())
 }
 
 pub fn is_complete(dir: &Path, model: &Model) -> bool {

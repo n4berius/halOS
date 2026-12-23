@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::fs::lchown;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -15,7 +15,7 @@ use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use halos::engine::{Engine, Model};
-use halos::model::{self, Watch, fetch, folder_in, free_bytes, is_complete, marker};
+use halos::model::{self, Watch, fetch, folder_in, free_bytes, is_complete, is_here, marker};
 use halos::run;
 use halos::system::{ENGINE_ID, random_hex};
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::Shared;
 use crate::app::{Answer, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
+use crate::hub::Hub;
 use crate::models::hub;
 
 /// What was asked for.
@@ -50,12 +51,29 @@ pub struct Saved {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Plan {
-    engine: String,
-    models: Vec<Model>,
+pub struct Plan {
+    pub engine: String,
+    pub models: Vec<Model>,
     /// The last one isn't in the engine's file.
-    added: bool,
-    total: u64,
+    pub added: bool,
+    pub total: u64,
+    /// The last one replaces the version that is here, once it is whole.
+    #[serde(default)]
+    pub update: bool,
+    /// When the engine restarts into it, if it runs with it: 0 is at once.
+    #[serde(default)]
+    pub restart_at: Option<u64>,
+}
+
+impl Plan {
+    /// Where a model is while it downloads.
+    fn folder(&self, app: &Shared, e: &Engine, m: &Model) -> PathBuf {
+        if self.update && self.models.last().is_some_and(|l| l.id == m.id) {
+            crate::newer::staged(app, &m.id)
+        } else {
+            folder_in(&app.env.models, e, m)
+        }
+    }
 }
 
 const GO: u8 = 0;
@@ -213,6 +231,17 @@ impl Jobs {
     }
 
     pub fn add(&self, app: &Shared, what: What, title: String) -> Answer<String> {
+        self.start(app, what, title, None)
+    }
+
+    /// With a plan, exactly that is downloaded.
+    pub fn start(
+        &self,
+        app: &Shared,
+        what: What,
+        title: String,
+        plan: Option<Plan>,
+    ) -> Answer<String> {
         // Asking twice for the same is asking once.
         let same = lock(&self.all)
             .iter()
@@ -223,6 +252,9 @@ impl Jobs {
             .cloned();
         if let Some(j) = same {
             if j.state() != "running" {
+                if plan.is_some() {
+                    lock(&j.info).plan = plan;
+                }
                 go_on(app, &j);
             }
             return Ok(j.id.clone());
@@ -230,6 +262,11 @@ impl Jobs {
         let j = Arc::new(Job::new(random_hex(6)?, "model", Some(what.clone()), title));
         if let What::Known { model: id, .. } | What::Loom { program: id } = what {
             lock(&j.info).model = Some(id);
+        }
+        if let Some(p) = plan {
+            let mut i = lock(&j.info);
+            i.model = p.models.last().map(|m| m.id.clone());
+            i.plan = Some(p);
         }
         lock(&self.all).push(j.clone());
         save(app)?;
@@ -289,7 +326,7 @@ pub fn load(app: &Shared) {
                 let have: u64 = p
                     .models
                     .iter()
-                    .map(|m| model::bytes_in(&folder_in(&app.env.models, &e, m)))
+                    .map(|m| model::bytes_in(&p.folder(app, &e, m)))
                     .sum();
                 j.done.store(have as i64, Ordering::Relaxed);
             }
@@ -337,8 +374,8 @@ fn clean(app: &Shared, j: &Job) {
     };
     let Ok(e) = app.engine(&p.engine) else { return };
     for m in &p.models {
-        let dir = folder_in(&app.env.models, &e, m);
-        if !is_complete(&dir, m) {
+        let dir = p.folder(app, &e, m);
+        if p.update || !is_complete(&dir, m) {
             let _ = fs::remove_dir_all(dir);
         }
     }
@@ -403,6 +440,8 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
                 models: vec![crate::loom::ready(app, &p)?],
                 added: true,
                 total: p.size,
+                update: false,
+                restart_at: None,
             });
         }
         What::Repo { repo, files } => {
@@ -453,29 +492,43 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
             }
         }
     };
-    // Sizes come from the site: engine files only have the hashes.
-    let mut trees = BTreeMap::new();
     let mut total = 0;
     for m in &models {
-        for f in &m.files {
-            let (repo, revision, path) = match &f.from {
-                Some(s) => (&s.repo, &s.revision, &s.path),
-                None => (&m.repo, &m.revision, &f.path),
-            };
-            let key = (repo.clone(), revision.clone());
-            if !trees.contains_key(&key) {
-                trees.insert(key.clone(), hub.tree(repo, Some(revision))?);
-            }
-            let size = trees[&key].files.get(path).map(|x| x.size);
-            total += size.with_context(|| format!("{repo} has no {path} any more"))?;
-        }
+        total += sizes(&hub, m)?.values().sum::<u64>();
     }
     Ok(Plan {
         engine,
         models,
         added,
         total,
+        update: false,
+        restart_at: None,
     })
+}
+
+/// Sizes come from the site: engine files only have the hashes. Files on GitHub are left out.
+pub fn sizes(hub: &Hub, m: &Model) -> Result<BTreeMap<String, u64>> {
+    let mut trees = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for f in &m.files {
+        if f.from.as_ref().is_some_and(|s| s.github) {
+            continue;
+        }
+        let (repo, revision, path) = match &f.from {
+            Some(s) => (&s.repo, &s.revision, &s.path),
+            None => (&m.repo, &m.revision, &f.path),
+        };
+        let key = (repo.clone(), revision.clone());
+        if !trees.contains_key(&key) {
+            trees.insert(key.clone(), hub.tree(repo, Some(revision))?);
+        }
+        let size = trees[&key].files.get(path).map(|x| x.size);
+        out.insert(
+            f.path.clone(),
+            size.with_context(|| format!("{repo} has no {path} any more"))?,
+        );
+    }
+    Ok(out)
 }
 
 fn work(app: &Shared, j: &Job) -> Result<()> {
@@ -512,10 +565,18 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         app.env.dev() || halos::system::is_mounted(halos::system::MODELS),
         "the disk for models isn't ready. Restart the machine"
     );
+    if plan.update
+        && let Some(m) = plan.models.last()
+    {
+        if crate::newer::swapped(app, &e, m) {
+            return crate::newer::finish(app, &plan);
+        }
+        crate::newer::reuse(app, &e, m)?;
+    }
     let have: u64 = plan
         .models
         .iter()
-        .map(|m| model::bytes_in(&folder_in(models, &e, m)))
+        .map(|m| model::bytes_in(&plan.folder(app, &e, m)))
         .sum();
     let (need, free) = (plan.total.saturating_sub(have), free_bytes(models)?);
     ensure!(
@@ -527,8 +588,10 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
 
     let agent = model::agent();
     for m in &plan.models {
-        let dir = folder_in(models, &e, m);
-        if is_complete(&dir, m) {
+        let dir = plan.folder(app, &e, m);
+        // A helper that is here works, even if there is a newer one.
+        let helper = plan.models.last().is_some_and(|l| l.id != m.id);
+        if is_complete(&dir, m) || (helper && is_here(&dir, m)) {
             j.moved(
                 m.files
                     .iter()
@@ -563,7 +626,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         }
         give_to_engine(app, &dir)?;
         // Known to the engine before it counts as whole.
-        if plan.added && Some(&m.id) == plan.models.last().map(|l| &l.id) {
+        if plan.added && !plan.update && Some(&m.id) == plan.models.last().map(|l| &l.id) {
             let mut added = run::added_models(&app.env.secure, &e.id);
             added.retain(|a| a.id != m.id);
             added.push(m.clone());
@@ -571,6 +634,10 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         }
         fs::write(marker(&dir), &m.revision)?;
         give_to_engine(app, &marker(&dir))?;
+    }
+    if plan.update {
+        j.set("running", "Putting the new version in place");
+        return crate::newer::finish(app, &plan);
     }
     Ok(())
 }
@@ -582,7 +649,11 @@ fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
     }
     // Never through a link: that account could have made one.
     lchown(path, Some(ENGINE_ID), Some(ENGINE_ID))?;
-    if let Some(parent) = path.parent().filter(|p| *p != app.env.models) {
+    let ours = [
+        app.env.models.clone(),
+        app.env.models.join(crate::newer::NEW),
+    ];
+    if let Some(parent) = path.parent().filter(|p| !ours.iter().any(|o| o == p)) {
         lchown(parent, Some(ENGINE_ID), Some(ENGINE_ID))?;
     }
     if fs::symlink_metadata(path)?.is_dir() {

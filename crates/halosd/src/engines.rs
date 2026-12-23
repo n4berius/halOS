@@ -418,7 +418,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     let m = unit::chosen_model(e, &choice)?;
     for m in m.into_iter().chain(e.npu_files_for(&choice.npu_models)?) {
         ensure!(
-            model::is_complete(&model::folder_in(&app.env.models, e, m), m),
+            model::is_here(&model::folder_in(&app.env.models, e, m), m),
             "{} isn't on this machine yet. Download it first",
             m.name
         );
@@ -572,6 +572,11 @@ pub fn running_version(app: &App, id: &str) -> Option<String> {
         .clone()
         .filter(|v| v.0 == id)
         .map(|v| v.1)
+}
+
+/// When the engine that runs now was ready.
+pub fn running_since(app: &App) -> Option<u64> {
+    lock(&app.engine.live).since
 }
 
 /// The engine that answers requests, if one does.
