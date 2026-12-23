@@ -21,7 +21,8 @@ on:
         default: false
 
 concurrency:
-  group: netboot-${{ github.ref }}
+  # Apart from each other, or a run after an Image run takes the place of a waiting one started by hand.
+  group: netboot-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
