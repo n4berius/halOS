@@ -54,6 +54,7 @@ export interface Job {
   total: number // 0 when unknown
   rate: number // bytes per second
   message: string // e.g. "Checking files", or the error
+  copy?: boolean // from a share, not a download
   model?: string // InstalledModel.id it will become
   updated: number
 }
@@ -281,6 +282,20 @@ export interface InstalledModel {
 // POST /api/models/{id}/update {at?} -> {job}  downloads it; an engine that runs with it restarts then, or at that time
 // POST /api/models/{id}/back -> {}             to the version before the update; the engine restarts
 // DELETE /api/models/{id}/previous -> {}
+// Folders on other machines
+// GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
+export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
+export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
+// GET /api/shares/{id}/files?path= -> ShareFolder
+export interface ShareFolder {
+  folders: string[]
+  files: { name: string; size: number }[]
+  models: ShareModel[] // what an engine here can run
+  note: string // why there are none, if there is a reason
+}
+export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; refusals_removed: boolean }
+// POST /api/shares/{id}/copy {path, name} -> {job}
+
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}

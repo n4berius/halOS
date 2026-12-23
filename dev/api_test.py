@@ -424,7 +424,7 @@ class Test:
         self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
         check((m := row())["update"] is None and 0 <= m["previous"] - new["update"]["download"] < 100 and m["size"] == first["size"], f"the new one, with the old one kept: {m}")
         a.api("POST", f"/models/{first['id']}/back")
-        wait("the offer again", lambda: (m := row())["update"] and m["previous"] is None, 10)
+        check((m := row())["update"] and m["previous"] is None, f"it should be offered again: {m}")
         step("Update the model the engine runs with: it goes on until the restart")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": first["id"]})

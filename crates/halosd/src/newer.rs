@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse};
 use crate::auth::Admin;
 use crate::hub::Hub;
-use crate::jobs::{Plan, What, sizes};
+use crate::jobs::{Plan, What, add_model, sizes};
 use crate::models::{hub, in_use, installed};
 use crate::{Body, Shared, engines, updates};
 
@@ -108,12 +108,20 @@ fn is_added(app: &App, e: &Engine, id: &str) -> bool {
 
 /// Looks at the source of every model here. What can't be read is skipped, unless that is all.
 pub fn look(app: &Shared) -> Result<()> {
+    look_at(app, None)
+}
+
+fn look_at(app: &Shared, only: Option<&str>) -> Result<()> {
     let hub = hub(app);
     let mut problem = None;
     let mut worked = false;
     for e in app.engines() {
         for m in e.all_models() {
-            if !installed(app, &e, m) || app.jobs.downloading(&m.id) {
+            if only.is_some_and(|id| id != m.id) {
+                continue;
+            }
+            let from_share = m.repo.starts_with(crate::copies::FROM_SHARE);
+            if from_share || !installed(app, &e, m) || app.jobs.downloading(&m.id) {
                 continue;
             }
             match newest(app, &hub, &e, m) {
@@ -291,7 +299,7 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
         fs::rename(staged(app, &m.id), &dir)?;
     }
     if plan.added {
-        describe(app, &e, m)?;
+        add_model(app, &e, m)?;
     }
     lock(&app.newer.found).remove(&m.id);
     let conf = app.config()?;
@@ -304,16 +312,6 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
         updates::restart(app, &e.id, Some(at).filter(|at| *at > now()))?;
     }
     Ok(())
-}
-
-/// Keeps what an added model consists of.
-fn describe(app: &App, e: &Engine, m: &Model) -> Result<()> {
-    let mut all = run::added_models(&app.env.secure, &e.id);
-    match all.iter_mut().find(|a| a.id == m.id) {
-        Some(a) => *a = m.clone(),
-        None => all.push(m.clone()),
-    }
-    run::save_added_models(&app.env.secure, &e.id, &all)
 }
 
 fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
@@ -330,7 +328,7 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
     fs::rename(&old, &dir)?;
     if is_added(app, e, id) {
         swap.before.check(e)?;
-        describe(app, e, &swap.before)?;
+        add_model(app, e, &swap.before)?;
     }
     fs::remove_dir_all(&aside)?;
     fs::remove_file(swap_file(app, id))?;
@@ -431,7 +429,9 @@ pub async fn back(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<Stri
             engines::launch(&app, &e.id)?;
         }
         // The newer one is on offer again.
-        std::thread::spawn(move || look(&app));
+        if let Err(e) = look_at(&app, Some(&id)) {
+            eprintln!("halosd: {e:#}");
+        }
         Ok(Json(json!({})))
     })
     .await

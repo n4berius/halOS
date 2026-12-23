@@ -37,6 +37,12 @@ pub enum What {
     Loom { program: String },
     /// Something else from Hugging Face. No files: the first version that runs.
     Repo { repo: String, files: Vec<String> },
+    /// A model in a folder of a share. An earlier halOS doesn't know this one: see save().
+    Share {
+        share: String,
+        path: String,
+        name: String,
+    },
 }
 
 /// An unfinished download, as kept over a restart.
@@ -147,7 +153,7 @@ impl Job {
         let total = self.total.load(Ordering::Relaxed);
         let done = (self.done.load(Ordering::Relaxed).max(0) as u64).min(total);
         let rate = if i.state == "running" { self.rate() } else { 0 };
-        json!({ "id": self.id, "kind": self.kind, "title": i.title, "state": i.state, "done": done,
+        json!({ "id": self.id, "kind": self.kind, "copy": matches!(self.what, Some(What::Share { .. })), "title": i.title, "state": i.state, "done": done,
                 "total": total, "rate": rate, "message": i.message, "model": i.model, "updated": i.updated })
     }
 
@@ -177,6 +183,13 @@ impl Jobs {
         all.sort_by_key(|j| !matches!(j["state"].as_str(), Some("running" | "paused")));
         all.truncate(50);
         all
+    }
+
+    pub fn copying_from(&self, id: &str) -> bool {
+        let is = |w: &Option<What>| matches!(w, Some(What::Share { share, .. }) if share == id);
+        lock(&self.all)
+            .iter()
+            .any(|j| is(&j.what) && matches!(j.state(), "running" | "paused"))
     }
 
     pub fn downloading(&self, model: &str) -> bool {
@@ -290,15 +303,20 @@ fn save(app: &Shared) -> Answer<()> {
             })
         })
         .collect();
+    // Apart, so that halOS still reads its settings after going back to a version without shares.
+    let (copies, downloads) = list
+        .into_iter()
+        .partition(|s| matches!(s.what, What::Share { .. }));
     app.change_web(|w| {
-        w.downloads = list;
+        w.copies = copies;
+        w.downloads = downloads;
         Ok(())
     })
 }
 
 /// Goes on with what wasn't finished before a restart or while the settings were locked.
 pub fn load(app: &Shared) {
-    let Ok(saved) = app.web(|w| w.downloads.clone()) else {
+    let Ok(saved) = app.web(|w| [&w.downloads[..], &w.copies[..]].concat()) else {
         return;
     };
     for s in saved {
@@ -369,6 +387,10 @@ fn go_on(app: &Shared, j: &Arc<Job>) {
 
 /// Deletes what a cancelled download left, except models that were whole before.
 fn clean(app: &Shared, j: &Job) {
+    if matches!(j.what, Some(What::Share { .. })) {
+        let _ = fs::remove_dir_all(crate::newer::staged(app, &j.id));
+        return;
+    }
     let Some(p) = lock(&j.info).plan.clone() else {
         return;
     };
@@ -382,7 +404,7 @@ fn clean(app: &Shared, j: &Job) {
 }
 
 /// A name for the model's folder that nothing else has.
-fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
+pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
     let short = repo.split('/').next_back().unwrap_or(repo);
     let text = if variant == "model" || variant.contains(' ') {
         short.to_owned()
@@ -420,6 +442,11 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
         What::Known { engine, model } => {
             let e = app.engine(engine)?;
             let m = e.any_model(model)?;
+            ensure!(
+                !m.repo.starts_with(crate::copies::FROM_SHARE),
+                "{} came from a share. Copy it from there again",
+                m.name
+            );
             let mut all: Vec<Model> = m
                 .needs
                 .iter()
@@ -444,6 +471,7 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
                 restart_at: None,
             });
         }
+        What::Share { .. } => bail!("a share has no list to download"),
         What::Repo { repo, files } => {
             let t = hub.tree(repo, None)?;
             let mut found = None;
@@ -531,8 +559,44 @@ pub fn sizes(hub: &Hub, m: &Model) -> Result<BTreeMap<String, u64>> {
     Ok(out)
 }
 
+fn on_models_disk(app: &Shared) -> Result<()> {
+    fs::create_dir_all(&app.env.models)?;
+    ensure!(
+        app.env.dev() || halos::system::is_mounted(halos::system::MODELS),
+        "the disk for models isn't ready. Restart the machine"
+    );
+    Ok(())
+}
+
+/// Tells the engine about a model that isn't in its file.
+pub fn add_model(app: &Shared, e: &Engine, m: &Model) -> Result<()> {
+    let mut added = run::added_models(&app.env.secure, &e.id);
+    added.retain(|a| a.id != m.id);
+    added.push(m.clone());
+    run::save_added_models(&app.env.secure, &e.id, &added)
+}
+
 fn work(app: &Shared, j: &Job) -> Result<()> {
     let what = j.what.as_ref().context("nothing to download")?;
+    if let What::Share { share, path, name } = what {
+        on_models_disk(app)?;
+        j.set("running", "Reading the files on the share");
+        j.done.store(0, Ordering::Relaxed);
+        let id = crate::copies::work(
+            app,
+            share,
+            path,
+            name,
+            &crate::copies::Told {
+                id: &j.id,
+                watch: j,
+                total: &|n| j.total.store(n, Ordering::Relaxed),
+                say: &|text| j.set("running", text),
+            },
+        )?;
+        lock(&j.info).model = Some(id);
+        return Ok(());
+    }
     let ready = lock(&j.info).plan.clone();
     let plan = match ready {
         Some(p) => p,
@@ -560,11 +624,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     let token = crate::auth::token(app);
     let models = &app.env.models;
 
-    fs::create_dir_all(models)?;
-    ensure!(
-        app.env.dev() || halos::system::is_mounted(halos::system::MODELS),
-        "the disk for models isn't ready. Restart the machine"
-    );
+    on_models_disk(app)?;
     if plan.update
         && let Some(m) = plan.models.last()
     {
@@ -627,10 +687,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         give_to_engine(app, &dir)?;
         // Known to the engine before it counts as whole.
         if plan.added && !plan.update && Some(&m.id) == plan.models.last().map(|l| &l.id) {
-            let mut added = run::added_models(&app.env.secure, &e.id);
-            added.retain(|a| a.id != m.id);
-            added.push(m.clone());
-            run::save_added_models(&app.env.secure, &e.id, &added)?;
+            add_model(app, &e, m)?;
         }
         fs::write(marker(&dir), &m.revision)?;
         give_to_engine(app, &marker(&dir))?;
@@ -643,7 +700,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
 }
 
 /// The engine's account owns the models, so that its container may read them.
-fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
+pub fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
     if app.env.dev() {
         return Ok(());
     }

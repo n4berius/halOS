@@ -79,7 +79,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 .any(|a| a.id == m.id);
             if ready {
                 here.push(json!({
-                    "id": m.id, "name": m.name, "source": "huggingface", "repo": m.repo, "engine": e.id,
+                    "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),

@@ -40,6 +40,8 @@ pub struct Tree {
     pub repo: String,
     pub commit: String,
     pub files: BTreeMap<String, Entry>,
+    /// A folder of a share instead.
+    pub on_share: Option<(std::sync::Arc<crate::shares::Mounted>, String)>,
 }
 
 /// A file somebody can pick to run, with everything that has to come with it.
@@ -56,6 +58,16 @@ pub struct Variant {
 impl Variant {
     pub fn files(&self) -> Vec<&str> {
         self.parts.iter().map(|p| p.0.as_str()).collect()
+    }
+
+    /// The files that are there themselves, not somewhere else: path and size.
+    pub fn own(&self) -> Vec<(String, u64)> {
+        let own = self.parts.iter().filter(|p| p.1.is_none());
+        own.map(|p| (p.0.clone(), p.3)).collect()
+    }
+
+    pub fn main(&self) -> &str {
+        &self.main
     }
 }
 
@@ -225,11 +237,15 @@ impl Hub {
             repo: repo.into(),
             commit,
             files,
+            on_share: None,
         })
     }
 
     /// The start of a file. A connection that breaks is tried again; a refusal is not.
     fn read(&self, t: &Tree, path: &str, most: u64) -> Result<Vec<u8>> {
+        if let Some((share, folder)) = &t.on_share {
+            return share.read(&format!("{folder}/{path}"), most);
+        }
         let url = format!("{}/{}/resolve/{}/{path}", self.base, t.repo, t.commit);
         let range = format!("bytes=0-{}", most - 1);
         let mut tries = 0;
@@ -430,8 +446,20 @@ impl Hub {
 
     /// Everything halOS needs to download this variant and run it.
     pub fn model(&self, e: &Engine, t: &Tree, v: &Variant, id: &str) -> Result<Model> {
+        self.model_with(e, t, v, id, &|path| self.read(t, path, 4 << 20))
+    }
+
+    /// The same, with another way to read a small file of it.
+    pub fn model_with(
+        &self,
+        e: &Engine,
+        t: &Tree,
+        v: &Variant,
+        id: &str,
+        read: &dyn Fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<Model> {
         let lock: Value = if v.format == Format::Loom && t.files.contains_key("model.json.lock") {
-            serde_json::from_slice(&self.read(t, "model.json.lock", 4 << 20)?)?
+            serde_json::from_slice(&read("model.json.lock")?)?
         } else {
             Value::Null
         };
@@ -555,6 +583,11 @@ pub fn refusals_removed(name: &str) -> bool {
 /// The variable this engine takes a model of the user's in.
 pub fn checkpoint_env(e: &Engine) -> Option<String> {
     e.models.iter().find_map(checkpoint).map(|c| c.0)
+}
+
+/// The main file of a model.
+pub fn checkpoint_file(m: &Model) -> Option<String> {
+    checkpoint(m).map(|c| c.1)
 }
 
 /// The variable that names a model's main file, and the file.
