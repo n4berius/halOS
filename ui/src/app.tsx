@@ -1,9 +1,9 @@
 // Decides what to show: loading, first run, sign-in, or the pages with their frame.
 import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { get, post, type Live, type Session } from './api'
+import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
 import { useTheme } from './theme'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
 import { Account } from './pages/account'
@@ -163,7 +163,10 @@ function Frame() {
             </a>
           ))}
         </div>
-        <div class="foot sm">{s.session!.hostname}<br />Version {s.session!.version}</div>
+        <div class="foot sm">
+          <div>{s.session!.hostname}<br />Version {s.session!.version}<br /><b>Work in progress</b></div>
+          {isAdmin() ? <AdminReport /> : <Report />}
+        </div>
       </nav>
       <main class="main">
         <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} /></div>
@@ -174,6 +177,23 @@ function Frame() {
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
     </div>
   )
+}
+
+/** Opens a new issue on GitHub. Issues are public, so it fills in versions and hardware only, never names, addresses or logs. */
+function Report({ machine }: { machine?: System }) {
+  const { session, overview } = useStore()
+  const body = [
+    '**What happened?**', '', '', '**What did you expect?**', '', '',
+    '<!-- Everyone can read this page. Leave out passwords, API keys, names and addresses. -->', '',
+    '- halOS ' + session!.version,
+    ...(overview?.engines ?? []).map((e) => `- ${e.name} ${e.version}`),
+    ...(machine ? [`- ${machine.name}, ${machine.chip}, ${machine.memory_gib} GB`] : []),
+  ].join('\n')
+  return <a class="b" href={'https://github.com/n4berius/halOS/issues/new?body=' + encodeURIComponent(body)} target="_blank" rel="noreferrer">Report an issue<span class="vh"> on GitHub, in a new tab</span></a>
+}
+function AdminReport() {
+  const { data } = useGet<System>('/system')
+  return <Report machine={data ?? undefined} />
 }
 
 function Tools({ chat }: { chat?: () => void }) {

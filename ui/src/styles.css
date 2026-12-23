@@ -37,7 +37,9 @@ h1:focus { outline: none; }
 .nav :focus-visible { outline-color: #8ba8ff; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 12px 18px; font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: #fff; }
 .links { display: flex; flex-direction: column; gap: 4px; }
-.nav .foot { margin-top: auto; padding: 16px 12px 0; color: var(--side-text); }
+.nav .foot { margin-top: auto; padding: 16px 12px 0; color: var(--side-text); display: grid; gap: 12px; justify-items: start; }
+.nav .foot b { color: #fff; }
+.nav .foot .b { background: none; color: #fff; border-color: #4a4f59; }
 .nav .menu { display: none; }
 .main { flex: 1; padding: 24px clamp(16px, 3vw, 40px) 110px; display: flex; flex-direction: column; gap: var(--gap-page); container: page / inline-size; }
 /* Panels in as many columns as fit, filled top to bottom so that short ones leave no holes. */
@@ -211,7 +213,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .brand { padding: 4px; flex: 1; }
   .nav .menu { display: inline-flex; background: none; color: #fff; border-color: #4a4f59; }
   .links { display: none; padding-top: 8px; } .links.open { display: flex; }
-  .nav .foot { display: none; }
+  .nav .foot { display: none; } .links.open + .foot { display: grid; margin-top: 0; }
   .main { flex: 1 0 auto; }
   .set { grid-template-columns: minmax(0, 1fr); }
   .head .tools { margin-left: 0; width: 100%; }
