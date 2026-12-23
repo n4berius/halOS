@@ -1,0 +1,83 @@
+#!/bin/bash
+# Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure
+set -uo pipefail
+stage="$1"
+failed=0
+ok() { # description, shell command
+  local out
+  if out="$(bash -o pipefail -c "$2" 2>&1)"; then echo "ok    $1"; else echo "FAIL  $1: $out"; failed=1; fi
+}
+engine() { # the tiny engine, from its container to a running one
+  ok "an engine can be added" "halos engine add /tmp/whoami.json"
+  ok "its model downloads" "halos model pull whoami tiny"
+  ok "it is set up" "halos engine model whoami tiny && halos engine set whoami WHOAMI_NAME=two"
+  ok "it starts" "halos engine start whoami"
+}
+answers() { printf '%s\n' "$@" > /run/halos/answers; }
+
+ok "SELinux is on" "getenforce | grep -x Enforcing"
+ok "the display shows the menu" "systemctl is-active halos-menu"
+if [ "$stage" != installed ]; then
+  ok "it knows it runs from the network" "halos live | jq -e .live"
+  ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
+  echo "Memory before anything is downloaded or picked:"; free -m
+  df -h --output=target,used / /run | cat
+  ok "updates explain themselves" "halos update && ! halos update download 2> /tmp/why && grep network /tmp/why"
+fi
+
+case "$stage" in
+  memory)
+    ok "everything is in memory" "halos live | jq -e '.in_memory and .disk == null'"
+    ok "the empty disk is found" "halos live disks | jq -e 'length == 1 and .[0].name == \"vda\" and .[0].has == \"nothing\"'"
+    ok "there is no recovery key to make" "! halos vault recovery-key 2> /tmp/why && grep 'in memory' /tmp/why"
+    engine
+    answers disk=vda keep=no erase=no
+    ok "a disk isn't erased without a yes" "! halos live keep /run/halos/answers && [ -z \"\$(wipefs -n --noheadings /dev/vda)\" ]"
+    answers disk=vda keep=no erase=no password=vm-test-password
+    ok "nor for an install" "! halos live install /run/halos/answers && [ -z \"\$(wipefs -n --noheadings /dev/vda)\" ]"
+    ;;
+  secure) ok "Secure Boot is on" "bootctl status 2> /dev/null | grep -i 'secure boot: enabled'"; engine ;;
+  keep)
+    engine
+    answers disk=vda keep=no erase=yes
+    ok "models and settings move to a disk" "halos live keep /run/halos/answers"
+    ok "they are on the disk" "halos live | jq -e '.disk == \"vda\" and (.in_memory | not)'"
+    ok "the settings are encrypted" "cryptsetup status halos-secure | grep LUKS2 && halos vault status | grep -x open"
+    ok "the model moved along" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
+    ok "a recovery key can be made" "halos vault recovery-key"
+    ;;
+  kept)
+    ok "the disk is used again" "halos live | jq -e '.disk == \"vda\"'"
+    ok "the settings opened by themselves" "halos vault status | grep -x open"
+    ;;
+  install)
+    # The test's registry in place of ghcr.io.
+    printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
+    answers disk=vda keep=yes password=vm-test-password source=docker://10.0.2.2:5000/halos:edge
+    ok "halOS installs itself" "halos live install /run/halos/answers"
+    ok "no file system of it stays mounted" "! lsblk -nro MOUNTPOINTS /dev/vda3 | grep ."
+    ;;
+  installed)
+    ok "it runs from its own disk" "halos live | jq -e '.live | not'"
+    ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
+    ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
+    ok "it is called halos" "hostname | grep -x halos"
+    ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
+    ok "the network start's leftovers are gone" "[ ! -e /var/lib/halos/models/.halos-live ]"
+    ok "the settings opened by themselves" "halos vault status | grep -x open"
+    ;;
+esac
+for _ in $(seq 40); do
+  if halos engine status 2> /dev/null | grep 'is running' > /dev/null; then break; fi
+  sleep 3
+done
+ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
+ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
+if [ "$failed" = 1 ]; then
+  echo "--- journal"
+  journalctl -b --no-pager -p warning | tail -n 60
+  journalctl -b --no-pager -u 'halos*' | tail -n 60
+  journalctl -b --no-pager _UID=970 | tail -n 40
+fi
+journalctl -b --no-pager | grep -i 'avc.*denied' | tail -n 20
+exit "$failed"

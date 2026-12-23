@@ -14,13 +14,15 @@ RUN cargo build --release --locked --workspace && \
 FROM ${FEDORA_BOOTC_IMAGE} AS os
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
 RUN dnf -y --setopt=install_weak_deps=False install \
-      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils && \
+      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils \
+      dosfstools jq openssl pciutils && \
     dnf -y remove \
       nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \
       cirrus-audio-firmware brcmfmac-firmware tiwilink-firmware nxpwireless-firmware qcom-wwan-firmware \
       'qemu-user-static*' toolbox sos 'sssd*' && \
     dnf clean all && rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf && \
-    for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd; do \
+    for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd \
+      mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo; do \
       command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 
@@ -38,6 +40,8 @@ COPY image/files/ /
 COPY --from=build /out/ /usr/bin/
 COPY engines/*.json /usr/share/halos/engines/
 COPY LICENSE /usr/share/licenses/halos/
+# For an install from the network. The USB installer has its own copy.
+COPY installer/plan installer/setup-data /usr/libexec/halos/
 # The web service brings its own unit file, in crates/halosd/dist/.
 COPY crates/ /tmp/crates/
 RUN set -eu; \

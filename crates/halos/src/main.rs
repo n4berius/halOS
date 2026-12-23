@@ -2,7 +2,7 @@
 //!
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
-use halos::{config, engine, menu, model, power, run, system, update, vault};
+use halos::{config, engine, live, menu, model, power, run, system, update, vault};
 
 use std::process::ExitCode;
 
@@ -28,6 +28,10 @@ halos runs AI engines on this machine. Most commands need sudo.
   halos key                              show the API key apps use
   halos vault status                     whether the encrypted settings are open
   halos vault recovery-key               make a recovery key, and show it once
+  halos live                             whether halOS runs from the network, and what it keeps where
+  halos live disks                       the disks it could use
+  halos live keep                        keep models and settings on a disk, and use it now
+  halos live install                     install halOS on this machine
   halos vault unlock                     open the encrypted settings with the recovery key
 ";
 
@@ -187,6 +191,12 @@ fn command(args: &[&str]) -> Result<()> {
             vault::open_with_key(&key)?;
             println!("open");
         }
+        ["live"] => println!("{}", serde_json::to_string_pretty(&live::status())?),
+        ["live", "disks"] => println!("{}", serde_json::to_string_pretty(&live::disks()?)?),
+        ["live", "keep"] => live::keep(None)?,
+        ["live", "keep", answers] => live::keep(Some(answers))?,
+        ["live", "install"] => live::install(None)?,
+        ["live", "install", answers] => live::install(Some(answers))?,
         ["boot"] => run::boot()?,
         ["menu"] => menu::show()?,
         _ => bail!("I don't know that command. See: halos help"),

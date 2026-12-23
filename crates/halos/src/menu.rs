@@ -6,6 +6,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::live;
 use crate::system::{ADMIN, run, run_with_input};
 use crate::vault::{self, State};
 
@@ -77,13 +78,31 @@ fn addresses() -> Vec<String> {
 }
 
 pub fn show() -> Result<()> {
+    if live::wants_install() {
+        print!("\x1b[2J\x1b[H");
+        if let Err(e) = install() {
+            println!("\n  {e:#}");
+        }
+        ask("  Press Enter to go to the menu. ")?;
+    }
     loop {
+        let net = live::is_live().then(live::status);
         let locked = matches!(vault::state(), State::Locked);
         print!("\x1b[2J\x1b[H");
         println!("\n  halOS\n");
         match addresses().as_slice() {
             [] => println!("  Not connected to a network. Plug in a cable, or choose 1."),
             a => println!("  Address: {}", a.join(", ")),
+        }
+        if let Some(s) = &net {
+            println!("  halOS runs from the network. It isn't installed on this machine.");
+            match &s.disk {
+                None => println!("  Models and settings are in memory. A restart loses them."),
+                Some(d) => println!("  Models and settings are on the disk {d}."),
+            }
+            if let Some(p) = live::first_password() {
+                println!("  Sign in as {ADMIN} with the password {p}");
+            }
         }
         if locked {
             println!("  The encrypted settings are locked. Choose 4 to unlock them.");
@@ -94,6 +113,13 @@ pub fn show() -> Result<()> {
         if locked {
             println!("  4  Unlock with the recovery key");
         }
+        let in_memory = net.as_ref().is_some_and(|s| s.in_memory);
+        if in_memory {
+            println!("  5  Keep models and settings on a disk");
+        }
+        if net.is_some() {
+            println!("  6  Install halOS on this machine");
+        }
         let Some(choice) = ask("\n  Type a number and press Enter: ")? else {
             return Ok(());
         };
@@ -102,6 +128,8 @@ pub fn show() -> Result<()> {
             "2" => password(),
             "3" => power(),
             "4" if locked => unlock(),
+            "5" if in_memory => live::keep(None).map(|()| "Done.".into()),
+            "6" if net.is_some() => install(),
             _ => continue,
         };
         match done {
@@ -241,7 +269,16 @@ fn password() -> Result<String> {
         &mut Command::new("chpasswd"),
         Some(format!("{ADMIN}:{new}\n").as_bytes()),
     )?;
+    live::forget_first_password();
     Ok(format!("The {ADMIN} password is changed."))
+}
+
+fn install() -> Result<String> {
+    live::install(None)?;
+    if ask("  Restart now? Type yes: ")?.as_deref() == Some("yes") {
+        run(Command::new("systemctl").arg("reboot"))?;
+    }
+    Ok("Restart when you are ready.".into())
 }
 
 fn power() -> Result<String> {

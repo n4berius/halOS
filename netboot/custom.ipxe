@@ -1,0 +1,35 @@
+#!ipxe
+# halOS from the network. netboot.xyz loads this file as its custom menu. See netboot/README.md.
+# build.sh fills in the address and the hash. halos_args adds to the kernel's command line.
+set halos_base @BASE@
+set halos_live
+isset ${halos_pick} && goto ${halos_pick} ||
+
+:halos_menu
+menu halOS @VERSION@
+item --gap Nothing on this machine is changed unless you ask for it.
+item run Run halOS without installing it
+item install Install halOS on this machine
+item back Back
+choose --default run --timeout 30000 halos_choice || goto back
+goto ${halos_choice}
+
+:install
+set halos_live halos.install
+:run
+imgfree
+kernel ${halos_base}/vmlinuz initrd=initrd.img root=live:${halos_base}/rootfs.squashfs halos.sha256=@SHA256@ halos.live ${halos_live} rd.neednet=1 ip=dhcp BOOTIF=${netX/mac} rd.live.overlay.overlayfs=1 rd.auto=0 rd.shell=0 systemd.hostname=halos iommu=pt quiet ${halos_args} || goto failed
+initrd --name initrd.img ${halos_base}/initrd.img || goto failed
+# Fedora's own signed loader, which Secure Boot needs. It does nothing when Secure Boot is off.
+shim ${halos_base}/shimx64.efi ||
+boot || goto failed
+
+:failed
+imgfree
+echo halOS could not be loaded. Check that this machine reaches the internet.
+prompt Press any key to go back.
+goto halos_menu
+
+:back
+clear halos_pick
+exit 0

@@ -1,0 +1,58 @@
+name: Netboot
+# Makes the files that start halOS from the network, and tries them in a virtual machine.
+on:
+  push:
+    branches: ["claude/project-thread-fqkujl"]
+  workflow_dispatch:
+
+concurrency:
+  group: netboot-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUILDAH_LAYERS: "false"
+
+jobs:
+  netboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Install the test tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # GitHub's own mirror is at times too slow to use.
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
+          sudo apt-get update -q
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      - name: Build the system
+        run: sudo -E scripts/build.sh image
+      - name: Make the network files
+        run: |
+          sudo -E netboot/build.sh http://10.0.2.2:8000
+          sudo chown -R "$USER" output
+      - name: Put the system in a registry for the test
+        run: |
+          sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+          sudo podman push --tls-verify=false ghcr.io/n4berius/halos:edge localhost:5000/halos:edge
+      - name: Start, keep a disk, install, and start with Secure Boot
+        run: tests/netboot/run.sh output/netboot test-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: netboot-test
+          path: |
+            test-output/*.log
+            test-output/*.png
+          if-no-files-found: ignore
+          retention-days: 14

@@ -7,6 +7,8 @@ Before=user@970.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/halos boot
+# Only a network start uses it: halos.admin-password, in place of a random password.
+ImportCredential=halos.*
 
 [Install]
 WantedBy=multi-user.target
