@@ -129,6 +129,13 @@ if [ $# -lt 3 ]; then
   from_net install; check install install; off install
   vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check installed installed; off installed
+
+  printf 'label: gpt\nsize=1GiB, type=uefi\ntype=linux\n' > "$out/table"
+  truncate -s 200G "$out/used.img"; sfdisk -q "$out/used.img" < "$out/table"
+  mkfs.ext4 -q -F -E offset=$((1025 * 1048576)) "$out/used.img" 100G
+  disk=used.img from_net replace; check replace replace; off replace
+  disk=used.img vm replaced OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+  check replaced replaced; off replaced
 fi
 
 # The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.

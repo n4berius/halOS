@@ -8,6 +8,7 @@
 - Moves to HTTPS by itself when you open its name. The machine's address stays on http, as a way in if the certificate fails.
 - Keeps the last week of its charts over a restart.
 - Runs from a USB drive without being installed or needing a network to start, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
+- Fixes installing from the browser and from the display after a network start, which always failed. If an install fails, the page shows why.
 - **Security:** a model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
 - **Security:** API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
 
