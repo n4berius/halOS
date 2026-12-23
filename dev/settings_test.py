@@ -229,10 +229,14 @@ def iommu(a):
     get = lambda: {k: v for k, v in a.api("GET", "/iommu").items()}
     npu = lambda: a.api("GET", "/engines/halogen")["config"]["npu_models"]
     check(get() == {"off": False, "off_next": False, "can_change": True, "restart_at": None}, f"at first: {get()}")
-    job = a.api("POST", "/models/download", {"catalog": "decider-0.8b"})["job"]
-    wait("the NPU model", lambda: any(j["id"] == job and j["state"] == "done" for j in a.api("GET", "/overview")["jobs"]), 60)
-    a.api("PUT", "/engines/halogen/config", {"mode": "both", "npu_models": ["decider-0.8b"]})
-    check(npu() == ["decider-0.8b"], "an NPU model should be on")
+    job = a.api("POST", "/models/download", {"catalog": "qwen3-embedding-0.6b"})["job"]
+    def here():
+        j = next(j for j in a.api("GET", "/overview")["jobs"] if j["id"] == job)
+        check(j["state"] != "failed", f"the NPU model: {j}")
+        return j["state"] == "done"
+    wait("the NPU model", here, 60)
+    a.api("PUT", "/engines/halogen/config", {"mode": "both", "npu_models": ["qwen3-embedding-0.6b"]})
+    check(npu() == ["qwen3-embedding-0.6b"], "an NPU model should be on")
     a.api("PUT", "/iommu", {"off": True, "at": int(time.time()) - 5}, expect=400)
     check(npu() and not get()["off_next"], "a refused change may do nothing")
     a.api("PUT", "/iommu", {"off": True, "at": int(time.time()) + 3600})

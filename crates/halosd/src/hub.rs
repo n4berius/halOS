@@ -108,7 +108,7 @@ impl Hub {
     pub fn explain(&self, e: ureq::Error, repo: &str) -> anyhow::Error {
         match e {
             ureq::Error::StatusCode(401 | 403) if self.token.is_none() => anyhow!(
-                "{repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
+                "the model {repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
                  terms on huggingface.co/{repo}, then add your token under Credentials"
             ),
             // It says this for models that are open to everyone, too.
