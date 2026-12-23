@@ -16,23 +16,45 @@ const TRIES: u32 = 8;
 
 /// NPU models share one folder, which the engine sees as /models/npu.
 pub fn folder(engine: &Engine, model: &Model) -> PathBuf {
+    folder_in(Path::new(MODELS), engine, model)
+}
+
+pub fn folder_in(models: &Path, engine: &Engine, model: &Model) -> PathBuf {
     if engine.is_npu_model(&model.id) {
-        Path::new(MODELS).join("npu").join(&model.id)
+        models.join("npu").join(&model.id)
     } else {
-        Path::new(MODELS).join(&model.id)
+        models.join(&model.id)
     }
 }
 
+/// How whoever asked for a download follows it, and stops it.
+pub trait Watch: Sync {
+    /// This many more bytes of the file are here. Negative when a file starts over.
+    fn moved(&self, _bytes: i64) {}
+    /// Asked often. The download ends with an error, and continues from there the next time.
+    fn stop(&self) -> bool {
+        false
+    }
+}
+
+/// Nobody watches.
+pub struct Alone;
+impl Watch for Alone {}
+
 /// The commit a finished download came from. Written last, so a half-finished one never counts.
-fn marker(dir: &Path) -> PathBuf {
+pub fn marker(dir: &Path) -> PathBuf {
     dir.join(".halos-complete")
 }
 
 pub fn is_downloaded(engine: &Engine, model: &Model) -> bool {
-    fs::read_to_string(marker(&folder(engine, model))).is_ok_and(|r| r.trim() == model.revision)
+    is_complete(&folder(engine, model), model)
 }
 
-fn free_bytes(path: &Path) -> Result<u64> {
+pub fn is_complete(dir: &Path, model: &Model) -> bool {
+    fs::read_to_string(marker(dir)).is_ok_and(|r| r.trim() == model.revision)
+}
+
+pub fn free_bytes(path: &Path) -> Result<u64> {
     let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
     // SAFETY: c is a valid C string and st is large enough for the call to fill.
     let st = unsafe {
@@ -45,7 +67,7 @@ fn free_bytes(path: &Path) -> Result<u64> {
     Ok(st.f_bavail * st.f_frsize)
 }
 
-fn bytes_in(dir: &Path) -> u64 {
+pub fn bytes_in(dir: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
     };
@@ -82,23 +104,32 @@ fn pull_into(model: &Model, base: &str, dir: &Path) -> Result<()> {
     );
     // The folder doesn't count as complete while anything in it may change.
     let _ = fs::remove_file(marker(dir));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_recv_response(Some(Duration::from_secs(60)))
-        .user_agent("halos")
-        .build()
-        .into();
+    let agent = agent();
     for (i, f) in model.files.iter().enumerate() {
         println!("{} of {}: {}", i + 1, model.files.len(), f.path);
-        let url = format!(
-            "{base}/{}/resolve/{}/{}",
-            model.repo, model.revision, f.path
-        );
-        fetch(&agent, &url, f, &dir.join(&f.path)).with_context(|| f.path.clone())?;
+        let url = url(base, model, f);
+        fetch(&agent, &url, None, f, &dir.join(&f.path), &Alone).with_context(|| f.path.clone())?;
     }
     fs::write(marker(dir), &model.revision)?;
     println!("{} is ready", model.name);
     Ok(())
+}
+
+pub fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .user_agent("halos")
+        .build()
+        .into()
+}
+
+pub fn url(base: &str, model: &Model, f: &ModelFile) -> String {
+    let (repo, revision, path) = match &f.from {
+        Some(s) => (&s.repo, &s.revision, &s.path),
+        None => (&model.repo, &model.revision, &f.path),
+    };
+    format!("{base}/{repo}/resolve/{revision}/{path}")
 }
 
 fn hash_file(path: &Path) -> Result<Sha256> {
@@ -114,9 +145,19 @@ fn hash_file(path: &Path) -> Result<Sha256> {
     }
 }
 
-fn fetch(agent: &ureq::Agent, url: &str, file: &ModelFile, to: &Path) -> Result<()> {
+/// Downloads one file, or the rest of it, and keeps it only when its hash is right. The token goes
+/// to the site itself, not to where it sends the download.
+pub fn fetch(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    file: &ModelFile,
+    to: &Path,
+    watch: &dyn Watch,
+) -> Result<()> {
     if to.exists() {
         if hex(&hash_file(to)?.finalize()) == file.sha256 {
+            watch.moved(fs::metadata(to)?.len() as i64);
             println!("  already here");
             return Ok(());
         }
@@ -132,12 +173,21 @@ fn fetch(agent: &ureq::Agent, url: &str, file: &ModelFile, to: &Path) -> Result<
     } else {
         Sha256::new()
     };
+    watch.moved(fs::metadata(&part).map_or(0, |m| m.len()) as i64);
     let mut failures = 0;
     loop {
+        ensure!(!watch.stop(), "stopped");
         let before = fs::metadata(&part).map_or(0, |m| m.len());
-        match fetch_rest(agent, url, &part, &mut hash) {
+        match fetch_rest(agent, url, token, &part, &mut hash, watch) {
             Ok(()) => break,
             Err(e) => {
+                let refused = matches!(
+                    e.downcast_ref(),
+                    Some(ureq::Error::StatusCode(401 | 403 | 404))
+                );
+                if refused || watch.stop() {
+                    return Err(e);
+                }
                 let after = fs::metadata(&part).map_or(0, |m| m.len());
                 failures = if after > before { 1 } else { failures + 1 };
                 if failures >= TRIES {
@@ -154,6 +204,7 @@ fn fetch(agent: &ureq::Agent, url: &str, file: &ModelFile, to: &Path) -> Result<
     }
     let got = hex(&hash.finalize());
     if got != file.sha256 {
+        watch.moved(-(fs::metadata(&part)?.len() as i64));
         fs::remove_file(&part)?;
         bail!("the download doesn't match its published hash, so it was deleted");
     }
@@ -162,11 +213,21 @@ fn fetch(agent: &ureq::Agent, url: &str, file: &ModelFile, to: &Path) -> Result<
 }
 
 /// Downloads from where the file stops to its end.
-fn fetch_rest(agent: &ureq::Agent, url: &str, part: &Path, hash: &mut Sha256) -> Result<()> {
+fn fetch_rest(
+    agent: &ureq::Agent,
+    url: &str,
+    token: Option<&str>,
+    part: &Path,
+    hash: &mut Sha256,
+    watch: &dyn Watch,
+) -> Result<()> {
     let have = fs::metadata(part).map_or(0, |m| m.len());
     let mut req = agent.get(url);
     if have > 0 {
         req = req.header("Range", format!("bytes={have}-"));
+    }
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {t}"));
     }
     let res = match req.call() {
         // Nothing is left to send: the whole file is here already.
@@ -177,6 +238,7 @@ fn fetch_rest(agent: &ureq::Agent, url: &str, part: &Path, hash: &mut Sha256) ->
     let mut done = have;
     if have > 0 && res.status() != 206 {
         // The server sent the file from the start.
+        watch.moved(-(have as i64));
         out.set_len(0)?;
         *hash = Sha256::new();
         done = 0;
@@ -193,6 +255,8 @@ fn fetch_rest(agent: &ureq::Agent, url: &str, part: &Path, hash: &mut Sha256) ->
         out.write_all(&buf[..n])?;
         hash.update(&buf[..n]);
         done += n as u64;
+        watch.moved(n as i64);
+        ensure!(!watch.stop(), "stopped");
         if shown.elapsed() > Duration::from_secs(10) {
             shown = Instant::now();
             match total {
@@ -267,9 +331,14 @@ mod tests {
             env: Default::default(),
             memory_defaults: vec![],
             needs: vec![],
+            format: Default::default(),
+            memory: None,
+            speed: String::new(),
+            tags: vec![],
             files: vec![ModelFile {
                 path: "sub/f.bin".into(),
                 sha256: sha256.into(),
+                from: None,
             }],
         }
     }

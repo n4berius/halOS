@@ -33,51 +33,234 @@
   "settings": [
     {
       "env": "HALOGEN_CTX",
+      "group": "Conversations and memory",
       "label": "Longest conversation",
       "help": "The most tokens one request may use, prompt and reply together. Shorter needs less memory.",
       "type": "int",
       "min": 8192,
-      "max": 262144,
-      "default": "262144"
+      "max": 1048576,
+      "default": "262144",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_KV_POOL_POSITIONS",
+      "group": "Conversations and memory",
+      "label": "Memory for conversations",
+      "help": "How much text stays ready across everyone. This setting uses the most memory.",
+      "type": "int",
+      "min": 8192,
+      "max": 2097152,
+      "default": "Twice the longest conversation",
+      "presets": [
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "196608",
+          "label": "196,608 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        },
+        {
+          "value": "393216",
+          "label": "393,216 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        },
+        {
+          "value": "786432",
+          "label": "786,432 tokens"
+        },
+        {
+          "value": "1048576",
+          "label": "1,048,576 tokens"
+        }
+      ]
     },
     {
       "env": "HALOGEN_KV_SLOTS",
+      "group": "Conversations and memory",
       "label": "Requests at once",
       "help": "How many requests are answered at the same time. Others wait.",
       "type": "int",
       "min": 1,
       "max": 64,
-      "default": "4, or 8 on Qwen4-35B-A3B"
+      "default": "4, or 8 on Qwen4-35B-A3B",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "16",
+          "label": "16"
+        },
+        {
+          "value": "32",
+          "label": "32"
+        },
+        {
+          "value": "64",
+          "label": "64"
+        }
+      ]
     },
     {
-      "env": "HALOGEN_VISION_TOWER",
-      "label": "Read images",
-      "help": "Lets the model read images sent with a request.",
+      "env": "HALOGEN_KV8",
+      "group": "Conversations and memory",
+      "label": "Compact conversation memory",
+      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
       "type": "bool",
       "default": "off"
     },
     {
+      "env": "HALOGEN_MAX_TOK",
+      "group": "Conversations and memory",
+      "label": "Prompt reading size",
+      "help": "A smaller size frees about 4 GiB and reads long prompts about 9% slower.",
+      "type": "int",
+      "min": 1024,
+      "max": 65536,
+      "default": "32768",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 (fastest)"
+        },
+        {
+          "value": "16384",
+          "label": "16,384 (less memory)"
+        },
+        {
+          "value": "8192",
+          "label": "8,192"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_HOST_RESERVE_GIB",
+      "group": "Conversations and memory",
+      "label": "Memory kept free",
+      "help": "GiB of memory left for the rest of the system. Too little makes long prompts slow.",
+      "type": "int",
+      "min": 4,
+      "max": 64,
+      "default": "20",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_PROMPT_CACHE",
+      "group": "Speed",
+      "label": "Remember conversations",
+      "help": "A follow-up starts in about 2 seconds instead of reading everything again.",
+      "type": "choice",
+      "choices": [
+        "2",
+        "1",
+        "0"
+      ],
+      "labels": [
+        "On (recommended)",
+        "On, and repeats stay identical",
+        "Off"
+      ],
+      "default": "2",
+      "only": "native"
+    },
+    {
+      "env": "HALOGEN_CONC_MODE",
+      "group": "Speed",
+      "label": "Tuned for several people",
+      "help": "Raises the total speed when requests overlap.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "advanced": true,
+      "only": "native"
+    },
+    {
+      "env": "HALOGEN_DRAFTER_DEFAULT",
+      "group": "Speed",
+      "label": "Draft ahead",
+      "help": "Guesses the next words and checks them. Faster, with the same answers.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "advanced": true,
+      "only": "native"
+    },
+    {
       "env": "HALOGEN_ENABLE_THINKING",
-      "label": "Thinking",
-      "help": "Whether the model thinks before it answers, when a request doesn't say.",
+      "group": "Replies",
+      "label": "Think before answering",
+      "help": "Used when an app doesn't say.",
       "type": "bool",
       "off_value": "0",
       "default": "on"
     },
     {
-      "env": "HALOGEN_MAX_TOKENS_DEFAULT",
-      "label": "Reply length",
-      "help": "The most tokens in a reply, when a request doesn't say.",
-      "type": "int",
-      "min": 1,
-      "max": 65536,
-      "default": "8192",
-      "advanced": true
+      "env": "HALOGEN_REASONING_EFFORT",
+      "group": "Replies",
+      "label": "Thinking effort",
+      "help": "Higher is slower and more careful. Used when an app doesn't say.",
+      "type": "choice",
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "labels": [
+        "Low",
+        "Medium",
+        "High",
+        "Highest"
+      ]
     },
     {
       "env": "HALOGEN_TEMPERATURE",
+      "group": "Replies",
       "label": "Temperature",
-      "help": "0 always picks the likeliest word; higher is more varied. Used when a request doesn't say.",
+      "help": "0 always picks the likeliest word; higher is more varied. Used when an app doesn't say.",
       "type": "number",
       "min": 0,
       "max": 2,
@@ -85,37 +268,114 @@
     },
     {
       "env": "HALOGEN_TOP_P",
+      "group": "Replies",
       "label": "Top P",
-      "help": "Limits word choice to the likeliest part. Used when a request doesn't say.",
+      "help": "Limits word choice to the likeliest part. Used when an app doesn't say.",
       "type": "number",
       "min": 0,
       "max": 1,
       "advanced": true
     },
     {
-      "env": "HALOGEN_KV8",
-      "label": "Compact conversation memory",
-      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
-      "type": "bool",
-      "default": "off",
+      "env": "HALOGEN_MAX_TOKENS_DEFAULT",
+      "group": "Replies",
+      "label": "Usual reply limit",
+      "help": "The most tokens in a reply, when an app doesn't say.",
+      "type": "int",
+      "min": 1,
+      "max": 65536,
+      "default": "8192",
       "advanced": true
     },
     {
-      "env": "HALOGEN_HOST_RESERVE_GIB",
-      "label": "Memory kept free",
-      "help": "GiB of memory left for the rest of the system.",
+      "env": "HALOGEN_MAX_TOKENS_CAP",
+      "group": "Replies",
+      "label": "Longest reply an app may ask for",
+      "help": "Requests for more are refused.",
       "type": "int",
-      "min": 4,
-      "max": 64,
-      "default": "20",
+      "min": 1,
+      "max": 262144,
+      "default": "65536",
       "advanced": true
+    },
+    {
+      "env": "HALOGEN_VISION_TOWER",
+      "group": "Images",
+      "label": "Read images",
+      "help": "Lets the model read images sent with a request. Takes about 2 GiB more memory.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_MODEL_ID",
+      "group": "Connections",
+      "label": "Name apps see",
+      "help": "What the model is called in the API. Empty uses its own name.",
+      "type": "text",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_QUEUE_TIMEOUT",
+      "group": "Connections",
+      "label": "Longest wait in the queue",
+      "help": "Seconds before a waiting request gets a busy answer.",
+      "type": "int",
+      "min": 1,
+      "max": 86400,
+      "default": "3600",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_LOOM_PRESET",
+      "group": "Loom",
+      "label": "Preset",
+      "help": "A package can carry several ready setups. Empty uses its own default.",
+      "type": "text",
+      "only": "loom"
+    },
+    {
+      "env": "HALOGEN_LOOM_MODE",
+      "group": "Loom",
+      "label": "Chat handling",
+      "help": "Leaving this alone is right for most packages.",
+      "type": "choice",
+      "choices": [
+        "native",
+        "token"
+      ],
+      "labels": [
+        "The package's own",
+        "Halogen's"
+      ],
+      "only": "loom",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_LOOM_SAMPLER",
+      "group": "Loom",
+      "label": "Halogen's reply controls",
+      "help": "Adds structured output and penalties to packages that allow it.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "only": "loom"
     }
   ],
+  "extra_prefix": "HALOGEN_",
+  "memory": {
+    "context": "HALOGEN_CTX",
+    "pool": "HALOGEN_KV_POOL_POSITIONS",
+    "slots": "HALOGEN_KV_SLOTS",
+    "compact": "HALOGEN_KV8",
+    "batch": "HALOGEN_MAX_TOK",
+    "images": "HALOGEN_VISION_TOWER",
+    "reserve": "HALOGEN_HOST_RESERVE_GIB"
+  },
   "models": [
     {
       "id": "qwen3.8-flash-next",
       "name": "Qwen3.8-Flash-Next",
-      "about": "Halogen's main model and the largest.",
+      "about": "Halogen's main model, and the strongest choice for coding agents and long conversations.",
       "min_memory_gib": 100,
       "download_gib": 113,
       "repo": "peonist-ai/halogen-qwen3.8-flash-next",
@@ -123,6 +383,19 @@
       "env": {
         "HALOGEN_CHECKPOINT": "{dir}/qwen38-flash-next-v2.hgn"
       },
+      "memory": {
+        "weights_gib": 62.1,
+        "position_bytes": 29500,
+        "position_bytes_compact": 16712,
+        "work_gib": 12.4,
+        "work_small_gib": 8,
+        "reserve_gib": 20,
+        "slots": 4
+      },
+      "speed": "100 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
       "files": [
         {
           "path": "qwen38-flash-next-drafter-r2-ht4.hgn",
@@ -169,7 +442,7 @@
     {
       "id": "qwen4-35b-a3b",
       "name": "Qwen4-35B-A3B",
-      "about": "Fast when many people or agents use it at once.",
+      "about": "Fast and light. Serves many people or agents at once.",
       "min_memory_gib": 80,
       "download_gib": 38,
       "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht4",
@@ -177,6 +450,19 @@
       "env": {
         "HALOGEN_CHECKPOINT": "{dir}/qwen4-35b-a3b-ht4.hgn"
       },
+      "memory": {
+        "weights_gib": 17,
+        "position_bytes": 25280,
+        "position_bytes_compact": 14456,
+        "work_gib": 12.65,
+        "work_small_gib": 8.2,
+        "reserve_gib": 19,
+        "slots": 8
+      },
+      "speed": "161 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
       "files": [
         {
           "path": "qwen4-35b-a3b-drafter-v2.hgn",
@@ -239,6 +525,19 @@
             "HALOGEN_KV_SLOTS": "2"
           }
         }
+      ],
+      "memory": {
+        "weights_gib": 12.8,
+        "position_bytes": 74816,
+        "position_bytes_compact": 41360,
+        "work_gib": 12,
+        "work_small_gib": 8,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "speed": "38 tokens a second",
+      "tags": [
+        "Reads images"
       ],
       "files": [
         {

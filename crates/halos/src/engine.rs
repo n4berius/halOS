@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,6 +49,13 @@ pub struct Engine {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub settings: Vec<Setting>,
+    /// Variables with this prefix can be set by name even when no setting describes them, so a new
+    /// engine version's settings work before halOS knows them.
+    #[serde(default)]
+    pub extra_prefix: Option<String>,
+    /// Which settings decide how much memory the engine takes.
+    #[serde(default)]
+    pub memory: Option<MemorySettings>,
     #[serde(default)]
     pub model_required: bool,
     #[serde(default)]
@@ -75,6 +82,19 @@ pub struct Npu {
     pub models: Vec<Model>,
 }
 
+/// The names of the settings that decide how much memory the engine takes.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemorySettings {
+    pub context: String,
+    pub pool: String,
+    pub slots: String,
+    pub compact: String,
+    pub batch: String,
+    pub images: String,
+    pub reserve: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Health {
@@ -89,6 +109,7 @@ pub enum Kind {
     Number,
     Bool,
     Choice,
+    Text,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -105,6 +126,15 @@ pub struct Setting {
     pub max: Option<f64>,
     #[serde(default)]
     pub choices: Vec<String>,
+    /// For people: what each choice means, in the same order.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Common values to offer for a number, with what each means.
+    #[serde(default)]
+    pub presets: Vec<Preset>,
+    /// The heading it stands under.
+    #[serde(default)]
+    pub group: String,
     /// What the engine does when the setting is left alone, in words.
     #[serde(default)]
     pub default: Option<String>,
@@ -113,9 +143,45 @@ pub struct Setting {
     pub off_value: Option<String>,
     #[serde(default)]
     pub advanced: bool,
+    /// Only for models of this kind.
+    #[serde(default)]
+    pub only: Option<Format>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    /// The engine's own format.
+    #[default]
+    Native,
+    /// A compiled Loom package.
+    Loom,
+}
+
+/// What a model takes, to tell whether it fits before anybody downloads it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelMemory {
+    pub weights_gib: f64,
+    /// Bytes for each token the engine keeps ready, and with compact memory.
+    pub position_bytes: f64,
+    pub position_bytes_compact: f64,
+    pub work_gib: f64,
+    /// Working memory with a prompt batch of 16,384 or less.
+    pub work_small_gib: f64,
+    /// What should stay free for the system and the model's own file cache.
+    pub reserve_gib: f64,
+    pub slots: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
     pub id: String,
@@ -135,21 +201,42 @@ pub struct Model {
     /// Other models whose files this one uses too. Only for NPU models.
     #[serde(default)]
     pub needs: Vec<String>,
+    #[serde(default)]
+    pub format: Format,
+    #[serde(default)]
+    pub memory: Option<ModelMemory>,
+    /// "100 tokens a second", as its maker published it.
+    #[serde(default)]
+    pub speed: String,
+    /// Short facts to show beside it.
+    #[serde(default)]
+    pub tags: Vec<String>,
     pub files: Vec<ModelFile>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryDefaults {
     pub max_memory_gib: u64,
     pub settings: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelFile {
     pub path: String,
     pub sha256: String,
+    /// Where it comes from when that isn't the model's own repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Source>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub repo: String,
+    pub revision: String,
+    pub path: String,
 }
 
 fn is_name(s: &str) -> bool {
@@ -308,6 +395,38 @@ impl Engine {
         Ok(())
     }
 
+    /// The engine with models the user added. One that doesn't pass the same checks, or has a name
+    /// that is taken, is left out.
+    pub fn with_models(mut self, added: Vec<Model>) -> Engine {
+        for m in added {
+            if self.any_model(&m.id).is_ok() {
+                continue;
+            }
+            match m.check(&self) {
+                Ok(()) => self.models.push(m),
+                Err(e) => eprintln!("halos: model {:?}: {e:#}", m.id),
+            }
+        }
+        self
+    }
+
+    /// A variable no setting describes, set by name.
+    pub fn check_extra(&self, name: &str, value: &str) -> Result<()> {
+        let prefix = self.extra_prefix.as_deref();
+        ensure!(
+            is_env_name(name) && prefix.is_some_and(|p| name.starts_with(p)),
+            "{name} isn't a variable of {}",
+            self.name
+        );
+        let fixed = self.env.contains_key(name)
+            || self.api_key_env.as_deref() == Some(name)
+            || self.npu.as_ref().is_some_and(|n| n.models_env == name)
+            || self.models.iter().any(|m| m.env.contains_key(name));
+        ensure!(!fixed, "{name} is set by halOS and can't be changed here");
+        ensure!(is_line(value), "{name} must be one line");
+        Ok(())
+    }
+
     pub fn setting(&self, env: &str) -> Result<&Setting> {
         self.settings
             .iter()
@@ -390,6 +509,17 @@ impl Model {
                 f.path
             );
             ensure!(is_hex(&f.sha256, 64), "{}: bad sha256", f.path);
+            if let Some(s) = &f.from {
+                ensure!(
+                    s.repo
+                        .split_once('/')
+                        .is_some_and(|(a, b)| is_repo_part(a) && is_repo_part(b))
+                        && is_hex(&s.revision, 40)
+                        && s.path.split('/').all(is_repo_part),
+                    "{}: bad source",
+                    f.path
+                );
+            }
             ensure!(paths.insert(&f.path), "{} is there twice", f.path);
         }
         Ok(())
@@ -437,6 +567,14 @@ impl Setting {
                 ensure!(
                     matches!(value, "on" | "off"),
                     "{} must be on or off",
+                    self.label
+                );
+                Ok(())
+            }
+            Kind::Text => {
+                ensure!(
+                    is_line(value) && value.len() <= 200,
+                    "{} must be one line",
                     self.label
                 );
                 Ok(())

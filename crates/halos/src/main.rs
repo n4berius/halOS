@@ -63,13 +63,6 @@ fn command(args: &[&str]) -> Result<()> {
             println!("{}: {} {} is valid", file, e.name, e.version);
             return Ok(());
         }
-        // Runs as the engine account, which owns the models. See "model pull".
-        ["model", "fetch", engine, model] => {
-            return run::find(engine).and_then(|e| {
-                let m = e.any_model(model)?;
-                model::pull(&e, m, model::HUGGING_FACE)
-            });
-        }
         _ => system::require_root()?,
     }
     match args {
@@ -140,16 +133,16 @@ fn command(args: &[&str]) -> Result<()> {
         ["engine", "logs"] => run::logs()?,
         ["engine", "autostart"] => run::autostart()?,
         ["model", "pull", engine, model] => {
-            run::find(engine)?.any_model(model)?;
+            // The engine file is read first: only root can read the ones in the encrypted area.
+            let e = run::find(engine)?;
+            let m = e.any_model(model)?;
             ensure!(
                 system::is_mounted(system::MODELS),
                 "the models disk isn't mounted"
             );
-            let ok = system::as_engine_user("/usr/bin/halos")
-                .args(["model", "fetch", engine, model])
-                .status()?
-                .success();
-            ensure!(ok, "the download didn't finish. Run it again to continue");
+            system::become_engine_user()?;
+            model::pull(&e, m, model::HUGGING_FACE)
+                .context("the download didn't finish. Run it again to continue")?;
         }
         ["power"] => println!("{}", serde_json::to_string_pretty(&power::status())?),
         ["power", mode] => {
