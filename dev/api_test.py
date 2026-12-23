@@ -408,6 +408,22 @@ class Test:
         check(a.api("GET", "/recovery-key")["made"] is False and asks(), "halOS should ask for one")
         check(len(a.api("POST", "/recovery-key")["key"]) == 71, "it isn't 8 groups of 8 letters")
         check(a.api("GET", "/recovery-key")["made"] is True and not asks(), "it still asks for one")
+        step("Save the settings in a file, change them, and put them back")
+        a.api("POST", "/backup", {"password": "short"}, expect=400)
+        saved = a.api("POST", "/backup", {"password": "backup password"})
+        d = a.api("GET", "/engines/halogen")
+        users = [u["name"] for u in a.api("GET", "/users")]
+        a.api("POST", "/users", {"name": "later", "password": "long enough", "role": "user"})
+        a.api("PUT", "/engines/halogen/config", {**d["config"], "extra": {"HALOGEN_LATER": "1"}})
+        a.api("POST", "/backup/restore", {"password": "not the password", "file": saved}, expect=400)
+        a.api("POST", "/backup/restore", {"password": "backup password", "file": {"some": "file"}}, expect=400)
+        t = int(time.time())
+        r = a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
+        check(r["missing"] == [], f"every model is still here: {r}")
+        check([u["name"] for u in a.api("GET", "/users")] == users, "the users should be as before")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "the engine's settings should be as before")
+        self.running(after=t)
+        self.saved = saved
         step("Delete a model")
         gone = next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         a.api("DELETE", f"/models/{gone['id']}")
@@ -418,7 +434,7 @@ class Test:
         bad = {**d["config"], "extra": {**d["config"]["extra"], "HALOGEN_AGENT_GUARD": "nonsense"}}
         a.api("PUT", "/engines/halogen/config", bad)
         e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
-        check(e["message"], "a failed engine needs a message")
+        check("Its last words" in e["message"], f"a failed engine should say why: {e['message']}")
         print("     it says: " + e["message"][:200])
         a.api("PUT", "/engines/halogen/config", d["config"])
         if self.engine()["state"] in ("failed", "stopped"):
@@ -426,7 +442,7 @@ class Test:
         self.running(after=t)
 
 
-def from_the_network():
+def from_the_network(saved):
     """A start from the network, with drives to install on. It needs its own halosd."""
     run = Run(HALOS_FAKE_LIVE="1")
     try:
@@ -436,6 +452,10 @@ def from_the_network():
         a = t.admin
         step("Keep the settings on a drive, then install, from a network start")
         check(a.api("GET", "/live")["in_memory"], "it should say that a restart loses everything")
+        r = a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
+        check(len(r["missing"]) >= 2, f"a new machine has none of the models: {r}")
+        check(a.api("GET", "/overview")["engines"][0]["state"] == "stopped", "the engine can't start without its model")
+        a.api("POST", "/models/download", {"catalog": r["missing"][0]["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
         drive = {"disk": "nvme0n1", "keep": False, "erase": True}
@@ -467,7 +487,7 @@ def main():
         for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
-            from_the_network()
+            from_the_network(t.saved)
         print("Every step passed.")
         code = 0
     except Failed as e:

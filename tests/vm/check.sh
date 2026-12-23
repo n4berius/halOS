@@ -71,6 +71,7 @@ done
 ok "the engine is running" "halos engine status | grep 'is running on port'"
 sleep 5 # the web service looks every two seconds
 ok "the web says so too" "web /api/overview | jq -e '.engines[] | select(.id == \"whoami\") | .state == \"running\"'"
+ok "the web shows the engine's log" "web /api/engines/whoami/logs | jq -e '.text | test(\"port\")'"
 ok "requests reach the engine through the web service" "web /v1/test | grep -x 'Name: two'"
 ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"

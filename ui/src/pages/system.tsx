@@ -4,6 +4,7 @@ import { duration } from '../format'
 import { ask, refresh, set, useGet } from '../store'
 import { Btn, Chip, Copy, Dialog, Wait } from '../ui'
 import { Account } from './account'
+import { BackupPanel } from './backup'
 import { PowerPanel, UpdatesPanel } from './updates'
 
 export function SystemPage() {
@@ -41,6 +42,7 @@ export function SystemPage() {
         </div>
       ) : <Wait error={error} retry={reload} />}
       <Recovery name={s?.hostname ?? 'halos'} />
+      <BackupPanel name={s?.hostname ?? 'halos'} />
       <UpdatesPanel />
       <PowerPanel />
       <div class="g2">

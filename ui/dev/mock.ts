@@ -167,6 +167,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), addresses: ['http://192.168.1.40', 'http://halos.local'] }
   if (r === 'POST /system/power') return {}
   if (r === 'GET /live') return { live: false }
+  if (r === 'POST /backup') return { halos_backup: 1 }
+  if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model' }] }
   if (r === 'GET /recovery-key') return { made: false }
   if (r === 'POST /recovery-key') return { key: Array(8).fill('cbdefghi').join('-') }
   if (r === 'GET /updates' || r === 'POST /updates/check') {

@@ -152,6 +152,10 @@ export type Live = { live: false } | {
 }
 export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' }
 
+// ---- Settings backup (admin) ----
+// POST /api/backup {password} -> the file, as JSON
+// POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}
+
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
 

@@ -2,6 +2,7 @@
 
 mod app;
 mod auth;
+mod backup;
 mod engines;
 mod estimate;
 mod gateway;
@@ -76,6 +77,11 @@ fn routes(app: Shared) -> Router {
         .route("/keys/{id}", delete(auth::remove_key))
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
+        .route("/backup", post(backup::make))
+        .route(
+            "/backup/restore",
+            post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
+        )
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
         .route("/live/begin", post(live::begin))

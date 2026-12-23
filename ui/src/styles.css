@@ -106,6 +106,7 @@ pre { margin: 0; padding: 16px; border-radius: var(--radius-s); background: var(
 .tabs a:focus-visible { outline-offset: -3px; }
 .set { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 8px 28px; padding: 16px 0; border-top: 1px solid var(--ln); align-items: center; }
 .set .b.link { font-size: 14px; }
+input[type="file"].in { padding: 8px; }
 .radio { display: flex; gap: 12px; align-items: center; min-height: var(--tap); padding: 8px 0; cursor: pointer; border-top: 1px solid var(--ln); }
 .radio input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--btn); }
 

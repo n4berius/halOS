@@ -35,7 +35,7 @@ pub struct Updates {
     pretend_downloaded: Mutex<bool>,
 }
 
-fn newer(a: &str, b: &str) -> bool {
+pub fn newer(a: &str, b: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
     parts(a) > parts(b)
 }

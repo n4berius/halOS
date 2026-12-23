@@ -144,10 +144,14 @@ fn reason(log: &str) -> Option<String> {
 }
 
 fn why(app: &App, e: &Engine) -> String {
-    match reason(&log_text(app, 40)) {
-        Some(r) => format!("{} stopped. Its last words: {r}", e.name),
-        None => format!("{} stopped without saying why.", e.name),
+    // The end can be seen before the last lines have reached the log.
+    for _ in 0..8 {
+        if let Some(r) = reason(&log_text(app, 40)) {
+            return format!("{} stopped. Its last words: {r}", e.name);
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
+    format!("{} stopped without saying why.", e.name)
 }
 
 /// The model's name as the engine gives it to apps.
@@ -461,7 +465,7 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
     a
 }
 
-fn stop_now(app: &App, id: &str) -> Answer<()> {
+pub fn stop_now(app: &App, id: &str) -> Answer<()> {
     if let Some(op) = lock(&app.engine.op).take() {
         op.cancelled.store(true, Ordering::Relaxed);
     }

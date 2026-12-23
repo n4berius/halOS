@@ -2,6 +2,7 @@
 
 ## 0.0.2
 
+- Saves all settings, users and API keys in one file, locked with a password, and restores them.
 - Runs from the network through netboot.xyz without being installed, and installs from there.
 - When it runs from the network, says so on every page, and can keep models and settings on a drive or install halOS from the browser.
 

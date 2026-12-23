@@ -57,7 +57,7 @@ pub struct Hash {
     hash: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct User {
     pub role: Role,
     pub password: Hash,
@@ -137,7 +137,35 @@ fn month() -> u32 {
     (y * 12 + m - 1) as u32
 }
 
+/// The part of it that belongs in a settings backup.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kept {
+    users: BTreeMap<String, User>,
+    keys: Vec<Key>,
+    usage: BTreeMap<String, Usage>,
+    hf_token: String,
+}
+
 impl Web {
+    pub fn to_keep(&self) -> Kept {
+        Kept {
+            users: self.users.clone(),
+            keys: self.keys.clone(),
+            usage: self.usage.clone(),
+            hf_token: self.hf_token.clone(),
+        }
+    }
+
+    pub fn put_back(&mut self, k: Kept) {
+        self.users = k.users;
+        self.keys = k.keys;
+        self.usage = k.usage;
+        self.hf_token = k.hf_token;
+        // A name can belong to someone else now.
+        self.sessions.retain(|_, s| s.user == ADMIN);
+    }
+
     fn usage(&self, id: &str) -> Usage {
         let u = self.usage.get(id).cloned().unwrap_or_default();
         if u.month == month() {
