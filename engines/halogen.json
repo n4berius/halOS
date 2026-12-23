@@ -1,0 +1,278 @@
+{
+  "id": "halogen",
+  "name": "Halogen Flash Server",
+  "about": "Fast local models for AMD Strix Halo, with OpenAI and Anthropic compatible APIs.",
+  "version": "0.23.6",
+  "image": "ghcr.io/peonist-ai/halogen-flash-server@sha256:983091a58b0f25682ee8d2cea63addfdd5469c5c0dba62723a108a51a0a1bd54",
+  "licence_url": "https://github.com/peonist-ai/halogen-flash-server/blob/fd36f396eabdd065e32c6a6fddd306e7aa627837/LICENSE.md",
+  "docs_url": "https://github.com/peonist-ai/halogen-flash-server/tree/fd36f396eabdd065e32c6a6fddd306e7aa627837/docs",
+  "port": 8731,
+  "health": {
+    "path": "/health",
+    "timeout_s": 900
+  },
+  "api_key_env": "HALOGEN_API_KEY",
+  "devices": [
+    "/dev/kfd",
+    "/dev/dri"
+  ],
+  "host_ipc": true,
+  "unlimited_memlock": true,
+  "writable": [
+    "/root",
+    "/tmp",
+    "/var/tmp"
+  ],
+  "env": {
+    "HALOGEN_API_PORT": "8731",
+    "HALOGEN_PORT": "8730",
+    "HALOGEN_BIND": "127.0.0.1"
+  },
+  "model_required": true,
+  "settings": [
+    {
+      "env": "HALOGEN_CTX",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together. Shorter needs less memory.",
+      "type": "int",
+      "min": 8192,
+      "max": 262144,
+      "default": "262144"
+    },
+    {
+      "env": "HALOGEN_KV_SLOTS",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait.",
+      "type": "int",
+      "min": 1,
+      "max": 64,
+      "default": "4, or 8 on Qwen4-35B-A3B"
+    },
+    {
+      "env": "HALOGEN_VISION_TOWER",
+      "label": "Read images",
+      "help": "Lets the model read images sent with a request.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_ENABLE_THINKING",
+      "label": "Thinking",
+      "help": "Whether the model thinks before it answers, when a request doesn't say.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on"
+    },
+    {
+      "env": "HALOGEN_MAX_TOKENS_DEFAULT",
+      "label": "Reply length",
+      "help": "The most tokens in a reply, when a request doesn't say.",
+      "type": "int",
+      "min": 1,
+      "max": 65536,
+      "default": "8192",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_TEMPERATURE",
+      "label": "Temperature",
+      "help": "0 always picks the likeliest word; higher is more varied. Used when a request doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_TOP_P",
+      "label": "Top P",
+      "help": "Limits word choice to the likeliest part. Used when a request doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_KV8",
+      "label": "Compact conversation memory",
+      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
+      "type": "bool",
+      "default": "off",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_HOST_RESERVE_GIB",
+      "label": "Memory kept free",
+      "help": "GiB of memory left for the rest of the system.",
+      "type": "int",
+      "min": 4,
+      "max": 64,
+      "default": "20",
+      "advanced": true
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3.8-flash-next",
+      "name": "Qwen3.8-Flash-Next",
+      "about": "Halogen's main model and the largest.",
+      "min_memory_gib": 100,
+      "download_gib": 113,
+      "repo": "peonist-ai/halogen-qwen3.8-flash-next",
+      "revision": "05ec74b75cd68c4d6486d15825f2fc73b2ffe304",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen38-flash-next-v2.hgn"
+      },
+      "files": [
+        {
+          "path": "qwen38-flash-next-drafter-r2-ht4.hgn",
+          "sha256": "f9aa330800cc921fe20f4cf997d660f519c67b0052af0c8078b6b648972b07e6"
+        },
+        {
+          "path": "qwen38-flash-next-ngram.hgn",
+          "sha256": "3450acada94e19aabad88bd49b45eb70304820949c2240fc178067b20ae5dffe"
+        },
+        {
+          "path": "qwen38-flash-next-v2.hgn",
+          "sha256": "71246c6ab3fc1de2cf06326f18e275fe9c2a18366d646ed3357d194c884fc687"
+        },
+        {
+          "path": "qwen38-flash-next-vision.hgn",
+          "sha256": "d62e0ae553fe88afd3833733d4a4c669f34d20fd8dfce4b9610525bed2134b10"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4-35B-A3B",
+      "about": "Fast when many people or agents use it at once.",
+      "min_memory_gib": 80,
+      "download_gib": 38,
+      "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht4",
+      "revision": "fd1c9c83f45e645564ea18b8c151ad33f199d89d",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen4-35b-a3b-ht4.hgn"
+      },
+      "files": [
+        {
+          "path": "qwen4-35b-a3b-drafter-v2.hgn",
+          "sha256": "db6da154237b1f6e4b33234ac9cbc62bc2052389c6d99ce3b0fdbefbc42b5d2c"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht4-ngram.hgn",
+          "sha256": "a26a3cbd62b7fcf0c2a0ce612c73485d309ba390118e48eee01bdc6549f84ec0"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht4.hgn",
+          "sha256": "77fe2562e9003e52ec0029a947a90f110a2f6f758ff49c0d8d30be1b2827bab4"
+        },
+        {
+          "path": "qwen4-35b-a3b-vision.hgn",
+          "sha256": "25891f2862587630a4ff259676589ecbad9d6678ca11c231860dcb9157cd5101"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen3.8-27B",
+      "about": "The smallest download, and the one for 64 GB machines.",
+      "min_memory_gib": 56,
+      "download_gib": 14,
+      "repo": "peonist-ai/halogen-qwen3.8-27b-ht4",
+      "revision": "3871ab6e901b33dd4714f77e0d88c2d271d9a08f",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen38-27b-ht4.hgn"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 80,
+          "settings": {
+            "HALOGEN_CTX": "65536",
+            "HALOGEN_KV_SLOTS": "2"
+          }
+        }
+      ],
+      "files": [
+        {
+          "path": "qwen38-27b-ht4.hgn",
+          "sha256": "cd2570dc985174ecbea82b65b2ed5c3125d56512fdf88ddd43f7b17c37cd5eff"
+        },
+        {
+          "path": "qwen38-27b-vision.hgn",
+          "sha256": "869fa7d2347c67f2a74a7cbb18fe271e73e4d8e359ced8e2548397343f001829"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ]
+    }
+  ]
+}

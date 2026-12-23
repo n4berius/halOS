@@ -1,0 +1,10 @@
+//! What halOS does, for the command line, the display menu and the web service to share.
+
+pub mod config;
+pub mod engine;
+pub mod menu;
+pub mod model;
+pub mod run;
+pub mod system;
+pub mod unit;
+pub mod vault;

@@ -1,0 +1,293 @@
+//! Downloads models: resumes after a break, and keeps a file only when its hash is right.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+
+use crate::engine::{Model, ModelFile};
+use crate::system::{MODELS, hex};
+
+pub const HUGGING_FACE: &str = "https://huggingface.co";
+const TRIES: u32 = 8;
+
+pub fn folder(model: &Model) -> PathBuf {
+    Path::new(MODELS).join(&model.id)
+}
+
+/// The commit a finished download came from. Written last, so a half-finished one never counts.
+fn marker(dir: &Path) -> PathBuf {
+    dir.join(".halos-complete")
+}
+
+pub fn is_downloaded(model: &Model) -> bool {
+    fs::read_to_string(marker(&folder(model))).is_ok_and(|r| r.trim() == model.revision)
+}
+
+fn free_bytes(path: &Path) -> Result<u64> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())?;
+    // SAFETY: c is a valid C string and st is large enough for the call to fill.
+    let st = unsafe {
+        let mut st: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c.as_ptr(), &mut st) != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        st
+    };
+    Ok(st.f_bavail * st.f_frsize)
+}
+
+fn bytes_in(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => bytes_in(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+pub fn pull(model: &Model, base: &str) -> Result<()> {
+    pull_into(model, base, &folder(model))
+}
+
+fn pull_into(model: &Model, base: &str, dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    let need = (model.download_gib << 30).saturating_sub(bytes_in(dir));
+    let free = free_bytes(dir)?;
+    ensure!(
+        free > need + (2 << 30),
+        "not enough space: {} needs {} GiB more and {} GiB is free",
+        model.name,
+        need >> 30,
+        free >> 30
+    );
+    // The folder doesn't count as complete while anything in it may change.
+    let _ = fs::remove_file(marker(dir));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .user_agent("halos")
+        .build()
+        .into();
+    for (i, f) in model.files.iter().enumerate() {
+        println!("{} of {}: {}", i + 1, model.files.len(), f.path);
+        let url = format!(
+            "{base}/{}/resolve/{}/{}",
+            model.repo, model.revision, f.path
+        );
+        fetch(&agent, &url, f, &dir.join(&f.path)).with_context(|| f.path.clone())?;
+    }
+    fs::write(marker(dir), &model.revision)?;
+    println!("{} is ready", model.name);
+    Ok(())
+}
+
+fn hash_file(path: &Path) -> Result<Sha256> {
+    let mut h = Sha256::new();
+    let mut f = File::open(path)?;
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            return Ok(h);
+        }
+        h.update(&buf[..n]);
+    }
+}
+
+fn fetch(agent: &ureq::Agent, url: &str, file: &ModelFile, to: &Path) -> Result<()> {
+    if to.exists() {
+        if hex(&hash_file(to)?.finalize()) == file.sha256 {
+            println!("  already here");
+            return Ok(());
+        }
+        fs::remove_file(to)?;
+    }
+    fs::create_dir_all(to.parent().context("no folder")?)?;
+    let part = to.with_file_name(format!(
+        "{}.part",
+        to.file_name().context("no name")?.to_string_lossy()
+    ));
+    let mut hash = if part.exists() {
+        hash_file(&part)?
+    } else {
+        Sha256::new()
+    };
+    let mut failures = 0;
+    loop {
+        let before = fs::metadata(&part).map_or(0, |m| m.len());
+        match fetch_rest(agent, url, &part, &mut hash) {
+            Ok(()) => break,
+            Err(e) => {
+                let after = fs::metadata(&part).map_or(0, |m| m.len());
+                failures = if after > before { 1 } else { failures + 1 };
+                if failures >= TRIES {
+                    return Err(e);
+                }
+                eprintln!("  stopped ({e:#}), trying again");
+                std::thread::sleep(Duration::from_secs(if cfg!(test) {
+                    0
+                } else {
+                    1 << failures
+                }));
+            }
+        }
+    }
+    let got = hex(&hash.finalize());
+    if got != file.sha256 {
+        fs::remove_file(&part)?;
+        bail!("the download doesn't match its published hash, so it was deleted");
+    }
+    fs::rename(&part, to)?;
+    Ok(())
+}
+
+/// Downloads from where the file stops to its end.
+fn fetch_rest(agent: &ureq::Agent, url: &str, part: &Path, hash: &mut Sha256) -> Result<()> {
+    let have = fs::metadata(part).map_or(0, |m| m.len());
+    let mut req = agent.get(url);
+    if have > 0 {
+        req = req.header("Range", format!("bytes={have}-"));
+    }
+    let res = match req.call() {
+        // Nothing is left to send: the whole file is here already.
+        Err(ureq::Error::StatusCode(416)) if have > 0 => return Ok(()),
+        r => r?,
+    };
+    let mut out = OpenOptions::new().create(true).append(true).open(part)?;
+    let mut done = have;
+    if have > 0 && res.status() != 206 {
+        // The server sent the file from the start.
+        out.set_len(0)?;
+        *hash = Sha256::new();
+        done = 0;
+    }
+    let total = res.body().content_length().map(|n| n + done);
+    let mut body = res.into_body().into_reader();
+    let mut buf = vec![0; 1 << 20];
+    let mut shown = Instant::now();
+    loop {
+        let n = body.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])?;
+        hash.update(&buf[..n]);
+        done += n as u64;
+        if shown.elapsed() > Duration::from_secs(10) {
+            shown = Instant::now();
+            match total {
+                Some(t) => println!("  {}% of {} MiB", done * 100 / t.max(1), t >> 20),
+                None => println!("  {} MiB", done >> 20),
+            }
+        }
+    }
+    if let Some(t) = total {
+        ensure!(done == t, "the connection closed early");
+    }
+    out.sync_all()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    const DATA: &[u8] = b"0123456789abcdefghij";
+
+    /// Serves DATA, but hangs up halfway through the first answer.
+    fn server() -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        std::thread::spawn(move || {
+            for (n, s) in l.incoming().enumerate() {
+                let mut s = s.unwrap();
+                let mut from = 0;
+                let mut head = String::new();
+                for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                    let line = line.unwrap();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(r) = line.to_lowercase().strip_prefix("range: bytes=") {
+                        from = r.trim_end_matches('-').parse().unwrap();
+                    }
+                    head += &line;
+                    head += "\n";
+                }
+                seen.lock().unwrap().push(head);
+                let body = &DATA[from..];
+                let status = if from > 0 { "206 Partial" } else { "200 OK" };
+                write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                let end = if n == 0 { body.len() / 2 } else { body.len() };
+                s.write_all(&body[..end]).unwrap();
+            }
+        });
+        (base, log)
+    }
+
+    fn model(sha256: &str) -> Model {
+        Model {
+            id: "m".into(),
+            name: "M".into(),
+            about: String::new(),
+            min_memory_gib: 0,
+            download_gib: 0,
+            repo: "a/b".into(),
+            revision: "c0ffee".into(),
+            env: Default::default(),
+            memory_defaults: vec![],
+            files: vec![ModelFile {
+                path: "sub/f.bin".into(),
+                sha256: sha256.into(),
+            }],
+        }
+    }
+
+    fn temp() -> PathBuf {
+        std::env::temp_dir().join(format!("halos-m-{}", crate::system::random_hex(6).unwrap()))
+    }
+
+    #[test]
+    fn a_broken_download_resumes_and_is_checked() {
+        let (base, log) = server();
+        let dir = temp();
+        let m = model(&hex(&Sha256::digest(DATA)));
+        pull_into(&m, &base, &dir).unwrap();
+        assert_eq!(fs::read(dir.join("sub/f.bin")).unwrap(), DATA);
+        assert_eq!(fs::read_to_string(marker(&dir)).unwrap(), "c0ffee");
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert!(log[0].starts_with("GET /a/b/resolve/c0ffee/sub/f.bin "));
+        assert!(log[1].to_lowercase().contains("range: bytes=10-"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_wrong_file_is_not_kept() {
+        let (base, _) = server();
+        let dir = temp();
+        assert!(pull_into(&model(&"0".repeat(64)), &base, &dir).is_err());
+        assert!(!dir.join("sub/f.bin").exists() && !dir.join("sub/f.bin.part").exists());
+        assert!(!marker(&dir).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

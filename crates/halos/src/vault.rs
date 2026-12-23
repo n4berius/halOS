@@ -1,0 +1,151 @@
+//! The encrypted area. It holds what must stay private: settings, keys, later the users.
+//!
+//! The machine's TPM chip opens it at every start, so nobody types anything. A recovery key opens
+//! it when the TPM can't, for example after the disk moved to another machine.
+
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::system::{self, RUN, SECURE, run, run_with_input};
+
+pub const DEVICE: &str = "/dev/disk/by-partlabel/halos-secure";
+const MAPPED: &str = "halos-secure";
+
+pub enum State {
+    Open,
+    Locked,
+    Missing,
+}
+
+pub fn state() -> State {
+    if system::is_mounted(SECURE) {
+        State::Open
+    } else if Path::new(DEVICE).exists() {
+        State::Locked
+    } else {
+        State::Missing
+    }
+}
+
+fn mapped() -> String {
+    format!("/dev/mapper/{MAPPED}")
+}
+
+fn mount() -> Result<()> {
+    std::fs::create_dir_all(SECURE)?;
+    run(Command::new("mount").args(["-o", "nodev,nosuid,noexec", &mapped(), SECURE]))?;
+    run(Command::new("chmod").args(["0700", SECURE]))?;
+    // A new disk has no SELinux labels yet.
+    let _ = run(Command::new("restorecon").args(["-R", SECURE]));
+    Ok(())
+}
+
+/// Opens it with the TPM. Used at every start.
+pub fn open_with_tpm() -> Result<()> {
+    match state() {
+        State::Open => return Ok(()),
+        State::Missing => bail!("this disk has no encrypted area. Was it installed by halOS?"),
+        State::Locked => {}
+    }
+    if !Path::new(&mapped()).exists() {
+        run(Command::new("cryptsetup").args([
+            "open",
+            "--token-only",
+            "--token-type",
+            "systemd-tpm2",
+            DEVICE,
+            MAPPED,
+        ]))
+        .context("this machine's TPM can't open the encrypted settings. Use the recovery key")?;
+    }
+    mount()
+}
+
+/// Opens it with the recovery key, then lets this machine's TPM open it from now on.
+pub fn open_with_key(typed: &str) -> Result<()> {
+    ensure!(
+        !matches!(state(), State::Missing),
+        "this disk has no encrypted area"
+    );
+    let key = tidy_key(typed)?;
+    if matches!(state(), State::Locked) {
+        if !Path::new(&mapped()).exists() {
+            run_with_input(
+                Command::new("cryptsetup").args(["open", "--key-file=-", DEVICE, MAPPED]),
+                Some(key.as_bytes()),
+            )
+            .context("that recovery key doesn't open the encrypted settings")?;
+        }
+        mount()?;
+    }
+    if !has_tpm() {
+        println!("This machine has no TPM, so the recovery key is needed after every restart.");
+        return Ok(());
+    }
+    let file = Path::new(RUN).join("recovery-key");
+    system::write_file(&file, key.as_bytes(), 0o600)?;
+    let enrolled = run(Command::new("systemd-cryptenroll")
+        .arg(format!("--unlock-key-file={}", file.display()))
+        .args([
+            "--tpm2-device=auto",
+            "--tpm2-pcrs=",
+            "--wipe-slot=tpm2",
+            DEVICE,
+        ]));
+    std::fs::remove_file(&file)?;
+    enrolled.context("it's open now, but the TPM couldn't be set up to open it by itself")?;
+    Ok(())
+}
+
+/// A new recovery key. The old one stops working. halOS never stores it.
+pub fn new_recovery_key() -> Result<String> {
+    let out = run(Command::new("systemd-cryptenroll").args([
+        "--unlock-tpm2-device=auto",
+        "--recovery-key",
+        "--wipe-slot=recovery",
+        DEVICE,
+    ]))?;
+    tidy_key(&out)
+}
+
+pub fn has_tpm() -> bool {
+    Path::new("/dev/tpmrm0").exists()
+}
+
+/// Recovery keys are 64 letters in 8 groups. People type them with spaces, capitals or no dashes.
+fn tidy_key(typed: &str) -> Result<String> {
+    let letters: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    ensure!(
+        letters.len() == 64 && letters.chars().all(|c| "cbdefghijklnrtuv".contains(c)),
+        "that isn't a recovery key. It has 8 groups of 8 letters"
+    );
+    Ok((0..8)
+        .map(|i| &letters[i * 8..i * 8 + 8])
+        .collect::<Vec<_>>()
+        .join("-"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recovery_keys_are_read_however_they_are_typed() {
+        let key = ["cbdefghi"; 8].join("-");
+        assert_eq!(tidy_key(&key).unwrap(), key);
+        assert_eq!(
+            tidy_key(&key.to_uppercase().replace('-', " ")).unwrap(),
+            key
+        );
+        assert_eq!(tidy_key(&(key.replace('-', "") + "\n")).unwrap(), key);
+        assert!(tidy_key("cbdefghi").is_err());
+        assert!(tidy_key(&["abcdefgh"; 8].join("-")).is_err());
+        assert!(tidy_key(&"é".repeat(32)).is_err());
+    }
+}

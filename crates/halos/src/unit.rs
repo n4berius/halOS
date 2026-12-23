@@ -1,0 +1,204 @@
+//! Turns an engine file and the user's choices into a container: a Podman unit file and the
+//! engine's variables.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use anyhow::{Context, Result};
+
+use crate::config::Choice;
+use crate::engine::{Engine, Model};
+use crate::system::MODELS;
+
+/// One engine runs at a time, always under this name.
+pub const NAME: &str = "halos-engine-main";
+/// The engines' network: no way out, no DNS. An engine never needs the internet to answer.
+pub const NETWORK: &str = "halos-engine.network";
+
+/// The variables the engine starts with. Later lines win: the model's starting settings for this
+/// machine, then the user's, then what the engine file fixes.
+pub fn variables(
+    engine: &Engine,
+    model: Option<&Model>,
+    choice: &Choice,
+    api_key: &str,
+    memory_gib: u64,
+) -> Result<BTreeMap<String, String>> {
+    let mut values = model.map_or_else(BTreeMap::new, |m| m.defaults_for(memory_gib));
+    values.extend(choice.settings.clone());
+    let mut env = BTreeMap::new();
+    for (name, value) in values {
+        let setting = engine.setting(&name)?;
+        setting.check_value(&value)?;
+        if let Some(v) = setting.env_value(&value) {
+            env.insert(name, v);
+        }
+    }
+    if let Some(m) = model {
+        for (k, v) in &m.env {
+            env.insert(k.clone(), v.replace("{dir}", &format!("/models/{}", m.id)));
+        }
+    }
+    env.extend(engine.env.clone());
+    if let Some(k) = &engine.api_key_env {
+        env.insert(k.clone(), api_key.to_owned());
+    }
+    Ok(env)
+}
+
+/// Podman takes each line as it stands, quotes included.
+pub fn env_file(env: &BTreeMap<String, String>) -> String {
+    env.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
+}
+
+pub fn quadlet(engine: &Engine, model: Option<&Model>, env_path: &str) -> Result<String> {
+    // Without an API key anybody on the network could use the engine, so it stays on this machine.
+    let bind = if engine.api_key_env.is_some() {
+        ""
+    } else {
+        "127.0.0.1:"
+    };
+    let mut u = String::new();
+    write!(
+        u,
+        "# Written by halos each time the engine starts. Changes here are lost.\n\
+         [Unit]\n\
+         Description=halOS engine {id}\n\
+         StartLimitIntervalSec=900\n\
+         StartLimitBurst=3\n\
+         \n\
+         [Container]\n\
+         Image={image}\n\
+         Pull=never\n\
+         ContainerName={NAME}\n\
+         PublishPort={bind}{port}:{port}\n\
+         Network={NETWORK}\n\
+         EnvironmentFile={env_path}\n\
+         DropCapability=all\n\
+         NoNewPrivileges=true\n\
+         ReadOnly=true\n\
+         StopTimeout=60\n",
+        id = engine.id,
+        image = engine.image,
+        port = engine.port,
+    )?;
+    if !engine.writable.is_empty() {
+        // Podman's own temporary folders are in memory, which a model needs. These are on disk.
+        u += "ReadOnlyTmpfs=false\nTmpfs=/run\n";
+        for w in &engine.writable {
+            writeln!(u, "Volume={w}")?;
+        }
+    }
+    for d in &engine.devices {
+        writeln!(u, "AddDevice={d}")?;
+    }
+    if !engine.devices.is_empty() {
+        u += "PodmanArgs=--group-add=keep-groups\n";
+    }
+    if engine.host_ipc {
+        u += "PodmanArgs=--ipc=host\nVolume=/dev/shm:/dev/shm\n";
+    }
+    if engine.unlimited_memlock {
+        u += "Ulimit=memlock=-1:-1\n";
+    }
+    if let Some(m) = model {
+        writeln!(u, "Volume={MODELS}/{id}:/models/{id}:ro,z", id = m.id)?;
+    }
+    if !engine.command.is_empty() {
+        writeln!(u, "Exec={}", engine.command.join(" "))?;
+    }
+    write!(
+        u,
+        "\n[Service]\nRestart=on-failure\nRestartSec=30\nTimeoutStartSec=900\nTimeoutStopSec=90\n"
+    )?;
+    if engine.unlimited_memlock {
+        u += "LimitMEMLOCK=infinity\n";
+    }
+    Ok(u)
+}
+
+/// The model the user picked, if the engine needs one.
+pub fn chosen_model<'a>(engine: &'a Engine, choice: &Choice) -> Result<Option<&'a Model>> {
+    match &choice.model {
+        Some(id) => engine.model(id).map(Some),
+        None if engine.model_required => {
+            Err(anyhow::anyhow!("no model is chosen")).with_context(|| {
+                format!(
+                    "pick one with: sudo halos engine model {} <model>",
+                    engine.id
+                )
+            })
+        }
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::tests::halogen;
+
+    fn choice(model: &str, settings: &[(&str, &str)]) -> Choice {
+        Choice {
+            model: Some(model.into()),
+            settings: settings
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_users_settings_win_over_the_memory_defaults() {
+        let e = halogen();
+        let c = choice("qwen3.8-27b", &[("HALOGEN_CTX", "32768")]);
+        let m = chosen_model(&e, &c).unwrap();
+        let env = variables(&e, m, &c, "key", 61).unwrap();
+        assert_eq!(env["HALOGEN_CTX"], "32768");
+        assert_eq!(env["HALOGEN_KV_SLOTS"], "2");
+        assert_eq!(env["HALOGEN_API_KEY"], "key");
+        assert_eq!(
+            env["HALOGEN_CHECKPOINT"],
+            "/models/qwen3.8-27b/qwen38-27b-ht4.hgn"
+        );
+        assert_eq!(env["HALOGEN_BIND"], "127.0.0.1");
+    }
+
+    #[test]
+    fn a_setting_the_engine_does_not_have_stops_the_start() {
+        let e = halogen();
+        let c = choice("qwen3.8-27b", &[("LD_PRELOAD", "/x")]);
+        assert!(variables(&e, chosen_model(&e, &c).unwrap(), &c, "k", 128).is_err());
+    }
+
+    #[test]
+    fn no_model_no_start() {
+        assert!(chosen_model(&halogen(), &Choice::default()).is_err());
+    }
+
+    #[test]
+    fn the_container_is_closed_in() {
+        let e = halogen();
+        let u = quadlet(&e, Some(&e.models[0]), "/run/halos/engine/env").unwrap();
+        for want in [
+            "ReadOnly=true",
+            "DropCapability=all",
+            "NoNewPrivileges=true",
+            "Network=halos-engine.network",
+            "PublishPort=8731:8731",
+            "Volume=/var/lib/halos/models/qwen3.8-flash-next:/models/qwen3.8-flash-next:ro,z",
+            "AddDevice=/dev/kfd",
+            "Pull=never",
+        ] {
+            assert!(u.lines().any(|l| l == want), "{want} is not in:\n{u}");
+        }
+    }
+
+    #[test]
+    fn an_engine_without_a_key_stays_on_this_machine() {
+        let mut e = halogen();
+        e.api_key_env = None;
+        let u = quadlet(&e, None, "/e").unwrap();
+        assert!(u.contains("PublishPort=127.0.0.1:8731:8731\n"));
+    }
+}
