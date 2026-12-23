@@ -94,10 +94,10 @@ const freePort = () => new Promise((resolve, reject) => {
   const s = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
 })
 
-async function startAll() {
+async function startAll(more = {}) {
   const [port, hf] = [await freePort(), await freePort()]
   const lines = []
-  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, HALOS_LISTEN: '0.0.0.0:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
+  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, ...more, HALOS_LISTEN: '0.0.0.0:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
   await new Promise((resolve, reject) => {
     const read = (d) => { lines.push(String(d)); if (lines.join('').includes('run.sh: ready at ')) resolve() }
     p.stdout.on('data', read)
@@ -109,7 +109,7 @@ async function startAll() {
 }
 
 async function main() {
-  const own = process.env.E2E_BASE ? null : await startAll()
+  let own = process.env.E2E_BASE ? null : await startAll()
   const base = process.env.E2E_BASE || own.base
   const hf = process.env.E2E_HF || own?.hf
   const speed = async (rate) => { if (hf) await fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify({ rate }) }) }
@@ -308,6 +308,37 @@ async function main() {
         await visible(at.signInTitle(page))
         await system()
         await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
+      })
+    }
+
+    if (own) {
+      await own.stop()
+      own = await startAll({ HALOS_FAKE_LIVE: 'install' })
+      await step('Started to install halOS: that page comes first', async () => {
+        await page.goto(own.base)
+        await at.password(page).fill(PASSWORD)
+        await at.passwordAgain(page).fill(PASSWORD)
+        await at.finishSetup(page).click()
+        await visible(at.title(page, 'Install halOS'))
+        const install = button(page, 'Erase and install')
+        await page.getByRole('radio', { name: /Pretend SSD/ }).check()
+        check(await install.isDisabled(), 'Nothing may be erased before the box is ticked')
+        await page.getByLabel('Password for halos_admin').fill(PASSWORD)
+        await page.getByLabel('The same password again').fill(PASSWORD + 'x')
+        await page.getByRole('checkbox', { name: /Erase everything/ }).check()
+        await install.click()
+        await visible(page.getByText('The two passwords don’t match.'))
+        await shot('install')
+        await page.getByLabel('The same password again').fill(PASSWORD)
+        await install.click()
+        await visible(page.getByRole('heading', { name: 'Installing halOS' }))
+        await visible(page.getByRole('heading', { name: 'halOS is installed' }))
+        await visible(page.getByText(/Take the USB drive out/))
+        await visible(button(page, 'Restart'))
+        await at.nav(page, 'Models').click()
+        await visible(at.title(page, 'Models'))
+        await page.reload()
+        await visible(at.title(page, 'Models'))
       })
     }
 
