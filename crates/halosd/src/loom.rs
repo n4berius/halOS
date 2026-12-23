@@ -5,14 +5,17 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
-use halos::engine::{Engine, Format, MemoryDefaults, Model, ModelFile, ModelMemory, Source};
+use halos::engine::{
+    Engine, Format, MemoryDefaults, Model, ModelFile, ModelMemory, REFUSALS_REMOVED, Source,
+    refusals_removed,
+};
 use halos::system::hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::Shared;
 use crate::app::lock;
-use crate::hub::{REFUSALS_REMOVED, Tree, checkpoint_env, is_repo, refusals_removed};
+use crate::hub::{Tree, checkpoint_env, is_repo};
 use crate::models::hub;
 
 const CATALOG: &str = "peonist-ai/textiles";
@@ -206,7 +209,7 @@ fn model(
     size: u64,
 ) -> Result<Model> {
     let gib = size as f64 / (1u64 << 30) as f64;
-    let removed = refusals_removed(version) || refusals_removed(&t.repo);
+    let removed = refusals_removed(version) || t.refusals_removed || refusals_removed(name);
     let mut slug: String = format!("loom-{served}-{version}")
         .to_lowercase()
         .chars()
@@ -215,8 +218,8 @@ fn model(
         .collect();
     slug.truncate(slug.trim_end_matches('-').len());
     let name = match (removed, version) {
-        (true, _) => format!("{name} ({})", REFUSALS_REMOVED.to_lowercase()),
-        (_, "") => name.to_owned(),
+        // The tag tells it apart, and the name stays its maker's.
+        (true, _) | (_, "") => name.to_owned(),
         _ => format!("{name} ({version})"),
     };
     let mut settings = BTreeMap::new();

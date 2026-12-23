@@ -1,5 +1,6 @@
 //! The service behind the halOS web UI: its pages, their API, and the model API for apps.
 
+mod accept;
 mod app;
 mod auth;
 mod autosave;
@@ -139,6 +140,7 @@ fn routes(app: Shared) -> Router {
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
+        .route("/models/accept", post(accept::accept))
         .route("/models/search", get(models::search))
         .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))

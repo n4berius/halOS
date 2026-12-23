@@ -85,6 +85,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
+                    "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
                 }));
             }
             if npu || from_user {
@@ -106,6 +107,7 @@ fn list(app: &Shared) -> Answer<Value> {
             recommended.push(json!({
                 "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
+                "refusals_removed": m.refusals_removed(),
                 "best": false, "estimate": estimate(&e, Some(m), &plain, memory), "state": state,
             }));
         }
@@ -130,6 +132,7 @@ fn list(app: &Shared) -> Answer<Value> {
         recommended.push(json!({
             "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
+            "refusals_removed": m.refusals_removed(),
             "estimate": estimate(&e, Some(m), &Choice::default(), memory), "state": state,
         }));
     }
@@ -216,7 +219,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
                         .map(|v| json!({ "name": v.name, "files": v.files(), "size": v.size }))
                         .collect();
                     return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
-                        "size": size, "engine": e.id, "note": "" })));
+                        "size": size, "engine": e.id, "note": "", "refusals_removed": t.refusals_removed })));
                 }
                 Ok(_) => {}
                 Err(e) => problem = Some(e),
@@ -228,7 +231,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
         }
         let note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.";
         Ok(Json(json!({ "repo": t.repo, "files": files, "variants": [], "size": size,
-            "engine": null, "note": note })))
+            "engine": null, "note": note, "refusals_removed": t.refusals_removed })))
     })
     .await
 }
@@ -245,6 +248,7 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
     blocking(move || {
         let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
         let (what, title) = if let Some(p) = program {
+            crate::accept::check(&app, &p.model)?;
             (
                 What::Loom {
                     program: p.model.id,
@@ -255,16 +259,22 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
             let found = app
                 .engines()
                 .into_iter()
-                .find_map(|e| Some((e.id.clone(), e.any_model(&id).ok()?.name.clone())));
-            let Some((engine, name)) = found else {
+                .find_map(|e| Some((e.id.clone(), e.any_model(&id).ok()?.clone())));
+            let Some((engine, m)) = found else {
                 return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that model.");
             };
+            crate::accept::check(&app, &m)?;
+            let name = m.name;
             (What::Known { engine, model: id }, name)
         } else {
             only_hugging_face(b.source.as_deref())?;
             let repo = b.repo.unwrap_or_default().trim().to_owned();
             if !is_repo(&repo) {
                 return refuse(StatusCode::BAD_REQUEST, "Write the model as owner/name.");
+            }
+            // What only its tags say is checked once the list of files is here.
+            if halos::engine::refusals_removed(&repo) {
+                crate::accept::needed(&app, &repo)?;
             }
             let title = repo.split('/').next_back().unwrap_or_default().to_owned();
             (

@@ -463,18 +463,35 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["name"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
-        name = "NemoChonk Nano (refusals removed)"
-        m = wait("the Loom catalog", lambda: loom().get(name), 20)
-        check("Refusals removed" in m["tags"] and "NemoChonk Nano" in loom(), f"loom: {loom()}")
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
+        name = "NemoChonk Nano"
+        m = wait("the Loom catalog", lambda: loom().get(True), 20)
+        check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
+        step("A model without refusals waits until somebody accepts the warning")
+        accept = lambda repo: a.api("POST", "/models/accept", {"repo": repo})
+        e = a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)["error"]
+        check("Accept the warning" in e, e)
+        a.api("POST", "/models/download", {"source": "huggingface", "repo": "Quat3rnion/NemoChonk-abliterated-Halogen-Loom"}, expect=428)
+        for r in ("johnlockejrr/Quiet-Flash-HGN", "johnlockejrr/Titled-Flash-HGN"):
+            check(repo(r)["refusals_removed"], f"{r} says so in its tags or its title")
+        check(not repo("johnlockejrr/Sample-1-HGN")["refusals_removed"], "a card's text that names another model doesn't count")
+        quiet = {"source": "huggingface", "repo": "johnlockejrr/Quiet-Flash-HGN"}
+        j = a.api("POST", "/models/download", quiet)["job"]
+        j = wait("the refusal", lambda: (x := self.job(j))["state"] == "failed" and x, 20)
+        check("Accept the warning" in j["message"], f"its tags were not looked at: {j}")
+        accept(quiet["repo"])
+        self.finish(a.api("POST", "/models/download", quiet)["job"])
+        x = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == quiet["repo"])
+        check(x["name"] == "Quiet-Flash-HGN" and x["refusals_removed"] and x["accepted"]["by"] == "halos_admin", f"installed: {x}")
+        accept(m["repo"])
         self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
-        check(loom()[name]["state"] == "installed", "the Loom program is not installed")
+        check(loom()[True]["state"] == "installed", "the Loom program is not installed")
         before = self.engine()["model"]["id"]
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": m["id"]})
         self.running(after=t)
         e = self.engine()
-        check(e["model"]["name"] == name and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        check(e["model"]["name"] == name and e["model"]["refusals_removed"] and e["model"]["accepted"] and e["model_name"].endswith("abliterated"), f"engine: {e}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)

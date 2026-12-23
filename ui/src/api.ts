@@ -41,7 +41,8 @@ export interface EngineSummary {
   version: string // image tag, "0.24.1"
   state: EngineState
   message: string // progress or the reason it failed, in plain words; may be empty
-  model: { id: string; name: string } | null
+  // accepted: an admin has read the warning about removed refusals and takes responsibility
+  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean } | null
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
   context: number | null // the most tokens one conversation can hold; null while nothing runs
@@ -272,6 +273,7 @@ export interface CatalogModel {
   download: number
   speed: string // "100 tokens a second", may be empty
   tags: string[] // "Reads images"
+  refusals_removed: boolean
   best: boolean // the one to highlight
   estimate: Estimate // with the recommended settings
   state: 'available' | 'downloading' | 'installed' | 'in_use'
@@ -290,6 +292,8 @@ export interface InstalledModel {
   update: { download: number; changes: string } | null // a newer version: bytes to fetch, and a page with what changed
   updating: boolean
   previous: number | null // bytes that deleting the version before the update would free
+  refusals_removed: boolean
+  accepted: { by: string; at: number } | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now
 // POST /api/models/{id}/update {at?} -> {job}  downloads it; an engine that runs with it restarts then, or at that time
@@ -310,9 +314,10 @@ export interface ShareFolder {
   models: ShareModel[] // what an engine here can run
   note: string // why there are none, if there is a reason
 }
-export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; refusals_removed: boolean }
-// POST /api/shares/{id}/copy {path, name} -> {job}
+export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+// POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
 
+// POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
@@ -321,6 +326,7 @@ export interface SearchHit {
   downloads: number
   updated: string
   runs: boolean // looks like something an installed engine can run
+  engine: string | null // that engine
   gated: boolean
   refusals_removed: boolean // show this clearly wherever the model shows
 }
@@ -333,6 +339,7 @@ export interface RepoInfo {
   size: number
   engine: string | null
   note: string
+  refusals_removed: boolean
 }
 
 // ---- Accounts ----

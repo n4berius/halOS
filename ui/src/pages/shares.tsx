@@ -1,6 +1,6 @@
 // Models from a folder on another machine: connect it, look around, copy.
 import { useState } from 'preact/hooks'
-import { del, post, put, type Share, type ShareFolder, type ShareForm } from '../api'
+import { del, post, put, type Share, type ShareFolder, type ShareForm, type ShareModel } from '../api'
 import { bytes } from '../format'
 import { ask, go, refresh, say, useGet } from '../store'
 import { Btn, Chip, Dialog, Form, Wait } from '../ui'
@@ -68,10 +68,14 @@ function Folder({ share, free }: { share: Share; free: number }) {
 
 function Contents({ share, at, free, open }: { share: Share; at: string; free: number; open: (folder: string) => void }) {
   const { data, error, reload } = useGet<ShareFolder>(`/shares/${share.id}/files?path=${encodeURIComponent(at)}`)
-  const copy = (name: string) => async () => {
-    await post(`/shares/${share.id}/copy`, { path: at, name })
-    await refresh()
-    go('/models/downloads')
+  const copy = (m: ShareModel) => async () => {
+    const run = async () => {
+      await post(`/shares/${share.id}/copy`, { path: at, name: m.name })
+      await refresh()
+      go('/models/downloads')
+    }
+    if (!m.refusals_removed) return run()
+    ask({ title: 'Copy ' + m.name + '?', text: '', ok: 'Accept and copy', removed: m.repo, run })
   }
   return (
     <>
@@ -83,7 +87,7 @@ function Contents({ share, at, free, open }: { share: Share; at: string; free: n
                 <div class="mut sm">{bytes(m.size)} to copy{m.missing > 0 && `. ${bytes(m.missing)} is missing here and comes from Hugging Face`}</div></div>
               {m.here && <Chip kind="ok">Here already, by name and size</Chip>}
               {m.size + m.missing > free ? <span class="sm">Not enough room: {bytes(free)} is free</span>
-                : <Btn kind={m.here ? '' : 'p'} busy="Starting" label={'Copy ' + m.name} run={copy(m.name)}>{m.here ? 'Copy anyway' : 'Copy to this machine'}</Btn>}
+                : <Btn kind={m.here ? '' : 'p'} busy="Starting" label={'Copy ' + m.name} run={copy(m)}>{m.here ? 'Copy anyway' : 'Copy to this machine'}</Btn>}
             </div>
           ))}
           {data.note && <p class="note"><Links text={data.note} /></p>}

@@ -582,7 +582,11 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         version: e.version.clone(),
         state,
         message,
-        model: model.map(|m| json!({ "id": m.id, "name": m.name })),
+        model: model.map(|m| {
+            let removed = m.refusals_removed();
+            let accepted = removed && crate::accept::accepted(app, &m.repo).is_ok_and(|a| a.is_some());
+            json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed, "accepted": accepted })
+        }),
         model_name: if running {
             live.model_name
         } else {
@@ -874,6 +878,11 @@ pub async fn set_config(
         let m = c.model.as_deref().and_then(|m| e.model(m).ok());
         unit::variables(&e, m, &c, "", app.memory_gib()).map_err(bad)?;
         let cache = unit::keeps_cache(&e, &c);
+        if let Some(m) = c.model.as_deref().and_then(|m| e.model(m).ok())
+            && saved(&app, &id)?.model != c.model
+        {
+            crate::accept::check(&app, m)?;
+        }
         let active = app.change_config(|conf| {
             conf.engines.insert(id.clone(), c);
             conf.active.as_deref() == Some(id.as_str())
@@ -913,6 +922,7 @@ pub async fn use_model(
             ..Default::default()
         };
         must_be_here(&app, &e, &c)?;
+        crate::accept::check(&app, m)?;
         let est = estimate(&e, Some(m), &c, app.memory_gib());
         if m.format == Format::Native
             && let Some(fix) = est["fix"].as_object()
@@ -935,7 +945,13 @@ pub async fn act(
     UrlPath((id, action)): UrlPath<(String, String)>,
 ) -> Json_ {
     blocking(move || {
-        app.engine(&id).map_err(bad)?;
+        let e = app.engine(&id).map_err(bad)?;
+        if action != "stop"
+            && let Some(m) = saved(&app, &id)?.model
+            && let Ok(m) = e.model(&m)
+        {
+            crate::accept::check(&app, m)?;
+        }
         match action.as_str() {
             "start" | "restart" => launch(&app, &id)?,
             "stop" => stop_now(&app, &id)?,

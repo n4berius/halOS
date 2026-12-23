@@ -22,9 +22,18 @@
 - Counts the tokens the models read and wrote, on the dashboard and under Reporting, for each user, API key and service token. The totals start with this version and stay over restarts and engine changes.
 - API keys and service tokens can expire on a day you choose, and users show when they last signed in.
 - The sign-in page no longer fills in or names the main admin once the password is set.
+- Asks for the same confirmation before copying a model without refusals from a share.
+- Shows the models an engine on this machine runs when you search, and the others on request.
 - Keeps a model usable when an engine update names a newer version of it.
 - Shows the start menu for five seconds on machines installed before 0.0.4 too.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
+
+## 0.0.5
+
+- Warns about models that had their refusals removed, such as abliterated, uncensored or heretic ones: a red banner wherever such a model shows, also in Chat, and a warning an admin accepts before the download or the first start. halOS tells them by their name, tags and model card. A model that runs already keeps running.
+- Shows each model under the name its maker gave it.
+- Folds each community maker away, shows five models first, and scrolls the rest.
+- Says which engine a model runs on.
 
 ## 0.0.4
 

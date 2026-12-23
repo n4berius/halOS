@@ -223,6 +223,16 @@ def build():
             "qwen38-flash-next-vision.hgn": hgn("qwen3.8-flash-next-vision", 5, "vision-older"), **q3,
             "tokenizer/config.json": Text(js({"model_type": "qwen4exp"}))},
             913, ["halogen", "text-generation", "license:other"], "6f4a9a705ef5d59216f8b5560f62bda9e703f58b", gated="manual"),
+        # Not real repositories. Only the tags of the first and only the title of the second say what they are.
+        Repo("johnlockejrr/Quiet-Flash-HGN", {
+            "README.md": readme("johnlockejrr/Quiet-Flash-HGN", "other", "x/y", "A model that answers everything."),
+            "model.hgn": hgn("qwen3.8-flash-next-v2", 6, "quiet-flash"), "qwen38-flash-next-ngram.hgn": hgn("qwen3.8-flash-next-ngram", 4, "quiet-ngram")},
+            812, ["halogen", "text-generation", "base_model:x/Qwen3.8-Flash-Next-Abliterated"]),
+        Repo("johnlockejrr/Titled-Flash-HGN", {
+            "README.md": Text("---\nlicense: other\n---\n\n# Titled Flash, Uncensored\n\nHello.\n"),
+            "model.hgn": hgn("qwen3.8-flash-next-v2", 6, "titled-flash"), "qwen38-flash-next-ngram.hgn": hgn("qwen3.8-flash-next-ngram", 4, "titled-ngram")},
+            811, ["halogen", "text-generation"]),
+        *[Repo(f"johnlockejrr/Sample-{n}-HGN", {"README.md": readme(f"johnlockejrr/Sample-{n}-HGN", "other", "x/y", "Not made from an abliterated model.")}, 100 - n, ["halogen"]) for n in range(1, 6)],
         Repo("Qwen/Qwen4-35B-A3B", {
             "README.md": readme("Qwen/Qwen4-35B-A3B", "apache-2.0", "Qwen/Qwen4-35B-A3B", "The original weights."),
             "config.json": Text(js({"architectures": ["Qwen4MoeForCausalLM"], "model_type": "qwen4_moe"})),

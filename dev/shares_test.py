@@ -63,9 +63,14 @@ def test(a, models, root):
     for bad in ("..", "../outside", "Qwen 27B/../../outside"):
         a.api("GET", f"/shares/{s['id']}/files?path=" + bad.replace(" ", "%20"), expect=400)
 
-    def copy(path, end="done", share=s):
+    def copy(path, end="done", share=s, removed=False):
         m = a.api("GET", f"/shares/{share['id']}/files?path=" + path.replace(" ", "%20"))["models"]
         check(len(m) == 1 and not m[0]["here"], f"{path} should be one model that isn't here: {m}")
+        check(m[0]["refusals_removed"] == removed, f"{path} should {'' if removed else 'not '}warn: {m}")
+        if removed:
+            e = a.api("POST", f"/shares/{share['id']}/copy", {"path": path, "name": m[0]["name"]}, expect=428)["error"]
+            check("refusals removed" in e, f"the warning has to come first: {e}")
+            a.api("POST", "/models/accept", {"repo": m[0]["repo"]})
         job = a.api("POST", f"/shares/{share['id']}/copy", {"path": path, "name": m[0]["name"]})["job"]
         find = lambda: next(j for j in a.api("GET", "/overview")["jobs"] if j["id"] == job)
         j = wait("the copy", lambda: (j := find())["state"] in ("done", "failed") and j, 60)
@@ -96,7 +101,7 @@ def test(a, models, root):
     check(copy("Embedder")["kind"] == "npu", "it should be a helper")
     step("Files made to do harm")
     check(look("Links")["models"] == [], "a link out of the share must not count")
-    e = copy("Escape-abliterated", "failed")
+    e = copy("Escape-abliterated", "failed", removed=True)
     check("trust" in e, f"a package that writes elsewhere: {e}")
     check(not os.path.exists(os.path.join(models, "..", "escaped")), "it wrote outside its folder")
     check(os.listdir(os.path.join(models, ".new")) == [], "what didn't work should be gone")

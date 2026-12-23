@@ -7,6 +7,7 @@ export interface Ask {
   text: string
   ok: string
   danger?: boolean
+  removed?: string // the repository of a model without refusals: warn, and have it accepted first
   run: () => Promise<unknown>
 }
 interface Toast { id: number; text: string; error: boolean }

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use halos::engine::{Engine, Model, ModelFile};
+use halos::engine::{Engine, Model, ModelFile, refusals_removed};
 use halos::model::{self, Watch, bytes_in, fetch, folder_in, free_bytes, marker};
 use halos::system::hex;
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::Admin;
-use crate::hub::{Entry, Hub, Tree, Variant, checkpoint_file, refusals_removed};
+use crate::hub::{Entry, Hub, Tree, Variant, checkpoint_file};
 use crate::jobs::{What, add_model, give_to_engine, sizes};
 use crate::models::{hub, installed};
 use crate::shares::{self, Mounted};
@@ -82,6 +82,16 @@ fn tree(m: &Arc<Mounted>, path: &str) -> Result<Tree> {
         })
         .collect();
     let name = name.trim_start_matches('.');
+    // The folders it is in may say so too, and so may the title of its page.
+    let card = files.contains_key("README.md").then(|| {
+        let card = m.read(&format!("{path}/README.md"), 1 << 20);
+        String::from_utf8_lossy(&card.unwrap_or_default()).into_owned()
+    });
+    let removed = refusals_removed(path)
+        || card
+            .as_deref()
+            .and_then(crate::hub::title)
+            .is_some_and(refusals_removed);
     Ok(Tree {
         repo: format!(
             "{FROM_SHARE}{}",
@@ -90,6 +100,7 @@ fn tree(m: &Arc<Mounted>, path: &str) -> Result<Tree> {
         commit: String::new(),
         files,
         on_share: Some((m.clone(), path.trim_matches('/').to_owned())),
+        refusals_removed: removed,
     })
 }
 
@@ -158,6 +169,13 @@ fn find(app: &Shared, hub: &Hub, t: &Tree) -> Result<Vec<Candidate>> {
 impl Candidate {
     fn size(&self) -> u64 {
         self.own.iter().map(|o| o.1).sum()
+    }
+
+    fn refusals_removed(&self, t: &Tree) -> bool {
+        match &self.what {
+            Kind::Files(..) => t.refusals_removed || refusals_removed(&self.name),
+            Kind::Npu(_) => false,
+        }
     }
 
     /// Bytes that aren't on the share and come from Hugging Face.
@@ -411,14 +429,14 @@ pub async fn browse(
         let mut note = String::new();
         if file(".hgn") || file(".hnpw") || items.iter().any(|i| i.name == "model.json") {
             let hub = hub(&app);
-            match tree(&m, &q.path).and_then(|t| find(&app, &hub, &t)) {
-                Ok(found) => {
+            match tree(&m, &q.path).and_then(|t| Ok((find(&app, &hub, &t)?, t))) {
+                Ok((found, t)) => {
                     for c in found {
                         models.push(json!({
                             "name": c.name, "engine": c.engine.id, "format": c.format, "size": c.size(),
                             "missing": c.missing(&hub).unwrap_or(0), "here": c.here(&app),
                             "npu": matches!(c.what, Kind::Npu(_)),
-                            "refusals_removed": refusals_removed(&c.name) || refusals_removed(&title(&q.path)),
+                            "repo": t.repo, "refusals_removed": c.refusals_removed(&t),
                         }));
                     }
                 }
@@ -455,6 +473,18 @@ pub async fn begin(
         shares::find(&app, &share)?;
         if w.path.split('/').any(|p| p == "..") {
             return refuse(StatusCode::BAD_REQUEST, "That folder doesn't work here.");
+        }
+        let from = shares::reading(&app, &share).map_err(bad)?;
+        let t = tree(&from, &w.path).map_err(bad)?;
+        let found = find(&app, &hub(&app), &t).map_err(bad)?;
+        let Some(c) = found.iter().find(|c| c.name == w.name) else {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                "This model isn't on the share any more.",
+            );
+        };
+        if c.refusals_removed(&t) {
+            crate::accept::needed(&app, &t.repo)?;
         }
         let title = if w.name.contains(' ') || w.name == "model" {
             title(&w.path)

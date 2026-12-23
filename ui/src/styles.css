@@ -88,6 +88,9 @@ h1:focus { outline: none; }
 .note { padding: 12px 14px; border-radius: var(--radius-s); background: var(--acs); }
 .note.wa { background: var(--wab); color: var(--wa); }
 .note.er { background: var(--erb); color: var(--er); }
+.removed { border: 1px solid currentColor; }
+.fold { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.scroll { max-height: min(60vh, 560px); overflow-y: auto; padding-right: 10px; }
 pre { margin: 0; padding: 16px; border-radius: var(--radius-s); background: var(--code); color: var(--code-text); overflow: auto; font: 13px/1.65 var(--mono); }
 .log { height: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
