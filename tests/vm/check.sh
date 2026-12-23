@@ -42,10 +42,10 @@ ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
 ok "the network can reach them" "firewall-cmd --query-service=http"
 ok "it answers to halos.local" "for _ in \$(seq 20); do resolvectl mdns | grep -v Global | grep yes && break; sleep 1; done; busctl get-property org.freedesktop.resolve1 /org/freedesktop/resolve1 org.freedesktop.resolve1.Manager LLMNRHostname | grep -x 's \"halos\"' && ss -lunH 'sport = :5353' | grep ."
-ok "the web shows that name" "web /api/system | jq -e '.addresses | index(\"http://halos.local\")'"
 ok "nothing else is open but SSH and finding the machine" "[ -z \"\$(firewall-cmd --list-ports)\" ] && ! firewall-cmd --list-services | tr ' ' '\n' | grep -vxE 'ssh|mdns|dhcpv6-client|https?'"
 ok "a wrong password is refused on the web" "! web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"not the password\"}'"
 ok "halos_admin signs in on the web" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
+ok "the web shows halos.local as an address" "web /api/system | jq -e '.addresses | index(\"http://halos.local\")'"
 ok "the web lists Halogen" "web /api/overview | jq -e '.engines[] | select(.id == \"halogen\")'"
 
 case "$stage" in
