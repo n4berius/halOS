@@ -70,7 +70,7 @@ export function LivePanel() {
   if (state === 'done' && job.what === 'install') return <Installed />
   return (
     <section class="pn c">
-      <h2>halOS isn’t installed yet</h2>
+      <h2>halOS is running without being installed</h2>
       {data.in_memory
         ? <p class="lead"><b>A restart loses your models and settings.</b> They are in memory, which models you download also take up. Keep them on a drive, or install halOS.</p>
         : <p class="mut lead">Your models and settings are on the drive {data.disk} and stay after a restart. halOS itself still starts from the network or the USB drive until you install it.</p>}

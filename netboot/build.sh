@@ -1,5 +1,6 @@
 #!/bin/bash
-# Makes the network start's files in output/netboot. Needs root, Podman and the halOS image.
+# Makes the network start's files in output/netboot, and halos-live.img, a USB image that does the
+# same without a network. Needs root, Podman and the halOS image.
 # Usage: netboot/build.sh <address>         the address they will be served from
 #        netboot/build.sh <address> menu    only writes the menu again, for another address
 set -euo pipefail
@@ -13,11 +14,14 @@ if [ "${2:-}" != menu ]; then
   podman build -t localhost/halos-netboot -f netboot/Containerfile --build-arg "HALOS_IMAGE=$image" .
   podman run --rm --privileged --security-opt label=disable -v "$PWD/$out:/out" \
     --mount "type=image,source=$image,target=/image" \
-    localhost/halos-netboot bash /usr/libexec/halos-pack ghcr.io/n4berius/halos:edge
+    localhost/halos-netboot \
+    bash -c 'bash /usr/libexec/halos-pack ghcr.io/n4berius/halos:edge && bash /usr/libexec/halos-usb/usb "$1"' - "$version"
   chmod a+r "$out"/*
 fi
 hash="$(sha256sum "$out/rootfs.squashfs" | cut -d ' ' -f 1)"
 sed -e "s|@BASE@|$base|g" -e "s|@VERSION@|$version|g" -e "s|@SHA256@|$hash|g" netboot/custom.ipxe > "$out/custom.ipxe"
 # A file of a GitHub release has to be smaller than 2 GiB.
-[ "$(stat -c %s "$out/rootfs.squashfs")" -lt 2147483648 ] || { echo "rootfs.squashfs is too large" >&2; exit 1; }
+for f in rootfs.squashfs halos-live.img; do
+  [ "$(stat -c %s "$out/$f")" -lt 2147483648 ] || { echo "$f is too large" >&2; exit 1; }
+done
 ls -l "$out"

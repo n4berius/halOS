@@ -5,7 +5,7 @@ use std::process::Command;
 
 use anyhow::{Result, bail, ensure};
 
-use crate::live;
+use crate::live::{self, JobState};
 use crate::network::{self, Settings};
 use crate::system::{ADMIN, run, run_with_input};
 use crate::vault::{self, State};
@@ -19,6 +19,27 @@ fn ask(question: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     Ok(Some(line.trim().to_owned()))
+}
+
+/// Waits for a line. None: `changed` said that the screen is out of date.
+fn ask_unless(question: &str, changed: impl Fn() -> bool) -> Result<Option<Option<String>>> {
+    print!("{question}");
+    io::stdout().flush()?;
+    loop {
+        let mut input = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd. The display hands over whole lines, so none waits in stdin's buffer.
+        let ready = unsafe { libc::poll(&mut input, 1, 2000) };
+        if ready > 0 {
+            return ask("").map(Some);
+        }
+        if changed() {
+            return Ok(None);
+        }
+    }
 }
 
 /// Turns off showing what is typed, and always turns it back on.
@@ -78,24 +99,21 @@ pub fn addresses() -> Vec<String> {
 }
 
 pub fn show() -> Result<()> {
-    if live::wants_install() {
-        print!("\x1b[2J\x1b[H");
-        if let Err(e) = install() {
-            println!("\n  {e:#}");
-        }
-        ask("  Press Enter to go to the menu. ")?;
+    if live::wants_install() && welcome()?.is_none() {
+        return Ok(());
     }
     loop {
         let net = live::is_live().then(live::status);
         let locked = matches!(vault::state(), State::Locked);
         print!("\x1b[2J\x1b[H");
         println!("\n  halOS\n");
-        match addresses().as_slice() {
+        let shown = addresses();
+        match shown.as_slice() {
             [] => println!("  Not connected to a network. Plug in a cable, or choose 1."),
             a => println!("  Address: {}", a.join(", ")),
         }
         if let Some(s) = &net {
-            println!("  halOS runs from the network. It isn't installed on this machine.");
+            println!("  halOS runs here without being installed on this machine.");
             match &s.disk {
                 None => println!("  Models and settings are in memory. A restart loses them."),
                 Some(d) => println!("  Models and settings are on the disk {d}."),
@@ -120,7 +138,11 @@ pub fn show() -> Result<()> {
         if net.is_some() {
             println!("  6  Install halOS on this machine");
         }
-        let Some(choice) = ask("\n  Type a number and press Enter: ")? else {
+        let changed = || addresses() != shown;
+        let Some(typed) = ask_unless("\n  Type a number and press Enter: ", changed)? else {
+            continue;
+        };
+        let Some(choice) = typed else {
             return Ok(());
         };
         let done = match choice.as_str() {
@@ -138,6 +160,82 @@ pub fn show() -> Result<()> {
         }
         if ask("  Press Enter to go back. ")?.is_none() {
             return Ok(());
+        }
+    }
+}
+
+/// The first screens after someone chose to install. None: the display is gone.
+fn welcome() -> Result<Option<()>> {
+    loop {
+        print!("\x1b[2J\x1b[H");
+        println!("\n  Install halOS\n\n  How do you want to set it up?\n");
+        println!("  1  In a browser, on another computer or a phone");
+        println!("  2  Here, with this keyboard");
+        println!("  3  Don't install, only try halOS");
+        let Some(choice) = ask("\n  Type a number and press Enter: ")? else {
+            return Ok(None);
+        };
+        let done = match choice.as_str() {
+            "1" => {
+                if in_browser()?.is_none() {
+                    return Ok(None);
+                }
+                continue;
+            }
+            "2" => {
+                print!("\x1b[2J\x1b[H");
+                install()
+            }
+            "3" => return Ok(Some(())),
+            _ => continue,
+        };
+        match done {
+            Ok(message) => println!("\n  {message}"),
+            Err(e) => println!("\n  halOS was not installed: {e:#}"),
+        }
+        if ask("  Press Enter to go back. ")?.is_none() {
+            return Ok(None);
+        }
+    }
+}
+
+/// Says how to reach the web UI, and follows an install that was started there. The password is
+/// only on this display, so whoever signs in has been at the machine.
+fn in_browser() -> Result<Option<()>> {
+    loop {
+        let look = || (addresses(), live::first_password(), live::job().state);
+        let shown = look();
+        let (at, password, state) = &shown;
+        print!("\x1b[2J\x1b[H");
+        println!("\n  Set up halOS in a browser\n");
+        match (state, at.as_slice()) {
+            (JobState::Running, _) => {
+                println!("  Working. This takes a few minutes. Leave the machine on.");
+            }
+            (JobState::Done, _) => {
+                println!("  Done. Restart the machine from the browser or from the menu here.");
+            }
+            (_, []) => println!("  Waiting for the network. Is a cable plugged in?"),
+            (_, at) => {
+                if matches!(state, JobState::Failed) {
+                    println!("  The last try didn't work. The browser says why.\n");
+                }
+                println!("  On a computer or phone in the same network, open:\n");
+                for a in at {
+                    println!("      http://{a}");
+                }
+                println!("\n  Sign in as    {ADMIN}");
+                match password {
+                    Some(p) => println!("  Password      {p}"),
+                    None => println!("  with the password you chose"),
+                }
+                println!("\n  Nothing is erased until you confirm it there.");
+            }
+        }
+        match ask_unless("\n  Press Enter to go back. ", || look() != shown)? {
+            None => continue,
+            Some(None) => return Ok(None),
+            Some(Some(_)) => return Ok(Some(())),
         }
     }
 }
