@@ -75,7 +75,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Publish the network files
-        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+        # Off until the owner agrees to publishing from here.
+        if: false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
