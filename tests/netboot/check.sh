@@ -104,6 +104,7 @@ case "$stage" in
     ;;
   # A disk with another system on it, as most have: straight from a network start to an install.
   replace)
+    ok "the other system's volumes are on" "lsblk -nro TYPE /dev/vda | grep -x lvm"
     ok "the disk's data is seen" "halos live disks | jq -e '.[0].has == \"data\"'"
     registry
     web_install false true

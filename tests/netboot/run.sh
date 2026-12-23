@@ -130,9 +130,18 @@ if [ $# -lt 3 ]; then
   vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check installed installed; off installed
 
-  printf 'label: gpt\nsize=1GiB, type=uefi\ntype=linux\n' > "$out/table"
-  truncate -s 200G "$out/used.img"; sfdisk -q "$out/used.img" < "$out/table"
-  mkfs.ext4 -q -F -E offset=$((1025 * 1048576)) "$out/used.img" 100G
+  # Another system's disk, with LVM: that is in use as soon as halOS starts.
+  truncate -s 200G "$out/used.img"
+  printf 'label: gpt\nsize=1GiB, type=uefi\nsize=2GiB, type=linux\ntype=lvm\n' | sfdisk -q "$out/used.img"
+  loop="$(sudo losetup -Pf --show "$out/used.img")"
+  sudo mkfs.vfat -F 32 "${loop}p1" > /dev/null
+  sudo mkfs.ext4 -q "${loop}p2"
+  sudo pvcreate -q "${loop}p3"
+  sudo vgcreate -q other-vg "${loop}p3"
+  sudo lvcreate -q -L 20G -n root other-vg
+  sudo mkfs.ext4 -q /dev/other-vg/root
+  sudo vgchange -q -an other-vg
+  sudo losetup -d "$loop"
   disk=used.img from_net replace; check replace replace; off replace
   disk=used.img vm replaced OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check replaced replaced; off replaced
