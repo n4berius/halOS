@@ -15,7 +15,7 @@
 - Opens without a password while you only try halOS, until you choose one.
 - Fixes installing from the browser and from the display after a network start, which always failed. If an install fails, the page shows why.
 - Has one USB drive for both: it installs halOS, or runs it without installing. Neither needs the internet, and both also start on machines whose Secure Boot trusts only Microsoft's 2023 key.
-- **Security:** a model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
+- **Security, in 0.0.1 and 0.0.2:** a Loom model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
 - **Security:** the engine answers only halOS itself, no longer the whole network. API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
 
 ## 0.0.2

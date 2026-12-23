@@ -2,7 +2,7 @@
 
 An operating system that turns an AMD Strix Halo machine into an LLM server, managed from a browser.
 
-**Early work.** Nothing here has been tried on real hardware yet.
+**Early work.** Most of it has only been tested in virtual machines. [What has been tested](INSTALL.md#what-has-been-tested) says what ran on a real one.
 
 ## What it does today
 
@@ -23,7 +23,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 ## Try it
 
-Download the `.img` file of the [latest release](https://github.com/n4berius/halOS/releases/latest), write it to a USB drive with a tool such as [balenaEtcher](https://etcher.balena.io) and start the machine from it. Choose there whether to set it up in a browser or on the display. **The disk you choose is erased.**
+[INSTALL.md](INSTALL.md) has the steps, from a USB drive or from the network. With Secure Boot on, use the USB drive. **The drive you choose is erased.**
 
 The display shows the machine's address. Open it in a browser and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
@@ -45,7 +45,6 @@ Each engine is one file in [`engines/`](engines/): its container, devices, setti
 | `image/` | The system image, on Fedora bootc |
 | `installer/` | The questions of an install, and preparing the disk |
 | `netboot/` | The USB drive and the network start |
-| `netboot/` | Starting from the network, without installing |
 | `tests/vm/` | Installs, restarts and reinstalls in a virtual machine |
 | `tests/netboot/` | Starts from the network in a virtual machine, and installs from there |
 
