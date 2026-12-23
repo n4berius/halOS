@@ -30,7 +30,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
       'qemu-user-static*' toolbox sos 'sssd*' && \
     dnf clean all && rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf && \
     for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd \
-      mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo; do \
+      mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo flock; do \
       command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 
