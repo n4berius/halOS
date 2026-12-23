@@ -34,7 +34,7 @@ answers() { printf '%s\n' "$@" > /run/halos/answers; }
 ok "SELinux is on" "getenforce | grep -x Enforcing"
 ok "the display shows the menu" "systemctl is-active halos-menu"
 if [ "$stage" != installed ]; then
-  ok "it knows it runs from the network" "halos live | jq -e .live"
+  ok "it knows it isn't installed" "halos live | jq -e .live"
   ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
   echo "Memory before anything is downloaded or picked:"; free -m
   df -h --output=target,used / /run | cat
@@ -52,7 +52,11 @@ case "$stage" in
     answers disk=vda keep=no erase=no password=vm-test-password
     ok "nor for an install" "! halos live install /run/halos/answers && [ -z \"\$(wipefs -n --noheadings /dev/vda)\" ]"
     ;;
-  secure) ok "Secure Boot is on" "bootctl status 2> /dev/null | grep -i 'secure boot: enabled'"; engine ;;
+  secure)
+    ok "Secure Boot is on" "bootctl status 2> /dev/null | grep -i 'secure boot: enabled'"
+    ok "only the internal disk is offered" "halos live disks | jq -e 'map(.name) == [\"vda\"]'"
+    engine
+    ;;
   keep)
     engine
     # As the web UI does it. halosd restarts on the way, and must still know who is signed in.

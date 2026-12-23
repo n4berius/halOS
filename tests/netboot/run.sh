@@ -1,14 +1,16 @@
 #!/bin/bash
-# Starts halOS from the network in a virtual machine, through the real netboot.xyz, with an empty
+# Starts halOS from the network, and from the USB image, in a virtual machine, through the real netboot.xyz, with an empty
 # disk in it. Checks that the disk stays untouched, then keeps models and settings on it, then
 # installs halOS there and starts that. Needs the network files made for http://10.0.2.2:8000 and
 # the image in a registry at port 5000.
 # Usage: tests/netboot/run.sh <folder with the network files> <new folder for the logs> [address]
 # With an address, the machine loads the files from there, and only the starts are tested.
+# With "usb" as the address, only the USB image is tested.
 set -euo pipefail
 files="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
 address="${3:-http://10.0.2.2:8000}"
+only="${3:-}"
 password=vm-test-password
 ipxe=https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz
 mkdir "$out/tpm" "$out/tftp" "$out/sb"
@@ -75,11 +77,47 @@ check() { # name of the logs, stage
   ! curl -s -m 10 http://127.0.0.1:18081/ > /dev/null \
     || { echo "FAIL  the engine can be reached over the network" >&2; exit 1; }
 }
+# The USB image, on a machine that trusts only Microsoft's 2023 key for other systems' loaders, as
+# newer ones may. The disk starts empty; the last start is from the disk alone.
+from_usb() { # name of the logs
+  disk=usb-disk.img vm "$1" OVMF_CODE_4M.secboot.fd vars-2023.fd -nic "user,model=virtio-net-pci,$ports" \
+    -device qemu-xhci -drive "file=$out/usb.img,format=raw,if=none,id=usb" \
+    -device usb-storage,id=stick,drive=usb,bootindex=0
+}
+usb() {
+  cp "$files/halos-live.img" "$out/usb.img"
+  truncate -s 200G "$out/usb-disk.img"
+  virt-fw-vars -i /usr/share/OVMF/OVMF_VARS_4M.fd -o "$out/vars-2023.fd" --enroll-microsoft --microsoft-db uefi23 --sb
+  # EFI partition at 1 MiB. Adds what the test needs to the first choice of the start menu.
+  mcopy -n -i "$out/usb.img@@1M" ::/EFI/fedora/grub.cfg "$out/grub.cfg"
+  sed -i "s|iommu=pt quiet|iommu=pt quiet $args|" "$out/grub.cfg"
+  mcopy -o -i "$out/usb.img@@1M" "$out/grub.cfg" ::/EFI/fedora/grub.cfg
+
+  from_usb usb; check usb secure
+  python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"device_del stick\n"); time.sleep(3)' "$out/usb.monitor"
+  if remote "echo '$password' | sudo -S -p '' sh -c '! ls /dev/sda 2> /dev/null && echo 3 > /proc/sys/vm/drop_caches && cat /usr/bin/* > /dev/null'"; then
+    echo "ok    it keeps running without the USB drive"
+  else echo "FAIL  it needs the USB drive while it runs"; failed=1; fi
+  off usb
+  if [ "$(du -k "$out/usb-disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
+  else echo "FAIL  the disk was written to"; failed=1; fi
+  from_usb usb-keep; check usb-keep keep; off usb-keep
+  from_usb usb-install; check usb-install install; off usb-install
+  disk=usb-disk.img vm usb-installed OVMF_CODE_4M.secboot.fd vars-2023.fd -nic "user,model=virtio-net-pci,$ports"
+  check usb-installed installed; off usb-installed
+}
 off() { # name of the logs
   remote "echo '$password' | sudo -S -p '' systemctl poweroff" || true
   timeout 180 tail --pid="$qemu" -f /dev/null || { shot "$1"; tail -n 60 "$out/$1.log"; echo "the machine didn't turn off" >&2; exit 1; }
 }
 
+if [ "$only" = usb ]; then
+  usb
+  [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
+  echo "All of it works."
+  exit
+fi
 from_net memory; check memory memory; off memory
 # 200 GB of nothing: a file without a single written block.
 if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"

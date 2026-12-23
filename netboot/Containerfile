@@ -2,9 +2,11 @@
 # small first system that downloads the rest. The halOS image itself stays as it is.
 ARG HALOS_IMAGE
 FROM ${HALOS_IMAGE}
-RUN dnf -y --setopt=install_weak_deps=False install dracut-live dracut-network squashfs-tools policycoreutils
+RUN dnf -y --setopt=install_weak_deps=False install dracut-live dracut-network squashfs-tools policycoreutils \
+      dosfstools mtools util-linux
 COPY netboot/dracut/ /usr/lib/dracut/modules.d/
 COPY netboot/pack /usr/libexec/halos-pack
+COPY netboot/usb netboot/grub.cfg /usr/libexec/halos-usb/
 # No display drivers: they are large, and the GPU's memory limit must be set before they load.
 RUN set -eu; mkdir -p /boot-files "$(realpath /root)"; kver="$(ls /usr/lib/modules)"; \
     DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly \
@@ -13,4 +15,5 @@ RUN set -eu; mkdir -p /boot-files "$(realpath /root)"; kver="$(ls /usr/lib/modul
       /boot-files/initrd.img "$kver"; \
     cp "/usr/lib/modules/$kver/vmlinuz" /boot-files/; \
     cp "$(find /usr/lib/efi/shim /boot/efi /usr/lib/bootupd -name shimx64.efi 2> /dev/null | head -n 1)" /boot-files/shimx64.efi; \
+    cp "$(find /usr/lib/efi/grub2 /boot/efi /usr/lib/bootupd -name grubx64.efi 2> /dev/null | head -n 1)" /usr/libexec/halos-usb/grubx64.efi; \
     ls -l /boot-files
