@@ -4,7 +4,7 @@ import { post, put, type PowerModes, type Update, type Updates } from '../api'
 import { ask, refresh, say, useGet } from '../store'
 import { Btn, Chip, Dialog, Form, Wait } from '../ui'
 
-const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+export const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 // What a datetime-local field takes: this browser's time, without a zone.
 const local = (t: Date) => new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 const tonight = () => { const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(3, 0, 0, 0); return local(t) }
@@ -48,13 +48,27 @@ export function UpdatesPanel({ only }: { only?: string }) {
   )
 }
 
+/** Restart now or at a time. `at` is what the time field holds, or null for now. */
+export function WhenFields({ now, at, set }: { now: string; at: string | null; set: (at: string | null) => void }) {
+  return (
+    <>
+      <div>
+        <label class="radio"><input type="radio" name="when" checked={at === null} onChange={() => set(null)} /><span class="fill">{now}</span></label>
+        <label class="radio"><input type="radio" name="when" checked={at !== null} onChange={() => set(tonight())} /><span class="fill">Restart at a time I choose</span></label>
+      </div>
+      {at !== null && <label class="c" style={{ gap: '6px' }}><b>Restart at</b><input class="in" type="datetime-local" required min={local(new Date())} value={at} onInput={(e) => set(e.currentTarget.value)} /></label>}
+    </>
+  )
+}
+export const seconds = (at: string) => Math.floor(new Date(at).getTime() / 1000)
+
 function Install({ u, close, done }: { u: Update; close: () => void; done: () => void }) {
   const [later, setLater] = useState(false)
   const [at, setAt] = useState(tonight)
   const next = u.available ?? u.downloaded
   const system = u.id === 'halos'
   const run = async () => {
-    await post(`/updates/${u.id}/install`, later ? { at: Math.floor(new Date(at).getTime() / 1000) } : {})
+    await post(`/updates/${u.id}/install`, later ? { at: seconds(at) } : {})
     close()
     done()
     await refresh()
@@ -64,11 +78,7 @@ function Install({ u, close, done }: { u: Update; close: () => void; done: () =>
     <Dialog title={`Update ${u.name} to ${next}`} close={close}>
       <p class="mut">{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}</p>
       <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
-        <div>
-          <label class="radio"><input type="radio" name="when" checked={!later} onChange={() => setLater(false)} /><span class="fill">Restart as soon as it is downloaded</span></label>
-          <label class="radio"><input type="radio" name="when" checked={later} onChange={() => setLater(true)} /><span class="fill">Restart at a time I choose</span></label>
-        </div>
-        {later && <label class="c" style={{ gap: '6px' }}><b>Restart at</b><input class="in" type="datetime-local" required min={local(new Date())} value={at} onInput={(e) => setAt(e.currentTarget.value)} /></label>}
+        <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} />
       </Form>
     </Dialog>
   )

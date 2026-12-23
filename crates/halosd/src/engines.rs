@@ -743,7 +743,7 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
         .collect();
     let mut modes = vec![
         json!({ "id": "gpu", "name": "Graphics chip only", "npu": false,
-        "text": "The whole engine runs on the GPU. This is the fastest for the main model." }),
+        "text": "The whole engine runs on the GPU. Right for most people." }),
     ];
     let npu: Vec<Value> = e
         .npu

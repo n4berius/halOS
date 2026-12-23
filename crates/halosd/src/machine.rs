@@ -556,6 +556,7 @@ pub async fn power(
     };
     if app.env.dev() {
         println!("halosd: would run systemctl {what}");
+        app.iommu.restarted();
         return Ok(Json(json!({})));
     }
     blocking(move || {

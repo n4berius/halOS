@@ -9,6 +9,7 @@ mod estimate;
 mod gateway;
 mod https;
 mod hub;
+mod iommu;
 mod jobs;
 mod live;
 mod loom;
@@ -101,6 +102,7 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
         .route("/updates/{id}/install", post(updates::install))

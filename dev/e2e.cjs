@@ -228,6 +228,21 @@ async function main() {
       })
     }
 
+    await step('Turn the IOMMU off later, then not after all', async () => {
+      await page.goto(base + '/#/engines/halogen/hardware')
+      const card = page.getByRole('button', { name: /IOMMU off/ })
+      await card.click()
+      await visible(dialog(page).getByText(/Less protection/))
+      await shot('iommu-dialog')
+      await dialog(page).getByRole('radio', { name: 'Restart at a time I choose' }).check()
+      await at.dialogOk(page, 'Restart later').click()
+      await visible(page.getByText('The IOMMU is turned off at the next restart of the machine.'))
+      await shot('iommu-waits')
+      await button(page, 'Don’t change it').click()
+      await page.getByText('The IOMMU is turned off at the next restart').waitFor({ state: 'detached' })
+      check(await card.getAttribute('aria-pressed') === 'false', 'The IOMMU should still be on')
+    })
+
     await step('Create an API key', async () => {
       await at.nav(page, 'Credentials').click()
       await at.tab(page, 'API keys').click()

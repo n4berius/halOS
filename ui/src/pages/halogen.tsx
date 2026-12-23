@@ -1,12 +1,12 @@
 // The engine page. Changes stay in a draft until "Restart and apply", also while you visit another page.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { post, put, type Config, type EngineDetail, type Estimate, type InstalledModel, type Models, type NpuModel, type Setting } from '../api'
+import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type Updates } from '../api'
 import { Progress, StartStop, restart, use } from '../engine'
 import { gib, num } from '../format'
-import { activeJobs, ask, explain, go, refresh, say, useGet, useStore } from '../store'
-import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, Tabs, Toggle, Wait, part } from '../ui'
+import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
+import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch } from './models'
-import { UpdatesPanel } from './updates'
+import { UpdatesPanel, WhenFields, day, seconds } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
 
@@ -101,7 +101,7 @@ export function Halogen({ sub }: { sub: string[] }) {
 
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
         model={<ModelRow detail={data} installed={models.data?.installed ?? []} />} />}
-      {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} />}
+      {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} changed={() => { reset(); reload() }} />}
       {tab === 'loom' && <Loom loom={loom} rows={rows(visible.filter((s) => s.only === 'loom'))} models={models.data} detail={data} />}
       {tab === 'version' && <UpdatesPanel only={data.id} />}
       {tab === 'log' && <Log id={id} body={now.state + now.version} />}
@@ -221,16 +221,27 @@ function Extra({ config, saved, edit, known }: { config: Config; saved: Config; 
   )
 }
 
-function Hardware({ data, config, edit }: { data: EngineDetail; config: Config; edit: (c: Partial<Config>) => void }) {
+function Hardware({ data, config, edit, changed }: { data: EngineDetail; config: Config; edit: (c: Partial<Config>) => void; changed: () => void }) {
   const { overview } = useStore()
+  const iommu = useGet<Iommu>('/iommu', '', 10000)
+  const [turn, setTurn] = useState<'off' | 'on' | null>(null)
+  const io = iommu.data
+  const waits = !!io && io.off !== io.off_next
+  const done = () => { iommu.reload(); changed() }
   const mode = data.modes.find((m) => m.id === config.mode)
   const jobFor = (n: NpuModel) => activeJobs(overview).find((j) => j.model === n.id || j.title.includes(n.name))
   const flip = (n: NpuModel, on: boolean) => edit({ npu_models: on ? [...config.npu_models, n.id] : config.npu_models.filter((x) => x !== n.id) })
   return (
     <>
-      <p class="mut lead">The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing this restarts the engine.</p>
-      <div class="g3" role="group" aria-label="What the engine runs on">{data.modes.map((m) => <button key={m.id} type="button" class="pick" aria-pressed={m.id === config.mode} onClick={() => edit({ mode: m.id })}><h2>{m.name}</h2><span class="mut sm">{m.text}</span></button>)}</div>
-      {mode?.npu && (
+      <p class="mut lead">The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing between the first two restarts the engine.</p>
+      <div class="g3" role="group" aria-label="What the engine runs on">{data.modes.map((m) => <button key={m.id} type="button" class="pick" aria-pressed={!io?.off && m.id === config.mode} onClick={() => io?.off ? setTurn('on') : edit({ mode: m.id })}><h2>{m.name}</h2><span class="mut sm">{m.text}</span></button>)}
+        {(io?.can_change || io?.off) && <button type="button" class="pick" aria-pressed={io.off} onClick={() => { if (!io.off) setTurn('off') }}><h2>Graphics chip only, IOMMU off</h2><span class="mut sm">The model reads long prompts faster. The NPU can’t be used, and the machine has to restart.</span></button>}
+      </div>
+      {waits && <section class="note wa c"><p><b>The IOMMU is turned {io.off_next ? 'off' : 'on'} at the next restart of the machine.</b> {io.restart_at && `It restarts ${day(io.restart_at)}.`}</p>
+        <div class="r"><button type="button" class="b" onClick={() => setTurn(io.off_next ? 'off' : 'on')}>{io.restart_at ? 'Change when' : 'Restart'}</button>
+          <Btn run={async () => { await put('/iommu', { off: io.off }); done(); say('The IOMMU stays ' + (io.off ? 'off' : 'on')) }}>Don’t change it</Btn></div></section>}
+      {turn && <TurnIommu off={turn === 'off'} engine={data.name} close={() => setTurn(null)} done={done} />}
+      {mode?.npu && !io?.off && (
         <section class="pn"><h2>Models on the NPU</h2><p class="mut" style={{ margin: '4px 0 14px' }}>Each one keeps some memory for itself. Turn on only what you use.</p>
           <div class="rows">{data.npu_models.map((n) => {
             const j = jobFor(n)
@@ -246,6 +257,40 @@ function Hardware({ data, config, edit }: { data: EngineDetail; config: Config; 
         </section>
       )}
     </>
+  )
+}
+
+function TurnIommu({ off, engine, close, done }: { off: boolean; engine: string; close: () => void; done: () => void }) {
+  const [at, setAt] = useState<string | null>(null)
+  const { data } = useGet<Updates>('/updates')
+  const halos = data?.items.find((u) => u.id === 'halos')
+  const run = async () => {
+    await put('/iommu', { off, ...(at !== null && { at: seconds(at) }) })
+    if (at === null) {
+      await post('/system/power', { action: 'restart' })
+      return set({ power: 'restart' })
+    }
+    close()
+    done()
+    say('The machine restarts at the time you chose')
+  }
+  return (
+    <Dialog title={off ? 'Turn the IOMMU off?' : 'Turn the IOMMU on?'} close={close}>
+      {off ? <>
+        <p>The IOMMU is a part of the processor that keeps devices from reading memory that isn’t theirs. It costs the GPU some speed.</p>
+        <ul class="c tight" style={{ margin: 0, paddingLeft: '20px' }}>
+          <li><b>Gain:</b> prompts are read about 15% faster, as {engine}’s makers measured on one machine. Replies aren’t written faster.</li>
+          <li><b>No NPU:</b> models on the NPU are turned off. They stay on the drive.</li>
+          <li><b>Less protection:</b> a device plugged into a USB4 or PCIe port can read all of the machine’s memory. Choose this only where nobody you don’t trust can touch the machine.</li>
+        </ul>
+      </> : <p>The NPU can be used again, and devices are kept out of memory that isn’t theirs. Prompts are read a little slower. After the restart, choose here what the engine runs on.</p>}
+      {halos?.previous && <p class="note wa">Afterwards you can’t go back to halOS {halos.previous} any more, until the next update. Its place on the drive is needed for this change.</p>}
+      {halos?.downloaded && <p class="note">halOS {halos.downloaded} is downloaded, so this restart also installs it.</p>}
+      <Form ok={at === null ? 'Restart the machine' : 'Restart later'} busy="Saving" danger={off} run={run} onCancel={close}>
+        <WhenFields now="Restart the machine now" at={at} set={setAt} />
+        <p class="mut sm">Chat and connected apps stop while it restarts, and the model loads again. You can change this back at any time.</p>
+      </Form>
+    </Dialog>
   )
 }
 

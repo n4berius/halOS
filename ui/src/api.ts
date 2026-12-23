@@ -230,6 +230,16 @@ export interface PowerModes {
   watts: number | null
 }
 
+// ---- The IOMMU, which the NPU needs and which costs the GPU some speed (admin) ----
+// GET /api/iommu -> Iommu     PUT /api/iommu {off, at?} -> {}
+//   for the next start; at: restart the machine then. What it has now takes back a change that waits.
+export interface Iommu {
+  off: boolean
+  off_next: boolean // differs from off: waits for a restart of the machine
+  can_change: boolean
+  restart_at: number | null
+}
+
 // ---- Models (admin) ----
 // GET /api/models -> Models
 export interface Models {

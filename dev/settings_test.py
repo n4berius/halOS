@@ -224,6 +224,31 @@ def versions(a):
     wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)
 
 
+def iommu(a):
+    step("Turn the IOMMU off and on, now, later and not after all")
+    get = lambda: {k: v for k, v in a.api("GET", "/iommu").items()}
+    npu = lambda: a.api("GET", "/engines/halogen")["config"]["npu_models"]
+    check(get() == {"off": False, "off_next": False, "can_change": True, "restart_at": None}, f"at first: {get()}")
+    job = a.api("POST", "/models/download", {"catalog": "decider-0.8b"})["job"]
+    wait("the NPU model", lambda: any(j["id"] == job and j["state"] == "done" for j in a.api("GET", "/overview")["jobs"]), 60)
+    a.api("PUT", "/engines/halogen/config", {"mode": "both", "npu_models": ["decider-0.8b"]})
+    check(npu() == ["decider-0.8b"], "an NPU model should be on")
+    a.api("PUT", "/iommu", {"off": True, "at": int(time.time()) - 5}, expect=400)
+    check(npu() and not get()["off_next"], "a refused change may do nothing")
+    a.api("PUT", "/iommu", {"off": True, "at": int(time.time()) + 3600})
+    s = get()
+    check(not s["off"] and s["off_next"] and s["restart_at"], f"it should wait: {s}")
+    check(npu() == [], "the engine can't use the NPU after the restart")
+    a.api("PUT", "/iommu", {"off": False})
+    check(get() == {"off": False, "off_next": False, "can_change": True, "restart_at": None}, f"taken back: {get()}")
+    a.api("PUT", "/iommu", {"off": True})
+    check(not get()["off"], "nothing changes before the restart")
+    a.api("POST", "/system/power", {"action": "restart"})
+    check(get()["off"] and get()["off_next"], f"after the restart: {get()}")
+    a.api("PUT", "/iommu", {"off": False, "at": int(time.time()) + 2})
+    wait("the restart at that time", lambda: not get()["off"], 10)
+
+
 def main():
     code, run = 1, None
     with tempfile.TemporaryDirectory() as d:
@@ -238,6 +263,7 @@ def main():
             a.api("POST", "/setup", {"password": PASSWORD})
             versions(a)
             ways_in(a, run.base, os.path.join(d, "halos"))
+            iommu(a)
             address(a, run.base)
             mail(a, trusted, stranger)
             print("Every step passed.")
