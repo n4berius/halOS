@@ -1,4 +1,4 @@
-//! halOS started from the network: whether settings survive a restart, and moving them or halOS
+//! halOS started without being installed, from the network or a USB drive: whether settings survive a restart, and moving them or halOS
 //! itself onto a drive.
 
 use std::sync::Mutex;
@@ -70,8 +70,9 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             return Ok(Json(json!({ "live": false })));
         }
         let s = status(&app);
+        let install = app.env.fake_install || (!app.env.dev() && live::wants_install());
         Ok(Json(json!({
-            "live": true, "in_memory": s.in_memory, "disk": s.disk, "job": job(&app),
+            "live": true, "install": install, "in_memory": s.in_memory, "disk": s.disk, "job": job(&app),
         })))
     })
     .await

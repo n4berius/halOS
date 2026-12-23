@@ -1,7 +1,7 @@
 // Decides what to show: loading, first run, sign-in, or the pages with their frame.
 import type { ComponentType } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { get, post, type Session } from './api'
+import { get, post, type Live, type Session } from './api'
 import { bytes } from './format'
 import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useRoute, useStore } from './store'
 import { useTheme } from './theme'
@@ -13,7 +13,7 @@ import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
 import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
-import { LivePanel } from './pages/live'
+import { InstallPage, LivePanel } from './pages/live'
 import { ModelsPage } from './pages/models'
 import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
@@ -33,6 +33,8 @@ const ADMIN: Page[] = [
   { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
   { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
 ]
+// Not in the menu: it opens by itself.
+const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
 const USER: Page[] = [CHAT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
 
 const Logo = () => <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><circle cx="14" cy="14" r="10.5" stroke="currentColor" stroke-width="4" stroke-dasharray="54 12" transform="rotate(-62 14 14)" /><circle cx="14" cy="14" r="3" fill="#7d9bff" /></svg>
@@ -55,7 +57,7 @@ export function App() {
   if (to === 'keep' && code) return <Keep code={code} />
   if (s.power) return <PowerScreen />
   if (!s.session) return <main class="gate"><section class="pn c"><Brand />{error ? <><p role="alert">{error}</p><p class="mut">This page keeps trying by itself.</p></> : <p class="mut" role="status">Loading</p>}</section></main>
-  return <>{s.session.state === 'ready' ? <Frame /> : <Gate />}<AskHost /><Toasts /></>
+  return <>{s.session.state === 'ready' ? isAdmin() ? <InstallFirst /> : <Frame /> : <Gate />}<AskHost /><Toasts /></>
 }
 
 /** The first page at a new address: tells halOS that it works. */
@@ -75,12 +77,25 @@ function Keep({ code }: { code: string }) {
   )
 }
 
+/** Who started halOS to install it gets to that page first. Not again in the same tab: they may want to look around. */
+function InstallFirst() {
+  const [looked, setLooked] = useState(false)
+  useEffect(() => {
+    get<Live>('/live').then((l) => { 
+      if (!l.live || !l.install || sessionStorage.getItem('install-shown')) return
+      sessionStorage.setItem('install-shown', '1')
+      go('/install')
+    }).catch(() => {}).finally(() => setLooked(true))
+  }, [])
+  return looked ? <Frame /> : <main class="gate"><p class="mut" role="status">Loading</p></main>
+}
+
 function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
   const pages = isAdmin() ? ADMIN : USER
-  const page = pages.find((p) => p.id === first) ?? pages[0]
+  const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
   const h1 = useRef<HTMLHeadingElement>(null)
@@ -111,7 +126,7 @@ function Frame() {
       </nav>
       <main class="main">
         <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools /></div>
-        {isAdmin() && <LivePanel />}
+        {isAdmin() && page !== INSTALL && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
