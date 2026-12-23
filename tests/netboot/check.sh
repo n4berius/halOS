@@ -57,7 +57,7 @@ its_own() {
   ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
   ok "the start menu waits and names halOS" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h '^title halOS [0-9]' /boot/loader/entries/*.conf"
-  ok "the firmware's list has halOS" "efibootmgr | grep -E '^Boot[0-9A-F]+\*? halOS'"
+  ok "the firmware's list has halOS" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]+\*? halOS'"
   ok "it is called halos" "hostname | grep -x halos"
   ok "the settings opened by themselves" "halos vault status | grep -x open"
 }
