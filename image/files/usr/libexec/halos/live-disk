@@ -57,17 +57,27 @@ if [ "$what" = install ]; then
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
   # Started by systemd itself: from a script in a service, as here, SELinux doesn't give bootc the
-  # rights it needs to label the new system.
-  systemd-run --quiet --collect --wait --pipe \
-    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
-
-  cp /usr/share/halos/start-menu.cfg "$root/boot/grub2/custom.cfg"
+  # rights it needs to label the new system. SELinux doesn't let systemd take over the display
+  # either, so what bootc says goes through a file.
+  said="$work/bootc.log"
+  : > "$said"
+  tail -n +1 -f "$said" &
+  follow=$!
+  ok=yes
+  systemd-run --quiet --collect --wait \
+    --property "StandardOutput=append:$said" --property "StandardError=append:$said" \
+    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root" || ok=no
+  sleep 1
+  kill "$follow"
+  [ "$ok" = yes ] || { echo "The new system couldn't be written to the disk."; exit 1; }
 
   # The admin account. What the image says about accounts stays as it is.
   system="$(find "$root/ostree/deploy/default/deploy" -mindepth 1 -maxdepth 1 -type d)"
   data="$root/ostree/deploy/default/var"
   # bootc can leave the finished system read-only.
   mount -o remount,rw "$root"
+  mount -o remount,rw "$root/boot"
+  cp /usr/share/halos/start-menu.cfg "$root/boot/grub2/custom.cfg"
   mkdir -p "$data/home"
   mount --bind "$data" "$system/var"
   # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it.
