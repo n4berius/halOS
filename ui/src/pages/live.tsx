@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, type Live, type LiveDisk } from '../api'
 import { bytes } from '../format'
-import { ask, go, refresh, say, set, useGet } from '../store'
-import { Bar, Dialog, Field, Form, Wait } from '../ui'
+import { ask, go, refresh, say, set, useGet, useStore } from '../store'
+import { Bar, Dialog, Form, Wait } from '../ui'
+import { Account } from './account'
 
 type What = 'keep' | 'install'
 type Job = (Live & { live: true })['job']
@@ -40,10 +41,11 @@ function Working({ job }: { job: Job }) {
 }
 
 function Installed() {
+  const { session } = useStore()
   return (
     <section class="pn c" role="status">
       <h2>halOS is installed</h2>
-      <p class="mut lead">Take the USB drive out if you used one, then restart. The machine has to start from its own drive now. Sign in as halos_admin with the password you just chose.</p>
+      <p class="mut lead">Take the USB drive out if you used one, then restart. The machine has to start from its own drive now. {session!.open ? 'The page then asks you to choose the password for halos_admin. If you kept settings that have one, sign in with that.' : 'Then sign in as halos_admin with your password.'}</p>
       <div class="r"><button type="button" class="b p" onClick={() => ask({ title: 'Restart the machine?', text: 'Take the USB drive out first, if you used one. This page opens again when the machine is back, unless it gets another address. The address is on its screen.', ok: 'Restart', run: async () => { await post('/system/power', { action: 'restart' }); set({ power: 'restart' }) } })}>Restart</button></div>
     </section>
   )
@@ -56,7 +58,8 @@ function Failed({ job }: { job: Job }) {
 export function LivePanel() {
   const [soon, setSoon] = useState(false)
   const { data, reload } = useGet<Live>('/live', '', soon ? 2000 : 15000)
-  const [open, setOpen] = useState<What | null>(null)
+  const [open, setOpen] = useState<What | 'password' | null>(null)
+  const { session } = useStore()
   const state = data?.live ? data.job.state : 'none'
   const was = useRef(state)
   useEffect(() => {
@@ -74,12 +77,15 @@ export function LivePanel() {
       {data.in_memory
         ? <p class="lead"><b>A restart loses your models and settings.</b> They are in memory, which models you download also take up. Keep them on a drive, or install halOS.</p>
         : <p class="mut lead">Your models and settings are on the drive {data.disk} and stay after a restart. halOS itself still starts from the network or the USB drive until you install it.</p>}
+      {session!.open && <p class="mut lead">No password is set, so everybody on your network can use and change this halOS.</p>}
       {state === 'failed' && <Failed job={job} />}
       <div class="r">
         <button type="button" class="b p" onClick={() => setOpen('install')}>Install halOS</button>
         {data.in_memory && <button type="button" class="b" onClick={() => setOpen('keep')}>Keep models and settings on a drive</button>}
+        {session!.open && <button type="button" class="b" onClick={() => setOpen('password')}>Choose a password</button>}
       </div>
-      {open && <Dialog title={open === 'install' ? 'Install halOS' : 'Keep models and settings on a drive'} close={() => setOpen(null)}>
+      {open === 'password' && <Dialog title="Choose a password" close={() => setOpen(null)}><Account cancel={() => setOpen(null)} /></Dialog>}
+      {open && open !== 'password' && <Dialog title={open === 'install' ? 'Install halOS' : 'Keep models and settings on a drive'} close={() => setOpen(null)}>
         <Pick what={open} close={() => setOpen(null)} begun={() => { setOpen(null); setSoon(true); reload(); refresh() }} />
       </Dialog>}
     </section>
@@ -93,13 +99,10 @@ function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; clo
   const [name, setName] = useState('')
   const [fresh, setFresh] = useState(false)
   const [sure, setSure] = useState(false)
-  const [password, setPassword] = useState('')
-  const [again, setAgain] = useState('')
   const disk = data?.disks.find((d) => d.name === name)
   const erase = !!disk && (disk.has !== 'halos' || fresh)
   const run = async () => {
-    if (what === 'install' && password !== again) throw new Error('The two passwords don’t match.')
-    await post('/live/begin', { what, disk: name, keep: !erase, erase, ...(what === 'install' && { password }) })
+    await post('/live/begin', { what, disk: name, keep: !erase, erase })
     begun()
   }
   return (
@@ -112,13 +115,9 @@ function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; clo
             ))}
           </div>
           {disk?.has === 'halos' && <div role="radiogroup" aria-label="What is on the drive">
-            <label class="radio"><input type="radio" name="fresh" checked={!fresh} onChange={() => { setFresh(false); setSure(false) }} /><span class="fill">Keep the models and settings on it<br /><span class="mut sm">{what === 'install' ? 'The installed halOS uses them.' : 'They replace the ones you have now, so you sign in again.'}</span></span></label>
+            <label class="radio"><input type="radio" name="fresh" checked={!fresh} onChange={() => { setFresh(false); setSure(false) }} /><span class="fill">Keep the models and settings on it<br /><span class="mut sm">{what === 'install' ? 'The installed halOS uses them.' : 'They replace the ones you have now, and you sign in with the password they have.'}</span></span></label>
             <label class="radio"><input type="radio" name="fresh" checked={fresh} onChange={() => setFresh(true)} /><span class="fill">Erase it and start new</span></label>
           </div>}
-          {what === 'install' && disk && <>
-            <Field label="Password for halos_admin" type="password" auto="new-password" min={8} value={password} set={setPassword} help="For the installed system. At least 8 characters." />
-            <Field label="The same password again" type="password" auto="new-password" min={8} value={again} set={setAgain} />
-          </>}
           {erase && what === 'install' && <p class="mut sm">The installed halOS starts without the models, users and settings you have now.</p>}
           {erase && <label class="radio"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.currentTarget.checked)} /><span class="fill">Erase everything on {disk.model}, {bytes(disk.bytes)}. This can’t be undone.</span></label>}
         </Form>

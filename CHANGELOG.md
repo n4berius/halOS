@@ -2,7 +2,8 @@
 
 ## 0.0.3
 
-- Installs from a browser: pick the drive and a password there, and restart when it is done.
+- Installs from a browser: pick the drive there, and restart when it is done.
+- Needs no password while you only try it. After an install, the first page asks you to choose the password for halos_admin.
 - Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.
 - Shows and changes the machine's address in the browser. If the new address doesn't work, the old one comes back by itself.
 - Goes back to the version before an update, for halOS and for each engine.
