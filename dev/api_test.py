@@ -302,6 +302,9 @@ class Test:
         step("Keep conversations over a restart, then turn it off")
         d = a.api("GET", "/engines/halogen")["config"]
         used = lambda: a.api("GET", "/models")["disk"]["cache"]
+        if self.model["id"] == "qwen3.8-27b":
+            e = a.api("PUT", "/engines/halogen/config", {**d, "values": {"HALOGEN_CTX": "524288"}}, expect=400)["error"]
+            check("at most 262144" in e, f"this model can't: {e}")
         for on in ("1", "0"):
             t = int(time.time())
             a.api("PUT", "/engines/halogen/config", {**d, "values": {**d["values"], "HALOGEN_CACHE_DIR": on, "HALOGEN_CACHE_DISK_GIB": "32"}})
@@ -425,6 +428,12 @@ class Test:
         before = self.fake()["stats"]["dropped"]
         self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5"})["job"])
         check(self.fake(fail_every=0)["stats"]["dropped"] > before, "the stand-in dropped nothing, so this tested nothing")
+        step("Two models that share a file")
+        check([m["id"] for m in a.api("GET", "/models")["installed"] if m["repo"].endswith("a3b-ht5")] == ["qwen4-35b-a3b-ht5"], "ht5 is one of the engine file's own models")
+        before = self.fake()["stats"]["bytes"]
+        self.finish(a.api("POST", "/models/download", {"catalog": "qwen4-35b-a3b"})["job"])
+        came = (self.fake()["stats"]["bytes"] - before) / 1e6
+        check(came < 30, f"{came:.0f} MB came, so the lookup table of 24 MB was downloaded again")
         step("Community makers and the Loom catalog, with their labels")
         made = {m["maker"]: m["models"] for m in a.api("GET", "/models/makers")["makers"]}
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
@@ -463,6 +472,13 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": first["id"]})
         self.running(after=t)
+        d = a.api("GET", "/engines/halogen")
+        s = next(s for s in d["settings"] if s["key"] == "HALOGEN_CTX")
+        check(s["max"] == 1048576 and s["choices"][-1]["value"] == "1048576" and s["note"]["above"] == 262144, f"a model of this family can be stretched: {s}")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", {**d["config"], "values": {"HALOGEN_CTX": "1048576"}})
+        self.running(after=t)
+        check("HALOGEN_ROPE_YARN=4" in a.api("GET", "/engines/halogen/command")["text"].replace("'", ""), "a million tokens need YaRN here")
         later = self.finish(a.api("POST", f"/models/{first['id']}/update", {"at": int(time.time()) + 3600})["job"])
         check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
         u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")

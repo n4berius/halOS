@@ -710,6 +710,24 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
             .map(|p| (p.value.clone(), p.label.clone()))
             .collect(),
     };
+    let reach = m.and_then(|m| m.reach).unwrap_or_default();
+    let is_context = e.memory.as_ref().is_some_and(|x| x.context == s.env);
+    let loom = m.is_some_and(|m| m.format == Format::Loom);
+    let mut most = s.max;
+    let mut note = Value::Null;
+    if is_context && loom {
+        note = json!({ "above": 0, "text": "This package chooses the longest conversation it was made for. Set this only to make it shorter." });
+    } else if is_context {
+        choices.retain(|c| c.0.parse().is_ok_and(|n: u64| n <= reach.most));
+        most = Some(reach.most as f64);
+        if reach.most > reach.native {
+            note = json!({ "above": reach.native, "text": format!(
+                "Longer than {} tokens, this model works outside what it was trained for (YaRN). Halogen \
+                 measured slightly worse answers, in short conversations too, and about 10% slower writing \
+                 from 8,000 tokens on. Use it only if you need it. Reading a million tokens the first time \
+                 takes about 18 minutes.", with_commas(&reach.native.to_string())) });
+        }
+    }
     if !choices.is_empty() && !default.is_empty() && !choices.iter().any(|c| c.0 == default) {
         // A number between the common ones, such as what just fits in memory.
         let at = choices
@@ -735,7 +753,7 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
         .collect();
     json!({
         "key": s.env, "group": s.group, "label": s.label, "help": s.help, "kind": kind,
-        "default": to_web(e, &s.env, &default), "choices": choices, "min": s.min, "max": s.max,
+        "default": to_web(e, &s.env, &default), "choices": choices, "min": s.min, "max": most, "note": note,
         "advanced": s.advanced, "only": s.only,
     })
 }
@@ -839,6 +857,9 @@ pub async fn set_config(
         let e = app.engine(&id).map_err(bad)?;
         let c = choice(&e, w).map_err(bad)?;
         must_be_here(&app, &e, &c)?;
+        // Such as a conversation longer than this model can take.
+        let m = c.model.as_deref().and_then(|m| e.model(m).ok());
+        unit::variables(&e, m, &c, "", app.memory_gib()).map_err(bad)?;
         let cache = unit::keeps_cache(&e, &c);
         let active = app.change_config(|conf| {
             conf.engines.insert(id.clone(), c);

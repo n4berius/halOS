@@ -129,6 +129,7 @@ export interface Setting {
   min?: number
   max?: number
   advanced: boolean // hidden until "Show all settings"
+  note?: { above: number; text: string } | null // to show while the value is above this
   only: 'loom' | 'native' | null // show only when the chosen model has that format
 }
 export interface Mode {
