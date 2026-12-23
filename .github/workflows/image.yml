@@ -82,7 +82,7 @@ jobs:
           retention-days: 14
       # For the job below.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/release-')
         with:
           name: system-image
           path: output/image
@@ -92,7 +92,7 @@ jobs:
   # Only what passed the test. Installed machines follow the tag "edge", which moves only with a
   # release. It runs nothing of what was built: only this job may write to the registry.
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/release-')
     needs: [checks, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -116,6 +116,8 @@ jobs:
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # As it is, so that a machine installed from this USB image isn't offered it as an update.
-          for tag in main "$version-${GITHUB_SHA::7}"; do
+          tags=("$version-${GITHUB_SHA::7}")
+          [ "$GITHUB_REF" != refs/heads/main ] || tags+=(main)
+          for tag in "${tags[@]}"; do
             skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done

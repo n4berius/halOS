@@ -29,7 +29,7 @@ const CATALOG: Base[] = [
   { id: 'qwen38-flash-next', name: 'Qwen3.8-Flash-Next', text: "Halogen's main model, and the strongest choice for coding agents and long conversations.", repo: 'peonist-ai/halogen-qwen3.8-flash-next', gib: 62.1, download: 113 * GB, speed: '100 tokens a second', tags: [], format: 'native' },
   { id: 'qwen4-35b-ht4', name: 'Qwen4-35B-A3B (4-bit)', text: 'Fast and light. Serves many people or agents at once, and can read images.', repo: 'peonist-ai/halogen-qwen4-35b-a3b-ht4', gib: 17, download: 37.5 * GB, speed: '161 tokens a second', tags: ['Reads images'], format: 'native' },
   { id: 'qwen38-27b', name: 'Qwen3.8-27B', text: 'The smallest download. Can read images.', repo: 'peonist-ai/halogen-qwen3.8-27b-ht4', gib: 12.8, download: 13.7 * GB, speed: '38 tokens a second', tags: ['Reads images'], format: 'native' },
-  { id: 'loom-gpt-oss-20b', name: 'gpt-oss 20B', text: 'A ready-made Loom package. A good all-round helper.', repo: 'peonist-ai/loom-gpt-oss-20b', gib: 14, download: 13.2 * GB, speed: '', tags: ['Loom'], format: 'loom' },
+  { id: 'loom-gpt-oss-20b', name: 'gpt-oss 20B', text: 'A ready-made Loom package. A good all-round helper.', repo: 'peonist-ai/loom-gpt-oss-20b', gib: 14, download: 13.2 * GB, speed: '', tags: [], format: 'loom' },
 ]
 
 const world = () => ({

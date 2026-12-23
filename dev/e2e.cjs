@@ -38,7 +38,7 @@ const at = {
   signOut: (p) => button(p, 'Sign out'),
   // Frame
   nav: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }),
-  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).getByRole('link'),
+  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).locator('a[href^="#/"]'), // the pages, without the link to GitHub
   title: (p, name) => p.getByRole('heading', { level: 1, name, exact: true }),
   tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
   // Models: a card is a section with the model's name as its heading
