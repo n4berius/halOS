@@ -281,7 +281,7 @@ function TurnIommu({ off, engine, close, done }: { off: boolean; engine: string;
         <ul class="c tight" style={{ margin: 0, paddingLeft: '20px' }}>
           <li><b>Gain:</b> prompts are read about 15% faster, as {engine}’s makers measured on one machine. Replies aren’t written faster.</li>
           <li><b>No NPU:</b> models on the NPU are turned off. They stay on the drive.</li>
-          <li><b>Less protection:</b> a device plugged into a USB4 or PCIe port can read all of the machine’s memory. Choose this only where nobody you don’t trust can touch the machine.</li>
+          <li><b>Less protection:</b> a device plugged into a USB4 port can read all of the machine’s memory. Choose this only where nobody you don’t trust can touch the machine.</li>
         </ul>
       </> : <p>The NPU can be used again, and devices are kept out of memory that isn’t theirs. Prompts are read a little slower. After the restart, choose here what the engine runs on.</p>}
       {halos?.previous && <p class="note wa">Afterwards you can’t go back to halOS {halos.previous} any more, until the next update. Its place on the drive is needed for this change.</p>}
