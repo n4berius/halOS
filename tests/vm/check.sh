@@ -44,6 +44,8 @@ ok "the network can reach them" "firewall-cmd --query-service=http"
 ok "nothing else is open but SSH and finding the machine" "[ -z \"\$(firewall-cmd --list-ports)\" ] && ! firewall-cmd --list-services | tr ' ' '\n' | grep -vxE 'ssh|mdns|dhcpv6-client|https?'"
 ok "a wrong password is refused on the web" "! web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"not the password\"}'"
 ok "halos_admin signs in on the web" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
+ok "a password set at the machine ends the sign-ins from before" "web /api/users && echo 'halos_admin:vm test password' | chpasswd && ! web /api/users"
+ok "the new password signs in" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
 ok "the web lists Halogen" "web /api/overview | jq -e '.engines[] | select(.id == \"halogen\")'"
 
 case "$stage" in

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
 
 use crate::live;
 use crate::system::{self, ADMIN, SECURE, run_with_input};
@@ -28,6 +29,12 @@ fn hash_in(shadow: &str) -> Option<&str> {
 fn hash() -> Result<Option<String>> {
     let shadow = fs::read_to_string(SHADOW).with_context(|| format!("couldn't read {SHADOW}"))?;
     Ok(hash_in(&shadow).map(str::to_owned))
+}
+
+/// Tells one password from the next without giving its hash away. It also changes when the password is
+/// set outside the web UI. None: there is no password.
+pub fn fingerprint() -> Result<Option<String>> {
+    Ok(hash()?.map(|h| system::hex(&Sha256::digest(h.as_bytes()))))
 }
 
 fn kept() -> PathBuf {

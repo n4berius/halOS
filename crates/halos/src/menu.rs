@@ -277,7 +277,9 @@ fn password() -> Result<String> {
         bail!("the two didn't match");
     }
     admin::set_password(&new)?;
-    Ok(format!("The {ADMIN} password is changed."))
+    Ok(format!(
+        "The {ADMIN} password is changed. Browsers have to sign in again."
+    ))
 }
 
 fn install() -> Result<String> {
