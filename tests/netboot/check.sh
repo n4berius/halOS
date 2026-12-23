@@ -49,7 +49,7 @@ registry() {
 }
 web_install() { # keep, erase
   ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
-  ok "the web UI starts an install" "web live/begin '{\"what\":\"install\",\"disk\":\"vda\",\"keep\":$1,\"erase\":$2,\"password\":\"vm-test-password\"}'"
+  ok "the web UI starts an install" "web live/begin '{\"what\":\"install\",\"disk\":\"vda\",\"keep\":$1,\"erase\":$2,\"code\":\"4821\",\"password\":\"vm-test-password\"}'"
   ok "halOS installs itself" "web_job_done"
 }
 its_own() {
@@ -130,7 +130,7 @@ case "$stage" in
     engine
     # As the web UI does it. halosd restarts on the way, and must still know who is signed in.
     ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
-    ok "the web UI starts to keep a disk" "web live/begin '{\"what\":\"keep\",\"disk\":\"vda\",\"keep\":false,\"erase\":true}'"
+    ok "the web UI starts to keep a disk" "web live/begin '{\"what\":\"keep\",\"disk\":\"vda\",\"keep\":false,\"erase\":true,\"code\":\"4821\"}'"
     ok "models and settings move to a disk" "web_job_done"
     ok "they are on the disk" "halos live | jq -e '.disk == \"vda\" and (.in_memory | not)'"
     ok "the settings are encrypted" "cryptsetup status halos-secure | grep LUKS2 && halos vault status | grep -x open"

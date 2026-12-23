@@ -17,6 +17,8 @@ use crate::auth::Admin;
 /// While developing: what is pretended to run and since when, and the drive in use.
 #[derive(Default)]
 pub struct Pretend {
+    /// Not pretended: wrong codes since the start or the last right one.
+    wrong_codes: Mutex<u32>,
     job: Mutex<Option<(String, u64)>>,
     disk: Mutex<Option<String>>,
 }
@@ -110,10 +112,40 @@ fn only_live(app: &App) -> Answer<()> {
     )
 }
 
+/// Four digits are enough because guessing stops here soon.
+const MOST_WRONG: u32 = 10;
+
+fn check_code(app: &App, typed: &str) -> Answer<()> {
+    let right = if app.env.dev() {
+        Some("1234".to_owned())
+    } else {
+        live::erase_code()
+    };
+    let mut wrong = lock(&app.live.wrong_codes);
+    if *wrong >= MOST_WRONG {
+        return refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong codes. Use the menu on the machine's display, or restart the machine.",
+        );
+    }
+    if right.is_some_and(|r| r == typed.trim()) {
+        *wrong = 0;
+        return Ok(());
+    }
+    *wrong += 1;
+    refuse(
+        StatusCode::FORBIDDEN,
+        "That isn't the code on the machine's display.",
+    )
+}
+
 #[derive(Deserialize)]
 pub struct Begin {
     /// "keep": models and settings on a drive. "install": halOS too.
     what: String,
+    /// From the machine's display. Only for erasing.
+    #[serde(default)]
+    code: String,
     #[serde(flatten)]
     request: Request,
 }
@@ -140,6 +172,9 @@ pub async fn begin(
                 StatusCode::BAD_REQUEST,
                 "Say whether to keep or to erase what is on the drive.",
             );
+        }
+        if b.request.erase {
+            check_code(&app, &b.code)?;
         }
         if app.env.dev() {
             if job(&app).state == JobState::Running {

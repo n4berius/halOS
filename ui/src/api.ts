@@ -143,8 +143,8 @@ export interface Estimate {
 // ---- Started without being installed, from the network or a USB drive (admin) ----
 // GET  /api/live -> Live
 // GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
-// POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase} -> {}
-//   exactly one of keep (only where has is "halos") and erase
+// POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, code?} -> {}
+//   exactly one of keep (only where has is "halos") and erase, which takes the code on the machine's display
 export type Live = { live: false } | {
   live: true
   install: boolean // started to install halOS, so that comes first
@@ -153,6 +153,10 @@ export type Live = { live: false } | {
   job: { state: 'none' | 'running' | 'done' | 'failed'; what: 'keep' | 'install' | null; log: string[] }
 }
 export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' }
+
+// ---- SSH (admin) ----
+// GET /api/ssh -> Ssh     PUT /api/ssh {on} -> {}
+export interface Ssh { on: boolean; can_change: boolean /* not until halOS is installed */ }
 
 // ---- HTTPS (admin) ----
 // GET    /api/https -> Https

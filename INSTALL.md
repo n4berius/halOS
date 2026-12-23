@@ -24,7 +24,7 @@ If you want Secure Boot on, use the USB drive.
 2. Write it to a USB drive, for example with [balenaEtcher](https://etcher.balena.io). This erases the USB drive.
 3. Start the machine from it and choose **Install halOS on this machine**.
 4. Choose where to set it up: in a browser, at the address on the display, or with the machine's own keyboard.
-5. Choose the drive and confirm. It takes a few minutes. Then restart, and take the USB drive out.
+5. Choose the drive and confirm. If a drive is erased from a browser, halOS asks for the four digits on the machine's display. It takes a few minutes. Then restart, and take the USB drive out.
 
 ## From the network
 

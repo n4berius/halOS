@@ -87,6 +87,8 @@ if [ "$what" = install ]; then
   [ "$keep" = yes ] || hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
   chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   echo halos > "$system/etc/hostname"
+  # SSH stays as it is here: off, unless the start came with a password. See crates/halos/src/ssh.rs.
+  if [ -e /etc/halos/ssh-off ]; then mkdir -p "$system/etc/halos"; : > "$system/etc/halos/ssh-off"; fi
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"
   umount "$system/var"
 fi
