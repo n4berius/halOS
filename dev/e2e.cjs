@@ -194,6 +194,8 @@ async function main() {
     })
 
     const chat = async (text) => {
+      const menu = button(page, 'Menu')
+      if (await menu.isVisible()) await menu.click()
       await at.nav(page, 'Chat').click()
       await at.message(page).fill(text)
       const before = await at.replies(page).count() // an earlier reply in the same chat is already done
@@ -210,6 +212,15 @@ async function main() {
       check(reply.length > 40, 'The reply is too short: ' + reply)
     })
 
+    // What the chat says about its tokens: context, speed, in, out.
+    const counts = async () => {
+      const text = await page.locator('.use summary').innerText()
+      const [, context, , read, wrote] = text.match(/Context (under 1|\d+)%\s+([\d.,]+) tokens\/s\s+([\d.,]+K?) in\s+([\d.,]+K?) out/) ?? []
+      check(context && read !== '0' && wrote !== '0', 'The numbers of the chat are missing: ' + text)
+      return text
+    }
+    const number = async (name) => Number((await page.locator('.use dl > div').filter({ hasText: name }).locator('dd').innerText()).split(' ')[0].replaceAll(',', ''))
+
     await step('Reload: the chat is among the past ones, and goes on', async () => {
       await page.reload()
       await visible(at.message(page))
@@ -217,7 +228,13 @@ async function main() {
       await button(page, 'Past chats').click()
       await button(page, 'Open Hello there').click()
       await visible(at.reply(page))
+      await counts()
+      await page.locator('.use summary').click()
+      const [read, wrote] = [await number('Tokens in'), await number('Tokens out')]
       await chat('And again')
+      await counts()
+      check(await number('Tokens in') > read && await number('Tokens out') > wrote, 'The numbers must grow with the chat')
+      check(await number('Context used') < await number('Tokens in') + await number('Tokens out'), 'The context holds each message once')
       await button(page, 'Past chats').click()
       await visible(button(page, 'Open Hello there').first())
       check(await button(page, 'Open Hello there').count() === 1, 'The chat that went on is there once')
@@ -225,6 +242,20 @@ async function main() {
       await at.dialogOk(page, 'Delete').click()
       await visible(page.getByText('None yet.'))
       await button(page, 'Back to chat').click()
+    })
+
+    await step('On a phone: the message box stays above the keyboard, and only the messages scroll', async () => {
+      const size = page.viewportSize()
+      await page.setViewportSize({ width: 360, height: 740 })
+      await chat('Hello from a phone')
+      await page.setViewportSize({ width: 360, height: 400 }) // what a keyboard leaves
+      await until('the box to be in sight', 5, () => page.evaluate(() => {
+        const box = document.querySelector('.ask form').getBoundingClientRect(), list = document.querySelector('.msgs')
+        const root = document.documentElement
+        return box.bottom <= innerHeight && root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth && list.clientHeight > 100 && list.scrollHeight - list.scrollTop - list.clientHeight < 5
+      }))
+      await page.setViewportSize(size)
+      await button(page, 'New chat').click()
     })
 
     await step('Send a picture', async () => {

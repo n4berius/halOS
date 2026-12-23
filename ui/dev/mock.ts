@@ -120,7 +120,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, context: w.engine.state === 'running' ? 262144 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -178,6 +178,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null }
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
+  if (r === 'GET /shares') return [{ id: 'a1', name: 'backups on nas.local', kind: 'smb', server: 'nas.local', folder: 'backups', user: 'maria', domain: '' }]
   if (r === 'GET /backup/auto') return { share: 'a1', share_name: 'backups on nas.local', folder: 'halos', weekly: false, keep: 14, last: now() - 30000, error: '' }
   if (/^\w+ \/backup\/auto/.test(r)) return {}
   if (r === 'POST /backup') return { halos_backup: 1 }
@@ -253,7 +254,7 @@ async function chat(res: ServerResponse) {
   const pause = () => new Promise((r) => setTimeout(r, 15))
   for (const x of 'The person wants a short explanation. I should give an example with code.'.match(/\S+\s*/g)!) { if (!open) return; out({ reasoning_content: x }); await pause() }
   for (const x of REPLY.match(/\s*\S+/g)!) { if (!open) return; out({ content: x }); await pause() }
-  res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings: { predicted_n: 120, predicted_per_second: 98.4 } }) + '\n\ndata: [DONE]\n\n')
+  res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], timings: { prompt_n: 210, cache_n: 9400, predicted_n: 120, predicted_per_second: 98.4 } }) + '\n\ndata: [DONE]\n\n')
   res.end()
 }
 

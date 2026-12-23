@@ -6,6 +6,8 @@ export function bytes(n: number): string {
   return num(n / 1e12, 2) + ' TB'
 }
 export const gib = (n: number) => num(n, 1) + ' GB'
+/** 940, 40.1K, 1.2M */
+export const short = (n: number) => n.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 export function tokens(n: number): string {
   if (n >= 1e9) return num(n / 1e9, 1) + ' billion'
   if (n >= 1e6) return num(n / 1e6, 1) + ' million'
