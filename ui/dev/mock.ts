@@ -170,7 +170,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
   if (r === 'POST /backup') return { halos_backup: 1 }
-  if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model' }] }
+  if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model', repo: 'sample/model', refusals_removed: false }] }
   if (r === 'GET /recovery-key') return { made: false }
   if (r === 'POST /recovery-key') return { key: Array(8).fill('cbdefghi').join('-') }
   if (r === 'GET /updates' || r === 'POST /updates/check') {

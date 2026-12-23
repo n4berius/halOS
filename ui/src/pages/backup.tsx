@@ -1,6 +1,6 @@
 // Saving every setting in one file, and putting them back.
 import { useState } from 'preact/hooks'
-import { post } from '../api'
+import { post, type MissingModel } from '../api'
 import { refresh, say } from '../store'
 import { Dialog, Field, Form } from '../ui'
 import { download } from './models'
@@ -49,11 +49,11 @@ function Save({ name, close }: { name: string; close: () => void }) {
 function Restore({ close }: { close: () => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
-  const [missing, setMissing] = useState<{ id: string; name: string }[] | null>(null)
+  const [missing, setMissing] = useState<MissingModel[] | null>(null)
   const run = async () => {
     let content: unknown
     try { content = JSON.parse(await file!.text()) } catch { throw new Error('That isn’t a halOS backup file.') }
-    const r = await post<{ missing: { id: string; name: string }[] }>('/backup/restore', { password, file: content })
+    const r = await post<{ missing: MissingModel[] }>('/backup/restore', { password, file: content })
     await refresh()
     if (r.missing.length) return setMissing(r.missing)
     close()
@@ -77,7 +77,9 @@ function Restore({ close }: { close: () => void }) {
   )
 }
 
-function Missing({ id, name }: { id: string; name: string }) {
+function Missing({ id, name, repo, refusals_removed }: MissingModel) {
   const [started, setStarted] = useState(false)
-  return <div class="r"><b class="fill">{name}</b><button type="button" class="b" disabled={started} aria-label={'Download ' + name} onClick={() => { setStarted(true); download({ catalog: id }, false).catch((e) => { setStarted(false); say(e.message, true) }) }}>{started ? 'Downloading' : 'Download'}</button></div>
+  const run = async () => { await download({ catalog: id }, false); setStarted(true) }
+  const begin = async () => refusals_removed ? ask({ title: 'Download ' + name + '?', text: '', ok: 'Accept and download', removed: repo, run }) : run()
+  return <div class="r"><b class="fill">{name}</b>{refusals_removed && <Chip kind="er">Refusals removed</Chip>}{started ? <span class="mut">Downloading</span> : <Btn busy="Starting" label={'Download ' + name} run={begin}>Download</Btn>}</div>
 }

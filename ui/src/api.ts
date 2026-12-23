@@ -198,7 +198,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
-// POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}
+// POST /api/backup/restore {password, file} -> {missing: MissingModel[]}   models to get with /models/download {catalog: id}
 
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
@@ -268,6 +268,7 @@ export interface InstalledModel {
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
 }
+export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
 // POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}

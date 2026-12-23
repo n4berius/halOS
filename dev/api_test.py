@@ -492,7 +492,10 @@ def from_the_network(saved):
         r = a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
         check(len(r["missing"]) >= 2, f"a new machine has none of the models: {r}")
         check(a.api("GET", "/overview")["engines"][0]["state"] == "stopped", "the engine can't start without its model")
-        a.api("POST", "/models/download", {"catalog": r["missing"][0]["id"]})
+        m = next(m for m in r["missing"] if m["refusals_removed"])
+        a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)
+        a.api("POST", "/models/accept", {"repo": m["repo"]})
+        a.api("POST", "/models/download", {"catalog": m["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
         drive = {"disk": "nvme0n1", "keep": False, "erase": True}
