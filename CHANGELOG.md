@@ -7,6 +7,7 @@
 - Goes back to the version before an update, for halOS and for each engine.
 - Moves to HTTPS by itself when you open its name. The machine's address stays on http, as a way in if the certificate fails.
 - Keeps the last week of its charts over a restart.
+- Runs from a USB drive without being installed or needing a network to start, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
 - **Security:** a model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
 - **Security:** API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
 
@@ -15,7 +16,6 @@
 - Has HTTPS with a free certificate from Let's Encrypt, which renews by itself: through Cloudflare, Porkbun, Namecheap, Hetzner, DigitalOcean, deSEC or DuckDNS, or over port 80.
 - Saves all settings, users and API keys in one file, locked with a password, and restores them.
 - Runs from the network through netboot.xyz without being installed, and installs from there.
-- A USB image does the same without a network, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
 - When it runs from the network, says so on every page, and can keep models and settings on a drive or install halOS from the browser.
 
 ## 0.0.1
