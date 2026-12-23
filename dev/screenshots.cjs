@@ -94,6 +94,7 @@ async function take(browser, base, blank, { name, page: to, dark = false, size =
     await page.evaluate((hash) => { location.hash = hash }, '#/' + to)
     await page.waitForTimeout(1200) // for the data and charts of the page
     await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); return document.fonts.ready })
+    if (await page.getByText('The mock has no answer').count()) throw new Error(`The sample data lacks something that ${to} asks for.`)
     const png = await page.screenshot()
     await page.unrouteAll({ behavior: 'ignoreErrors' }) // the page keeps asking for news
     await save(blank, name, png)

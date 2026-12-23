@@ -162,8 +162,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212 }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
-  if ((m = r.match(/^GET \/usage\?range=(.+)$/))) {
-    const part = { '7d': 0.2, '30d': 0.6 }[m[1]] ?? 1
+  if (r === 'GET /usage') {
+    const part = { '7d': 0.2, '30d': 0.6 }[q.get('range')!] ?? 1
     const row = (kind: UsageRow['kind'], id: string, name: string, owner: string, total: number, last: number | null) => ({ kind, id, name, owner, removed: false, input: Math.round(total * 0.88 * part), output: Math.round(total * 0.12 * part), requests: Math.round((total * part) / 4200), last_used: last })
     const rows = [...w.users.map((u) => row('user', u.name, u.name, '', u.tokens_month * 3, now() - 300)), ...w.keys.map((k) => row(k.kind === 'service' ? 'service' : 'key', k.id, k.name, k.owner, k.tokens_month * 3, k.last_used))]
     const sum = (f: 'input' | 'output' | 'requests') => rows.filter((x) => x.kind !== 'key').reduce((n, x) => n + x[f], 0)
