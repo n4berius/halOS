@@ -291,7 +291,10 @@ mod tests {
     fn the_right_models_fit() {
         let v = |m, gib| verdict(m, &[], gib)["verdict"].as_str().unwrap().to_owned();
         assert_eq!(v("qwen3.8-flash-next", 125), "fits");
-        assert_eq!(v("qwen4-35b-a3b", 125), "fits");
+        for m in ["qwen4-35b-a3b", "qwen4-35b-a3b-ht5"] {
+            assert_eq!(v(m, 125), "fits");
+            assert_eq!(v(m, 62), "too_big");
+        }
         assert_eq!(v("qwen3.8-27b", 125), "fits");
         assert_eq!(v("qwen3.8-27b", 62), "fits");
         assert_eq!(v("qwen3.8-flash-next", 62), "too_big");

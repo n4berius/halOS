@@ -717,7 +717,7 @@ pub mod tests {
     fn halogen_file_is_valid() {
         let e = halogen();
         assert_eq!(e.id, "halogen");
-        assert!(e.model_required && e.models.len() == 3);
+        assert!(e.model_required && e.models.len() == 4);
         // Each checkpoint named in a model's variables is one of its files.
         for m in &e.models {
             for v in m.env.values() {

@@ -410,6 +410,12 @@ class Test:
         before = self.fake()["stats"]["dropped"]
         self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5"})["job"])
         check(self.fake(fail_every=0)["stats"]["dropped"] > before, "the stand-in dropped nothing, so this tested nothing")
+        step("Two models that share a file")
+        check([m["id"] for m in a.api("GET", "/models")["installed"] if m["repo"].endswith("a3b-ht5")] == ["qwen4-35b-a3b-ht5"], "ht5 is one of the engine file's own models")
+        before = self.fake()["stats"]["bytes"]
+        self.finish(a.api("POST", "/models/download", {"catalog": "qwen4-35b-a3b"})["job"])
+        came = (self.fake()["stats"]["bytes"] - before) / 1e6
+        check(came < 30, f"{came:.0f} MB came, so the lookup table of 24 MB was downloaded again")
         step("Community makers and the Loom catalog, with their labels")
         made = {m["maker"]: m["models"] for m in a.api("GET", "/models/makers")["makers"]}
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")

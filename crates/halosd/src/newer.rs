@@ -265,6 +265,32 @@ pub fn reuse(app: &App, e: &Engine, m: &Model) -> Result<()> {
     Ok(())
 }
 
+/// Files that another model here has too, such as a lookup table both versions of a model read. They
+/// are on the drive once, and each hash is checked like that of a download.
+pub fn borrow(app: &App, e: &Engine, m: &Model, to: &Path) -> Result<()> {
+    for f in &m.files {
+        let new = to.join(&f.path);
+        if new.exists() {
+            continue;
+        }
+        let twin = e
+            .all_models()
+            .filter(|o| o.id != m.id && installed(app, e, o))
+            .find_map(|o| {
+                let same = o.files.iter().find(|x| x.sha256 == f.sha256)?;
+                let old = folder_in(&app.env.models, e, o).join(&same.path);
+                fs::symlink_metadata(&old)
+                    .is_ok_and(|x| x.is_file())
+                    .then_some(old)
+            });
+        if let Some(old) = twin {
+            fs::create_dir_all(new.parent().context("no folder")?)?;
+            fs::hard_link(&old, &new)?;
+        }
+    }
+    Ok(())
+}
+
 /// Whether the new version is in place already, after a stop in the middle.
 pub fn swapped(app: &App, e: &Engine, m: &Model) -> bool {
     !staged(app, &m.id).exists()
