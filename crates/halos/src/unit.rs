@@ -213,7 +213,12 @@ mod tests {
             variables(&e, chosen_model(&e, &c).unwrap(), &c, "k", 128)
         };
         assert_eq!(with("HALOGEN_NEW_THING").unwrap()["HALOGEN_NEW_THING"], "1");
-        for bad in ["LD_PRELOAD", "HALOGEN_PORT", "HALOGEN_API_KEY", "HALOGEN_CHECKPOINT"] {
+        for bad in [
+            "LD_PRELOAD",
+            "HALOGEN_PORT",
+            "HALOGEN_API_KEY",
+            "HALOGEN_CHECKPOINT",
+        ] {
             assert!(with(bad).is_err(), "{bad}");
         }
     }

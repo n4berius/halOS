@@ -100,6 +100,20 @@ pub fn as_engine_user(program: &str) -> Command {
     c
 }
 
+/// Gives up root for the rest of this program, for work on the engine account's files.
+pub fn become_engine_user() -> Result<()> {
+    // SAFETY: plain system calls; the null pointer goes with a length of 0.
+    let failed = unsafe {
+        libc::setgroups(0, std::ptr::null()) != 0
+            || libc::setgid(ENGINE_ID) != 0
+            || libc::setuid(ENGINE_ID) != 0
+    };
+    if failed {
+        return Err(std::io::Error::last_os_error()).context("couldn't become the engine account");
+    }
+    Ok(())
+}
+
 /// Replaces a file in one step, so a power cut leaves the old one or the new one.
 pub fn write_file(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     let dir = path.parent().context("no folder")?;
