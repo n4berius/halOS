@@ -30,6 +30,13 @@ ask() {
   IFS= read -r REPLY || stop "No more input."
 }
 
+# Not "read -p": it writes to standard error, which the display may not show.
+ask_hidden() {
+  printf '%s ' "$1"
+  IFS= read -rs REPLY || stop "No more input."
+  echo
+}
+
 live="${HALOS_LIVE:-}"
 unattended="${HALOS_UNATTENDED:-${HALOS_ANSWERS:-}}"
 declare -A answer=()
@@ -137,13 +144,14 @@ elif [ -n "$unattended" ]; then
   password="${answer[password]:-}"
   [ "${#password}" -ge 8 ] || stop "The answers have no password of 8 characters or more."
 else
-  say "" "  Choose the password for halos_admin, the account that manages halOS."
+  say "" "  Choose the password for halos_admin, the account that manages halOS." \
+    "  Nothing shows while you type." ""
   while :; do
-    IFS= read -rs -p "  Password: " password || stop "No more input."; echo
+    ask_hidden "  Password:"; password="$REPLY"
     if [ "${#password}" -lt 8 ]; then say "  Use at least 8 characters."; continue; fi
-    IFS= read -rs -p "  Again: " again || stop "No more input."; echo
-    [ "$password" != "$again" ] || break
-    say "  The two didn't match."
+    ask_hidden "  The same password again:"
+    [ "$password" != "$REPLY" ] || break
+    say "  The two didn't match. Start again."
   done
 fi
 if [ -n "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ] && [ "${answer[erase]:-}" != yes ]; then
