@@ -289,6 +289,22 @@ class Test:
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
         check(self.engine()["state"] == "running", "the engine is not running after the restart")
 
+    def cache(self):
+        a = self.admin
+        step("Keep conversations over a restart, then turn it off")
+        d = a.api("GET", "/engines/halogen")["config"]
+        used = lambda: a.api("GET", "/models")["disk"]["cache"]
+        for on in ("1", "0"):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", {**d, "values": {**d["values"], "HALOGEN_CACHE_DIR": on, "HALOGEN_CACHE_DISK_GIB": "32"}})
+            self.running(after=t)
+            command = a.api("GET", "/engines/halogen/command")["text"]
+            check((":/cache:rw" in command) == (on == "1") == ("HALOGEN_CACHE_DIR=/cache" in command.replace("'", "")), f"switch {on}:\n{command}")
+            if on == "1":
+                "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "Remember this"}]})[0])
+                wait("something kept", used, 10)
+        check(used() == 0, "turning it off should delete what was kept")
+
     def keys(self):
         a, nobody = self.admin, Client(self.base)
         ask = {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 20}
@@ -574,7 +590,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

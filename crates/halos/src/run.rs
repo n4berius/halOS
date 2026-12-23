@@ -118,6 +118,12 @@ pub fn start(id: &str) -> Result<()> {
 
     install(&e)?;
     stop_running()?;
+    let cache = unit::keeps_cache(&e, &choice);
+    model::prepare_cache(Path::new(MODELS), id, cache)?;
+    if cache {
+        let dir = model::cache_dir(Path::new(MODELS), id);
+        chown(dir, Some(ENGINE_ID), Some(ENGINE_ID))?;
+    }
     let npu_on = !choice.npu_models.is_empty();
     fabric_clock(npu_on && e.npu.as_ref().is_some_and(|n| n.hold_fabric_clock))?;
     // In memory, because it holds the API key. Podman reads it as the engine account.

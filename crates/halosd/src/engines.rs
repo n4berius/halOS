@@ -424,6 +424,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
         );
     }
     let env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    model::prepare_cache(&app.env.models, &e.id, unit::keeps_cache(e, &choice))?;
     let file = app.env.secure.join("engine.env");
     system::write_file(&file, unit::env_file(&env).as_bytes(), 0o600)?;
     let args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
@@ -472,6 +473,14 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
     let models = app.env.models.display();
     if let Some(id) = &choice.model {
         a.push(format!("--volume={models}/{id}:/models/{id}:ro"));
+    }
+    if unit::keeps_cache(e, choice) {
+        let dir = model::cache_dir(&app.env.models, &e.id);
+        a.push(format!(
+            "--volume={}:{}:rw",
+            dir.display(),
+            halos::engine::CACHE
+        ));
     }
     if !choice.npu_models.is_empty() {
         a.push(format!("--volume={models}/npu:/models/npu:ro"));
@@ -824,6 +833,7 @@ pub async fn set_config(
         let e = app.engine(&id).map_err(bad)?;
         let c = choice(&e, w).map_err(bad)?;
         must_be_here(&app, &e, &c)?;
+        let cache = unit::keeps_cache(&e, &c);
         let active = app.change_config(|conf| {
             conf.engines.insert(id.clone(), c);
             conf.active.as_deref() == Some(id.as_str())
@@ -834,6 +844,9 @@ pub async fn set_config(
         let restarted = active || busy;
         if restarted {
             launch(&app, &id)?;
+        } else if !cache {
+            // Turned off means gone, not gone at the next start.
+            model::prepare_cache(&app.env.models, &id, false)?;
         }
         Ok(Json(json!({ "restarted": restarted })))
     })

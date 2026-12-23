@@ -27,7 +27,8 @@
   "env": {
     "HALOGEN_API_PORT": "8731",
     "HALOGEN_PORT": "8730",
-    "HALOGEN_BIND": "127.0.0.1"
+    "HALOGEN_BIND": "127.0.0.1",
+    "HALOGEN_CACHE_PRUNE_OLD": "1"
   },
   "model_required": true,
   "settings": [
@@ -205,6 +206,30 @@
       ],
       "default": "2",
       "only": "native"
+    },
+    {
+      "env": "HALOGEN_CACHE_DIR",
+      "group": "Speed",
+      "label": "Keep conversations over a restart",
+      "help": "Saves what the engine has read on the drive, so a long conversation goes on in seconds after a restart. The files hold what people wrote and aren't encrypted. Turning this off deletes them.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_CACHE_DISK_GIB",
+      "group": "Speed",
+      "label": "Room for kept conversations",
+      "help": "In GiB, while the setting above is on. The oldest ones go first. 100,000 tokens take about 3 GiB.",
+      "type": "int",
+      "min": 8,
+      "max": 1024,
+      "default": "64",
+      "presets": [
+        { "value": "32", "label": "32 GiB" },
+        { "value": "64", "label": "64 GiB" },
+        { "value": "128", "label": "128 GiB" },
+        { "value": "256", "label": "256 GiB" }
+      ]
     },
     {
       "env": "HALOGEN_CONC_MODE",

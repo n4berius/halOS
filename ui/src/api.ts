@@ -80,7 +80,7 @@ export interface System {
   usable_gib: number // what the system sees
   gpu: { present: boolean; name: string; supported: boolean }
   npu: { present: boolean }
-  disk: { total: number; free: number; models: number }
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
   addresses: string[] // "http://192.168.1.40"
 }
 // POST /api/system/power {action: "restart" | "shutdown"} -> {}
@@ -247,7 +247,7 @@ export interface Iommu {
 export interface Models {
   recommended: CatalogModel[] // best first
   installed: InstalledModel[]
-  disk: { total: number; free: number; models: number }
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
 }
 export interface CatalogModel {
   id: string
