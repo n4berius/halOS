@@ -97,6 +97,19 @@ pub fn apply() -> Result<()> {
     Ok(())
 }
 
+/// Restarts the machine into the version before this one, which is still on the disk. What changed in
+/// /etc since then, such as the halos_admin password, goes back with it.
+pub fn back() -> Result<()> {
+    ensure!(
+        status(false)?.previous.is_some(),
+        "there is no earlier version on this machine"
+    );
+    cancel(Job::System)?;
+    run(Command::new("bootc").arg("rollback"))?;
+    run(Command::new("systemctl").arg("reboot"))?;
+    Ok(())
+}
+
 /// Something that can wait for a time the user picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Job {

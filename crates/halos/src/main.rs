@@ -23,6 +23,7 @@ halos runs AI engines on this machine. Most commands need sudo.
   halos update                           the version, and whether there is a newer one
   halos update download                  download it, and change nothing yet
   halos update apply ['2026-12-24 03:00']   restart into it, now or at a time
+  halos update back                      restart into the version before
   halos power                            the performance mode, and the watts in use
   halos power <mode>                     low-power, balanced or performance
   halos key                              show the API key apps use
@@ -96,6 +97,7 @@ fn command(args: &[&str]) -> Result<()> {
             update::schedule(update::Job::System, when)?;
             println!("The machine restarts into the update at {when}");
         }
+        ["update", "back"] => update::back()?,
         ["update", "cancel"] => update::cancel(update::Job::System)?,
         ["engine", "restart"] => run::restart()?,
         ["engine", "restart", when] => {

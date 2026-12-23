@@ -4,6 +4,7 @@
 
 - Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.
 - Shows and changes the machine's address in the browser. If the new address doesn't work, the old one comes back by itself.
+- Goes back to the version before an update, for halOS and for each engine.
 
 ## 0.0.2
 

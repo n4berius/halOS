@@ -59,7 +59,7 @@ fn system_status(app: &App, ask: bool) -> Result<update::Status> {
         version: env!("CARGO_PKG_VERSION").into(),
         available: if here { None } else { next() },
         downloaded: if here { next() } else { None },
-        previous: None,
+        previous: Some("0.0.0".into()),
     })
 }
 
@@ -142,7 +142,8 @@ fn list(app: &App) -> Value {
             }
             r["available"] = json!(s.available);
             r["downloaded"] = json!(s.downloaded);
-            r["previous"] = json!(s.previous);
+            // After going back, the newer one is an update again.
+            r["previous"] = json!(s.previous.filter(|p| newer(&s.version, p)));
             all.push(r);
         }
         Err(e) => {
@@ -161,6 +162,11 @@ fn list(app: &App) -> Value {
             // Downloaded, while the version before still runs.
             r["downloaded"] = json!(e.version);
         }
+        r["previous"] = json!(
+            previous(app, &e.id)
+                .map(|(p, _)| p.version)
+                .filter(|p| newer(&e.version, p))
+        );
         if let Some(n) = found.get(&e.id).and_then(|t| Engine::parse(t).ok())
             && newer(&n.version, &e.version)
         {
@@ -178,20 +184,78 @@ fn download_engine(app: &Shared, id: &str) -> Result<()> {
         .cloned()
         .context("there is nothing newer to download")?;
     let new = Engine::parse(&text)?;
-    // The user's settings must mean something to the new version too.
+    fits(app, &new)?;
+    engines::pull(app, &new, &AtomicBool::new(false))?;
+    if let Some(old) = file_text(app, id) {
+        std::fs::create_dir_all(app.env.secure.join("engines/previous"))?;
+        write_file(&previous_file(app, id), old.as_bytes(), 0o644)?;
+    }
+    use_file(app, id, &text)?;
+    lock(&app.updates.found).remove(id);
+    Ok(())
+}
+
+fn use_file(app: &App, id: &str, text: &str) -> Result<()> {
+    let file = app.env.secure.join("engines").join(format!("{id}.json"));
+    write_file(&file, text.as_bytes(), 0o644)
+}
+
+/// The engine file in use, as it is on the disk.
+fn file_text(app: &App, id: &str) -> Option<String> {
+    app.env
+        .engine_dirs
+        .iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flat_map(|d| d.flatten())
+        .filter_map(|f| std::fs::read_to_string(f.path()).ok())
+        .find(|t| Engine::parse(t).is_ok_and(|e| e.id == id))
+}
+
+fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
+    app.env
+        .secure
+        .join("engines/previous")
+        .join(format!("{id}.json"))
+}
+
+/// The version before the last update.
+fn previous(app: &App, id: &str) -> Option<(Engine, String)> {
+    let text = std::fs::read_to_string(previous_file(app, id)).ok()?;
+    Some((Engine::parse(&text).ok()?, text))
+}
+
+fn engine_back(app: &Shared, id: &str) -> Result<()> {
+    let (old, text) = previous(app, id).context("there is no earlier version on this machine")?;
+    fits(app, &old)?;
+    // It is mostly still here, so this works without the internet too.
+    if !engines::has_image(app, &old) {
+        engines::pull(app, &old, &AtomicBool::new(false))?;
+    }
+    let newer_text = file_text(app, id);
+    use_file(app, id, &text)?;
+    std::fs::remove_file(previous_file(app, id))?;
+    if let Some(t) = newer_text {
+        lock(&app.updates.found).insert(id.into(), t);
+    }
+    restart(app, id, None)
+}
+
+/// The user's settings must mean something to the other version too.
+fn fits(app: &App, new: &Engine) -> Result<()> {
+    let id = &new.id;
     let conf = app.config()?;
     if let Some(c) = conf.engines.get(id) {
         let with = new
             .clone()
             .with_models(halos::run::added_models(&app.env.secure, id));
         let m = c.model.as_deref().map(|m| with.model(m)).transpose()?;
-        unit::variables(&with, m, c, "", app.memory_gib())
-            .context("your settings don't work with the new version. Change this one first")?;
+        unit::variables(&with, m, c, "", app.memory_gib()).with_context(|| {
+            format!(
+                "your settings don't work with version {}. Change this one first",
+                new.version
+            )
+        })?;
     }
-    engines::pull(app, &new, &AtomicBool::new(false))?;
-    let file = app.env.secure.join("engines").join(format!("{id}.json"));
-    write_file(&file, text.as_bytes(), 0o644)?;
-    lock(&app.updates.found).remove(id);
     Ok(())
 }
 
@@ -295,35 +359,63 @@ pub async fn install(
         if w.at.is_some_and(|at| at <= now()) {
             return refuse(StatusCode::BAD_REQUEST, "That time is in the past.");
         }
-        {
-            let mut busy = lock(&app.updates.busy);
-            if busy.get(&id).is_some_and(|b| b.0) {
-                return refuse(StatusCode::CONFLICT, "This update is downloading already.");
-            }
-            busy.insert(id.clone(), (true, "Downloading".into()));
-        }
-        std::thread::spawn(move || {
-            let done = (|| {
-                if id == HALOS {
-                    if system_status(&app, false)?.downloaded.is_none() {
-                        if app.env.dev() {
-                            *lock(&app.updates.pretend_downloaded) = true;
-                        } else {
-                            update::download()?;
-                        }
+        in_background(app, id, "Downloading", move |app, id| {
+            if id == HALOS {
+                if system_status(app, false)?.downloaded.is_none() {
+                    if app.env.dev() {
+                        *lock(&app.updates.pretend_downloaded) = true;
+                    } else {
+                        update::download()?;
                     }
-                } else if lock(&app.updates.found).contains_key(&id) {
-                    download_engine(&app, &id)?;
                 }
-                restart(&app, &id, w.at)
-            })();
-            let mut busy = lock(&app.updates.busy);
-            match done {
-                Ok(()) => busy.remove(&id),
-                Err(e) => busy.insert(id, (false, sentence(&e))),
-            };
-        });
-        Ok(Json(json!({})))
+            } else if lock(&app.updates.found).contains_key(id) {
+                download_engine(app, id)?;
+            }
+            restart(app, id, w.at)
+        })
+    })
+    .await
+}
+
+/// Runs the work of one update, which the page follows in the list.
+fn in_background(
+    app: Shared,
+    id: String,
+    what: &str,
+    work: impl FnOnce(&Shared, &str) -> Result<()> + Send + 'static,
+) -> Json_ {
+    {
+        let mut busy = lock(&app.updates.busy);
+        if busy.get(&id).is_some_and(|b| b.0) {
+            return refuse(StatusCode::CONFLICT, "This is being updated already.");
+        }
+        busy.insert(id.clone(), (true, what.into()));
+    }
+    std::thread::spawn(move || {
+        let done = work(&app, &id);
+        let mut busy = lock(&app.updates.busy);
+        match done {
+            Ok(()) => busy.remove(&id),
+            Err(e) => busy.insert(id, (false, sentence(&e))),
+        };
+    });
+    Ok(Json(json!({})))
+}
+
+/// To the version before the last update, at once.
+pub async fn back(State(app): State<Shared>, _: Admin, Path(id): Path<String>) -> Json_ {
+    blocking(move || {
+        known(&app, &id)?;
+        in_background(app, id, "Going back", |app, id| {
+            if id != HALOS {
+                return engine_back(app, id);
+            }
+            if app.env.dev() {
+                println!("halosd: would restart into the version before");
+                return Ok(());
+            }
+            update::back()
+        })
     })
     .await
 }

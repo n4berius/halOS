@@ -104,6 +104,7 @@ fn routes(app: Shared) -> Router {
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
         .route("/updates/{id}/install", post(updates::install))
+        .route("/updates/{id}/back", post(updates::back))
         .route("/updates/{id}/cancel", post(updates::cancel))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))

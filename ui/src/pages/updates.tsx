@@ -1,7 +1,7 @@
 // Updates of halOS and the engines, and the performance modes.
 import { useState } from 'preact/hooks'
 import { post, put, type PowerModes, type Update, type Updates } from '../api'
-import { refresh, say, useGet } from '../store'
+import { ask, refresh, say, useGet } from '../store'
 import { Btn, Chip, Dialog, Form, Wait } from '../ui'
 
 const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -26,10 +26,18 @@ export function UpdatesPanel({ only }: { only?: string }) {
               <div class="grow">
                 <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{u.available ? next + ' is out' : next + ' is ready'}</Chip> : <Chip kind="ok">Up to date</Chip>}</div>
                 {u.restart_at && <p class="sm">Restarts into it {day(u.restart_at)}.</p>}
-                {u.busy ? <p class="mut sm"><span class="spin" /> Downloading. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
+                {u.busy ? <p class="mut sm"><span class="spin" /> {u.message}. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
               </div>
               {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}
               {u.restart_at && <Btn label={'Cancel the restart of ' + u.name} run={async () => { await post(`/updates/${u.id}/cancel`); reload() }}>Cancel restart</Btn>}
+              {u.previous && !u.busy && <button type="button" class="b" aria-label={`Go back to ${u.name} ${u.previous}`} onClick={() => ask({
+                title: `Go back to ${u.name} ${u.previous}?`,
+                text: u.id === 'halos'
+                  ? 'The machine restarts into the earlier version. Models, users and API keys stay. The halos_admin password and the network address go back to what they were before the update.'
+                  : `${u.name} restarts, so replies being written then stop. Your models and settings stay.`,
+                ok: 'Go back',
+                run: async () => { await post(`/updates/${u.id}/back`); reload(); await refresh() },
+              })}>Go back to {u.previous}</button>}
               {next && !u.busy && <button type="button" class="b p" aria-label={'Update ' + u.name} onClick={() => setOpen(u)}>{u.restart_at ? 'Change' : 'Update'}</button>}
             </div>
           )

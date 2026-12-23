@@ -203,6 +203,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 // ---- Updates and power (admin) ----
 // GET  /api/updates -> Updates                POST /api/updates/check -> Updates   asks the internet
 // POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
+// POST /api/updates/{id}/back -> {}           to `previous`, at once
 // POST /api/updates/{id}/cancel -> {}         no restart at that time; the download stays
 export interface Updates {
   live: boolean // started from the network, so halOS itself has no updates
@@ -215,7 +216,7 @@ export interface Update {
   version: string // the one that runs
   available: string | null
   downloaded: string | null // waits for a restart
-  previous: string | null
+  previous: string | null // an older version to go back to
   notes_url: string
   restart_at: number | null
   busy: boolean

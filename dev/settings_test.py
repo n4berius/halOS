@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Sends alerts by email through a stand-in mail server, and changes the machine's address."""
+"""Sends alerts by email through a stand-in mail server, changes the machine's address, and
+goes back to an earlier version."""
 import base64
 import email
 import email.policy
+import http.server
+import json
 import os
 import socketserver
 import ssl
@@ -12,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from api_test import PASSWORD, Client, Failed, Run, check, step, wait
+from api_test import HERE, PASSWORD, Client, Failed, Run, check, step, wait
 
 USER, SECRET = "me@example.org", "app password"
 
@@ -169,16 +172,56 @@ def address(a, base):
     wait("the router's address", lambda: done() and port()["automatic"], 10)
 
 
+class Feed(http.server.BaseHTTPRequestHandler):
+    text = "{}"
+
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(self.text.encode())
+
+
+def versions(a):
+    step("Update an engine, go back, and update again")
+    with open(os.path.join(HERE, "..", "engines", "halogen.json")) as f:
+        new = json.load(f)
+    old, new["version"] = new["version"], "99.1.0"
+    Feed.text = json.dumps(new)
+    row = lambda id_: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == id_)
+    idle = lambda version: lambda: (u := row("halogen"))["version"] == version and not u["busy"] and u
+    check(row("halogen")["previous"] is None, "there is nothing to go back to yet")
+    a.api("POST", "/updates/halogen/back")
+    wait("the reason", lambda: "no earlier version" in row("halogen")["message"], 5)
+    a.api("POST", "/updates/check")
+    check(row("halogen")["available"] == "99.1.0", f"it should be offered: {row('halogen')}")
+    for _ in range(2):
+        a.api("POST", "/updates/halogen/install", {})
+        u = wait("the new version", idle("99.1.0"), 30)
+        check(u["previous"] == old and u["available"] is None, f"the old one should be kept: {u}")
+        a.api("POST", "/updates/halogen/back")
+        u = wait("the old version", idle(old), 30)
+        check(u["previous"] is None and u["available"] == "99.1.0" and not u["message"], f"the new one should be offered again: {u}")
+    check(row("halos")["previous"] == "0.0.0", "halOS has an earlier version")
+    a.api("POST", "/updates/halos/back")
+    wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)
+
+
 def main():
     code, run = 1, None
     with tempfile.TemporaryDirectory() as d:
         try:
             file, trusted = certificate(d, "trusted")
             _, stranger = certificate(d, "stranger")
-            run = Run(SSL_CERT_FILE=file)
+            feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+            threading.Thread(target=feed.serve_forever, daemon=True).start()
+            run = Run(SSL_CERT_FILE=file, HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}")
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
+            versions(a)
             address(a, run.base)
             mail(a, trusted, stranger)
             print("Every step passed.")
