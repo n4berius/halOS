@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, live, model, power, unit, vault};
+use crate::{config, firmware, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -319,6 +319,11 @@ pub fn boot() -> Result<()> {
     {
         eprintln!("the start menu couldn't be set up: {e:#}");
     }
+    if !live::is_live()
+        && let Err(e) = firmware::name_entry()
+    {
+        eprintln!("the machine's own start menu couldn't be changed: {e:#}");
+    }
     // Balanced until the settings can be read. Not having modes is no reason to fail a start.
     let mode = config::load().map(|c| c.power_mode).unwrap_or_default();
     if power::status().modes.contains(&mode) {
@@ -334,7 +339,10 @@ fn start_menu() -> Result<()> {
     if fs::read(place).is_ok_and(|now| now == ours) {
         return Ok(());
     }
-    system::write_file(place, &ours, 0o644)
+    // /boot is read-only. Only this command sees it writable.
+    let copy = "mount -o remount,rw /boot && install -m 644 /usr/share/halos/start-menu.cfg /boot/grub2/custom.cfg";
+    run(Command::new("unshare").args(["--mount", "sh", "-c", copy]))?;
+    Ok(())
 }
 
 pub fn mount_models() -> Result<()> {

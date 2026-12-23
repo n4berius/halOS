@@ -73,6 +73,8 @@ check() { # name of the logs, stage
     || { echo "halos_admin couldn't sign in" >&2; tail -n 100 "$out/$1.log"; tail -n 5 "$out/http.log"; exit 1; }
   # Later stages say more about a failure, so they still run.
   remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
+  # After these it restarts by itself.
+  case "$2" in update* | return*) return ;; esac
   shot "$1"
   curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
     || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }

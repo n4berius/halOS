@@ -57,8 +57,7 @@ its_own() {
   ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
   ok "the start menu waits and names halOS" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h '^title halOS [0-9]' /boot/loader/entries/*.conf"
-  # Known to be wrong in 0.0.4 after a network install, and only a name. The check is back with the fix in 0.0.5.
-  echo "note  the firmware's list, which should have halOS:"; efibootmgr
+  ok "the firmware's list has halOS" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]+\*? halOS'"
   ok "it is called halos" "hostname | grep -x halos"
   ok "the settings opened by themselves" "halos vault status | grep -x open"
 }
@@ -66,6 +65,9 @@ sign_in() {
   ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
 }
 add_key() { ok "an API key can be made" "web keys '{\"name\":\"$1\",\"kind\":\"user\"}' | jq -e .secret"; }
+# The firmware's own start menu, without the names halOS had there.
+entries() { efibootmgr | grep -E '^Boot(Order|[0-9A-F]{4})' | sed -E 's/ (Fedora|halOS)\t/ this\t/'; }
+export -f entries
 kept() {
   ok "it runs version $how" "halos version | grep -xF 'halOS $how'"
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
@@ -79,12 +81,16 @@ case "$stage" in
   # An update as people do it, on the web page.
   fresh)
     registry
+    # The installer before 0.0.4 let mount guess the file system, and at times it didn't find XFS.
+    # This test is about what comes after the install.
+    modprobe xfs
     web_install false true
     ;;
   before)
     registry
     engine
     ok "a recovery key can be made" "halos vault recovery-key"
+    entries > /var/lib/halos/entries
     sign_in
     add_key before
     ;;
@@ -99,6 +105,8 @@ case "$stage" in
     add_key after
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
     ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
+    ok "the firmware's menu says halOS instead of Fedora" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]{4}\*? halOS' && ! efibootmgr | grep Fedora"
+    ok "it has the same entries in the same order" "entries | diff /var/lib/halos/entries -"
     ok "the start menu names the new one" "grep -hF 'title halOS $how' /boot/loader/entries/*.conf"
     ;;
   return)
@@ -165,7 +173,7 @@ case "$stage" in
     ;;
   replaced) its_own ;;
 esac
-case "$stage" in replace*) ;; *)
+case "$stage" in replace* | fresh) ;; *)
 for _ in $(seq 40); do
   if halos engine status 2> /dev/null | grep 'is running' > /dev/null; then break; fi
   sleep 3

@@ -32,7 +32,7 @@ is "SMB: lists the folder" "$(api GET "shares/$id/files?path=")" '.folders | ind
 is "SMB: a model is copied" "$(copy "$id" "$loom/blobs")" '.state == "done"'
 for m in $(api GET models | jq -r '.installed[] | select(.source == "local") | .id'); do
   is "the engine's account owns the copy" "\"$(stat -c %U "/var/lib/halos/models/$m")\"" '. == "halos-engine"'
-  is "the copy has the same label as a download" "\"$(ls -Zd "/var/lib/halos/models/$m" | cut -d: -f3) $(matchpathcon -n "/var/lib/halos/models/$m" | cut -d: -f3)\"" 'split(" ") | .[0] == .[1]'
+  is "the copy has the same label as a download" "\"$(stat -c %C "/var/lib/halos/models/$m" | cut -d: -f3) $(matchpathcon -n "/var/lib/halos/models/$m" | cut -d: -f3)\"" 'split(" ") | .[0] == .[1]'
   api DELETE "models/$m" > /dev/null
 done
 said="$(api PUT shares "{\"kind\": \"nfs\", \"server\": \"10.0.2.2\", \"folder\": \"$2\", \"user\": \"\", \"password\": \"\"}")"; id="$(jq -r .id <<< "$said")"
@@ -44,5 +44,5 @@ is "shares are read-only, without programs" "\"$(findmnt -rno OPTIONS -t nfs4,ci
 is "no password is left in a file" "\"$(find /run/halos/shares -maxdepth 1 -type f | wc -l)\"" '. == "0"'
 for s in $(api GET shares | jq -r '.[].id'); do api DELETE "shares/$s" > /dev/null; done
 is "nothing stays connected" "\"$(findmnt -rn -t nfs4,cifs | wc -l)\"" '. == "0"'
-ausearch -m avc -ts boot 2> /dev/null | grep -E 'cifs|nfs|halosd' && echo "note  SELinux refused something above"
+journalctl -b --no-pager | grep 'avc.*denied' | grep -E 'cifs|nfs|halosd' && echo "note  SELinux refused something above"
 exit "$failed"
