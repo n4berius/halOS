@@ -1,15 +1,16 @@
 import { useState } from 'preact/hooks'
-import type { Metrics } from '../api'
+import { api, post, type Metrics, type SpeedTest } from '../api'
 import { CHARTS, LineChart, MetricsTable, RANGES, type Range } from '../charts'
-import { useGet } from '../store'
-import { Copy, Tabs, Wait } from '../ui'
+import { ago, num } from '../format'
+import { ask, theEngine, useGet, useStore } from '../store'
+import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
 
 export function Reporting({ sub }: { sub: string[] }) {
-  const tab = ['engine', 'system', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
+  const tab = ['engine', 'system', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
   return (
     <>
-      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['prometheus', 'Prometheus']]} />
-      {tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
+      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
+      {tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
     </>
   )
 }
@@ -33,6 +34,45 @@ function Charts({ which }: { which: 'engine' | 'system' }) {
       {error && <p class="err" role="alert">{error}</p>}
       {!shown ? <Wait error={error} retry={reload} /> : table ? <MetricsTable defs={CHARTS[which]} points={shown.points} range={shown.range} />
         : <div class="g2">{CHARTS[which].map((d) => <LineChart key={d.title} def={d} points={shown.points} range={shown.range} loading={stale && loading} />)}</div>}
+    </>
+  )
+}
+
+const MODE: Record<string, string> = { 'low-power': 'Low power', balanced: 'Balanced', performance: 'Performance' }
+
+function Speed() {
+  const { overview } = useStore()
+  const { data, error, reload } = useGet<SpeedTest>('/speed', '', 2000)
+  const e = theEngine(overview)
+  if (!data) return <Wait error={error} retry={reload} />
+  const best = (k: 'read_tps' | 'write_tps') => Math.max(...data.results.map((r) => r[k]))
+  return (
+    <>
+      <section class="pn c">
+        <div class="r">
+          <div class="grow"><h2>Speed test</h2><p class="mut lead">Measures how fast this machine reads a long text and writes a reply with the model that runs now. Change one thing at a time, such as the performance mode, and test again to see what it does.</p></div>
+          {!data.step && (e?.state === 'running' ? <Btn kind="p" busy="Starting" run={async () => { await post('/speed'); reload() }}>Start the test</Btn> : <a class="b p" href="#/engines">Start a model first</a>)}
+        </div>
+        {data.step && <div class="c tight" role="status"><b>{data.step}</b><Bar part={null} label="Speed test" /><p class="mut sm">This takes a minute or two. Chat and apps are slower until it is done.</p></div>}
+        {!data.step && data.error && <p class="err" role="alert">{data.error}</p>}
+      </section>
+      {data.results.length > 0 && (
+        <section class="pn c">
+          <div class="r"><h2>Results</h2><span class="sp" /><button type="button" class="b" onClick={() => ask({ title: 'Clear all results?', text: 'You can test again at any time.', ok: 'Clear', danger: true, run: async () => { await api('DELETE', '/speed'); reload() } })}>Clear</button></div>
+          <p class="mut sm">In tokens per second. A token is about three quarters of a word. The fastest of each is marked.</p>
+          <div class="tw"><table class="t cards">
+            <thead><tr><th scope="col">Model</th><th scope="col">Reads</th><th scope="col">Writes</th><th scope="col">Set up as</th><th scope="col">Tested</th></tr></thead>
+            <tbody>{data.results.map((r) => (
+              <tr key={r.at}>
+                <th scope="row">{r.model}<div class="mut sm" style={{ fontWeight: 400 }}>{r.engine} {r.version}</div></th>
+                {(['read_tps', 'write_tps'] as const).map((k) => <td key={k} data-l={k === 'read_tps' ? 'Reads' : 'Writes'}><b>{num(r[k], r[k] < 10 ? 1 : 0)}</b>{data.results.length > 1 && r[k] === best(k) && <> <Chip kind="ok">Fastest</Chip></>}</td>)}
+                <td data-l="Set up as"><span class="sm">{[r.power && (MODE[r.power] ?? r.power) + ' mode', r.npu ? 'GPU and NPU' : 'GPU only', 'IOMMU ' + (r.iommu ? 'on' : 'off')].filter(Boolean).join(', ')}</span></td>
+                <td data-l="Tested"><span class="mut sm">{ago(r.at)}</span></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        </section>
+      )}
     </>
   )
 }

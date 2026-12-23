@@ -352,6 +352,14 @@ pub fn heat(app: &App) -> Option<f64> {
     (last.len() == 60).then(|| last.iter().sum::<f64>() / 60.0)
 }
 
+/// Whether the engine answers someone, as of the last reading.
+pub fn busy(app: &App) -> bool {
+    let fine = lock(&app.machine.fine);
+    fine.back()
+        .and_then(|m| m.requests)
+        .is_some_and(|n| n > 0.0)
+}
+
 pub fn hostname() -> String {
     read("/proc/sys/kernel/hostname").trim().to_owned()
 }
@@ -450,7 +458,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "info",
             format!("{name} {version} is out"),
             "See what's new and choose when to restart.".into(),
-            "/system",
+            "/system/updates",
         );
     }
     if let Some(why) = crate::https::problem(app) {
@@ -459,7 +467,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "warning",
             "HTTPS needs your attention".into(),
             why,
-            "/system",
+            "/system/network",
         );
     }
     if let Some(why) = crate::mail::problem(app) {
@@ -468,7 +476,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "warning",
             "Alerts can't be sent by email".into(),
             why,
-            "/system",
+            "/system/alerts",
         );
     }
     if crate::recovery::made(app) == Some(false) {
@@ -478,7 +486,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "Save a recovery key".into(),
             "Without it, your settings and keys are lost if this machine breaks and you move its drive."
                 .into(),
-            "/system",
+            "/system/backup",
         );
     }
     let (total, free) = models::space(&app.env.models);

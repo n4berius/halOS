@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration } from '../format'
 import { ask, refresh, set, useGet } from '../store'
-import { Btn, Chip, Copy, Dialog, Wait } from '../ui'
+import { Btn, Chip, Copy, Dialog, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { BackupPanel } from './backup'
 import { HttpsPanel } from './https'
@@ -10,58 +10,78 @@ import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-export function SystemPage() {
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery']]
+
+export function SystemPage({ sub }: { sub: string[] }) {
   const { data: s, error, reload } = useGet<System>('/system', '', 60000)
+  const tab = TABS.some(([id]) => id === sub[0]) ? sub[0] : 'general'
+  const name = s?.hostname ?? 'halos'
+  return (
+    <>
+      <Tabs base="/system" now={tab} label="System sections" items={TABS} />
+      <div class="flow">
+        {tab === 'general' && <>
+          {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
+          <PowerPanel />
+          <PowerOff />
+          <section class="pn c"><h2>Change your password</h2><Account /></section>
+        </>}
+        {tab === 'updates' && <UpdatesPanel />}
+        {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
+        {tab === 'alerts' && <MailPanel />}
+        {tab === 'backup' && <>
+          <Recovery name={name} />
+          <BackupPanel name={name} />
+          <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
+        </>}
+      </div>
+    </>
+  )
+}
+
+function About({ s }: { s: System }) {
+  return (
+    <>
+      <section class="pn c">
+        <h2>{s.name}</h2>
+        <dl class="rows">
+          {([
+            ['Processor', s.chip],
+            ['Memory', <>{s.memory_gib} GB installed, {Math.round(s.usable_gib)} GB usable</>],
+            ['GPU', s.gpu.present ? <>{s.gpu.name} {s.gpu.supported ? <Chip kind="ok">Ready</Chip> : <Chip kind="wa">Not supported</Chip>}</> : 'Not found'],
+            ['NPU', s.npu.present ? <Chip kind="ok">Ready</Chip> : 'Not found'],
+          ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
+        </dl>
+      </section>
+      <section class="pn c">
+        <h2>halOS</h2>
+        <dl class="rows">
+          {([
+            ['Version', s.version],
+            ['Name', s.hostname],
+            ['Running for', duration(s.uptime_s)],
+            ['Addresses', s.addresses.length ? s.addresses.map((a) => <div key={a}><a href={a}>{a}</a></div>) : 'Not on a network'],
+          ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
+        </dl>
+      </section>
+    </>
+  )
+}
+
+function PowerOff() {
   const power = (action: 'restart' | 'shutdown') => async () => {
     await post('/system/power', { action })
     set({ power: action })
   }
   return (
-    <div class="flow">
-      {s ? (
-        <>
-          <section class="pn c">
-            <h2>{s.name}</h2>
-            <dl class="rows">
-              {([
-                ['Processor', s.chip],
-                ['Memory', <>{s.memory_gib} GB installed, {Math.round(s.usable_gib)} GB usable</>],
-                ['GPU', s.gpu.present ? <>{s.gpu.name} {s.gpu.supported ? <Chip kind="ok">Ready</Chip> : <Chip kind="wa">Not supported</Chip>}</> : 'Not found'],
-                ['NPU', s.npu.present ? <Chip kind="ok">Ready</Chip> : 'Not found'],
-              ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
-            </dl>
-          </section>
-          <section class="pn c">
-            <h2>halOS</h2>
-            <dl class="rows">
-              {([
-                ['Version', s.version],
-                ['Name', s.hostname],
-                ['Running for', duration(s.uptime_s)],
-                ['Addresses', s.addresses.length ? s.addresses.map((a) => <div key={a}><a href={a}>{a}</a></div>) : 'Not on a network'],
-              ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
-            </dl>
-          </section>
-        </>
-      ) : <Wait error={error} retry={reload} />}
-      <Recovery name={s?.hostname ?? 'halos'} />
-      <BackupPanel name={s?.hostname ?? 'halos'} />
-      <NetworkPanel />
-      <HttpsPanel />
-      <MailPanel />
-      <UpdatesPanel />
-      <PowerPanel />
-        <section class="pn c"><h2>Change your password</h2><Account /></section>
-        <section class="pn c">
-          <h2>Power</h2>
-          <p class="mut">Everyone using this machine loses their connection. Models, settings and keys stay as they are.</p>
-          <div class="r">
-            <button type="button" class="b" onClick={() => ask({ title: 'Restart the machine?', text: 'Chat and connected apps stop for a few minutes while it starts again. Downloads continue afterward.', ok: 'Restart', run: power('restart') })}>Restart</button>
-            <button type="button" class="b d" onClick={() => ask({ title: 'Shut down the machine?', text: 'You need to press its power button to start it again.', ok: 'Shut down', danger: true, run: power('shutdown') })}>Shut down</button>
-          </div>
-        </section>
-      <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
-    </div>
+    <section class="pn c">
+      <h2>Power</h2>
+      <p class="mut">Everyone using this machine loses their connection. Models, settings and keys stay as they are.</p>
+      <div class="r">
+        <button type="button" class="b" onClick={() => ask({ title: 'Restart the machine?', text: 'Chat and connected apps stop for a few minutes while it starts again. Downloads continue afterward.', ok: 'Restart', run: power('restart') })}>Restart</button>
+        <button type="button" class="b d" onClick={() => ask({ title: 'Shut down the machine?', text: 'You need to press its power button to start it again.', ok: 'Shut down', danger: true, run: power('shutdown') })}>Shut down</button>
+      </div>
+    </section>
   )
 }
 

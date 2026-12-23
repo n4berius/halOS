@@ -18,6 +18,7 @@ mod mail;
 mod models;
 mod network;
 mod recovery;
+mod speed;
 mod updates;
 
 use std::net::SocketAddr;
@@ -109,6 +110,10 @@ fn routes(app: Shared) -> Router {
         .route("/updates/{id}/cancel", post(updates::cancel))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route(
+            "/speed",
+            get(speed::get).post(speed::start).delete(speed::clear),
+        )
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))

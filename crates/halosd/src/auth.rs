@@ -52,6 +52,8 @@ pub struct Web {
     pub mailed: BTreeMap<String, u64>,
     /// The most each performance mode was seen to use.
     pub peak_watts: BTreeMap<String, f64>,
+    /// Results of the speed test.
+    pub speed: Vec<crate::speed::Score>,
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
 }

@@ -15,7 +15,9 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, health, https, jobs, live, loom, machine, models, recovery, updates};
+use crate::{
+    auth, engines, health, https, jobs, live, loom, machine, models, recovery, speed, updates,
+};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -140,6 +142,7 @@ pub struct App {
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
     pub health: health::Health,
+    pub speed: speed::Speed,
     pub updates: updates::Updates,
     pub programs: loom::Programs,
     pub recovery: recovery::Recovery,
@@ -163,6 +166,7 @@ impl App {
             engine: Default::default(),
             machine: Default::default(),
             health: Default::default(),
+            speed: Default::default(),
             updates: Default::default(),
             programs: Default::default(),
             recovery: Default::default(),

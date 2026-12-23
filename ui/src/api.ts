@@ -347,6 +347,26 @@ export interface Metrics {
   pool_used: number | null // percent of conversation memory
   cache_hit: number | null // percent of prompt text reused
 }
+// GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
+export interface SpeedTest {
+  step: string | null // what the running test does; null: none runs
+  error: string // why the last one failed
+  results: Score[] // newest first
+}
+export interface Score {
+  at: number
+  engine: string
+  version: string
+  model: string
+  npu: boolean // helper models ran on the NPU beside it
+  power: string | null // PowerModes.modes[].id
+  iommu: boolean
+  read_tps: number
+  read_tokens: number
+  write_tps: number
+  write_tokens: number
+}
+
 // GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 

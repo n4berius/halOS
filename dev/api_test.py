@@ -265,6 +265,14 @@ class Test:
         step("Metrics move")
         n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
         check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+        step("Speed test")
+        # The last reading may still count the chat before.
+        wait("the test to start", lambda: self.admin.raw("POST", "/api/speed", {}).status == 200, 20)
+        self.admin.api("POST", "/speed", {}, expect=409)
+        s = wait("its result", lambda: (lambda s: s["step"] is None and s)(self.admin.api("GET", "/speed")), 90)
+        check(not s["error"] and len(s["results"]) == 1, f"speed: {s}")
+        r = s["results"][0]
+        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {r}")
 
     def change(self):
         a = self.admin

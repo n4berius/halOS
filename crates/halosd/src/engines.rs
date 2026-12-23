@@ -505,10 +505,10 @@ pub struct Summary {
     pub id: String,
     name: String,
     description: String,
-    version: String,
+    pub version: String,
     pub state: &'static str,
     pub message: String,
-    model: Option<Value>,
+    pub model: Option<Value>,
     pub model_name: String,
     since: Option<u64>,
 }

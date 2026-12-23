@@ -67,12 +67,12 @@ function Keep({ code }: { code: string }) {
     keep(code).then((ok) => {
       if (!ok) return setFailed(true)
       say('The new address works')
-      go('/system')
+      go('/system/network')
     })
   }, [code])
   return (
     <main class="gate"><section class="pn c"><Brand />
-      {failed ? <><p role="alert">This change of address is over.</p><a href="#/system">Open halOS</a></> : <><p role="status">Keeping the new address</p><Bar part={null} label="Keeping the new address" /></>}
+      {failed ? <><p role="alert">This change of address is over.</p><a href="#/system/network">Open halOS</a></> : <><p role="status">Keeping the new address</p><Bar part={null} label="Keeping the new address" /></>}
     </section></main>
   )
 }
