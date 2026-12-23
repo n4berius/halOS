@@ -124,12 +124,6 @@ if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is u
 else echo "FAIL  the disk was written to"; filefrag -v "$out/disk.img" | head; failed=1; fi
 
 if [ $# -lt 3 ]; then
-  from_net keep; check keep keep; off keep
-  from_net kept; check kept kept; off kept
-  from_net install; check install install; off install
-  vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
-  check installed installed; off installed
-
   # Another system's disk, with LVM: that is in use as soon as halOS starts.
   truncate -s 200G "$out/used.img"
   printf 'label: gpt\nsize=1GiB, type=uefi\nsize=2GiB, type=linux\ntype=lvm\n' | sfdisk -q "$out/used.img"
@@ -143,8 +137,15 @@ if [ $# -lt 3 ]; then
   sudo vgchange -q -an other-vg
   sudo losetup -d "$loop"
   disk=used.img from_net replace; check replace replace; off replace
+  [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
   disk=used.img vm replaced OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check replaced replaced; off replaced
+
+  from_net keep; check keep keep; off keep
+  from_net kept; check kept kept; off kept
+  from_net install; check install install; off install
+  vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+  check installed installed; off installed
 fi
 
 # The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.
