@@ -1,5 +1,7 @@
 #!/bin/bash
 # Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure
+# Functions that only run inside ok look unused. The number depends on the version.
+# shellcheck disable=SC2317,SC2329
 set -uo pipefail
 stage="$1"
 failed=0
@@ -13,11 +15,9 @@ engine() { # the tiny engine, from its container to a running one
   ok "it is set up" "halos engine model whoami tiny && halos engine set whoami WHOAMI_NAME=two"
   ok "it starts" "halos engine start whoami"
 }
-# shellcheck disable=SC2329 # Both run inside ok.
 web() { # path, JSON to send
   curl -sf -b /tmp/cookies -c /tmp/cookies "http://127.0.0.1/api/$1" ${2:+-H 'Content-Type: application/json' -d "$2"}
 }
-# shellcheck disable=SC2329
 web_job_done() {
   local said=""
   for _ in $(seq 60); do
