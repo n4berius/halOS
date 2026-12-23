@@ -4,7 +4,7 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 ## Start it
 
-1. Start the machine from [netboot.xyz](https://netboot.xyz/docs/category/booting-methods), from a USB drive or your network.
+1. Start the machine from [netboot.xyz](https://netboot.xyz/downloads), from a USB drive or your network. With Secure Boot on, use its Secure Boot download.
 2. Choose **Utilities**, then **Set custom menu**, and type this address:
 
    ```

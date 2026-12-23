@@ -1,6 +1,7 @@
 name: Netboot
 # Makes the files that start halOS from the network, and tries them in a virtual machine. On main,
-# it uses each system image that passed its own test, and then publishes the files.
+# it uses each system image that passed its own test, and then publishes the files. Started by hand
+# on main, it builds the system itself.
 on:
   pull_request:
     paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
@@ -74,7 +75,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Publish the network files
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
