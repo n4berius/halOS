@@ -10,7 +10,7 @@ export function BackupPanel({ name }: { name: string }) {
   return (
     <section class="pn c">
       <div class="r">
-        <div class="grow"><h2>Settings backup</h2><p class="mut sm lead">One file with your settings, users, API keys and list of models, locked with a password. The models themselves are not in it, because you can download them again.</p></div>
+        <div class="grow"><h2>Settings backup</h2><p class="mut sm lead">One file with your settings, users, API keys and list of models, locked with a password. Models are not in it, because you can download them again. Chats aren’t either.</p></div>
         <button type="button" class="b" onClick={() => setOpen('restore')}>Restore</button>
         <button type="button" class="b p" onClick={() => setOpen('save')}>Save a backup</button>
       </div>

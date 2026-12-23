@@ -678,6 +678,7 @@ pub async fn add_user(
         }
         check_password_rules(&b.password)?;
         let password = Hash::new(&b.password)?;
+        let name = b.name.clone();
         app.change_web(|w| {
             if b.name == ADMIN || b.name == "root" || w.users.contains_key(&b.name) {
                 return refuse(
@@ -693,8 +694,11 @@ pub async fn add_user(
                     created: now(),
                 },
             );
-            Ok(Json(json!({})))
-        })
+            Ok(())
+        })?;
+        // Someone else may have had this name before.
+        crate::chats::forget(&app, &name);
+        Ok(Json(json!({})))
     })
     .await
 }
@@ -760,8 +764,10 @@ pub async fn remove_user(
         w.forget_logins(&name);
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
-        Ok(Json(json!({})))
-    })
+        Ok(())
+    })?;
+    crate::chats::forget(&app, &name);
+    Ok(Json(json!({})))
 }
 
 // ---- Keys ---------------------------------------------------------------------------------------

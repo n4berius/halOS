@@ -1,16 +1,16 @@
-// A plain chat with the running model. The conversation lives in this tab's memory only.
-import { useEffect, useLayoutEffect, useReducer, useRef } from 'preact/hooks'
-import type { EngineSummary, Models } from '../api'
+// A chat with the running model. halOS keeps each conversation for the person who had it.
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
+import { api, get, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use } from '../engine'
-import { bytes, num } from '../format'
+import { ago, bytes, num } from '../format'
 import { Markdown } from '../markdown'
-import { activeJobs, ask, isAdmin, signedOut, theEngine, useGet, useStore } from '../store'
+import { activeJobs, ask, explain, go, isAdmin, say, signedOut, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Copy, Wait, left, part } from '../ui'
 
-interface Message { role: 'user' | 'assistant'; text: string; thinking: string; speed?: number; error?: string; stopped?: boolean; cut?: boolean }
+interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean }
 
 // Kept outside the component so that a reply goes on while you look at another page.
-const talk = { list: [] as Message[], draft: '', owner: '', abort: null as AbortController | null, redraw: () => {} }
+const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], owner: '', abort: null as AbortController | null, redraw: () => {} }
 let queued = false
 const redraw = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; talk.redraw() }, 40) } }
 
@@ -18,13 +18,19 @@ const words = (e: unknown): string => typeof e === 'string' ? e : (e as { messag
 
 async function send(model: string) {
   const text = talk.draft.trim()
-  if (!text || talk.abort) return
+  if ((!text && !talk.images.length) || talk.abort) return
+  talk.list.push({ role: 'user', text, thinking: '', images: talk.images.length ? talk.images : undefined })
   talk.draft = ''
-  talk.list.push({ role: 'user', text, thinking: '' })
+  talk.images = []
   await answer(model)
 }
 async function answer(model: string) {
-  const messages = talk.list.filter((m) => m.text).map((m) => ({ role: m.role, content: m.text }))
+  const messages = talk.list.filter((m) => m.text || m.images).map((m) => ({
+    role: m.role,
+    content: m.images ? [...m.images.map((url) => ({ type: 'image_url', image_url: { url } })), ...(m.text ? [{ type: 'text', text: m.text }] : [])] : m.text,
+  }))
+  talk.id ||= newId()
+  const kept = { id: talk.id, owner: talk.owner, list: talk.list }
   const me: Message = { role: 'assistant', text: '', thinking: '' }
   talk.list.push(me)
   const abort = (talk.abort = new AbortController())
@@ -62,18 +68,51 @@ async function answer(model: string) {
   }
   if (talk.abort === abort) talk.abort = null
   redraw()
+  await save(kept)
 }
-export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.list = []; redraw() }
+export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.id = ''; talk.list = []; redraw() }
 
-const fresh = () => talk.list.length > 2 ? ask({ title: 'Start a new chat?', text: 'halOS does not keep this conversation.', ok: 'New chat', run: async () => clear() }) : clear()
+// Not crypto.randomUUID: browsers offer that only over HTTPS.
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+const deleted = new Set<string>()
+
+/** A reply can end after another chat was opened, this one was deleted, or someone else signed in. */
+async function save(c: { id: string; owner: string; list: Message[] }) {
+  if (deleted.has(c.id) || c.owner !== talk.owner) return
+  const first = c.list[0]
+  try {
+    await api('PUT', '/chats/' + c.id, { title: first.text.replace(/\s+/g, ' ').slice(0, 80) || 'A picture', messages: c.list })
+  } catch (e) { say('This chat isn’t saved. ' + explain(e), true) }
+}
+
+const SIDE = 1536 // pixels: more takes longer to read and rarely shows more
+async function addImages(files: Iterable<File>) {
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue
+    if (talk.images.length >= 4) { say('A message can have up to 4 pictures.', true); break }
+    try {
+      const from = await createImageBitmap(f)
+      const by = Math.min(1, SIDE / Math.max(from.width, from.height))
+      const c = document.createElement('canvas')
+      c.width = Math.max(1, Math.round(from.width * by)); c.height = Math.max(1, Math.round(from.height * by))
+      const g = c.getContext('2d')!
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
+      g.drawImage(from, 0, 0, c.width, c.height)
+      talk.images = [...talk.images, c.toDataURL('image/jpeg', 0.88)]
+    } catch { say('halOS can’t open ' + f.name + '. Try a JPEG or PNG picture.', true) }
+  }
+  redraw()
+}
 
 /** The whole page, or with `dock` the panel beside the other pages. Both show the same conversation, one at a time. */
 export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's chat.
-  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.owner = session.user.name }
+  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.owner = session.user.name }
   const [, tick] = useReducer((n: number) => n + 1, 0)
+  const [past, setPast] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
+  const file = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const inDock = !!dock
@@ -98,21 +137,38 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   const busy = !!talk.abort
   const submit = () => { if (ready && e) { follow.current = true; send(e.model_name) } }
   const again = () => { talk.list.pop(); if (e) answer(e.model_name) }
-  const body = (
+  const pick = () => {
+    if (e?.images) return file.current?.click()
+    ask({
+      title: 'Turn on reading pictures?',
+      text: 'It takes about 2 GB more memory. Turn on “Read images” in the engine’s settings and apply it.',
+      ok: 'Open the settings', run: async () => go('/engines/' + e!.id),
+    })
+  }
+  const buttons = <>
+    {talk.list.length > 0 && <Btn run={async () => { clear(); setPast(false) }}>New chat</Btn>}
+    <button type="button" class="b" aria-pressed={past} onClick={() => setPast(!past)}>{past ? 'Back to chat' : 'Past chats'}</button>
+  </>
+  const top = !dock && <div class="r"><span class="mut sm fill">{e?.model?.name}</span>{buttons}</div>
+  const body = past ? <div class="chat">{top}<Past open={() => { follow.current = true; setPast(false) }} /></div> : (
     <div class="chat">
-      {!dock && talk.list.length > 0 && <div class="r"><span class="mut sm fill">{e?.model?.name}</span><Btn run={fresh}>New chat</Btn></div>}
+      {top}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={dock ? (ev) => { const b = ev.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 } : undefined}>
-        {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. The chat is gone when you close or reload this page.</p></section>}
-        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} again={ready && !busy ? again : undefined} />)}
+        {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
+        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
       {!ready && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {ready && <div class="ask">
+        {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
         <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
+          {(e.images || isAdmin()) && <button type="button" class="b" onClick={pick}>Picture</button>}
+          <input ref={file} type="file" accept="image/*" multiple hidden aria-label="Pictures" onChange={(ev) => { addImages([...ev.currentTarget.files ?? []]); ev.currentTarget.value = '' }} />
           <textarea ref={box} rows={1} aria-label="Your message" placeholder="Write a message" value={talk.draft}
             onInput={(ev) => { talk.draft = ev.currentTarget.value; tick(undefined as never) }}
+            onPaste={(ev) => { const f = [...ev.clipboardData?.files ?? []]; if (f.length && e.images) { ev.preventDefault(); addImages(f) } }}
             onKeyDown={(ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit() } }} />
-          {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!talk.draft.trim()}>Send</button>}
+          {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!talk.draft.trim() && !talk.images.length}>Send</button>}
         </form>
       </div>}
     </div>
@@ -121,13 +177,43 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   return (
     <>
       <header>
-        <div class="fill"><h2>Chat</h2>{e?.model && <div class="mut sm">{e.model.name}</div>}</div>
-        {talk.list.length > 0 && <Btn run={fresh}>New chat</Btn>}
+        <h2 class="vh">Chat</h2>
+        {buttons}<span class="sp" />
         <a class="b" href="#/chat">Full page</a>
         <button type="button" class="b" onClick={dock.hide}>Hide</button>
       </header>
       {body}
     </>
+  )
+}
+
+function Past({ open }: { open: () => void }) {
+  const { data, error, reload } = useGet<SavedChat[]>('/chats')
+  if (!data) return <Wait error={error} retry={reload} />
+  const show = async (c: SavedChat) => {
+    const { messages } = await get<{ messages: Message[] }>('/chats/' + c.id)
+    clear()
+    talk.id = c.id
+    talk.list = messages
+    open()
+  }
+  const remove = async (c: SavedChat) => {
+    deleted.add(c.id)
+    await api('DELETE', '/chats/' + c.id)
+    if (talk.id === c.id) clear()
+    reload()
+  }
+  return (
+    <section class="pn c past">
+      <div class="r"><h2 class="fill">Past chats</h2>{data.length > 0 && <button type="button" class="b" onClick={() => ask({ title: 'Delete all your chats?', text: 'They can’t be brought back.', ok: 'Delete all', danger: true, run: async () => { data.forEach((c) => deleted.add(c.id)); await api('DELETE', '/chats'); clear(); reload() } })}>Delete all</button>}</div>
+      {!data.length ? <p class="mut">None yet. Your chats show here after the first reply.</p> : <div class="rows">{data.map((c) => (
+        <div key={c.id} class="r nw">
+          <div class="fill"><b>{c.title}</b><div class="mut sm">{ago(c.updated)}</div></div>
+          <Btn label={'Open ' + c.title} run={() => show(c)}>Open</Btn>
+          <button type="button" class="b d" aria-label={'Delete ' + c.title} onClick={() => ask({ title: 'Delete this chat?', text: c.title, ok: 'Delete', danger: true, run: () => remove(c) })}>Delete</button>
+        </div>
+      ))}</div>}
+    </section>
   )
 }
 

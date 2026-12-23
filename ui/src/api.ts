@@ -42,6 +42,7 @@ export interface EngineSummary {
   message: string // progress or the reason it failed, in plain words; may be empty
   model: { id: string; name: string } | null
   model_name: string // the id apps send as "model"
+  images: boolean // the model reads pictures sent along
   since: number | null
 }
 export interface Job {
@@ -347,6 +348,13 @@ export interface Metrics {
   pool_used: number | null // percent of conversation memory
   cache_hit: number | null // percent of prompt text reused
 }
+// ---- Chats: each person's own, kept in the encrypted area ----
+// GET /api/chats          -> SavedChat[], newest first. DELETE removes them all.
+// GET /api/chats/{id}     -> {messages}
+// PUT /api/chats/{id} {title, messages} -> {}   the browser picks the id: 32 hex digits
+// DELETE /api/chats/{id}  -> {}
+export interface SavedChat { id: string; title: string; updated: number }
+
 // GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
 export interface SpeedTest {
   step: string | null // what the running test does; null: none runs

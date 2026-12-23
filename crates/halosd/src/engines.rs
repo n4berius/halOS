@@ -510,6 +510,8 @@ pub struct Summary {
     pub message: String,
     pub model: Option<Value>,
     pub model_name: String,
+    /// Whether the model reads pictures that are sent along.
+    images: bool,
     since: Option<u64>,
 }
 
@@ -549,6 +551,9 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         }
     };
     let running = state == "running";
+    let images = model
+        .zip(choice)
+        .map(|(m, c)| crate::estimate::reads_images(e, m, c, app.memory_gib()));
     Summary {
         id: e.id.clone(),
         name: e.name.clone(),
@@ -562,6 +567,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         } else {
             String::new()
         },
+        images: images.unwrap_or(false),
         since: live.since.filter(|_| running),
     }
 }

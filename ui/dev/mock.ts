@@ -39,6 +39,7 @@ const world = () => ({
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now() }] as User[],
   keys: [] as Key[],
+  chats: [] as any[],
 })
 let w = world()
 
@@ -119,7 +120,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '' }
+  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -186,6 +187,15 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /users') return w.users
   if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now() }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else if (b.role) w.users.find((u) => u.name === m![2])!.role = b.role; return {} }
+  if (r === 'GET /chats') return w.chats.map(({ messages: _, ...c }: any) => c)
+  if (r === 'DELETE /chats') { w.chats = []; return {} }
+  if ((m = r.match(/^(GET|PUT|DELETE) \/chats\/(.+)$/))) {
+    const old = w.chats.find((c: any) => c.id === m![2])
+    if (m[1] === 'GET') { if (!old) throw new Fail(404, 'There is no such chat.'); return { messages: old.messages } }
+    w.chats = w.chats.filter((c: any) => c !== old)
+    if (m[1] === 'PUT') w.chats.unshift({ id: m[2], updated: now(), ...b })
+    return {}
+  }
   if (r === 'GET /speed') return { step: null, error: '', results: [['performance', false, 1968, 74], ['balanced', false, 1720, 71], ['balanced', true, 1702, 70]].map(([power, npu, read_tps, write_tps], i) => ({ at: now() - 900 * (i + 1), engine: 'Halogen', version: '0.24.1', model: 'Qwen3.8-Flash-Next', npu, power, iommu: true, read_tps, read_tokens: 8012, write_tps, write_tokens: 400 })) }
   if (r === 'POST /speed' || r === 'DELETE /speed') return {}
   if (r === 'GET /metrics') {

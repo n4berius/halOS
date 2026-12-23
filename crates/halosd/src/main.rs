@@ -3,6 +3,7 @@
 mod app;
 mod auth;
 mod backup;
+mod chats;
 mod dns;
 mod engines;
 mod estimate;
@@ -81,6 +82,14 @@ fn routes(app: Shared) -> Router {
         )
         .route("/keys", get(auth::keys).post(auth::add_key))
         .route("/keys/{id}", delete(auth::remove_key))
+        .route("/chats", get(chats::all).delete(chats::remove_all))
+        .route(
+            "/chats/{id}",
+            get(chats::get)
+                .put(chats::put)
+                .delete(chats::remove)
+                .layer(DefaultBodyLimit::max(chats::LARGEST)),
+        )
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))

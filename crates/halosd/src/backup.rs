@@ -1,4 +1,4 @@
-//! One file with every setting, locked with a password the user picks. Models aren't in it, since
+//! One file with every setting, locked with a password the user picks. Chats aren't in it, nor models, since
 //! they can be downloaded again, and neither is halos_admin's password, which is the machine's.
 
 use std::collections::BTreeMap;
