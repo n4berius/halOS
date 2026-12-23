@@ -1,0 +1,587 @@
+//! Hugging Face: looks for models, lists their files, and works out what an engine needs of them.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use halos::engine::{Engine, Format, Model, ModelFile, ModelMemory, Source};
+use halos::system::hex;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const GIB: u64 = 1 << 30;
+/// Files smaller than this without a published hash are read once more to learn it.
+const SMALL: u64 = 64 << 20;
+
+pub struct Hub {
+    base: String,
+    token: Option<String>,
+    agent: ureq::Agent,
+}
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub size: u64,
+    /// Only large files have a published one.
+    pub sha256: Option<String>,
+}
+
+/// One repository at one commit.
+#[derive(Debug, Clone)]
+pub struct Tree {
+    pub repo: String,
+    pub commit: String,
+    pub files: BTreeMap<String, Entry>,
+}
+
+/// A file somebody can pick to run, with everything that has to come with it.
+pub struct Variant {
+    pub name: String,
+    pub format: Format,
+    /// (path in the model's folder, repository, path there, size)
+    parts: Vec<(String, Option<String>, String, u64)>,
+    main: String,
+    family: Option<String>,
+    pub size: u64,
+}
+
+impl Variant {
+    pub fn files(&self) -> Vec<&str> {
+        self.parts.iter().map(|p| p.0.as_str()).collect()
+    }
+}
+
+pub fn is_repo(repo: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with('.')
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    repo.split_once('/')
+        .is_some_and(|(a, b)| part(a) && part(b))
+}
+
+fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => (b as char).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+impl Hub {
+    pub fn new(base: &str, token: Option<String>) -> Hub {
+        Hub {
+            base: base.trim_end_matches('/').into(),
+            token,
+            agent: halos::model::agent(),
+        }
+    }
+
+    fn get(
+        &self,
+        url: &str,
+        range: Option<&str>,
+        repo: &str,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
+        let mut r = self.agent.get(url);
+        if let Some(t) = &self.token {
+            r = r.header("Authorization", format!("Bearer {t}"));
+        }
+        if let Some(x) = range {
+            r = r.header("Range", x);
+        }
+        r.call().map_err(|e| self.explain(e, repo))
+    }
+
+    /// What went wrong, for somebody who only pressed Download.
+    pub fn explain(&self, e: ureq::Error, repo: &str) -> anyhow::Error {
+        match e {
+            ureq::Error::StatusCode(401 | 403) if self.token.is_none() => anyhow!(
+                "{repo} isn't open to everyone. Ask for access on its Hugging Face page, then add \
+                 your Hugging Face token under Credentials"
+            ),
+            ureq::Error::StatusCode(401 | 403) => anyhow!(
+                "your Hugging Face token has no access to {repo}. Ask for access on its Hugging Face page"
+            ),
+            ureq::Error::StatusCode(404) => anyhow!("there is no {repo} on Hugging Face"),
+            ureq::Error::StatusCode(429) => {
+                anyhow!("Hugging Face asks to slow down. Try again in a few minutes")
+            }
+            ureq::Error::StatusCode(c) => anyhow!("Hugging Face answered with error {c}"),
+            e => anyhow!("Hugging Face can't be reached. Check the internet connection ({e})"),
+        }
+    }
+
+    fn json(&self, url: &str, repo: &str) -> Result<(Value, Option<String>)> {
+        let mut r = self.get(url, None, repo)?;
+        let next = r
+            .headers()
+            .get("link")
+            .and_then(|l| l.to_str().ok())
+            .and_then(|l| {
+                l.split(',')
+                    .find(|p| p.contains("rel=\"next\""))?
+                    .split_once('<')?
+                    .1
+                    .split_once('>')
+            })
+            .map(|(u, _)| u.to_owned())
+            // Only pages of the same site get the token.
+            .filter(|u| u.starts_with(&format!("{}/", self.base)));
+        let text = r
+            .body_mut()
+            .with_config()
+            .limit(64 << 20)
+            .read_to_string()?;
+        Ok((serde_json::from_str(&text)?, next))
+    }
+
+    /// The files of a repository, at the newest commit or a given one.
+    pub fn tree(&self, repo: &str, commit: Option<&str>) -> Result<Tree> {
+        ensure!(is_repo(repo), "write the model as owner/name");
+        let commit = match commit {
+            Some(c) => c.to_owned(),
+            None => {
+                let (info, _) = self.json(&format!("{}/api/models/{repo}", self.base), repo)?;
+                info["sha"].as_str().context("no commit")?.to_owned()
+            }
+        };
+        let mut files = BTreeMap::new();
+        let mut next = Some(format!(
+            "{}/api/models/{repo}/tree/{commit}?recursive=true",
+            self.base
+        ));
+        while let Some(url) = next {
+            let (page, more) = self.json(&url, repo)?;
+            for f in page.as_array().context("no file list")? {
+                if f["type"] == "file"
+                    && let Some(path) = f["path"].as_str()
+                {
+                    files.insert(
+                        path.to_owned(),
+                        Entry {
+                            size: f["size"].as_u64().unwrap_or(0),
+                            sha256: f["lfs"]["oid"].as_str().map(str::to_owned),
+                        },
+                    );
+                }
+            }
+            ensure!(files.len() < 20000, "{repo} has too many files");
+            next = more;
+        }
+        Ok(Tree {
+            repo: repo.into(),
+            commit,
+            files,
+        })
+    }
+
+    /// The start of a file. A connection that breaks is tried again; a refusal is not.
+    fn read(&self, t: &Tree, path: &str, most: u64) -> Result<Vec<u8>> {
+        let url = format!("{}/{}/resolve/{}/{path}", self.base, t.repo, t.commit);
+        let range = format!("bytes=0-{}", most - 1);
+        let mut tries = 0;
+        loop {
+            let mut out = Vec::new();
+            let r = self.get(&url, (most < 1024).then_some(&range), &t.repo)?;
+            match r.into_body().into_reader().take(most).read_to_end(&mut out) {
+                Ok(_) => return Ok(out),
+                Err(e) if tries == 3 => return Err(e).context("the connection keeps breaking"),
+                Err(_) => tries += 1,
+            }
+            std::thread::sleep(std::time::Duration::from_secs(tries));
+        }
+    }
+
+    /// The hash of any file of a repository.
+    pub fn sha256(&self, t: &Tree, path: &str) -> Result<String> {
+        let f = t
+            .files
+            .get(path)
+            .with_context(|| format!("{} has no {path}", t.repo))?;
+        if let Some(s) = &f.sha256 {
+            return Ok(s.clone());
+        }
+        ensure!(f.size <= SMALL, "{path} has no published hash");
+        Ok(hex(&Sha256::digest(self.read(t, path, SMALL)?)))
+    }
+
+    /// The name a Halogen file carries inside: bytes 40 to 104.
+    fn inner_name(&self, t: &Tree, path: &str) -> Result<Option<String>> {
+        let head = self.read(t, path, 104)?;
+        if head.len() < 104 || &head[..4] != b"HGN1" {
+            return Ok(None);
+        }
+        let name = head[40..].split(|b| *b == 0).next().unwrap_or_default();
+        Ok(Some(String::from_utf8_lossy(name).into_owned()))
+    }
+
+    pub fn search(&self, engines: &[std::sync::Arc<Engine>], q: &str) -> Result<Value> {
+        let q = q.trim();
+        let query = if q.is_empty() {
+            "filter=halogen".into()
+        } else {
+            format!("search={}", enc(q))
+        };
+        let url = format!(
+            "{}/api/models?{query}&sort=downloads&direction=-1&limit=40",
+            self.base
+        );
+        let (found, _) = self.json(&url, "that page")?;
+        let hits: Vec<Value> = found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let repo = m["id"].as_str()?;
+                Some(json!({
+                    "repo": repo,
+                    "downloads": m["downloads"].as_u64().unwrap_or(0),
+                    "updated": m["lastModified"].as_str().unwrap_or_default(),
+                    "runs": looks_right(engines, repo, &m["tags"]),
+                    "gated": m["gated"] != false && !m["gated"].is_null(),
+                }))
+            })
+            .collect();
+        Ok(json!({ "results": hits }))
+    }
+
+    /// What of this repository an engine can run.
+    pub fn variants(&self, e: &Engine, t: &Tree) -> Result<Vec<Variant>> {
+        if t.files.contains_key("model.json")
+            && let Some(v) = self.loom(t)?
+        {
+            return Ok(vec![v]);
+        }
+        let mut out = Vec::new();
+        let mut trees: BTreeMap<String, Tree> = BTreeMap::new();
+        for (path, f) in t.files.iter().filter(|(p, _)| p.ends_with(".hgn")) {
+            let Some(name) = self.inner_name(t, path)? else {
+                continue;
+            };
+            if ["ngram", "vision", "drafter", "-mtp"]
+                .iter()
+                .any(|c| name.contains(c))
+            {
+                continue;
+            }
+            // The engine file's own model of the same family says which files belong with it.
+            let Some(like) = e
+                .models
+                .iter()
+                .find(|m| m.format == Format::Native && name.starts_with(&m.id))
+            else {
+                continue;
+            };
+            let Some((_, own)) = checkpoint(like) else {
+                continue;
+            };
+            let mut parts = vec![(path.clone(), None, path.clone(), f.size)];
+            let own_table = format!("{}-ngram.hgn", path.trim_end_matches(".hgn"));
+            if let Some(x) = t.files.get(&own_table) {
+                parts.push((own_table.clone(), None, own_table.clone(), x.size));
+            }
+            for c in like.files.iter().filter(|c| c.path != own) {
+                if parts.iter().any(|p| p.0 == c.path) {
+                    continue;
+                }
+                if let Some(x) = t.files.get(&c.path) {
+                    parts.push((c.path.clone(), None, c.path.clone(), x.size));
+                    continue;
+                }
+                if !trees.contains_key(&like.repo) {
+                    trees.insert(
+                        like.repo.clone(),
+                        self.tree(&like.repo, Some(&like.revision))?,
+                    );
+                }
+                let size = trees[&like.repo].files.get(&c.path).map_or(0, |x| x.size);
+                parts.push((c.path.clone(), Some(like.id.clone()), c.path.clone(), size));
+            }
+            out.push(Variant {
+                name: path.trim_end_matches(".hgn").into(),
+                format: Format::Native,
+                size: parts.iter().map(|p| p.3).sum(),
+                parts,
+                main: path.clone(),
+                family: Some(like.id.clone()),
+            });
+        }
+        Ok(out)
+    }
+
+    fn loom(&self, t: &Tree) -> Result<Option<Variant>> {
+        let card: Value = serde_json::from_slice(&self.read(t, "model.json", 4 << 20)?)
+            .context("its model.json is damaged")?;
+        if card["loom_version"].is_null() && card["programs"].is_null() {
+            return Ok(None);
+        }
+        let skip = |p: &str| {
+            p.starts_with('.')
+                || p.contains("/.")
+                || p.ends_with(".md")
+                || p.ends_with(".png")
+                || p.ends_with(".jpg")
+        };
+        let mut parts: Vec<_> = t
+            .files
+            .iter()
+            .filter(|(p, _)| !skip(p))
+            .map(|(p, f)| (p.clone(), None, p.clone(), f.size))
+            .collect();
+        // Weights that stay where their maker published them: the lock file pins each one.
+        let lock: Value = if t.files.contains_key("model.json.lock") {
+            serde_json::from_slice(&self.read(t, "model.json.lock", 4 << 20)?)
+                .context("its model.json.lock is damaged")?
+        } else {
+            Value::Null
+        };
+        let mut wanted = Vec::new();
+        placed(&card["variants"], &mut wanted);
+        for (path, origin) in wanted {
+            if t.files.contains_key(&path) || parts.iter().any(|p| p.0 == path) {
+                continue;
+            }
+            let pin = lock["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|f| f["origin"] == origin.as_str())
+                .with_context(|| format!("the package doesn't pin {origin}"))?;
+            parts.push((
+                path,
+                Some(origin),
+                String::new(),
+                pin["size"].as_u64().unwrap_or(0),
+            ));
+        }
+        Ok(Some(Variant {
+            name: "Loom package".into(),
+            format: Format::Loom,
+            size: parts.iter().map(|p| p.3).sum(),
+            parts,
+            main: String::new(),
+            family: None,
+        }))
+    }
+
+    /// Everything halOS needs to download this variant and run it.
+    pub fn model(&self, e: &Engine, t: &Tree, v: &Variant, id: &str) -> Result<Model> {
+        let lock: Value = if v.format == Format::Loom && t.files.contains_key("model.json.lock") {
+            serde_json::from_slice(&self.read(t, "model.json.lock", 4 << 20)?)?
+        } else {
+            Value::Null
+        };
+        let like = v.family.as_deref().and_then(|f| e.model(f).ok());
+        let mut files = Vec::new();
+        for (path, from, there, _) in &v.parts {
+            files.push(match from {
+                None => ModelFile {
+                    path: path.clone(),
+                    sha256: self.sha256(t, there)?,
+                    from: None,
+                },
+                Some(origin) if v.format == Format::Loom => pinned(&lock, path, origin)?,
+                Some(_) => {
+                    let like = like.context("no family")?;
+                    let f = like
+                        .files
+                        .iter()
+                        .find(|f| f.path == *there)
+                        .context("no file")?;
+                    ModelFile {
+                        path: path.clone(),
+                        sha256: f.sha256.clone(),
+                        from: Some(f.from.clone().unwrap_or(Source {
+                            repo: like.repo.clone(),
+                            revision: like.revision.clone(),
+                            path: f.path.clone(),
+                        })),
+                    }
+                }
+            });
+        }
+        let (env, _) = e
+            .models
+            .iter()
+            .find_map(checkpoint)
+            .context("this engine takes no other models")?;
+        let main_size = t.files.get(&v.main).map_or(0, |f| f.size);
+        let gib = |n: u64| (n as f64 / GIB as f64 * 10.0).round() / 10.0;
+        let memory = match like.and_then(|l| Some((l, l.memory.clone()?))) {
+            // Files of one family differ in how small the weights are, not in how they run.
+            Some((_, mut m)) => {
+                let real = gib(main_size);
+                if real > m.weights_gib * 0.5 {
+                    m.weights_gib = real;
+                }
+                Some(m)
+            }
+            None if v.format == Format::Loom => Some(ModelMemory {
+                weights_gib: gib(v.size),
+                position_bytes: 0.0,
+                position_bytes_compact: 0.0,
+                work_gib: 10.0,
+                work_small_gib: 10.0,
+                reserve_gib: 16.0,
+                slots: 4,
+            }),
+            None => None,
+        };
+        let short = t.repo.split('/').next_back().unwrap_or(&t.repo);
+        let name = match (v.format, v.main.as_str()) {
+            (Format::Loom, _) | (_, "model.hgn") => short.to_owned(),
+            _ => format!("{short} · {}", v.name),
+        };
+        Ok(Model {
+            id: id.into(),
+            name,
+            about: format!("From {} on Hugging Face.", t.repo),
+            min_memory_gib: 0,
+            download_gib: v.size.div_ceil(GIB),
+            repo: t.repo.clone(),
+            revision: t.commit.clone(),
+            env: BTreeMap::from([(
+                env,
+                if v.format == Format::Loom {
+                    "{dir}".into()
+                } else {
+                    format!("{{dir}}/{}", v.main)
+                },
+            )]),
+            memory_defaults: like.map(|l| l.memory_defaults.clone()).unwrap_or_default(),
+            needs: vec![],
+            format: v.format,
+            memory,
+            speed: String::new(),
+            tags: vec![],
+            files,
+        })
+    }
+
+    /// The model the engine file already has for this file, if it is one of those.
+    pub fn known<'a>(&self, e: &'a Engine, t: &Tree, v: &Variant) -> Option<&'a Model> {
+        e.models.iter().find(|m| {
+            m.repo == t.repo
+                && match v.format {
+                    Format::Native => checkpoint(m).is_some_and(|c| c.1 == v.main),
+                    Format::Loom => m.format == Format::Loom,
+                }
+        })
+    }
+}
+
+/// The variable that names a model's main file, and the file.
+fn checkpoint(m: &Model) -> Option<(String, String)> {
+    m.env.iter().find_map(|(k, v)| {
+        let f = v.strip_prefix("{dir}/")?;
+        m.files
+            .iter()
+            .any(|x| x.path == f)
+            .then(|| (k.clone(), f.to_owned()))
+    })
+}
+
+/// Every { path, origin } in a Loom package's card.
+fn placed(v: &Value, out: &mut Vec<(String, String)>) {
+    match v {
+        Value::Object(o) => {
+            if let (Some(p), Some(from)) = (
+                o.get("path").and_then(Value::as_str),
+                o.get("origin").and_then(Value::as_str),
+            ) {
+                out.push((p.into(), from.into()));
+            }
+            o.values().for_each(|v| placed(v, out));
+        }
+        Value::Array(a) => a.iter().for_each(|v| placed(v, out)),
+        _ => {}
+    }
+}
+
+/// Where a Loom package's "@name/file" is, and its hash.
+fn pinned(lock: &Value, path: &str, origin: &str) -> Result<ModelFile> {
+    let (name, file) = origin
+        .strip_prefix('@')
+        .and_then(|o| o.split_once('/'))
+        .context("bad origin")?;
+    let o = &lock["origins"][name];
+    let pin = lock["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|f| f["origin"] == origin);
+    let revision = o["resolved"]["revision"]
+        .as_str()
+        .or(o["requested"]["revision"].as_str());
+    let (Some(repo), Some(revision), Some(sha)) = (
+        o["requested"]["repository"].as_str(),
+        revision,
+        pin.and_then(|p| p["sha256"].as_str()),
+    ) else {
+        bail!("the package doesn't say where {origin} comes from");
+    };
+    Ok(ModelFile {
+        path: path.into(),
+        sha256: sha.into(),
+        from: Some(Source {
+            repo: repo.into(),
+            revision: revision.into(),
+            path: file.into(),
+        }),
+    })
+}
+
+fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> bool {
+    let name = repo.to_lowercase();
+    let tag = |t: &str| tags.as_array().is_some_and(|a| a.iter().any(|x| x == t));
+    if name.contains("gguf") {
+        return false;
+    }
+    engines
+        .iter()
+        .any(|e| e.all_models().any(|m| m.repo == repo))
+        || tag("halogen")
+        || tag("loom")
+        || name.contains("halogen")
+        || name.ends_with("-hgn")
+        || name.ends_with("-loom")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loom_package_says_where_its_weights_are() {
+        let card = json!({ "gguf": { "model": { "files": [
+            { "path": "parameter/a.gguf", "format": "gguf", "origin": "@checkpoint/sub/a.gguf" } ] } } });
+        let mut found = vec![];
+        placed(&card, &mut found);
+        assert_eq!(
+            found,
+            [("parameter/a.gguf".into(), "@checkpoint/sub/a.gguf".into())]
+        );
+        let lock = json!({ "origins": { "checkpoint": { "requested": { "repository": "o/r", "revision": "main" },
+            "resolved": { "revision": "c0" } } }, "files": [{ "origin": "@checkpoint/sub/a.gguf", "size": 1, "sha256": "aa" }] });
+        let f = pinned(&lock, "parameter/a.gguf", "@checkpoint/sub/a.gguf").unwrap();
+        let s = f.from.unwrap();
+        assert_eq!(
+            (s.repo.as_str(), s.revision.as_str(), s.path.as_str()),
+            ("o/r", "c0", "sub/a.gguf")
+        );
+        assert!(pinned(&lock, "x", "@other/x").is_err());
+    }
+
+    #[test]
+    fn repository_names() {
+        assert!(is_repo("a/b-c.d_e"));
+        for bad in ["a", "a/", "/b", "a/../b", "a/b/c", "a/b?x", "a/.b"] {
+            assert!(!is_repo(bad), "{bad}");
+        }
+        assert_eq!(enc("a b&c"), "a%20b%26c");
+    }
+}

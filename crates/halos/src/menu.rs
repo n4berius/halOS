@@ -53,7 +53,7 @@ fn ask_hidden(question: &str) -> Result<Option<String>> {
 }
 
 /// The addresses other machines can reach this one on.
-fn addresses() -> Vec<String> {
+pub fn addresses() -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct Link {
         ifname: String,

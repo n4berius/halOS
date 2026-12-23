@@ -1,0 +1,242 @@
+//! What every part of the service shares: where things are, the user's choices, and errors.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result};
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use halos::config::Config;
+use halos::engine::{self, Engine};
+use halos::{config, run, system};
+use serde_json::json;
+
+use crate::{auth, engines, jobs, machine, models};
+
+/// An answer that isn't a success, with a sentence for the user.
+#[derive(Debug)]
+pub struct Fail(pub StatusCode, pub String);
+pub type Answer<T> = std::result::Result<T, Fail>;
+
+impl IntoResponse for Fail {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for Fail {
+    fn from(e: anyhow::Error) -> Fail {
+        Fail(StatusCode::INTERNAL_SERVER_ERROR, sentence(&e))
+    }
+}
+
+/// The error as one sentence that starts with a capital and ends with a full stop.
+pub fn sentence(e: &anyhow::Error) -> String {
+    let text = format!("{e:#}");
+    let mut c = text.chars();
+    let mut s: String = c
+        .next()
+        .map_or(String::new(), |f| f.to_uppercase().collect());
+    s += c.as_str();
+    if !s.ends_with(['.', '!', '?']) {
+        s.push('.');
+    }
+    s
+}
+
+/// Something the user can put right.
+pub fn bad(e: impl Into<anyhow::Error>) -> Fail {
+    Fail(StatusCode::BAD_REQUEST, sentence(&e.into()))
+}
+
+pub fn refuse<T>(status: StatusCode, text: impl Into<String>) -> Answer<T> {
+    Err(Fail(status, text.into()))
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A poisoned lock only means another request failed halfway; the data is still whole.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where everything is. On an installed halOS nothing is set and the defaults hold; dev/run.sh sets
+/// the variables to work with stand-ins.
+pub struct Env {
+    pub secure: PathBuf,
+    pub models: PathBuf,
+    pub engine_dirs: Vec<PathBuf>,
+    /// Set: engines are run with this program directly, not through systemd.
+    pub podman: Option<String>,
+    pub hugging_face: String,
+    /// Pretend to be a Strix Halo with this much memory.
+    pub fake_memory: Option<u64>,
+    /// The Hugging Face stand-in has small files with other hashes: read them from there.
+    pub fake_files: bool,
+    pub ui: PathBuf,
+}
+
+impl Env {
+    pub fn read() -> Env {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let engine_dirs = match var("HALOS_ENGINES_DIR") {
+            Some(d) => vec![d.into()],
+            None => system::engine_dirs(),
+        };
+        let ui = var("HALOS_UI_DIR").map(PathBuf::from).unwrap_or_else(|| {
+            let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/dist");
+            if var("HALOS_PODMAN").is_some() {
+                dev
+            } else {
+                "/usr/share/halos/ui".into()
+            }
+        });
+        Env {
+            secure: var("HALOS_STATE_DIR").map_or(system::SECURE.into(), Into::into),
+            models: var("HALOS_MODELS_DIR").map_or(system::MODELS.into(), Into::into),
+            engine_dirs,
+            podman: var("HALOS_PODMAN"),
+            hugging_face: var("HALOS_HF_ENDPOINT")
+                .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
+            fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
+            fake_files: var("HALOS_FAKE_SCALE").is_some(),
+            ui,
+        }
+    }
+
+    pub fn dev(&self) -> bool {
+        self.podman.is_some()
+    }
+
+    /// Whether the settings can be read: on an installed system they are on an encrypted disk.
+    pub fn open(&self) -> bool {
+        self.dev() || system::is_mounted(system::SECURE)
+    }
+}
+
+type Stamp = Vec<Option<SystemTime>>;
+
+pub struct App {
+    pub env: Env,
+    pub web: Mutex<Option<auth::Web>>,
+    /// Requests counted since the last save. See auth::Web.
+    pub usage_changed: AtomicBool,
+    pub jobs: jobs::Jobs,
+    pub engine: engines::Runtime,
+    pub machine: machine::Machine,
+    pub http: reqwest::Client,
+    config_lock: Mutex<()>,
+    engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
+    fake_files: Mutex<HashMap<String, models::Tree>>,
+}
+
+impl App {
+    pub fn new(env: Env) -> Result<App> {
+        Ok(App {
+            env,
+            web: Mutex::new(None),
+            usage_changed: AtomicBool::new(false),
+            jobs: Default::default(),
+            engine: Default::default(),
+            machine: Default::default(),
+            http: reqwest::Client::builder().no_proxy().build()?,
+            config_lock: Mutex::new(()),
+            engines: Mutex::new(None),
+            fake_files: Default::default(),
+        })
+    }
+
+    fn config_file(&self) -> PathBuf {
+        self.env.secure.join("halos.json")
+    }
+
+    pub fn config(&self) -> Result<Config> {
+        if self.env.dev() {
+            config::read(&self.config_file())
+        } else {
+            config::load()
+        }
+    }
+
+    pub fn change_config<T>(&self, change: impl FnOnce(&mut Config) -> T) -> Result<T> {
+        let _one = lock(&self.config_lock);
+        let mut c = self.config()?;
+        let out = change(&mut c);
+        if self.env.dev() {
+            system::write_file(&self.config_file(), &serde_json::to_vec_pretty(&c)?, 0o600)?;
+        } else {
+            config::save(&c)?;
+        }
+        Ok(out)
+    }
+
+    /// Memory the system sees, in GiB.
+    pub fn memory_gib(&self) -> u64 {
+        match self.env.fake_memory {
+            Some(m) => m - if m <= 64 { 2 } else { 3 },
+            None => system::memory_gib(),
+        }
+    }
+
+    /// Every engine with the models the user added. Read again only when a file changed.
+    pub fn engines(&self) -> Vec<Arc<Engine>> {
+        let mut dirs = self.env.engine_dirs.clone();
+        dirs.push(self.env.secure.join("models"));
+        let stamp: Stamp = dirs
+            .iter()
+            .map(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok())
+            .collect();
+        let mut kept = lock(&self.engines);
+        if let Some((s, e)) = &*kept
+            && *s == stamp
+        {
+            return e.clone();
+        }
+        let fake = lock(&self.fake_files);
+        let all: Vec<Arc<Engine>> = engine::load_all(&self.env.engine_dirs)
+            .into_iter()
+            .map(|mut e| {
+                models::use_files_of(&mut e, &fake);
+                let added = run::added_models(&self.env.secure, &e.id);
+                Arc::new(e.with_models(added))
+            })
+            .collect();
+        *kept = Some((stamp, all.clone()));
+        all
+    }
+
+    pub fn engine(&self, id: &str) -> Result<Arc<Engine>> {
+        self.engines()
+            .into_iter()
+            .find(|e| e.id == id)
+            .with_context(|| format!("there is no engine called {id}"))
+    }
+
+    pub fn learn_fake_files(&self) -> Result<()> {
+        let known = models::fake_trees(self)?;
+        *lock(&self.fake_files) = known;
+        *lock(&self.engines) = None;
+        Ok(())
+    }
+}
+
+/// Runs work that waits for the disk or another program away from the request threads.
+pub async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Answer<T> + Send + 'static,
+) -> Answer<T> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(r) => r,
+        Err(_) => refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong inside halOS. Try again.",
+        ),
+    }
+}

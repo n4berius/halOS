@@ -243,7 +243,8 @@ fn at_top_speed(speeds: &str) -> bool {
     speeds.matches('*').count() == 1 && speeds.trim().ends_with('*')
 }
 
-fn stop_running() -> Result<()> {
+/// Stops the container without forgetting that the user wants it.
+pub fn stop_running() -> Result<()> {
     if Path::new(QUADLETS)
         .join(format!("{}.container", unit::NAME))
         .exists()

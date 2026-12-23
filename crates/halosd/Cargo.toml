@@ -1,0 +1,22 @@
+[package]
+name = "halosd"
+description = "The service behind the halOS web UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = "0.8.9"
+bytes = "1.12.2"
+futures-util = "0.3.34"
+halos = { path = "../halos" }
+libc = "0.2.192"
+reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["full"] }
+tower-http = { version = "0.7.1", features = ["fs"] }
+ureq = "3.6.0"
