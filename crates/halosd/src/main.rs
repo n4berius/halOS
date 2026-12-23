@@ -10,6 +10,7 @@ mod jobs;
 mod loom;
 mod machine;
 mod models;
+mod recovery;
 mod updates;
 
 use std::net::SocketAddr;
@@ -73,6 +74,7 @@ fn routes(app: Shared) -> Router {
         .route("/keys", get(auth::keys).post(auth::add_key))
         .route("/keys/{id}", delete(auth::remove_key))
         .route("/settings", get(auth::settings).put(auth::change_settings))
+        .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/overview", get(machine::overview))
         .route("/system", get(machine::system))
         .route("/system/power", post(machine::power))

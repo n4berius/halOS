@@ -44,6 +44,9 @@ case "$stage" in
     ok "a setting can be changed" "halos engine set whoami WHOAMI_NAME=two"
     ok "a wrong setting is refused" "! halos engine set whoami WHOAMI_NAME=three"
     ok "the engine starts" "halos engine start whoami"
+    ok "the web says there is no recovery key" "web /api/recovery-key | jq -e '.made == false'"
+    ok "the web makes one" "web /api/recovery-key -d '{}' | jq -e '.key | length == 71'"
+    ok "the web knows it" "web /api/recovery-key | jq -e '.made == true'"
     # As after moving the disk to another machine: closed, and no TPM key that fits.
     halos vault recovery-key > /tmp/key 2> /dev/null
     ok "a recovery key is made" "wc -c < /tmp/key | grep -x 72"

@@ -114,6 +114,13 @@ pub fn new_recovery_key() -> Result<String> {
     tidy_key(&out)
 }
 
+pub fn has_recovery_key() -> Result<bool> {
+    let slots = run(Command::new("systemd-cryptenroll").arg(DEVICE))?;
+    Ok(slots
+        .lines()
+        .any(|l| l.split_whitespace().nth(1) == Some("recovery")))
+}
+
 pub fn has_tpm() -> bool {
     Path::new("/dev/tpmrm0").exists()
 }

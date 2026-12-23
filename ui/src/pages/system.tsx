@@ -1,7 +1,8 @@
+import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration } from '../format'
-import { ask, set, useGet } from '../store'
-import { Chip, Wait } from '../ui'
+import { ask, refresh, set, useGet } from '../store'
+import { Btn, Chip, Copy, Dialog, Wait } from '../ui'
 import { Account } from './account'
 import { PowerPanel, UpdatesPanel } from './updates'
 
@@ -39,6 +40,7 @@ export function SystemPage() {
           </section>
         </div>
       ) : <Wait error={error} retry={reload} />}
+      <Recovery name={s?.hostname ?? 'halos'} />
       <UpdatesPanel />
       <PowerPanel />
       <div class="g2">
@@ -54,5 +56,35 @@ export function SystemPage() {
       </div>
       <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
     </>
+  )
+}
+
+function Recovery({ name }: { name: string }) {
+  const { data, reload } = useGet<{ made: boolean | null }>('/recovery-key')
+  const [key, setKey] = useState('')
+  if (!data || data.made === null) return null
+  const make = async () => {
+    const r = await post<{ key: string }>('/recovery-key')
+    setKey(r.key)
+    reload()
+    await refresh()
+  }
+  const file = 'data:text/plain;charset=utf-8,' + encodeURIComponent(`halOS recovery key for ${name}\n\n${key}\n\nKeep it somewhere safe, away from this machine. Anyone who has it and the drive can read your settings and keys.\n`)
+  return (
+    <section class="pn c">
+      <div class="r">
+        <div class="fill"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
+        {data.made
+          ? <><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => ask({ title: 'Create a new recovery key?', text: 'The one you saved before stops working.', ok: 'Create', run: make })}>Create a new one</button></>
+          : <><Chip kind="wa">Not created yet</Chip><Btn kind="p" busy="Creating" run={make}>Create recovery key</Btn></>}
+      </div>
+      {key && (
+        <Dialog title="Save your recovery key now" close={() => setKey('')}>
+          <p class="mut">This is the only time halOS shows it. Keep it away from this machine, for example in a password manager or on paper.</p>
+          <code class="mono box">{key}</code>
+          <div class="r end"><Copy text={key} /><a class="b" href={file} download={`${name}-recovery-key.txt`}>Download</a><button type="button" class="b p" onClick={() => setKey('')}>I saved it</button></div>
+        </Dialog>
+      )}
+    </section>
   )
 }

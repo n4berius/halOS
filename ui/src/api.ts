@@ -139,6 +139,9 @@ export interface Estimate {
   fix: Record<string, string> | null // values to merge into Config.values so that it fits
 }
 
+// GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
+// POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
+
 // ---- Updates and power (admin) ----
 // GET  /api/updates -> Updates                POST /api/updates/check -> Updates   asks the internet
 // POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
