@@ -3,10 +3,12 @@
 # disk in it. Checks that the disk stays untouched, then keeps models and settings on it, then
 # installs halOS there and starts that. Needs the network files made for http://10.0.2.2:8000 and
 # the image in a registry at port 5000.
-# Usage: tests/netboot/run.sh <folder with the network files> <new folder for the logs>
+# Usage: tests/netboot/run.sh <folder with the network files> <new folder for the logs> [address]
+# With an address, the machine loads the files from there, and only the starts are tested.
 set -euo pipefail
 files="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
+address="${3:-http://10.0.2.2:8000}"
 password=vm-test-password
 ipxe=https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz
 mkdir "$out/tpm" "$out/tftp" "$out/sb"
@@ -17,7 +19,7 @@ curl -fsSL --retry 3 -o "$out/tftp/netboot.xyz.efi" https://github.com/netbootxy
 # netboot.xyz reads this from the local network. It stands for a person choosing Utilities, "Set
 # custom menu", typing the address, and then choosing the custom menu.
 args="console=ttyS0 console=tty0 systemd.set_credential=halos.admin-password:$password"
-printf '%s\n' '#!ipxe' 'set custom_url http://10.0.2.2:8000' 'set menu custom-url' 'set halos_pick run' \
+printf '%s\n' '#!ipxe' "set custom_url $address" 'set menu custom-url' 'set halos_pick run' \
   "set halos_args $args" > "$out/tftp/local-vars.ipxe"
 
 python3 -m http.server -d "$files" 8000 > "$out/http.log" 2>&1 &
@@ -80,11 +82,13 @@ from_net memory; check memory memory; off memory
 if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
 else echo "FAIL  the disk was written to"; filefrag -v "$out/disk.img" | head; failed=1; fi
 
-from_net keep; check keep keep; off keep
-from_net kept; check kept kept; off kept
-from_net install; check install install; off install
-vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
-check installed installed; off installed
+if [ $# -lt 3 ]; then
+  from_net keep; check keep keep; off keep
+  from_net kept; check kept kept; off kept
+  from_net install; check install install; off install
+  vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+  check installed installed; off installed
+fi
 
 # The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.
 curl -fsSL --retry 3 "$ipxe" | tar -xz -C "$out/sb"
@@ -94,7 +98,7 @@ cat > "$(dirname "$shim")/autoexec.ipxe" <<S
 dhcp
 set halos_pick run
 set halos_args $args
-chain http://10.0.2.2:8000/custom.ipxe
+chain $address/custom.ipxe
 S
 # With an empty disk, or it would start the halOS that was just installed.
 truncate -s 200G "$out/empty.img"
