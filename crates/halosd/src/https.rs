@@ -9,8 +9,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::{Json, Router};
 use halos::system::write_file;
 use instant_acme::{
@@ -54,6 +56,8 @@ pub struct Saved {
 #[derive(Default)]
 pub struct Https {
     shown: Arc<Shown>,
+    /// The name it is for, and until when it is good.
+    named: Mutex<Option<(String, i64)>>,
     busy: AtomicBool,
     /// What the running try does now.
     step: Mutex<String>,
@@ -94,10 +98,15 @@ pub fn write(app: &App, s: &Saved) -> Result<()> {
 
 /// Shows visitors the certificate that is kept, or none.
 pub fn load(app: &App) -> Result<()> {
-    let key = match read(app)? {
-        Some(s) if !s.certificate.is_empty() => Some(Arc::new(certified_key(&s)?)),
-        _ => None,
+    let (key, named) = match read(app)? {
+        Some(s) if !s.certificate.is_empty() => {
+            let until = times(&s).map_or(0, |t| t.1);
+            let key = certified_key(&s)?;
+            (Some(Arc::new(key)), Some((s.certified, until)))
+        }
+        _ => (None, None),
     };
+    *lock(&app.https.named) = named;
     *lock(&app.https.shown.0) = key;
     Ok(())
 }
@@ -409,6 +418,43 @@ impl axum::serve::Listener for Tls {
 }
 
 /// Serves the same pages with HTTPS. Without a certificate it only turns visitors away.
+/// Sends who opens a page with http at the name of the certificate to https. The machine's address
+/// stays on http, as a way in when the name or the certificate fails, and so do apps.
+pub async fn by_name(State(app): State<Shared>, req: Request, next: Next) -> Response {
+    match secure_address(&app, &req) {
+        Some(to) => Redirect::temporary(&to).into_response(),
+        None => next.run(req).await,
+    }
+}
+
+fn secure_address(app: &App, req: &Request) -> Option<String> {
+    let path = req.uri().path();
+    let page = !["/api/", "/v1/", "/metrics", "/.well-known/"]
+        .iter()
+        .any(|p| path.starts_with(p));
+    // A proxy in front of halOS may have taken https off already.
+    if !page || req.method() != Method::GET || req.headers().contains_key("x-forwarded-proto") {
+        return None;
+    }
+    let host = req.headers().get(header::HOST)?.to_str().ok()?;
+    let host = host.split(':').next()?.to_lowercase();
+    let named = lock(&app.https.named);
+    let (name, until) = named.as_ref()?;
+    (host == *name && *until > now() as i64).then(|| format!("https://{name}{path}"))
+}
+
+/// A browser signed in with https sends that cookie only with https. It has a name of its own, so
+/// that signing in with http still works once HTTPS is off.
+async fn secure_cookie(mut r: Response) -> Response {
+    let c = r.headers().get(header::SET_COOKIE);
+    if let Some(c) = c.and_then(|c| c.to_str().ok())
+        && let Ok(c) = HeaderValue::from_str(&format!("__Host-{c}; Secure"))
+    {
+        r.headers_mut().insert(header::SET_COOKIE, c);
+    }
+    r
+}
+
 pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
     let mut config = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
         .with_safe_default_protocol_versions()?
@@ -434,6 +480,7 @@ pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
             });
         }
     });
+    let pages = pages.layer(middleware::map_response(secure_cookie));
     axum::serve(Tls { ready, address }, pages).await?;
     Ok(())
 }

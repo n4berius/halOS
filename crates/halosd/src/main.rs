@@ -225,6 +225,10 @@ async fn main() -> Result<()> {
             let _ = https::load(a);
         }
     });
+    machine::load_history(&app);
+    every(&app, Duration::from_secs(30 * 60), |a| {
+        machine::save_history(a)
+    });
     every(&app, Duration::from_secs(5), |a| {
         machine::sample(a);
         updates::note_power(a);
@@ -271,12 +275,14 @@ async fn main() -> Result<()> {
             Err(e) => eprintln!("halosd: no HTTPS: {e:#}"),
         }
     }
-    let server = axum::serve(l, pages);
+    let to_https = middleware::from_fn_with_state(app.clone(), https::by_name);
+    let server = axum::serve(l, pages.layer(to_https));
     tokio::select! {
         r = server => r?,
         _ = stopped() => {}
     }
     app.tidy();
+    machine::save_history(&app);
     // Downloads stop where they are and go on from there at the next start.
     std::process::exit(0)
 }

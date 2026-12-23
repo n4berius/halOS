@@ -79,6 +79,66 @@ impl Metrics {
     }
 }
 
+/// A reading as it is kept on the disk: its time, then its values with three digits after the point.
+type Row = (u64, Vec<Option<f64>>);
+
+fn to_row(mut m: Metrics) -> Row {
+    let short = |v: f64| (v * 1000.0).round() / 1000.0;
+    (m.t, m.fields().map(|v| v.map(short)).into())
+}
+
+/// None: from a halOS that kept other values.
+fn from_row((t, values): Row) -> Option<Metrics> {
+    let mut m = Metrics {
+        t,
+        ..Default::default()
+    };
+    let fields = m.fields();
+    if fields.len() != values.len() {
+        return None;
+    }
+    for (to, v) in fields.into_iter().zip(values) {
+        *to = v;
+    }
+    Some(m)
+}
+
+fn history_file(app: &App) -> std::path::PathBuf {
+    app.env.secure.with_file_name("metrics.json")
+}
+
+/// Keeps the week's readings, so that the charts go on after a restart. They aren't secret.
+pub fn save_history(app: &App) {
+    let rows: Vec<Row> = lock(&app.machine.coarse)
+        .iter()
+        .cloned()
+        .map(to_row)
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    let done = serde_json::to_vec(&rows)
+        .map_err(Into::into)
+        .and_then(|t| halos::system::write_file(&history_file(app), &t, 0o600));
+    if let Err(e) = done {
+        eprintln!("halosd: can't keep the readings: {e:#}");
+    }
+}
+
+pub fn load_history(app: &App) {
+    let Ok(text) = fs::read(history_file(app)) else {
+        return;
+    };
+    let rows: Vec<Row> = serde_json::from_slice(&text).unwrap_or_default();
+    // A clock that was wrong must not hold up the readings of today.
+    let known = |m: &Metrics| m.t <= now();
+    *lock(&app.machine.coarse) = rows
+        .into_iter()
+        .filter_map(from_row)
+        .filter(known)
+        .collect();
+}
+
 /// Counters that only grow, from the reading before.
 #[derive(Default)]
 struct Counters {
@@ -603,5 +663,19 @@ mod tests {
         };
         let a = Metrics::average(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
         assert_eq!((a.t, a.gpu_busy, a.cpu_busy), (3, Some(15.0), None));
+    }
+
+    #[test]
+    fn a_reading_survives_being_kept() {
+        let m = Metrics {
+            t: 5,
+            gpu_busy: Some(12.34567),
+            cache_hit: Some(1.0),
+            ..Default::default()
+        };
+        let back = from_row(to_row(m)).unwrap();
+        assert_eq!((back.t, back.gpu_busy), (5, Some(12.346)));
+        assert_eq!((back.npu_busy, back.cache_hit), (None, Some(1.0)));
+        assert!(from_row((5, vec![None])).is_none());
     }
 }

@@ -321,13 +321,20 @@ pub struct Caller {
     pub scope: String,
 }
 
+/// The one from signing in with https goes first. See https::secure_cookie.
 fn cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+    let find = |start: &str| {
+        headers
+            .get_all(header::COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(';'))
+            .find_map(|c| {
+                let c = c.trim().strip_prefix(start)?;
+                c.strip_prefix(COOKIE)?.strip_prefix('=')
+            })
+    };
+    find("__Host-").or_else(|| find(""))
 }
 
 const SIGN_IN: Fail = Fail(StatusCode::UNAUTHORIZED, String::new());
@@ -909,6 +916,13 @@ mod tests {
             "a=b; halos_session=xyz; c=d".parse().unwrap(),
         );
         assert_eq!(cookie(&m), Some("xyz"));
+        m.insert(
+            header::COOKIE,
+            "halos_session=xyz; __Host-halos_session=abc"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(cookie(&m), Some("abc"));
         m.insert(header::COOKIE, "halos_session_old=xyz".parse().unwrap());
         assert_eq!(cookie(&m), None);
         assert!(month() > 2026 * 12);
