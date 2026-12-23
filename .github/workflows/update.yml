@@ -45,7 +45,7 @@ jobs:
           unsquashfs -q -n -no-xattrs -o "$((start * 512))" -d image usb/halos.img
           rm -r usb; ls -l image
       - name: Start a registry for the test
-        run: docker run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+        run: docker run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
       - name: Install, update and go back
         env:
           FROM: ${{ inputs.from }}

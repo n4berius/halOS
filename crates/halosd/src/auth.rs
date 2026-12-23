@@ -10,8 +10,9 @@ use std::sync::atomic::Ordering;
 
 use anyhow::{Context, Result};
 use argon2::Argon2;
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header, request::Parts};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, http::HeaderValue};
 use halos::system::{self, ADMIN, hex, random_hex, run_with_input};
@@ -20,10 +21,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
+use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
 const COOKIE: &str = "halos_session";
 const SESSION_S: u64 = 30 * 86400;
+/// Sign-ins without a password that are kept.
+const MOST_OPEN: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +93,9 @@ pub struct Login {
     /// Without a password, and good only until there is one. See open_to_all.
     #[serde(default)]
     open: bool,
+    /// For halos_admin: which password it was. A new one, also set at the display, ends it.
+    #[serde(default)]
+    password: String,
 }
 
 /// By "user:name" or "key:id".
@@ -194,6 +201,19 @@ impl Web {
         }
         self.users.get(name).map(|u| u.role)
     }
+    /// Every visit to a halOS without a password that brings no cookie adds one of these.
+    fn drop_oldest_open(&mut self) {
+        let mut open: Vec<_> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| s.open)
+            .map(|(id, s)| (s.until, id.clone()))
+            .collect();
+        open.sort();
+        for (_, id) in open.iter().rev().skip(MOST_OPEN - 1) {
+            self.sessions.remove(id);
+        }
+    }
     fn forget_logins(&mut self, user: &str) {
         self.sessions.retain(|_, s| s.user != user);
     }
@@ -222,6 +242,35 @@ fn no_password(app: &App) -> Answer<bool> {
         return Ok(halos::admin::needs_setup()?);
     }
     app.web(|w| w.admin.is_none())
+}
+
+/// Which password halos_admin has now. Empty: none.
+fn admin_password(app: &App) -> Answer<String> {
+    if linux_admin() {
+        return Ok(halos::admin::fingerprint()?.unwrap_or_default());
+    }
+    app.web(|w| w.admin.as_ref().map_or(String::new(), |h| sha(&h.hash)))
+}
+
+/// Only the local network may use a halOS without a password. Otherwise the internet could take over
+/// a machine with a public address before its owner does.
+pub async fn near_until_password(
+    State(app): State<Shared>,
+    req: Request,
+    next: Next,
+) -> Answer<Response> {
+    let near = req
+        .extensions()
+        .get::<ConnectInfo<Visitor>>()
+        .is_some_and(|v| v.0.near);
+    if !near && blocking(move || no_password(&app)).await? {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "halOS has no password yet, so it answers only its own network. Open it from there, or \
+             choose a password at its display.",
+        );
+    }
+    Ok(next.run(req).await)
 }
 
 /// Who only tries halOS needs no password, until someone chooses one. Settings on a drive outlast
@@ -398,7 +447,7 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
         return Err(SIGN_IN);
     };
     let id = sha(c);
-    let (caller, open) = app
+    let (caller, open, password) = app
         .web(|w| {
             let s = w.sessions.get(&id).filter(|s| s.until > now())?;
             let caller = Caller {
@@ -408,10 +457,15 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
                 kind: "user".into(),
                 scope: "all".into(),
             };
-            Some((caller, s.open))
+            Some((caller, s.open, s.password.clone()))
         })?
         .ok_or(SIGN_IN)?;
-    if open && !open_to_all(app) {
+    let good = if open {
+        open_to_all(app)
+    } else {
+        caller.name != ADMIN || admin_password(app)? == password
+    };
+    if !good {
         return Err(SIGN_IN);
     }
     Ok(caller)
@@ -525,14 +579,23 @@ fn sign_in(app: &App, name: &str) -> Answer<Response> {
 
 fn sign_in_as(app: &App, name: &str, open: bool) -> Answer<Response> {
     let secret = random_hex(32)?;
+    let password = if name == ADMIN {
+        admin_password(app)?
+    } else {
+        String::new()
+    };
     let role = app.change_web(|w| {
         w.sessions.retain(|_, s| s.until > now());
+        if open {
+            w.drop_oldest_open();
+        }
         w.sessions.insert(
             sha(&secret),
             Login {
                 user: name.into(),
                 until: now() + SESSION_S,
                 open,
+                password,
             },
         );
         Ok(w.role(name).unwrap_or(Role::User))
@@ -697,9 +760,15 @@ pub async fn my_password(
     }
     blocking(move || {
         set_password(&app, &me.name, &b.password)?;
+        let password = admin_password(&app)?;
         app.change_web(|w| {
             w.sessions
                 .retain(|id, s| s.user != me.name || Some(id) == this.as_ref());
+            if me.name == ADMIN
+                && let Some(s) = this.as_ref().and_then(|id| w.sessions.get_mut(id))
+            {
+                s.password = password;
+            }
             Ok(Json(json!({})))
         })
     })

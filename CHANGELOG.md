@@ -1,7 +1,10 @@
 # What's new
 
-## 0.0.5
+## 0.0.6
 
+- Asks for a four digit code from the machine's display before a browser can install halOS and erase a drive. Trying halOS needs no code.
+- Keeps SSH off on new installs until you turn it on, on the System page. Machines that have halOS already keep it on.
+- **Security:** a new password for halos_admin ends the sign-ins that used the old one. Until someone has chosen a password, only the local network can open halOS.
 - Uses the whole width of a large screen, with a chat beside every page that you can hide.
 - Has a logo, and a button to report an issue.
 

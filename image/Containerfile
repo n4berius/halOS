@@ -15,7 +15,7 @@ RUN cargo build --release --locked --workspace && \
 FROM ${NODE_IMAGE} AS ui
 WORKDIR /src
 COPY ui/package.json ui/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY ui ./
 RUN npm run build
 

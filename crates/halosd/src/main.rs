@@ -17,7 +17,9 @@ mod mail;
 mod models;
 mod network;
 mod recovery;
+mod ssh;
 mod updates;
+mod visitor;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -36,6 +38,7 @@ use tokio::net::TcpListener;
 use tower_http::services::{ServeDir, ServeFile};
 
 use app::{App, Env, Fail};
+use visitor::Visitor;
 
 pub type Shared = Arc<App>;
 
@@ -91,6 +94,7 @@ fn routes(app: Shared) -> Router {
         .route("/mail/test", post(mail::send_test))
         .route("/network", get(network::get).put(network::set))
         .route("/network/keep/{code}", post(network::keep))
+        .route("/ssh", get(ssh::get).put(ssh::set))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
         .route("/live/begin", post(live::begin))
@@ -140,6 +144,10 @@ fn routes(app: Shared) -> Router {
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),
         )
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::near_until_password,
+        ))
         .fallback_service(pages)
         .layer(middleware::from_fn(safe_headers))
         .with_state(app)
@@ -313,7 +321,8 @@ async fn main() -> Result<()> {
         }
     }
     let to_https = middleware::from_fn_with_state(app.clone(), https::by_name);
-    let server = axum::serve(l, pages.layer(to_https));
+    let pages = pages.layer(to_https);
+    let server = axum::serve(l, pages.into_make_service_with_connect_info::<Visitor>());
     tokio::select! {
         r = server => r?,
         _ = stopped() => {}

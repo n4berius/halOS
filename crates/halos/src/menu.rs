@@ -119,6 +119,7 @@ pub fn show() -> Result<()> {
                 None => println!("  Models and settings are in memory. A restart loses them."),
                 Some(d) => println!("  Models and settings are on the disk {d}."),
             }
+            show_code();
         }
         let new = admin::needs_setup().unwrap_or(false);
         if new && !shown.is_empty() {
@@ -202,6 +203,12 @@ fn welcome() -> Result<Option<()>> {
     }
 }
 
+fn show_code() {
+    if let Some(c) = live::erase_code() {
+        println!("  To erase a drive from the browser, type this code there: {c}");
+    }
+}
+
 /// Says how to reach the web UI, and follows an install that was started there.
 fn in_browser() -> Result<Option<()>> {
     loop {
@@ -227,6 +234,7 @@ fn in_browser() -> Result<Option<()>> {
                     println!("      http://{a}");
                 }
                 println!("\n  Nothing is erased until you confirm it there.");
+                show_code();
             }
         }
         match ask_unless("\n  Press Enter to go back. ", || look() != shown)? {
@@ -277,7 +285,9 @@ fn password() -> Result<String> {
         bail!("the two didn't match");
     }
     admin::set_password(&new)?;
-    Ok(format!("The {ADMIN} password is changed."))
+    Ok(format!(
+        "The {ADMIN} password is changed. Browsers have to sign in again."
+    ))
 }
 
 fn install() -> Result<String> {

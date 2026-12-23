@@ -67,7 +67,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 The display shows the machine's address. Open it in a browser and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
-Everything also works over SSH: see `sudo halos help`.
+Everything also works over SSH, once you turn it on under System: see `sudo halos help`.
 
 ## Engines
 

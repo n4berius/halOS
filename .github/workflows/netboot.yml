@@ -1,7 +1,7 @@
 name: Netboot
 # Makes the files that start halOS from the network, and tries them in a virtual machine. After an
 # Image run on main, it does so with the published system image. It publishes the files only when
-# it is started by hand on main with "publish" on.
+# it is started by hand on main with "publish" on, from main or from a release.
 on:
   pull_request:
     paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
@@ -19,6 +19,10 @@ on:
         description: Add or replace the public USB image of the "edge" pre-release. Ask the owner each time.
         type: boolean
         default: false
+      release:
+        description: Take the system and the files from this release, such as v0.0.5. Empty takes them from main.
+        type: string
+        default: ""
 
 concurrency:
   # Apart from each other, or a run after an Image run takes the place of a waiting one started by hand.
@@ -26,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write
+  contents: read
   packages: read
 
 env:
@@ -37,10 +41,23 @@ jobs:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      RELEASE: ${{ inputs.release }}
     steps:
+      - name: Find the commit of the release
+        id: release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RELEASE" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "Write a release such as v0.0.5."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE" | jq -e '(.draft or .prerelease) | not' > /dev/null \
+            || { echo "$RELEASE isn't a published release."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE" --jq '"commit=" + .sha' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ steps.release.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack netboot/usb tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
       - name: Free disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -57,23 +74,24 @@ jobs:
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
       - name: Build the system
-        if: github.event_name != 'workflow_run'
+        if: github.event_name != 'workflow_run' && !inputs.release
         run: sudo -E scripts/build.sh image
       - name: Download the system
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_run' || inputs.release
         env:
           TOKEN: ${{ github.token }}
         run: |
           sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          sudo podman pull ghcr.io/n4berius/halos:main
-          sudo podman tag ghcr.io/n4berius/halos:main ghcr.io/n4berius/halos:edge
+          tag="${RELEASE#v}"; tag="${tag:-main}"
+          sudo podman pull "ghcr.io/n4berius/halos:$tag"
+          sudo podman tag "ghcr.io/n4berius/halos:$tag" ghcr.io/n4berius/halos:edge
       - name: Make the network files
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000
           sudo chown -R "$USER" output
       - name: Put the system in a registry for the test
         run: |
-          sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+          sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
           sudo podman push --tls-verify=false ghcr.io/n4berius/halos:edge localhost:5000/halos:edge
       - name: Start, keep a disk, install, and start with Secure Boot
         run: tests/netboot/run.sh output/netboot test-output
@@ -90,19 +108,56 @@ jobs:
             test-output*/*.png
           if-no-files-found: ignore
           retention-days: 14
-      - name: Publish the network files
+      # For the job below. The menu again, now for the public address.
+      - name: Write the public menu
         if: inputs.publish && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        run: netboot/build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/edge" menu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          name: network-files
+          path: |
+            output/netboot/rootfs.squashfs
+            output/netboot/initrd.img
+            output/netboot/vmlinuz
+            output/netboot/shimx64.efi
+            output/netboot/custom.ipxe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.publish_usb && github.ref == 'refs/heads/main'
+        with:
+          name: usb-image
+          path: output/netboot/halos-live.img
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # It runs nothing of what was built: only this job may change the repository's releases.
+  publish:
+    if: (inputs.publish || inputs.publish_usb) && github.ref == 'refs/heads/main'
+    needs: netboot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: files
+      - name: Publish the network files
+        if: inputs.publish
+        working-directory: files/network-files
         run: |
-          netboot/build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/edge" menu
           gh release view edge > /dev/null 2>&1 || gh release create edge --prerelease --target "$GITHUB_SHA" \
             --title "Newest build" --notes "Built from every change that passed its tests. To start it from the network, see netboot/README.md."
           # The menu last: it names the hash of the system that must be there by then.
-          (cd output/netboot && gh release upload edge --clobber -R "$GITHUB_REPOSITORY" rootfs.squashfs initrd.img vmlinuz shimx64.efi &&
-            gh release upload edge --clobber -R "$GITHUB_REPOSITORY" custom.ipxe)
+          gh release upload edge --clobber rootfs.squashfs initrd.img vmlinuz shimx64.efi
+          gh release upload edge --clobber custom.ipxe
       - name: Publish the USB image
-        if: inputs.publish_usb && github.ref == 'refs/heads/main'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload edge --clobber output/netboot/halos-live.img
+        if: inputs.publish_usb
+        run: gh release upload edge --clobber files/usb-image/halos-live.img

@@ -8,6 +8,7 @@ import { BackupPanel } from './backup'
 import { HttpsPanel } from './https'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
+import { SshPanel } from './ssh'
 import { PowerPanel, UpdatesPanel } from './updates'
 
 export function SystemPage() {
@@ -50,6 +51,7 @@ export function SystemPage() {
       <NetworkPanel />
       <HttpsPanel />
       <MailPanel />
+      <SshPanel />
       <UpdatesPanel />
       <PowerPanel />
         <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
