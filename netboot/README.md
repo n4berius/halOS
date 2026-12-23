@@ -4,7 +4,7 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 ## Start it
 
-1. Start the machine from [netboot.xyz](https://netboot.xyz/downloads), from a USB drive or your network. With Secure Boot on, use its [signed USB image](https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz-sb.img).
+1. Start the machine from [netboot.xyz](https://netboot.xyz/downloads), from a USB drive or your network. With Secure Boot on, use its [signed USB image](https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz-sb.img). That image is signed only with Microsoft's 2011 key. If a newer machine refuses it, turn Secure Boot off and use the regular `netboot.xyz.img`.
 2. Choose **Utilities (UEFI)**, then **Set custom menu**, and type this address:
 
    ```
