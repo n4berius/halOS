@@ -1,9 +1,9 @@
 // Decides what to show: loading, first run, sign-in, or the pages with their frame.
 import type { ComponentType } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
-import { get, post, type Live, type Session } from './api'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
 import { useTheme } from './theme'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
 import { Account } from './pages/account'
@@ -37,7 +37,7 @@ const ADMIN: Page[] = [
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
 const USER: Page[] = [CHAT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
 
-const Logo = () => <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><circle cx="14" cy="14" r="10.5" stroke="currentColor" stroke-width="4" stroke-dasharray="54 12" transform="rotate(-62 14 14)" /><circle cx="14" cy="14" r="3" fill="#7d9bff" /></svg>
+const Logo = () => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><ellipse cx="42" cy="13" rx="15" ry="5.5" transform="rotate(-8 42 13)" stroke="var(--halo)" stroke-width="5.5" /></svg>
 export const Brand = () => <div class="brand"><Logo />halOS</div>
 
 export function App() {
@@ -90,6 +90,47 @@ function InstallFirst() {
   return looked ? <Frame /> : <main class="gate"><p class="mut" role="status">Loading</p></main>
 }
 
+// ---- The chat panel: on wide screens only, and this browser remembers its width and whether it is open ----
+const DOCK = matchMedia('(min-width: 1600px)')
+const keptAs = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
+const keepAs = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private window */ } }
+const limit = (n: number) => Math.round(Math.min(Math.max(n, 380), innerWidth * 0.45))
+
+function useDock(allowed: boolean) {
+  const [wide, setWide] = useState(DOCK.matches)
+  const [open, setOpen] = useState(keptAs('chat-panel') !== 'hidden')
+  const [width, setWidth] = useState(Number(keptAs('chat-width')) || 0) // 0: a share of the window
+  const [, resized] = useState(0)
+  useEffect(() => {
+    const f = () => { setWide(DOCK.matches); resized(innerWidth) }
+    addEventListener('resize', f)
+    return () => removeEventListener('resize', f)
+  }, [])
+  const px = limit(width || Math.min(innerWidth * 0.26, 680))
+  const shown = wide && open && allowed
+  // On the root, because messages in the corner have to stay clear of the panel too.
+  useLayoutEffect(() => { document.documentElement.style.setProperty('--dock', shown ? px + 'px' : '0px') }, [shown, px])
+  return {
+    shown, px,
+    offer: wide && !open && allowed,
+    toggle: (on: boolean) => { keepAs('chat-panel', on ? 'open' : 'hidden'); setOpen(on) },
+    size: (n: number) => { const v = limit(n); keepAs('chat-width', String(v)); setWidth(v) },
+  }
+}
+
+function Dock({ d }: { d: ReturnType<typeof useDock> }) {
+  // Its width is set here too: the message box measures itself before --dock is set.
+  return (
+    <aside class="dock" aria-label="Chat" style={{ width: d.px + 'px' }}>
+      <div class="grip" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Width of the chat panel" aria-valuenow={d.px} aria-valuemin={380} aria-valuemax={limit(Infinity)}
+        onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) d.size(document.documentElement.clientWidth - e.clientX) }}
+        onKeyDown={(e) => { const by = { ArrowLeft: 40, ArrowRight: -40 }[e.key]; if (by) { e.preventDefault(); d.size(d.px + by) } }} />
+      <Chat dock={{ hide: () => d.toggle(false) }} />
+    </aside>
+  )
+}
+
 function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
@@ -111,6 +152,7 @@ function Frame() {
     shown.current = title
   }, [title])
   const Body = inEngine ? Halogen : page.page
+  const dock = useDock(page !== CHAT && page !== INSTALL)
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
@@ -122,19 +164,40 @@ function Frame() {
             </a>
           ))}
         </div>
-        <div class="foot sm">{s.session!.hostname}<br />Version {s.session!.version}</div>
+        <div class="foot sm">
+          <div>{s.session!.hostname}<br />Version {s.session!.version}<br /><b>Work in progress</b></div>
+          {isAdmin() ? <AdminReport /> : <Report />}
+        </div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools /></div>
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} /></div>
         {isAdmin() && page !== INSTALL && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
+      {dock.shown && <Dock d={dock} />}
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
     </div>
   )
 }
 
-function Tools() {
+/** Opens a new issue on GitHub. Issues are public, so it fills in versions and hardware only, never names, addresses or logs. */
+function Report({ machine }: { machine?: System }) {
+  const { session, overview } = useStore()
+  const body = [
+    '**What happened?**', '', '', '**What did you expect?**', '', '',
+    '<!-- Everyone can read this page. Leave out passwords, API keys, names and addresses. -->', '',
+    '- halOS ' + session!.version,
+    ...(overview?.engines ?? []).map((e) => `- ${e.name} ${e.version}`),
+    ...(machine ? [`- ${machine.name}, ${machine.chip}, ${machine.memory_gib} GB`] : []),
+  ].join('\n')
+  return <a class="b" href={'https://github.com/n4berius/halOS/issues/new?body=' + encodeURIComponent(body)} target="_blank" rel="noreferrer">Report an issue<span class="vh"> on GitHub, in a new tab</span></a>
+}
+function AdminReport() {
+  const { data } = useGet<System>('/system')
+  return <Report machine={data ?? undefined} />
+}
+
+function Tools({ chat }: { chat?: () => void }) {
   const s = useStore()
   const [dark, flip] = useTheme()
   const [open, setOpen] = useState<'' | 'jobs' | 'alerts' | 'me'>('')
@@ -163,6 +226,7 @@ function Tools() {
       {isAdmin() && button('alerts', 'Alerts', alerts.length, 'wa')}
       <button type="button" class="b" onClick={flip} aria-label={dark ? 'Switch to light colors' : 'Switch to dark colors'}>{dark ? 'Light' : 'Dark'}</button>
       {button('me', 'Account')}
+      {chat && <button type="button" class="b" onClick={chat}>Show chat</button>}
       {open === 'jobs' && <section class="pn c pop"><h2>Jobs</h2>
         {!running.length && <p class="mut">Nothing is running.</p>}
         {running.map((j) => <div key={j.id} class="c tight"><div class="r nw"><b class="fill">{j.title}</b><span class="mut sm">{j.state === 'paused' ? 'Paused' : part(j) === null ? bytes(j.done) : Math.floor(part(j)! * 100) + '%'}</span></div><Bar part={part(j)} label={j.title} />{j.message && <span class="mut sm">{j.message}</span>}</div>)}
