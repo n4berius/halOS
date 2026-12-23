@@ -1,5 +1,10 @@
 # What's new
 
+## 0.0.3
+
+- Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.
+- Shows and changes the machine's address in the browser. If the new address doesn't work, the old one comes back by itself.
+
 ## 0.0.2
 
 - Has HTTPS with a free certificate from Let's Encrypt, which renews by itself: through Cloudflare, Porkbun, Namecheap, Hetzner, DigitalOcean, deSEC or DuckDNS, or over port 80.

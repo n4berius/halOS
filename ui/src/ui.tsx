@@ -62,7 +62,7 @@ export function Form(p: Kids & { run: () => Promise<unknown>; ok: string; busy?:
   )
 }
 
-export function Field(p: { label: string; value: string; set: (v: string) => void; type?: 'text' | 'password'; placeholder?: string; help?: string; auto?: string; focus?: boolean; required?: boolean; min?: number }) {
+export function Field(p: { label: string; value: string; set: (v: string) => void; type?: 'text' | 'password' | 'email'; placeholder?: string; help?: string; auto?: string; focus?: boolean; required?: boolean; min?: number }) {
   const id = useId()
   return (
     <div class="f">

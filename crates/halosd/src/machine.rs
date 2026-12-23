@@ -353,7 +353,7 @@ fn system_json(app: &App) -> Value {
     })
 }
 
-fn alerts(app: &App) -> Vec<Value> {
+pub fn alerts(app: &App) -> Vec<Value> {
     let mut all = Vec::new();
     let mut add = |id: String, level: &str, title: String, text: String, link: &str| {
         all.push(json!({ "id": id, "level": level, "title": title, "text": text, "link": link }));
@@ -384,6 +384,15 @@ fn alerts(app: &App) -> Vec<Value> {
             format!("https-{}", short_hash(&why)),
             "warning",
             "HTTPS needs your attention".into(),
+            why,
+            "/system",
+        );
+    }
+    if let Some(why) = crate::mail::problem(app) {
+        add(
+            format!("mail-{}", short_hash(&why)),
+            "warning",
+            "Alerts can't be sent by email".into(),
             why,
             "/system",
         );

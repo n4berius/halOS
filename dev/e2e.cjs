@@ -97,7 +97,7 @@ const freePort = () => new Promise((resolve, reject) => {
 async function startAll() {
   const [port, hf] = [await freePort(), await freePort()]
   const lines = []
-  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, HALOS_LISTEN: '127.0.0.1:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
+  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, HALOS_LISTEN: '0.0.0.0:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
   await new Promise((resolve, reject) => {
     const read = (d) => { lines.push(String(d)); if (lines.join('').includes('run.sh: ready at ')) resolve() }
     p.stdout.on('data', read)
@@ -274,6 +274,42 @@ async function main() {
       check(pages.join() === 'Chat,My access', 'A user should see only Chat and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
     })
+
+    if (own) {
+      const panel = (name) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
+      const system = async () => {
+        await at.name(page).fill('halos_admin')
+        await at.password(page).fill(PASSWORD)
+        await at.signIn(page).click()
+        await at.nav(page, 'System').click()
+      }
+      await step('Email that can\'t be sent is refused with a reason', async () => {
+        await at.account(page).click()
+        await at.signOut(page).click()
+        await system()
+        await panel('Alerts by email').getByRole('button', { name: 'Set up' }).click()
+        await dialog(page).getByLabel('Your mail service').selectOption('gmail')
+        await visible(dialog(page).getByLabel('App password'))
+        await dialog(page).getByLabel('Your mail service').selectOption('other')
+        await dialog(page).getByLabel('Mail server (SMTP)').fill('127.0.0.1')
+        await dialog(page).getByLabel('Encryption').selectOption('none')
+        await dialog(page).getByLabel('Port', { exact: true }).fill('1')
+        await dialog(page).getByLabel('Send from').fill('halos@example.org')
+        await at.dialogOk(page, 'Save and send a test').click()
+        await visible(dialog(page).getByText(/didn't take the email/))
+        await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+      })
+      await step('Change the address: the page moves there by itself', async () => {
+        await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()
+        await dialog(page).getByLabel('How this machine gets its address').selectOption('fixed')
+        await dialog(page).getByLabel('Address', { exact: true }).fill('127.0.0.2/8')
+        await at.dialogOk(page, 'Change').click()
+        await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system$/)
+        await visible(at.signInTitle(page))
+        await system()
+        await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
+      })
+    }
 
     check(!problems.length, 'The browser reported:\n' + problems.join('\n'))
     console.log('Every step passed.')

@@ -168,6 +168,31 @@ export interface Https {
   expires: number | null
 }
 
+// ---- Alerts by email (admin) ----
+// GET    /api/mail -> Mail
+// PUT    /api/mail MailAccount and password -> {}   sends a test email first and saves only if that works.
+//        An empty password keeps the saved one, for the same server and user.
+// POST   /api/mail/test -> {}
+// DELETE /api/mail -> {}
+export interface MailAccount {
+  host: string
+  port: number
+  security: 'tls' | 'starttls' | 'none'
+  user: string
+  password_set?: boolean
+  from: string
+  to: string
+}
+export interface Mail { account: MailAccount | null; error: string }
+
+// ---- Network (admin) ----
+// GET  /api/network -> Network
+// PUT  /api/network {port, automatic, address, gateway, dns} -> {code}
+//      A fixed address goes away again after two minutes unless someone sends:
+// POST /api/network/keep/{code} -> {}   at the new address, without signing in. 409: not in use yet. 404: over.
+export interface Port { name: string; connected: boolean; automatic: boolean; address: string; gateway: string; dns: string }
+export interface Network { ports: Port[]; changing: boolean; error: string }
+
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
 // POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}

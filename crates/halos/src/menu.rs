@@ -1,12 +1,12 @@
 //! The small menu on the machine's own display: only what can't be done from a browser.
 
 use std::io::{self, BufRead, Write};
-use std::net::Ipv4Addr;
 use std::process::Command;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 
 use crate::live;
+use crate::network::{self, Settings};
 use crate::system::{ADMIN, run, run_with_input};
 use crate::vault::{self, State};
 
@@ -145,8 +145,7 @@ pub fn show() -> Result<()> {
 const NOTHING: &str = "Nothing was changed.";
 
 fn network() -> Result<String> {
-    let out = run(Command::new("nmcli").args(["-t", "-f", "DEVICE,TYPE", "device"]))?;
-    let ports = wired_ports(&out);
+    let ports = network::ports()?;
     ensure!(!ports.is_empty(), "no wired network port was found");
     println!();
     for (i, p) in ports.iter().enumerate() {
@@ -161,99 +160,17 @@ fn network() -> Result<String> {
     println!("\n  1  Automatic, from your router");
     println!("  2  A fixed address");
     let settings = match ask("  Which one? ")?.as_deref() {
-        Some("1") => automatic(),
+        Some("1") => Settings::automatic(),
         Some("2") => {
             let address = ask("  Address, such as 192.168.1.20/24: ")?.unwrap_or_default();
             let gateway = ask("  Router, such as 192.168.1.1: ")?.unwrap_or_default();
             let dns = ask("  DNS server (Enter: same as the router): ")?.unwrap_or_default();
-            fixed(&address, &gateway, &dns)?
+            Settings::fixed(&address, &gateway, &dns)?
         }
         _ => return Ok(NOTHING.into()),
     };
-    apply(port, &settings)?;
+    network::apply(port, &settings)?;
     Ok(format!("{port} is set up."))
-}
-
-fn wired_ports(nmcli: &str) -> Vec<String> {
-    nmcli
-        .lines()
-        .filter_map(|l| l.strip_suffix(":ethernet"))
-        .map(str::to_owned)
-        .collect()
-}
-
-fn automatic() -> Vec<String> {
-    [
-        "ipv4.method",
-        "auto",
-        "ipv4.addresses",
-        "",
-        "ipv4.gateway",
-        "",
-        "ipv4.dns",
-        "",
-    ]
-    .map(str::to_owned)
-    .to_vec()
-}
-
-fn fixed(address: &str, gateway: &str, dns: &str) -> Result<Vec<String>> {
-    let (ip, bits) = address
-        .split_once('/')
-        .context("the address needs its size, such as /24")?;
-    let ip: Ipv4Addr = ip.parse().context("that isn't an address")?;
-    let bits: u32 = bits.parse().context("the size after / must be a number")?;
-    ensure!(
-        (1..=30).contains(&bits),
-        "the size after / must be from 1 to 30"
-    );
-    let router: Ipv4Addr = gateway.parse().context("the router isn't an address")?;
-    let mask = u32::MAX << (32 - bits);
-    ensure!(
-        u32::from(ip) & mask == u32::from(router) & mask && ip != router,
-        "the address and the router must be different and in the same network"
-    );
-    let dns: Ipv4Addr = if dns.is_empty() {
-        router
-    } else {
-        dns.parse().context("the DNS server isn't an address")?
-    };
-    Ok([
-        "ipv4.method",
-        "manual",
-        "ipv4.addresses",
-        &format!("{ip}/{bits}"),
-        "ipv4.gateway",
-        &router.to_string(),
-        "ipv4.dns",
-        &dns.to_string(),
-    ]
-    .map(str::to_owned)
-    .to_vec())
-}
-
-fn apply(port: &str, settings: &[String]) -> Result<()> {
-    let name = format!("halos-{port}");
-    let known = run(Command::new("nmcli").args(["connection", "show", &name])).is_ok();
-    if !known {
-        run(Command::new("nmcli").args([
-            "connection",
-            "add",
-            "type",
-            "ethernet",
-            "con-name",
-            &name,
-            "ifname",
-            port,
-            "connection.autoconnect-priority",
-            "10",
-        ]))?;
-    }
-    run(Command::new("nmcli")
-        .args(["connection", "modify", &name])
-        .args(settings))?;
-    run(Command::new("nmcli").args(["--wait", "30", "connection", "up", &name]))?;
-    Ok(())
 }
 
 fn password() -> Result<String> {
@@ -299,35 +216,4 @@ fn unlock() -> Result<String> {
     vault::open_with_key(&key)?;
     let _ = run(Command::new("systemctl").args(["--no-block", "restart", "halos-engine.service"]));
     Ok("Unlocked.".into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_fixed_address_is_checked() {
-        let s = fixed("192.168.1.20/24", "192.168.1.1", "").unwrap();
-        assert_eq!(s[3], "192.168.1.20/24");
-        assert_eq!(s[7], "192.168.1.1");
-        assert_eq!(
-            fixed("10.0.0.2/8", "10.9.9.9", "1.1.1.1").unwrap()[7],
-            "1.1.1.1"
-        );
-        for (a, g) in [
-            ("192.168.1.20", "192.168.1.1"),
-            ("192.168.1.20/24", "192.168.2.1"),
-            ("192.168.1.20/24", "192.168.1.20"),
-            ("192.168.1.20/0", "192.168.1.1"),
-            ("192.168.1.300/24", "192.168.1.1"),
-        ] {
-            assert!(fixed(a, g, "").is_err(), "{a} {g}");
-        }
-    }
-
-    #[test]
-    fn only_wired_ports_are_offered() {
-        let out = "enp1s0:ethernet\nwlp2s0:wifi\nlo:loopback\nenp3s0:ethernet\n";
-        assert_eq!(wired_ports(out), ["enp1s0", "enp3s0"]);
-    }
 }

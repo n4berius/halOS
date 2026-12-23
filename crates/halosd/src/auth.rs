@@ -45,6 +45,9 @@ pub struct Web {
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
     pub dismissed: Vec<String>,
+    /// Where alerts go by email, and which did, with the time.
+    pub mail: Option<crate::mail::Account>,
+    pub mailed: BTreeMap<String, u64>,
     /// The most each performance mode was seen to use.
     pub peak_watts: BTreeMap<String, f64>,
     /// Downloads that aren't finished.
@@ -145,6 +148,7 @@ pub struct Kept {
     keys: Vec<Key>,
     usage: BTreeMap<String, Usage>,
     hf_token: String,
+    mail: Option<crate::mail::Account>,
 }
 
 impl Web {
@@ -154,6 +158,7 @@ impl Web {
             keys: self.keys.clone(),
             usage: self.usage.clone(),
             hf_token: self.hf_token.clone(),
+            mail: self.mail.clone(),
         }
     }
 
@@ -162,6 +167,7 @@ impl Web {
         self.keys = k.keys;
         self.usage = k.usage;
         self.hf_token = k.hf_token;
+        self.mail = k.mail;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
     }

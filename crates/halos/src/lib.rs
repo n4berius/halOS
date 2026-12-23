@@ -5,6 +5,7 @@ pub mod engine;
 pub mod live;
 pub mod menu;
 pub mod model;
+pub mod network;
 pub mod power;
 pub mod run;
 pub mod system;

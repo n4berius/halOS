@@ -13,7 +13,9 @@ mod jobs;
 mod live;
 mod loom;
 mod machine;
+mod mail;
 mod models;
+mod network;
 mod recovery;
 mod updates;
 
@@ -85,6 +87,10 @@ fn routes(app: Shared) -> Router {
             post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
         )
         .route("/https", get(https::get).put(https::set).delete(https::off))
+        .route("/mail", get(mail::get).put(mail::set).delete(mail::off))
+        .route("/mail/test", post(mail::send_test))
+        .route("/network", get(network::get).put(network::set))
+        .route("/network/keep/{code}", post(network::keep))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
         .route("/live/begin", post(live::begin))
@@ -235,6 +241,14 @@ async fn main() -> Result<()> {
     every(&app, Duration::from_secs(6 * 3600), |a| {
         std::thread::sleep(Duration::from_secs(60));
         https::keep_fresh(a);
+    });
+    every(&app, Duration::from_secs(60), |a| {
+        mail::look(a);
+        // While developing nobody waits for a minute.
+        while a.env.dev() {
+            std::thread::sleep(Duration::from_secs(1));
+            mail::look(a);
+        }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(30), |a| a.tidy());

@@ -25,6 +25,15 @@ web() { # path, more arguments for curl
   curl -sf -m 20 -b /tmp/cookies -c /tmp/cookies -H 'content-type: application/json' "http://127.0.0.1$1" "${@:2}"
 }
 export -f web
+# shellcheck disable=SC2317,SC2329
+settled() { # seconds: waits until no change of address is running
+  for _ in $(seq "$1"); do
+    if web /api/network | jq -e '.changing == false' > /dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+export -f settled
 ok "the web service runs" "systemctl is-active halosd"
 ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
@@ -39,6 +48,10 @@ case "$stage" in
     ok "only the TPM has a key" "cryptsetup luksDump --dump-json-metadata /dev/disk/by-partlabel/halos-secure | jq -e '.keyslots | length == 1'"
     ok "Halogen is in the list" "halos engine list | grep '^halogen '"
     ok "Halogen says why it can't start here" "! halos engine start halogen 2> /tmp/why && grep 'no model is chosen' /tmp/why"
+    ok "the web shows the network" "web /api/network | jq -e '.ports[] | select(.connected)' > /tmp/port && jq -e '.automatic and .address != \"\" and .gateway != \"\"' /tmp/port || { cat /tmp/port; false; }"
+    # The same address, but fixed, so that this test stays connected.
+    ok "the web sets a fixed address" "jq '{port: .name, automatic: false, address, gateway, dns}' /tmp/port > /tmp/fixed && web /api/network -X PUT -d @/tmp/fixed | jq -re .code > /tmp/code"
+    ok "a visit keeps it" "for _ in \$(seq 40); do web /api/network/keep/\$(cat /tmp/code) -X POST && break; sleep 1; done; settled 10 && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic == false)'"
     ok "an engine can be added" "halos engine add /tmp/whoami.json"
     ok "its model downloads" "halos model pull whoami tiny"
     ok "a model can be chosen" "halos engine model whoami tiny"
@@ -58,6 +71,7 @@ case "$stage" in
     ok "a wrong recovery key is refused" "! tr c b < /tmp/key | halos vault unlock"
     ok "the recovery key unlocks" "tr -d - < /tmp/key | halos vault unlock"
     ok "the engine starts again" "halos engine start whoami"
+    ok "the web tries another DNS server" "jq '.dns = \"192.0.2.53\"' /tmp/fixed > /tmp/other && web /api/network -X PUT -d @/tmp/other"
     ;;
   reinstalled)
     ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
@@ -75,6 +89,11 @@ ok "the web says so too" "web /api/overview | jq -e '.engines[] | select(.id == 
 ok "the web shows the engine's log" "web /api/engines/whoami/logs | jq -e '.text | test(\"port\")'"
 ok "requests reach the engine through the web service" "web /v1/test | grep -x 'Name: two'"
 ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
+if [ "$stage" = first ]; then
+  # Nobody visited since then.
+  ok "without a visit the old settings come back" "settled 180 && web /api/network | jq -e '.error != \"\"' && ! nmcli -g ipv4.dns connection show \"halos-\$(jq -r .name /tmp/port)\" | grep 192.0.2.53"
+  ok "the router can give the address again" "web /api/network -X PUT -d \"\$(jq '{port: .name, automatic: true}' /tmp/port)\" && settled 60 && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic)'"
+fi
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
 if [ "$failed" = 1 ]; then

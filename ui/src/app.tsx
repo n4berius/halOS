@@ -15,6 +15,7 @@ import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
 import { LivePanel } from './pages/live'
 import { ModelsPage } from './pages/models'
+import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
 import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
@@ -50,9 +51,28 @@ export function App() {
     return () => clearInterval(t)
   }, [error, s.session])
 
+  const [to, code] = useRoute()
+  if (to === 'keep' && code) return <Keep code={code} />
   if (s.power) return <PowerScreen />
   if (!s.session) return <main class="gate"><section class="pn c"><Brand />{error ? <><p role="alert">{error}</p><p class="mut">This page keeps trying by itself.</p></> : <p class="mut" role="status">Loading</p>}</section></main>
   return <>{s.session.state === 'ready' ? <Frame /> : <Gate />}<AskHost /><Toasts /></>
+}
+
+/** The first page at a new address: tells halOS that it works. */
+function Keep({ code }: { code: string }) {
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    keep(code).then((ok) => {
+      if (!ok) return setFailed(true)
+      say('The new address works')
+      go('/system')
+    })
+  }, [code])
+  return (
+    <main class="gate"><section class="pn c"><Brand />
+      {failed ? <><p role="alert">This change of address is over.</p><a href="#/system">Open halOS</a></> : <><p role="status">Keeping the new address</p><Bar part={null} label="Keeping the new address" /></>}
+    </section></main>
+  )
 }
 
 function Frame() {

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Sends alerts by email through a stand-in mail server, and changes the machine's address."""
+import base64
+import email
+import email.policy
+import os
+import socketserver
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from api_test import PASSWORD, Client, Failed, Run, check, step, wait
+
+USER, SECRET = "me@example.org", "app password"
+
+
+class Smtp(socketserver.StreamRequestHandler):
+    """Enough of a mail server: TLS from the start, STARTTLS, or none."""
+
+    def say(self, text):
+        self.wfile.write(text.encode() + b"\r\n")
+        self.wfile.flush()
+
+    def secure(self):
+        self.request = self.server.tls.wrap_socket(self.request, server_side=True)
+        self.rfile, self.wfile, self.encrypted = self.request.makefile("rb"), self.request.makefile("wb"), True
+
+    def handle(self):
+        self.encrypted = signed_in = False
+        try:
+            if self.server.kind == "tls":
+                self.secure()
+            self.say("220 stand-in")
+            while line := self.rfile.readline().decode().strip():
+                word = line.split()[0].upper()
+                if word == "EHLO":
+                    offers = ["stand-in"]
+                    if self.server.kind == "starttls" and not self.encrypted:
+                        offers.append("STARTTLS")
+                    if self.encrypted:
+                        offers.append("AUTH PLAIN LOGIN")
+                    for i, o in enumerate(offers):
+                        self.say(f"250{' ' if i == len(offers) - 1 else '-'}{o}")
+                elif word == "STARTTLS":
+                    self.say("220 go on")
+                    self.secure()
+                elif word == "AUTH":
+                    signed_in = self.encrypted and base64.b64decode(line.split()[2]).decode() == f"\0{USER}\0{SECRET}"
+                    self.say("235 welcome" if signed_in else "535 5.7.8 Bad credentials")
+                elif word == "MAIL" and self.server.kind != "none" and not signed_in:
+                    self.say("530 5.7.0 Sign in first")
+                elif word == "DATA":
+                    self.say("354 go on")
+                    text = b""
+                    while (part := self.rfile.readline()) != b".\r\n":
+                        text += part
+                    self.server.mails.append(email.message_from_bytes(text, policy=email.policy.default))
+                    self.say("250 taken")
+                elif word == "QUIT":
+                    return self.say("221 bye")
+                else:
+                    self.say("250 fine")
+        except OSError:
+            pass  # the other side didn't like the certificate
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = daemon_threads = True
+
+    def __init__(self, kind, tls):
+        super().__init__(("127.0.0.1", 0), Smtp)
+        self.kind, self.tls, self.mails, self.port = kind, tls, [], self.server_address[1]
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def certificate(directory, name):
+    files = [os.path.join(directory, f"{name}.{x}") for x in ("pem", "key")]
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-addext", "basicConstraints=critical,CA:FALSE", "-out", files[0], "-keyout", files[1]], check=True, capture_output=True)
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(*files)
+    return files[0], c
+
+
+def mail(a, trusted, stranger):
+    tls, starttls, none, unknown = Server("tls", trusted), Server("starttls", trusted), Server("none", None), Server("tls", stranger)
+    good = {"host": "localhost", "port": tls.port, "security": "tls", "user": USER, "password": SECRET, "from": USER, "to": "you@example.org"}
+    step("Set up email, which sends a test")
+    check(a.api("GET", "/mail") == {"account": None, "error": ""}, "nothing is set up yet")
+    a.api("POST", "/mail/test", expect=400)
+    for wrong, says in (({"password": "wrong"}, "refused the user name or password"), ({"to": "nobody"}, "isn't an email address"), ({"port": unknown.port}, "didn't take the email"),
+                        ({"security": "none"}, "only sent with encryption"), ({"port": none.port, "security": "starttls"}, "didn't take the email"), ({"port": 1}, "didn't take the email")):
+        e = a.api("PUT", "/mail", {**good, **wrong}, expect=400)["error"]
+        check(says in e, f"{wrong}: {e}")
+        print("     it says: " + e)
+    check(a.api("GET", "/mail")["account"] is None and not tls.mails + none.mails + unknown.mails, "a wrong account must not be saved")
+    a.api("PUT", "/mail", good)
+    check(len(tls.mails) == 1 and tls.mails[0]["to"] == "you@example.org" and "test email" in tls.mails[0]["subject"], f"one test email: {tls.mails}")
+    check("password" not in a.api("GET", "/mail")["account"], "the password must not come back")
+    a.api("PUT", "/mail", {**good, "password": "", "port": starttls.port, "security": "starttls"})
+    check(len(starttls.mails) == 1, "STARTTLS, with the saved password")
+    a.api("PUT", "/mail", {**good, "host": "127.0.0.1", "password": ""}, expect=400)
+    a.api("PUT", "/mail", {**good, "port": none.port, "security": "none", "user": "", "password": ""})
+    check(len(none.mails) == 1, "a server on the own network without a password")
+    a.api("PUT", "/mail", good)
+
+    step("A new alert is sent once, and after the server failed")
+    time.sleep(3)
+    check(len(tls.mails) == 2, f"alerts that were there before aren't sent: {tls.mails[2:]}")
+    tls.shutdown()
+    tls.server_close()
+    before = {x["id"] for x in a.api("GET", "/overview")["alerts"]}
+    a.api("PUT", "/https", {"name": "halos.example.org", "provider": None, "credentials": {}})
+    wait("the alert about email", lambda: a.api("GET", "/mail")["error"], 30)
+    alerts = {x["id"]: x["title"] for x in a.api("GET", "/overview")["alerts"] if x["id"] not in before}
+    check(any(i.startswith("mail-") for i in alerts), f"the page should say that no email goes out: {alerts}")
+    again = Server.__new__(Server)
+    socketserver.ThreadingTCPServer.__init__(again, ("127.0.0.1", tls.port), Smtp)
+    again.kind, again.tls, again.mails = "tls", trusted, []
+    threading.Thread(target=again.serve_forever, daemon=True).start()
+    wait("the email", lambda: again.mails, 20)
+    time.sleep(4)
+    check(len(again.mails) == 1, f"it should come once: {[m['subject'] for m in again.mails]}")
+    m = again.mails[0]
+    text = m.get_content()
+    check("HTTPS needs your attention" in m["subject"] and "can't be sent" not in text, f"{m['subject']}: {text}")
+    print("     " + m["subject"] + "\n     " + text.strip().replace("\n", "\n     "))
+    check(not a.api("GET", "/mail")["error"], "the error should be gone")
+    a.api("DELETE", "/mail")
+    check(a.api("GET", "/mail")["account"] is None, "it should be off")
+
+
+def address(a, base):
+    step("A new address is kept once someone opens it, and goes back otherwise")
+    port = lambda: a.api("GET", "/network")["ports"][0]
+    done = lambda: not a.api("GET", "/network")["changing"]
+    n = a.api("GET", "/network")
+    check([(p["name"], p["connected"]) for p in n["ports"]] == [("enp1s0", True), ("enp2s0", False)], f"ports: {n}")
+    old = port()
+    check(old["automatic"] and old["address"] == "127.0.0.1/8", f"at first the router gives it: {old}")
+    fixed = {"port": "enp1s0", "automatic": False, "address": "127.0.0.2/8", "gateway": "127.0.0.3", "dns": ""}
+    a.api("PUT", "/network", {**fixed, "address": "127.0.0.2"}, expect=400)
+    a.api("PUT", "/network", {**fixed, "port": "wlp3s0"}, expect=404)
+    code = a.api("PUT", "/network", fixed)["code"]
+    a.api("PUT", "/network", fixed, expect=409)
+    someone = Client(base)  # not signed in
+    someone.api("POST", "/network/keep/" + "0" * 32, expect=404)
+    someone.api("POST", "/network/keep/" + code, expect=409)
+    wait("the new address", lambda: port()["address"] == "127.0.0.2/8", 10)
+    wait("the old address", done, 20)
+    check(port() == old, f"nobody came, so the old one should be back: {port()}")
+    check("no browser" in a.api("GET", "/network")["error"].lower(), "it should say why")
+    code = a.api("PUT", "/network", fixed)["code"]
+    wait("the new address", lambda: port()["address"] == "127.0.0.2/8", 10)
+    someone.api("POST", "/network/keep/" + code)
+    wait("the end of the change", done, 5)
+    time.sleep(1)
+    n = a.api("GET", "/network")
+    check(n["ports"][0]["address"] == "127.0.0.2/8" and not n["ports"][0]["automatic"] and not n["error"], f"it should stay: {n}")
+    someone.api("POST", "/network/keep/" + code, expect=404)
+    a.api("PUT", "/network", {**fixed, "address": "127.0.0.4/8"})
+    wait("the address before", lambda: done() and port()["address"] == "127.0.0.2/8", 20)
+    a.api("PUT", "/network", {"port": "enp2s0", "automatic": True})
+    wait("the port without a cable", done, 10)
+    check(a.api("GET", "/network")["error"], "a port without a cable can't be used")
+    a.api("PUT", "/network", {"port": "enp1s0", "automatic": True})
+    wait("the router's address", lambda: done() and port()["automatic"], 10)
+
+
+def main():
+    code, run = 1, None
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            file, trusted = certificate(d, "trusted")
+            _, stranger = certificate(d, "stranger")
+            run = Run(SSL_CERT_FILE=file)
+            run.start()
+            a = Client(run.base)
+            a.api("POST", "/setup", {"password": PASSWORD})
+            address(a, run.base)
+            mail(a, trusted, stranger)
+            print("Every step passed.")
+            code = 0
+        except Failed as e:
+            print(f"FAILED: {e}", file=sys.stderr)
+        finally:
+            if run:
+                if code:
+                    print("---- the last output of run.sh ----\n" + "".join(run.lines[-30:]), file=sys.stderr)
+                run.stop()
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

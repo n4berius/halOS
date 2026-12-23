@@ -33,7 +33,7 @@ fi
 dir=${HALOS_DEV_DIR:-} temporary=
 if [ -z "$dir" ]; then dir=$(mktemp -d "${TMPDIR:-/tmp}/halos-dev.XXXXXX"); temporary=1; fi
 mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
-export FAKE_PODMAN_DIR=$dir/podman
+export FAKE_PODMAN_DIR=$dir/podman FAKE_NMCLI_FILE=$dir/network.json PATH=$here/bin:$PATH
 export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=$root/engines
 export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
 export HALOS_GITHUB_API=$HALOS_HF_ENDPOINT/gh HALOS_GITHUB_RAW=$HALOS_HF_ENDPOINT/gh

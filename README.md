@@ -14,6 +14,7 @@ An operating system that turns an AMD Strix Halo machine into an LLM server, man
 - Downloads only the models you pick, and checks every file.
 - Reinstalls without losing models or settings.
 - Runs [straight from the network](netboot/README.md) through netboot.xyz, without being installed.
+- Sends an email when something needs you.
 - Gets a free certificate from Let's Encrypt for HTTPS and renews it, through your DNS provider or over port 80.
 - Saves all settings in one file, locked with a password.
 - Shows a small menu on the display: address, network, password reset, restart.
@@ -51,4 +52,4 @@ The version is in `Cargo.toml`. The image and installer build on what [halos-fla
 
 ## Working on the web UI
 
-`dev/run.sh` starts the service with stand-ins, so it needs no AMD GPU: build the pages first with `npm ci && npm run build` in `ui/`. `dev/api_test.py --more` and `node dev/e2e.cjs` go through everything. `dev/https_test.py` gets certificates from Let's Encrypt's own test server.
+`dev/run.sh` starts the service with stand-ins, so it needs no AMD GPU: build the pages first with `npm ci && npm run build` in `ui/`. `dev/api_test.py --more` and `node dev/e2e.cjs` go through everything. `dev/settings_test.py` sends alerts by email and changes the network address. `dev/https_test.py` gets certificates from Let's Encrypt's own test server.
