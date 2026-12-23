@@ -5,6 +5,8 @@ set -euo pipefail
 cp /boot-files/* /out/
 printf '%s\n' "$1" > /image/usr/share/halos/image
 # Container storage has no SELinux labels. An install would add them; here they go into the file.
-setfiles -F -r /image /image/etc/selinux/targeted/contexts/files/file_contexts /image
+# -m: without it, setfiles skips a mounted folder like this one, and says nothing.
+setfiles -m -F -r /image /image/etc/selinux/targeted/contexts/files/file_contexts /image
+getfattr -n security.selinux /image/usr/lib/systemd/systemd | grep init_exec_t
 rm -f /out/rootfs.squashfs
 mksquashfs /image /out/rootfs.squashfs -comp zstd -Xcompression-level 19 -b 256K -noappend -no-progress

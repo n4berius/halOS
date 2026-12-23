@@ -55,6 +55,7 @@ check() { # name of the logs, stage
   local start=$SECONDS
   for _ in $(seq 90); do
     kill -0 "$qemu" 2> /dev/null || break
+    ! grep -q 'Freezing execution\|Kernel panic' "$out/$1.log" || break
     if remote true 2> /dev/null; then break; fi
     sleep 4
   done
