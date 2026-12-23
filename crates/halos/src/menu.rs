@@ -142,6 +142,10 @@ pub fn show() -> Result<()> {
         if net.is_some() {
             println!("  6  Install halOS on this machine");
         }
+        let factors = admin::has_factors();
+        if factors {
+            println!("  7  Remove the passkeys and authenticator codes of {ADMIN}");
+        }
         let changed = || addresses() != shown || admin::needs_setup().unwrap_or(false) != new;
         let Some(typed) = ask_unless("\n  Type a number and press Enter: ", changed)? else {
             continue;
@@ -156,6 +160,7 @@ pub fn show() -> Result<()> {
             "4" if locked => unlock(),
             "5" if in_memory => live::keep(None).map(|()| "Done.".into()),
             "6" if net.is_some() => install(),
+            "7" if factors => drop_factors(),
             _ => continue,
         };
         match done {
@@ -285,9 +290,22 @@ fn password() -> Result<String> {
         bail!("the two didn't match");
     }
     admin::set_password(&new)?;
-    Ok(format!(
-        "The {ADMIN} password is changed. Browsers have to sign in again."
-    ))
+    let done = format!("The {ADMIN} password is changed. Browsers have to sign in again.");
+    if admin::has_factors() {
+        println!("\n  {done}");
+        return drop_factors();
+    }
+    Ok(done)
+}
+
+fn drop_factors() -> Result<String> {
+    println!("\n  {ADMIN} has passkeys or an authenticator app for the web page.");
+    println!("  Without them, the password alone opens it.");
+    if ask("  Remove them? Type yes: ")?.as_deref() != Some("yes") {
+        return Ok("They stay.".into());
+    }
+    admin::drop_factors()?;
+    Ok("Removed. The password opens the web page now.".into())
 }
 
 fn install() -> Result<String> {

@@ -8,6 +8,7 @@ import { BackupPanel } from './backup'
 import { HttpsPanel } from './https'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
+import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
 import { PowerPanel, UpdatesPanel } from './updates'
 
@@ -50,6 +51,7 @@ export function SystemPage() {
       <BackupPanel name={s?.hostname ?? 'halos'} />
       <NetworkPanel />
       <HttpsPanel />
+      <SignInPanel />
       <MailPanel />
       <SshPanel />
       <UpdatesPanel />
@@ -63,7 +65,7 @@ export function SystemPage() {
             <button type="button" class="b d" onClick={() => ask({ title: 'Shut down the machine?', text: 'You need to press its power button to start it again.', ok: 'Shut down', danger: true, run: power('shutdown') })}>Shut down</button>
           </div>
         </section>
-      <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
+      <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password, remove its passkeys and restart it.</p></section>
     </div>
   )
 }

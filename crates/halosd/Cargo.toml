@@ -13,15 +13,19 @@ bytes = "1.12.2"
 chacha20poly1305 = "0.11"
 futures-util = "0.3.34"
 halos = { path = "../halos" }
+hmac = "0.13.0"
 instant-acme = { version = "0.8", default-features = false, features = ["aws-lc-rs", "hyper-rustls", "rcgen"] }
 lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls", "aws-lc-rs", "rustls-native-certs"] }
 libc = "0.2.192"
+qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["stream"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.11.0"
 sha2 = "0.11.3"
 tokio = { version = "1.55.0", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 ureq = "3.6.0"
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 x509-parser = "0.18.1"

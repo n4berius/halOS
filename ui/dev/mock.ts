@@ -62,7 +62,7 @@ function scene(name: string) {
     { id: 'j4', kind: 'model', title: 'Turn speech into text', state: 'failed', done: 0.4 * GB, total: 1.4 * GB, rate: 0, message: 'The connection to Hugging Face was lost.', model: 'npu-asr', updated: now() - 9999 },
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
-  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now() }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now() })
+  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), passkeys: 0, totp: true })
   const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, tokens_month: last ? 1234567 : 0 })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
@@ -132,7 +132,7 @@ class Fail extends Error { constructor(public status: number, m: string) { super
 type Body = Record<string, never> & Record<string, unknown>
 function answer(method: string, path: string, q: URLSearchParams, b: Body): unknown {
   const r = method + ' ' + path
-  const session = () => ({ state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined })
+  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined })
   if (r === 'GET /session') return session()
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
@@ -166,7 +166,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), addresses: ['http://192.168.1.40', 'http://halos.local'] }
   if (r === 'POST /system/power') return {}
-  if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null }
+  if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null, passkeys: 0 }
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
   if (r === 'POST /backup') return { halos_backup: 1 }
@@ -184,7 +184,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /users') return w.users
-  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now() }); return {} }
+  if (r === 'GET /me/factors') return { passkeys: [], https: null, totp: false, recovery_left: 0 }
+  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), passkeys: 0, totp: false }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else if (b.role) w.users.find((u) => u.name === m![2])!.role = b.role; return {} }
   if (r === 'GET /metrics') {
     if (w.scene === 'first' || w.scene === 'empty') return { points: [] }

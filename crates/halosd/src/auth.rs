@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
+use crate::factors::{self, Factors};
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
@@ -71,6 +72,8 @@ pub struct User {
     pub role: Role,
     pub password: Hash,
     pub created: u64,
+    #[serde(default)]
+    pub factors: Factors,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -96,6 +99,9 @@ pub struct Login {
     /// For halos_admin: which password it was. A new one, also set at the display, ends it.
     #[serde(default)]
     password: String,
+    /// The passkey that was used. Its end is the end of this.
+    #[serde(default)]
+    passkey: Option<String>,
 }
 
 /// By "user:name" or "key:id".
@@ -128,11 +134,11 @@ impl Hash {
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn sha(s: &str) -> String {
+pub fn sha(s: &str) -> String {
     hex(&Sha256::digest(s.as_bytes()))
 }
 
@@ -214,8 +220,14 @@ impl Web {
             self.sessions.remove(id);
         }
     }
-    fn forget_logins(&mut self, user: &str) {
+    pub fn forget_logins(&mut self, user: &str) {
         self.sessions.retain(|_, s| s.user != user);
+    }
+    /// All but the one that this request came with.
+    pub fn forget_other_logins(&mut self, user: &str, headers: &HeaderMap) {
+        let this = cookie(headers).map(sha);
+        self.sessions
+            .retain(|id, s| s.user != user || Some(id) == this.as_ref());
     }
 }
 
@@ -447,7 +459,7 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
         return Err(SIGN_IN);
     };
     let id = sha(c);
-    let (caller, open, password) = app
+    let (caller, s) = app
         .web(|w| {
             let s = w.sessions.get(&id).filter(|s| s.until > now())?;
             let caller = Caller {
@@ -457,13 +469,17 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
                 kind: "user".into(),
                 scope: "all".into(),
             };
-            Some((caller, s.open, s.password.clone()))
+            Some((caller, s.clone()))
         })?
         .ok_or(SIGN_IN)?;
-    let good = if open {
+    let good = if s.open {
         open_to_all(app)
     } else {
-        caller.name != ADMIN || admin_password(app)? == password
+        (caller.name != ADMIN || admin_password(app)? == s.password)
+            && match &s.passkey {
+                Some(id) => factors::read(app, &caller.name)?.has_passkey(id),
+                None => true,
+            }
     };
     if !good {
         return Err(SIGN_IN);
@@ -545,6 +561,8 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
     json!({
         "state": state,
         "open": open_to_all(app),
+        // Where a passkey works, if anybody has one.
+        "passkey_at": factors::passkeys_at(app),
         "version": env!("CARGO_PKG_VERSION"),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
@@ -557,7 +575,7 @@ pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Answer<Re
         if user.is_none() && open_to_all(&app) {
             only_local_name(&headers)?;
             // A cookie all the same: the browser keeps it from other websites.
-            return sign_in_as(&app, ADMIN, true);
+            return sign_in_as(&app, ADMIN, true, None);
         }
         Ok(Json(session_json(&app, user)).into_response())
     })
@@ -574,10 +592,10 @@ fn with_cookie(value: &str, age: u64, body: Value) -> Response {
 }
 
 fn sign_in(app: &App, name: &str) -> Answer<Response> {
-    sign_in_as(app, name, false)
+    sign_in_as(app, name, false, None)
 }
 
-fn sign_in_as(app: &App, name: &str, open: bool) -> Answer<Response> {
+pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) -> Answer<Response> {
     let secret = random_hex(32)?;
     let password = if name == ADMIN {
         admin_password(app)?
@@ -596,6 +614,7 @@ fn sign_in_as(app: &App, name: &str, open: bool) -> Answer<Response> {
                 until: now() + SESSION_S,
                 open,
                 password,
+                passkey,
             },
         );
         Ok(w.role(name).unwrap_or(Role::User))
@@ -671,28 +690,64 @@ fn password_is(app: &App, name: &str, password: &str) -> Answer<bool> {
 pub struct LoginForm {
     name: String,
     password: String,
+    code: Option<String>,
 }
 
 /// One at a time, and a wrong one takes a second: guessing gets nowhere.
-async fn try_password(app: &Shared, name: &str, password: String) -> Answer<bool> {
+async fn slowly(right: impl FnOnce() -> Answer<bool> + Send + 'static) -> Answer<bool> {
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
-    let (app, name) = (app.clone(), name.to_owned());
-    let right = blocking(move || password_is(&app, &name, &password)).await?;
+    let right = blocking(right).await?;
     if !right {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
     Ok(right)
 }
 
-pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
-    if try_password(&app, &b.name, b.password).await? {
-        return blocking(move || sign_in(&app, &b.name)).await;
+/// Before something that decides who gets into the account.
+pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Answer<()> {
+    let (app, name) = (app.clone(), name.to_owned());
+    if slowly(move || password_is(&app, &name, &password)).await? {
+        return Ok(());
     }
     refuse(
-        StatusCode::UNAUTHORIZED,
-        "That name and password don't match.",
+        StatusCode::FORBIDDEN,
+        "That isn't the password of your account.",
     )
+}
+
+pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
+    let (a, name) = (app.clone(), b.name.clone());
+    // Where a passkey is wanted, the right password looks like a wrong one: it still opens SSH.
+    let right = slowly(move || {
+        Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?)
+    });
+    if !right.await? {
+        return refuse(
+            StatusCode::UNAUTHORIZED,
+            match factors::passkeys_at(&app) {
+                None => "That name and password don't match.",
+                Some(_) => {
+                    "That name and password don't match, or the account signs in with a passkey."
+                }
+            },
+        );
+    }
+    let code = b.code.unwrap_or_default();
+    let (a, name) = (app.clone(), b.name.clone());
+    if blocking(move || Ok(factors::read(&a, &name)?.wants_code())).await? {
+        if code.trim().is_empty() {
+            return Ok(Json(json!({ "code_needed": true })).into_response());
+        }
+        let (a, name) = (app.clone(), b.name.clone());
+        if !slowly(move || factors::code_is(&a, &name, &code)).await? {
+            return refuse(
+                StatusCode::UNAUTHORIZED,
+                "That code isn't right. Each one works once and for about a minute.",
+            );
+        }
+    }
+    blocking(move || sign_in(&app, &b.name)).await
 }
 
 pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
@@ -755,15 +810,12 @@ pub async fn my_password(
     Body(b): Body<NewPassword>,
 ) -> Answer<Json<Value>> {
     let this = cookie(&headers).map(sha);
-    if !try_password(&app, &me.name, b.current).await? {
-        return refuse(StatusCode::FORBIDDEN, "The current password isn't right.");
-    }
+    confirm_password(&app, &me.name, b.current).await?;
     blocking(move || {
         set_password(&app, &me.name, &b.password)?;
         let password = admin_password(&app)?;
         app.change_web(|w| {
-            w.sessions
-                .retain(|id, s| s.user != me.name || Some(id) == this.as_ref());
+            w.forget_other_logins(&me.name, &headers);
             if me.name == ADMIN
                 && let Some(s) = this.as_ref().and_then(|id| w.sessions.get_mut(id))
             {
@@ -778,13 +830,19 @@ pub async fn my_password(
 // ---- Users --------------------------------------------------------------------------------------
 
 pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+    let main = factors::read(&app, ADMIN)?;
     app.web(|w| {
-        let row = |name: &str, role: Role, created: u64| {
+        let row = |name: &str, role: Role, created: u64, f: &Factors| {
             json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
+                    "passkeys": f.passkeys(), "totp": f.wants_code(),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
-        let mut all = vec![row(ADMIN, Role::Admin, 0)];
-        all.extend(w.users.iter().map(|(n, u)| row(n, u.role, u.created)));
+        let mut all = vec![row(ADMIN, Role::Admin, 0, &main)];
+        all.extend(
+            w.users
+                .iter()
+                .map(|(n, u)| row(n, u.role, u.created, &u.factors)),
+        );
         Json(json!(all))
     })
 }
@@ -828,6 +886,7 @@ pub async fn add_user(
                     role: b.role,
                     password,
                     created: now(),
+                    factors: Factors::default(),
                 },
             );
             Ok(Json(json!({})))

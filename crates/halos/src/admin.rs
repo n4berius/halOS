@@ -69,6 +69,22 @@ fn keep(hash: &str) -> Result<()> {
     system::write_file(&kept(), hash.as_bytes(), 0o600)
 }
 
+/// The passkeys and the authenticator app of halos_admin. Those of everybody else are with their
+/// account in the web service's own file, which nothing else may change while that runs.
+pub fn factors_file(secure: &Path) -> PathBuf {
+    secure.join("admin-factors.json")
+}
+
+pub fn has_factors() -> bool {
+    system::is_mounted(SECURE) && factors_file(Path::new(SECURE)).exists()
+}
+
+/// The way back in at the display. The password alone opens the web UI again, and sign-ins that were
+/// made with a passkey end.
+pub fn drop_factors() -> Result<()> {
+    fs::remove_file(factors_file(Path::new(SECURE))).context("they couldn't be removed")
+}
+
 /// Brings the account and the encrypted area together once that is open. On an installed system the
 /// account's own password wins. A live start has one that any visitor may have chosen, so there the
 /// kept one does: it belongs to the owner of the settings.

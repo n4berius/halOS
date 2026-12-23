@@ -1,9 +1,10 @@
 // First run (choose the halos_admin password) and sign in.
-import { useState } from 'preact/hooks'
-import { post, type Session } from '../api'
+import { useEffect, useState } from 'preact/hooks'
+import { canUsePasskeys, signInWithPasskey } from '../passkey'
+import { get, post, type Session } from '../api'
 import { Brand } from '../app'
 import { go, setSession, useStore } from '../store'
-import { Field, Form } from '../ui'
+import { Btn, Field, Form } from '../ui'
 
 function Unlock() {
   const [key, setKey] = useState('')
@@ -30,9 +31,14 @@ function SignIn() {
   const [name, setName] = useState('halos_admin')
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
+  const [code, setCode] = useState<string | null>(null)
+  const [at, setAt] = useState(session!.passkey_at)
+  // After signing out the page still has the answer from before, and a passkey may have come since.
+  useEffect(() => { get<Session>('/session').then((s) => setAt(s.passkey_at), () => {}) }, [])
   const run = async () => {
     if (setup && password !== again) throw new Error('The two passwords are not the same.')
-    const s = await post<Session>(setup ? '/setup' : '/login', setup ? { password } : { name: name.trim(), password })
+    const s = await post<Session & { code_needed?: boolean }>(setup ? '/setup' : '/login', setup ? { password } : { name: name.trim(), password, code })
+    if (s.code_needed) return setCode('')
     if (setup) go('/dashboard')
     setSession(s)
   }
@@ -41,14 +47,18 @@ function SignIn() {
       <Brand />
       <h1>{setup ? 'Welcome to halOS' : 'Sign in'}</h1>
       {setup && <p class="mut">Choose a password for the main admin, <b>halos_admin</b>. You sign in with it here, and it is also the password at the machine itself.</p>}
+      {!setup && at && (location.origin.startsWith(at)
+        ? canUsePasskeys() && <Btn kind="p" busy="Waiting for the browser" run={async () => setSession(await signInWithPasskey())}>Sign in with a passkey</Btn>
+        : <p class="note sm">To sign in with a passkey, open halOS at <a href={at}>{at}</a>.</p>)}
       <Form key={session!.state} ok={setup ? 'Save and continue' : 'Sign in'} busy={setup ? 'Saving' : 'Signing in'} run={run}>
         {setup
           ? <input type="text" name="username" autocomplete="username" value="halos_admin" readOnly hidden />
           : <Field label="Name" value={name} set={setName} auto="username" />}
         <Field label="Password" type="password" value={password} set={setPassword} auto={setup ? 'new-password' : 'current-password'} min={setup ? 8 : undefined} help={setup ? 'At least 8 characters. A few words in a row work well.' : undefined} focus />
+        {code !== null && <Field label="Code" value={code} set={setCode} auto="one-time-code" help="From your authenticator app, or one of your recovery codes." focus />}
         {setup && <Field label="Password again" type="password" value={again} set={setAgain} auto="new-password" />}
       </Form>
-      {!setup && <p class="mut sm">Forgot it? Another admin can set a new one under Credentials. The main admin password can be reset at the machine, with a screen and keyboard.</p>}
+      {!setup && <p class="mut sm">Forgot it, or lost your passkey or phone? Another admin can help under Credentials. For the main admin it works at the machine, with a screen and keyboard.</p>}
     </section></main>
   )
 }

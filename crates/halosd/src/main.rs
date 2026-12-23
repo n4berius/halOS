@@ -6,6 +6,7 @@ mod backup;
 mod dns;
 mod engines;
 mod estimate;
+mod factors;
 mod gateway;
 mod https;
 mod hub;
@@ -74,6 +75,16 @@ fn routes(app: Shared) -> Router {
         .route("/logout", post(auth::logout))
         .route("/unlock", post(auth::unlock))
         .route("/me/password", post(auth::my_password))
+        .route("/login/passkey", post(factors::ask_passkey))
+        .route("/login/passkey/finish", post(factors::passkey_login))
+        .route("/me/factors", get(factors::mine))
+        .route("/me/passkeys", post(factors::begin_passkey))
+        .route("/me/passkeys/finish", post(factors::add_passkey))
+        .route("/me/passkeys/{id}/remove", post(factors::remove_passkey))
+        .route("/me/totp", post(factors::begin_totp))
+        .route("/me/totp/finish", post(factors::add_totp))
+        .route("/me/totp/remove", post(factors::remove_totp))
+        .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage/me", get(auth::my_usage))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(

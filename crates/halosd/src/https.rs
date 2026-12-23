@@ -436,6 +436,13 @@ pub async fn by_name(State(app): State<Shared>, req: Request, next: Next) -> Res
     }
 }
 
+/// The name that browsers can open with HTTPS now. None: HTTPS is off, or its certificate has run out.
+pub fn site(app: &App) -> Option<String> {
+    let named = lock(&app.https.named);
+    let (name, until) = named.as_ref()?;
+    (*until > now() as i64).then(|| name.clone())
+}
+
 fn secure_address(app: &App, req: &Request) -> Option<String> {
     let path = req.uri().path();
     let page = !["/api/", "/v1/", "/metrics", "/.well-known/"]
@@ -447,9 +454,8 @@ fn secure_address(app: &App, req: &Request) -> Option<String> {
     }
     let host = req.headers().get(header::HOST)?.to_str().ok()?;
     let host = host.split(':').next()?.to_lowercase();
-    let named = lock(&app.https.named);
-    let (name, until) = named.as_ref()?;
-    (host == *name && *until > now() as i64).then(|| format!("https://{name}{path}"))
+    let name = site(app)?;
+    (host == name).then(|| format!("https://{name}{path}"))
 }
 
 /// A browser signed in with https sends that cookie only with https. It has a name of its own, so
@@ -527,6 +533,7 @@ fn show(app: &App) -> Answer<Value> {
         "busy": busy, "step": if busy { lock(&app.https.step).clone() } else { String::new() },
         "error": s.error, "url": on.then(|| format!("https://{}", s.certified)),
         "expires": times(&s).map(|t| t.1),
+        "passkeys": crate::factors::accounts_with_passkeys(app)?,
     }))
 }
 

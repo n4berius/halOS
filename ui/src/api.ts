@@ -10,15 +10,46 @@ export interface Session {
   // setup: halos_admin has no password yet. locked: the encrypted settings need the recovery key first
   state: 'setup' | 'locked' | 'signed_out' | 'ready'
   open: boolean // halOS isn't installed and has no password: everybody is signed in as halos_admin
+  passkey_at: string | null // the https address where passkeys work, if anybody has one
   version: string
   hostname: string
   user?: { name: string; role: Role }
 }
 // POST /api/setup {password}            -> Session   only while halos_admin has no password, signs in
-// POST /api/login {name, password}      -> Session
+// POST /api/login {name, password, code?} -> Session, or {code_needed: true} when the account wants a code too.
+//        An account with a passkey that works gets the same 401 as for a wrong password.
+// POST /api/login/passkey -> {id, options}   POST /api/login/passkey/finish {id, credential} -> Session
 // POST /api/unlock {key}                -> Session   only while locked
 // POST /api/logout                      -> {}
 // POST /api/me/password {current, password} -> {}
+
+// GET  /api/me/factors -> Factors
+// POST /api/me/passkeys {password} -> {id, options}   POST /api/me/passkeys/finish {id, name, credential} -> {}
+// POST /api/me/passkeys/{id}/remove {password} -> {}
+// POST /api/me/totp {password} -> NewTotp   POST /api/me/totp/finish {id, code} -> {recovery: string[]}, or
+//        {wrong: true, id, time} with a new id for the next try
+// POST /api/me/totp/remove {password} -> {}
+export interface Passkey {
+  id: string
+  name: string
+  created: number
+  last_used: number | null
+  site: string // the name of the machine it was made for
+  works: boolean // HTTPS is on for that name
+}
+export interface Factors {
+  passkeys: Passkey[]
+  https: string | null // where passkeys work. null: HTTPS is off
+  totp: boolean
+  recovery_left: number
+}
+export interface NewTotp {
+  id: string
+  secret: string
+  address: string
+  picture: string // SVG
+  time: number
+}
 
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
 export interface Overview {
@@ -172,6 +203,7 @@ export interface Https {
   error: string // why the last try failed
   url: string | null // where HTTPS answers
   expires: number | null
+  passkeys: number // accounts that sign in with a passkey, and get their password back without HTTPS
 }
 
 // ---- Alerts by email (admin) ----
@@ -293,12 +325,15 @@ export interface RepoInfo {
 // ---- Accounts ----
 // GET  /api/users -> User[]            POST /api/users {name, password, role} -> {}
 // PUT  /api/users/{name} {password?, role?} -> {}     DELETE /api/users/{name} -> {}     (admin)
+// DELETE /api/users/{name}/factors -> {}   removes their passkeys and authenticator app
 export interface User {
   name: string
   role: Role
   main: boolean // halos_admin: cannot be removed or lowered
   tokens_month: number
   created: number
+  passkeys: number
+  totp: boolean
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?} -> {secret, key: Key}   the secret is shown once

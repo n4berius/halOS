@@ -6,6 +6,7 @@ import { theEngine, useGet, useStore } from '../store'
 import { CopyLine, EngineChip, Wait } from '../ui'
 import { Account } from './account'
 import { KeyTable, NewKey } from './keys'
+import { SignInPanel } from './signin'
 
 export function MyAccess() {
   const { overview } = useStore()
@@ -33,6 +34,7 @@ export function MyAccess() {
           <KeyTable keys={keys.data} kind="user" changed={keys.reload} />
         </section>
       ) : <Wait error={keys.error} retry={keys.reload} />}
+      <SignInPanel />
       <div class="g2"><section class="pn c"><h2>Change your password</h2><Account /></section></div>
       {adding && <NewKey kind="user" close={() => setAdding(false)} made={keys.reload} />}
     </>
