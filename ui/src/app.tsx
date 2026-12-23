@@ -236,10 +236,10 @@ function Tools({ chat }: { chat?: () => void }) {
       {open === 'alerts' && <section class="pn c pop"><h2>Alerts</h2>{alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>}
       {open === 'me' && <section class="pn c pop" style={{ maxWidth: '300px' }}>
         <div><b>{s.session!.user?.name}</b><div class="mut sm">{isAdmin() ? 'Admin' : 'User'}</div></div>
-        <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>Change password</button>
-        <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>
+        <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
+        {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
       </section>}
-      {password && <Dialog title="Change your password" close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}
+      {password && <Dialog title={s.session!.open ? 'Choose a password' : 'Change your password'} close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}
     </div>
   )
 }

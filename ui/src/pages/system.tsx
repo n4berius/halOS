@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration } from '../format'
-import { ask, refresh, set, useGet } from '../store'
+import { ask, refresh, set, useGet, useStore } from '../store'
 import { Btn, Chip, Copy, Dialog, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { BackupPanel } from './backup'
@@ -13,6 +13,7 @@ import { PowerPanel, UpdatesPanel } from './updates'
 const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
+  const { session } = useStore()
   const { data: s, error, reload } = useGet<System>('/system', '', 60000)
   const tab = TABS.some(([id]) => id === sub[0]) ? sub[0] : 'general'
   const name = s?.hostname ?? 'halos'
@@ -24,7 +25,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
           {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
           <PowerPanel />
           <PowerOff />
-          <section class="pn c"><h2>Change your password</h2><Account /></section>
+          <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
         </>}
         {tab === 'updates' && <UpdatesPanel />}
         {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}

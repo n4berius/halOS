@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the network start's files in output/netboot, and halos-live.img, a USB image that does the
-# same without a network. Needs root, Podman and the halOS image.
+# same without a network and can also install halOS without one. Needs root, Podman and the halOS image.
 # Usage: netboot/build.sh <address>         the address they will be served from
 #        netboot/build.sh <address> menu    only writes the menu again, for another address
 set -euo pipefail
@@ -12,7 +12,11 @@ out=output/netboot
 mkdir -p "$out"
 if [ "${2:-}" != menu ]; then
   podman build -t localhost/halos-netboot -f netboot/Containerfile --build-arg "HALOS_IMAGE=$image" .
-  podman run --rm --privileged --security-opt label=disable -v "$PWD/$out:/out" \
+  # The image as an install takes it, for the USB drive. Published from here too, so that a new
+  # install and the server agree on what the newest version is.
+  rm -rf output/image
+  podman push --compression-format zstd --compression-level 15 --force-compression "$image" "oci:$PWD/output/image:edge"
+  podman run --rm --privileged --security-opt label=disable -v "$PWD/$out:/out" -v "$PWD/output/image:/oci:ro" \
     --mount "type=image,source=$image,target=/image" \
     localhost/halos-netboot \
     bash -c 'bash /usr/libexec/halos-pack ghcr.io/n4berius/halos:edge && bash /usr/libexec/halos-usb/usb "$1"' - "$version"

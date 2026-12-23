@@ -10,6 +10,7 @@
 It stops at the first failure, and exits 0 only when every step passed.
 """
 import argparse
+import http.client
 import http.cookiejar
 import json
 import os
@@ -473,8 +474,20 @@ def from_the_network(saved):
     try:
         run.start()
         t = Test(run.base, run.hf, None)
-        t.setup()
         a = t.admin
+        step("Try halOS from a network start: no password until someone chooses one")
+        s = a.api("GET", "/session")
+        check(s["state"] == "ready" and s["open"] and s["user"]["name"] == "halos_admin", f"the page should open by itself: {s}")
+        Client(run.base).api("GET", "/users", expect=401)
+        visitor = Client(run.base)
+        visitor.api("GET", "/session")
+        visitor.api("GET", "/users")
+        for path in ("/session", "/setup"):
+            c = http.client.HTTPConnection(run.base.split("//")[1], timeout=20)
+            c.request("POST" if path == "/setup" else "GET", "/api" + path, json.dumps({"password": PASSWORD}), {"Host": "evil.example", "content-type": "application/json"})
+            r = c.getresponse()
+            check(r.status == 403 and not r.getheader("set-cookie"), f"a website's own name got {r.status} from {path}")
+        a.api("POST", "/setup", {"password": "short"}, expect=400)
         step("Keep the settings on a drive, then install, from a network start")
         check(a.api("GET", "/live")["in_memory"], "it should say that a restart loses everything")
         r = a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
@@ -484,13 +497,33 @@ def from_the_network(saved):
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
         drive = {"disk": "nvme0n1", "keep": False, "erase": True}
-        for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install"}, {**drive, "what": "install", "password": "short"}):
+        for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install", "keep": True}):
             a.api("POST", "/live/begin", body, expect=400)
         done = lambda what: lambda: (j := a.api("GET", "/live")["job"])["state"] == "done" and j["what"] == what
         a.api("POST", "/live/begin", {**drive, "what": "keep"})
-        wait("the move", done("keep"), 20)
+        wait("the move", lambda: a.api("GET", "/session")["state"] == "setup", 20)
+        step("Settings on a drive need a password, and one person chooses it")
+        for c in (a, visitor):
+            c.api("GET", "/users", expect=401)
+        s = visitor.api("GET", "/session")
+        check(s["state"] == "setup" and not s["open"], f"it should ask for a first password: {s}")
+        codes = []
+        def choose(p):
+            try:
+                a2 = Client(run.base)
+                a2.api("POST", "/setup", {"password": p})
+                codes.append((p, a2))
+            except Exception:
+                pass
+        both = [threading.Thread(target=choose, args=(f"password number {i}",)) for i in range(5)]
+        [x.start() for x in both]; [x.join() for x in both]
+        check(len(codes) == 1, f"only one may choose the first password, {len(codes)} did")
+        s = a.api("GET", "/session")
+        check(s["state"] == "signed_out" and not s["open"], f"it should ask for the password now: {s}")
+        a.api("POST", "/login", {"name": "halos_admin", "password": codes[0][0]})
+        wait("the end of the move", done("keep"), 20)
         check(a.api("GET", "/live")["disk"] == "nvme0n1", "the settings should be on the drive")
-        a.api("POST", "/live/begin", {**drive, "what": "install", "password": "long enough"})
+        a.api("POST", "/live/begin", {**drive, "what": "install"})
         wait("the install", done("install"), 20)
     finally:
         run.stop()
