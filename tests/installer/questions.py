@@ -8,9 +8,10 @@ import os, pathlib, pty, select, subprocess, sys, tempfile, time
 
 plan = pathlib.Path(__file__).resolve().parents[2] / "installer/plan"
 tmp = pathlib.Path(tempfile.mkdtemp())
-disk = '{"blockdevices":[{"name":"vda","type":"disk","tran":"nvme","rm":false,"ro":false,"size":200000000000,"model":"Test"}]}'
+# Named after a device that exists everywhere, because the installer locks the disk.
+disk = '{"blockdevices":[{"name":"zero","type":"disk","tran":"nvme","rm":false,"ro":false,"size":200000000000,"model":"Test"}]}'
 fakes = {name: "" for name in ("blkid", "findmnt", "wipefs", "sfdisk", "udevadm", "lspci")}
-fakes["lsblk"] = f"case \"$*\" in *-J*) echo '{disk}' ;; '-dnro NAME') echo vda ;; esac"
+fakes["lsblk"] = f"case \"$*\" in *-J*) echo '{disk}' ;; '-dnro NAME') echo zero ;; esac"
 for name, script in fakes.items():
     (tmp / name).write_text(f"#!/bin/sh\n{script}\n")
     (tmp / name).chmod(0o755)
@@ -44,5 +45,5 @@ answer("q to stop:", "1")
 answer("Type erase to go on:", "erase")
 assert installer.wait(10) == 0
 disk, keep, _ = (tmp / "plan").read_text().splitlines()
-assert (disk, keep) == ("vda", "no")
+assert (disk, keep) == ("zero", "no")
 print("The installer shows every question.")

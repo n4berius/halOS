@@ -135,12 +135,15 @@ let_go() {
       /dev/md*) echo clear > "/sys/block/${d#/dev/}/md/array_state" ;;
     esac
   done
-  udevadm settle
 }
 # Erases nothing until all of the disk is free.
 empty_disk() {
   local try p parts left said why
   parts="$(lsblk -nrpo KNAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1 }')"
+  # While this is locked, udev leaves the disk alone. Otherwise each look at a part makes it switch
+  # the RAID or LVM on again.
+  exec 8< "/dev/$disk"
+  flock -w 30 8 || stop "Something else is working on the disk $disk. Try again in a minute."
   for try in 1 2 3 4 5; do
     said="$(let_go 2>&1)"
     left=""
@@ -153,7 +156,6 @@ empty_disk() {
     "$(lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS "/dev/$disk")"
   changed="The disk $disk is partly erased. Start the install again to finish it."
   for p in $parts "/dev/$disk"; do wipefs -aq "$p" || stop "The disk couldn't be erased."; done
-  udevadm settle
 }
 
 if [ "$keep" != yes ]; then
@@ -167,6 +169,7 @@ name=halos-root, size=${root}GiB, type=linux
 name=halos-secure, size=${secure}GiB, type=linux
 name=halos-models, type=linux
 S
+  exec 8<&-
   udevadm settle
   # Leftovers of an earlier system can turn up where a new part starts.
   for p in 1 2 3 4 5; do wipefs -aq "$(part "$disk" "$p")" || stop "The disk couldn't be prepared."; done
