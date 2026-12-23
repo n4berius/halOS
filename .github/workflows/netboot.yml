@@ -1,8 +1,13 @@
 name: Netboot
-# Makes the files that start halOS from the network, and tries them in a virtual machine.
+# Makes the files that start halOS from the network, and tries them in a virtual machine. On main,
+# it uses each system image that passed its own test, and then publishes the files.
 on:
-  push:
-    branches: ["claude/project-thread-fqkujl"]
+  pull_request:
+    paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -10,17 +15,21 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
+  packages: read
 
 env:
   BUILDAH_LAYERS: "false"
 
 jobs:
   netboot:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
       - name: Free disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -36,7 +45,15 @@ jobs:
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
       - name: Build the system
+        if: github.event_name != 'workflow_run'
         run: sudo -E scripts/build.sh image
+      - name: Download the system
+        if: github.event_name == 'workflow_run'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          sudo podman pull ghcr.io/n4berius/halos:edge
       - name: Make the network files
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000
@@ -56,3 +73,14 @@ jobs:
             test-output/*.png
           if-no-files-found: ignore
           retention-days: 14
+      - name: Publish the network files
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          netboot/build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/edge" menu
+          gh release view edge > /dev/null 2>&1 || gh release create edge --prerelease --target "$GITHUB_SHA" \
+            --title "Newest build" --notes "Built from every change that passed its tests. To start it from the network, see netboot/README.md."
+          # The menu last: it names the hash of the system that must be there by then.
+          (cd output/netboot && gh release upload edge --clobber -R "$GITHUB_REPOSITORY" rootfs.squashfs initrd.img vmlinuz shimx64.efi &&
+            gh release upload edge --clobber -R "$GITHUB_REPOSITORY" custom.ipxe)
