@@ -32,16 +32,6 @@ RUN dnf -y --setopt=install_weak_deps=False install \
       command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 
-ARG CRUN_PIN_URL
-ARG CRUN_PIN_SHA256
-RUN set -eu; \
-    if [ "$(rpm -q --qf '%{VERSION}' crun)" = 1.31 ]; then \
-      curl -fsSL --retry 3 -o /tmp/crun.rpm "$CRUN_PIN_URL"; \
-      echo "$CRUN_PIN_SHA256  /tmp/crun.rpm" | sha256sum -c -; \
-      dnf -y --setopt=install_weak_deps=False --no-gpgchecks downgrade /tmp/crun.rpm; \
-      rm -rf /tmp/crun.rpm /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf; \
-    fi; rpm -q crun
-
 COPY image/files/ /
 COPY --from=build /out/ /usr/bin/
 COPY --from=ui /src/dist /usr/share/halos/ui
