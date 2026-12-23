@@ -89,8 +89,8 @@ pub struct Disk {
 pub fn disks() -> Result<Vec<Disk>> {
     let out = Path::new(RUN).join("disks.json");
     run(Command::new("/usr/libexec/halos/plan")
-        .arg(&out)
-        .env("HALOS_LIVE", "list"))?;
+        .arg("list")
+        .arg(&out))?;
     Ok(serde_json::from_str(&fs::read_to_string(&out)?)?)
 }
 

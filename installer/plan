@@ -1,16 +1,16 @@
 #!/bin/bash
-# Asks which disk to use and for the admin password, prepares the disk, and writes the rest of
-# the kickstart. Usage: plan <kickstart to write>
+# Asks which disk to use and for the admin password, prepares the disk, and writes plain values for
+# live-disk, which does the rest: the disk, whether its data is kept, the password's hash, and the
+# kernel's arguments, a line each. Usage: plan install|data|list <file to write>
 #
-# When halOS runs from the network, live-disk uses this too. HALOS_LIVE=install or HALOS_LIVE=data
-# (only the user's two parts matter) then writes plain values instead of a kickstart, HALOS_ANSWERS
-# names a file with the answers, and HALOS_LIVE=list writes the disks as JSON and stops.
+# install: the whole system. data: only the user's two parts matter. list: writes the disks as JSON
+# and stops. HALOS_ANSWERS names a file with the answers; without it, plan asks on the terminal.
 #
 # The disk has five parts. The first three (EFI, boot, root) are the system, which a reinstall
-# replaces, and Anaconda is told only about these. The last two are the user's data, which a
-# reinstall can keep: halos-secure (encrypted) and halos-models, found by those names later on.
+# replaces. The last two are the user's data, which a reinstall can keep: halos-secure (encrypted)
+# and halos-models, found by those names later on.
 set -uo pipefail
-out="${1:?usage: plan <kickstart to write>}"
+what="${1:?usage: plan install|data|list <file to write>}" out="${2:?which file?}"
 export LC_ALL=C
 MIN_BYTES=100000000000
 
@@ -19,10 +19,6 @@ human() { numfmt --to=si --round=nearest --suffix=B --format='%.0f' "$1"; }
 changed="Nothing on any disk was changed."
 stop() {
   say "" "$@" "" "$changed"
-  [ -z "$unattended$live" ] || exit 1
-  say "Press Enter to turn the machine off."
-  read -r _
-  systemctl poweroff
   exit 1
 }
 ask() {
@@ -37,26 +33,15 @@ ask_hidden() {
   echo
 }
 
-live="${HALOS_LIVE:-}"
-unattended="${HALOS_UNATTENDED:-${HALOS_ANSWERS:-}}"
 declare -A answer=()
-read_answers() { while IFS='=' read -r key value; do answer[$key]="$value"; done < "$1"; }
-answers=""
 if [ -n "${HALOS_ANSWERS:-}" ]; then
-  read_answers "$HALOS_ANSWERS" || stop "The answers can't be read."
-elif [ -n "$unattended" ]; then
-  answers="$(blkid -L HALOS_ANSWERS || true)"
-  [ -n "$answers" ] || stop "The unattended install needs a volume labelled HALOS_ANSWERS."
-  dir="$(mktemp -d)"
-  mount -o ro "$answers" "$dir" || stop "The answers can't be read."
-  read_answers "$dir/answers"
-  umount "$dir"
+  while IFS='=' read -r key value; do answer[$key]="$value"; done < "$HALOS_ANSWERS" || stop "The answers can't be read."
 fi
 
 # Internal disks only, and never the one this runs from.
 skip=" "
-for src in "$answers" "$(findmnt -nvo SOURCE /run/install/repo)" "$(findmnt -nvo SOURCE /run/initramfs/live)"; do
-  [ -z "$src" ] || skip+="$(lsblk -ndo PKNAME "$src" 2> /dev/null) ${src#/dev/} "
+for src in /dev/disk/by-partlabel/halos-live "$(findmnt -nvo SOURCE /run/initramfs/live)"; do
+  if [ -b "$src" ]; then skip+="$(lsblk -ndo PKNAME "$src") $(basename "$(realpath "$src")") "; fi
 done
 disks=()
 declare -A size=() model=()
@@ -67,12 +52,12 @@ while IFS=$'\x1f' read -r name bytes mdl; do
 done < <(lsblk -J -b -d -o NAME,TYPE,TRAN,RM,RO,SIZE,MODEL | jq -r '.blockdevices[]
   | select(.type == "disk" and .tran != "usb" and (.rm or .ro | not) and (.name | test("^(zram|ram|loop|sr|fd)") | not))
   | [.name, (.size | tostring), ((.model // "disk") | gsub("[^ -~]"; ""))] | join("\u001f")')
-[ "${#disks[@]}" -gt 0 ] || [ "$live" = list ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
+[ "${#disks[@]}" -gt 0 ] || [ "$what" = list ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
 
 part() { # disk name, number
   lsblk -nrpo PARTN,PATH "/dev/$1" | awk -v n="$2" '$1 == n { print $2 }'
 }
-# By the names of the user's parts only: Anaconda may rename the others.
+# By the names of the user's parts only: the installer of 0.0.3 and before renamed the EFI part.
 has_halos() {
   [ "$(lsblk -nro PARTN,PARTLABEL "/dev/$1" | awk '$1 >= 4 { printf "%s ", $2 }')" = "halos-secure halos-models " ]
 }
@@ -82,7 +67,7 @@ content() {
   else echo "empty"; fi
 }
 
-if [ "$live" = list ]; then
+if [ "$what" = list ]; then
   for d in "${disks[@]}"; do
     has=data
     case "$(content "$d")" in empty) has=nothing ;; *halOS*) has=halos ;; esac
@@ -92,9 +77,9 @@ if [ "$live" = list ]; then
 fi
 
 title="Install halOS" again="Reinstall halOS and keep the models and settings"
-if [ "$live" = data ]; then title="Keep models and settings on a disk" again="Use the models and settings on it"; fi
+if [ "$what" = data ]; then title="Keep models and settings on a disk" again="Use the models and settings on it"; fi
 say "" "  $title" ""
-if [ -n "$unattended" ]; then
+if [ -n "${HALOS_ANSWERS:-}" ]; then
   disk="${answer[disk]:-}"
   [ -n "${size[$disk]:-}" ] || stop "There is no usable disk '$disk'."
 else
@@ -119,7 +104,7 @@ done
 
 keep=""
 if has_halos "$disk"; then
-  if [ -n "$unattended" ]; then
+  if [ -n "${HALOS_ANSWERS:-}" ]; then
     keep="${answer[keep]:-}"
   else
     say "" "  This disk has halOS on it already." "" \
@@ -138,9 +123,9 @@ if [ "$keep" != yes ] && lsblk -nro MOUNTPOINTS "/dev/$disk" | grep . > /dev/nul
 fi
 
 password=""
-if [ "$live" = data ]; then
+if [ "$what" = data ]; then
   :
-elif [ -n "$unattended" ]; then
+elif [ -n "${HALOS_ANSWERS:-}" ]; then
   password="${answer[password]:-}"
   [ "${#password}" -ge 8 ] || stop "The answers have no password of 8 characters or more."
 else
@@ -157,7 +142,7 @@ fi
 if [ -n "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ] && [ "${answer[erase]:-}" != yes ]; then
   stop "Everything on $disk would be erased, and the answers don't agree to that."
 fi
-if [ -z "$unattended" ] && [ "$keep" != yes ]; then
+if [ -z "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ]; then
   say "" "  EVERYTHING on ${model[$disk]} ($(human "${size[$disk]}"), $disk) will be erased."
   ask "  Type erase to go on:"
   [ "$REPLY" = erase ] || stop "Stopped."
@@ -192,27 +177,5 @@ if lspci -n -d 1002:1586 | grep . > /dev/null; then
   kargs+=" amdgpu.gttsize=$gtt ttm.pages_limit=$((gtt * 256))"
 fi
 
-if [ -n "$live" ]; then
-  umask 077
-  printf '%s\n' "$disk" "${keep:-no}" "$hash" "$kargs" > "$out" || stop "The plan couldn't be written."
-  exit 0
-fi
-
-dev() { local p; p="$(part "$disk" "$1")"; echo "${p#/dev/}"; }
 umask 077
-cat > "$out" <<K || stop "The plan couldn't be written."
-user --name=halos_admin --groups=wheel --iscrypted --password=$hash
-ignoredisk --only-use=$disk
-clearpart --none
-part /boot/efi --fstype=efi --onpart=$(dev 1)
-part /boot --fstype=xfs --onpart=$(dev 2)
-part / --fstype=xfs --onpart=$(dev 3)
-bootloader --append="$kargs"
-$([ "${answer[finish]:-}" = poweroff ] && echo poweroff || echo reboot)
-%post --nochroot --erroronfail --interpreter=/usr/bin/bash
-/usr/libexec/halos/setup-data $(part "$disk" 4) $(part "$disk" 5) ${keep:-no}
-%end
-K
-if [ "$keep" = yes ]; then say "" "  Keeping the models and settings."; fi
-say "" "  Installing on $disk. This takes a few minutes, then the machine restarts." \
-  "  Take the USB drive out when it does."
+printf '%s\n' "$disk" "${keep:-no}" "$hash" "$kargs" > "$out" || stop "The plan couldn't be written."

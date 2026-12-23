@@ -7,9 +7,11 @@
 - Goes back to the version before an update, for halOS and for each engine.
 - Moves to HTTPS by itself when you open its name. The machine's address stays on http, as a way in if the certificate fails.
 - Keeps the last week of its charts over a restart.
-- Runs from a USB drive without being installed or needing a network to start, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
+- Asks at the start of an install whether to set it up in a browser or on the display.
+- Shows the password questions of an install from the network, which stayed invisible.
+- Has one USB drive for both: it installs halOS, or runs it without installing. Neither needs the internet, and both also start on machines whose Secure Boot trusts only Microsoft's 2023 key.
 - **Security:** a model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
-- **Security:** API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
+- **Security:** the engine answers only halOS itself, no longer the whole network. API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
 
 ## 0.0.2
 

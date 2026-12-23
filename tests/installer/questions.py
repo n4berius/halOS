@@ -17,8 +17,8 @@ for name, script in fakes.items():
 
 screen, keyboard = pty.openpty()
 installer = subprocess.Popen(
-    [plan, tmp / "plan"], stdin=keyboard, stdout=keyboard, stderr=subprocess.DEVNULL, start_new_session=True,
-    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "HALOS_LIVE": "install"})
+    [plan, "install", tmp / "plan"], stdin=keyboard, stdout=keyboard, stderr=subprocess.DEVNULL, start_new_session=True,
+    env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}"})
 os.close(keyboard)
 shown = b""
 

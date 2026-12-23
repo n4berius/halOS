@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs in the container of netboot/Containerfile after pack, with the output folder at /out. Makes
-# halos-live.img: Fedora's signed loaders, the kernel and its first system on an EFI partition, and
-# the packed system on a second one. Fedora's shim is signed with Microsoft's 2011 and 2023 keys.
+# halos-live.img: Fedora's signed loaders, the kernel and its first system on an EFI partition, the
+# packed system on a second one, and the halOS image at /oci, for installs, on a third. Fedora's shim is signed with Microsoft's 2011 and 2023 keys.
 # Usage: usb <version>
 set -euo pipefail
 here="$(dirname "$0")"
@@ -19,11 +19,15 @@ sed -e "s|@VERSION@|$1|g" -e "s|@SHA256@|$hash|g" "$here/grub.cfg" > "$work/grub
 # FAT32 needs some size, and the files need some room around them.
 efi=$(($(mib /out/vmlinuz) + $(mib /out/initrd.img) + 64))
 rm -f "$image"
-truncate -s "$((1 + efi + size + 1))M" "$image"
+# Its layers are compressed already.
+mksquashfs /oci "$work/image" -noI -noD -noF -noX -noappend -no-progress > /dev/null
+carried="$(mib "$work/image")"
+truncate -s "$((1 + efi + size + carried + 1))M" "$image"
 sfdisk -q "$image" <<T
 label: gpt
 start=1MiB, size=${efi}MiB, type=uefi, name=halos-start
 start=$((1 + efi))MiB, size=${size}MiB, type=linux, name=halos-live
+start=$((1 + efi + size))MiB, size=${carried}MiB, type=linux, name=halos-image
 T
 truncate -s "${efi}M" "$work/efi"
 mkfs.vfat -F 32 -n HALOS "$work/efi" > /dev/null
@@ -35,4 +39,5 @@ mcopy -i "$work/efi" "$work/grub.cfg" ::/EFI/fedora/grub.cfg
 mcopy -i "$work/efi" /out/vmlinuz /out/initrd.img ::/
 dd if="$work/efi" of="$image" bs=1M seek=1 conv=notrunc,sparse status=none
 dd if="$system" of="$image" bs=1M seek=$((1 + efi)) conv=notrunc status=none
+dd if="$work/image" of="$image" bs=1M seek=$((1 + efi + size)) conv=notrunc status=none
 sfdisk -l "$image"

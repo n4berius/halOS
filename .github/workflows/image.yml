@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh tests/vm/*.sh
+      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
       - run: python3 tests/installer/questions.py
       - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
       - run: cargo fmt --all --check
@@ -49,24 +49,21 @@ jobs:
           # GitHub's own mirror is at times too slow to use.
           sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
           sudo apt-get update -q
-          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage swtpm swtpm-tools sshpass
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools swtpm swtpm-tools sshpass
           # Ubuntu's profile for the TPM emulator allows only libvirt's folders.
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
       - name: Build the system
         run: sudo -E scripts/build.sh image
-      - name: Build the installer
-        run: sudo -E scripts/build.sh installer
       - name: Build the USB image
         run: |
-          sudo -E scripts/build.sh iso
+          sudo -E scripts/build.sh usb
           sudo chown -R "$USER" output
-          # The system image stays, to be published once the test has passed.
-          sudo podman images -q --filter reference='*halos-installer*' | xargs -r sudo podman rmi -f > /dev/null
-          sudo podman image prune -f > /dev/null
-          ls -lh output; df -h /
+          # Published from output/image once the test has passed, so the storage can go.
+          sudo podman system prune -af > /dev/null
+          ls -lh output output/netboot; df -h /
       - name: Install, restart and reinstall in a virtual machine
-        run: tests/vm/install.sh output/halos.iso test-output
+        run: tests/vm/install.sh output/halos.img test-output
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -79,7 +76,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: halos-usb-image
-          path: output/halos.iso
+          path: output/halos.img
           compression-level: 0
           retention-days: 14
       # What installed machines and network starts download. Only what passed the test above.
@@ -88,7 +85,9 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          sudo podman push ghcr.io/n4berius/halos:edge
-          sudo podman push ghcr.io/n4berius/halos:edge "ghcr.io/n4berius/halos:$version-${GITHUB_SHA::7}"
+          # As it is, so that a machine installed from this USB image isn't offered it as an update.
+          for tag in edge "$version-${GITHUB_SHA::7}"; do
+            skopeo copy --preserve-digests oci:output/image:edge "docker://ghcr.io/n4berius/halos:$tag"
+          done

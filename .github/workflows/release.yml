@@ -36,9 +36,9 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           gh run download "$RUN" -n halos-usb-image -D usb
-          mv usb/halos.iso "halos-$version.iso"
-          sha256sum "halos-$version.iso" > "halos-$version.iso.sha256"
+          mv usb/halos.img "halos-$version.img"
+          sha256sum "halos-$version.img" > "halos-$version.img.sha256"
           awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           grep . notes.md > /dev/null || { echo "CHANGELOG.md says nothing about $version."; exit 1; }
-          gh release create "v$version" "halos-$version.iso" "halos-$version.iso.sha256" \
+          gh release create "v$version" "halos-$version.img" "halos-$version.img.sha256" \
             --target "$COMMIT" --title "halOS $version" --notes-file notes.md
