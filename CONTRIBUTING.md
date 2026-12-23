@@ -20,3 +20,9 @@ Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcomm
 Example: `fix(installer): erase disks that LVM keeps busy`
 
 Commits from before 23 December 2026 don't follow this. They stay as they are.
+
+## Releases
+
+1. Give what is new its lines in `CHANGELOG.md`, under the version in `Cargo.toml`.
+2. Run the **Release** workflow with the number of an Image run on `main` that passed. Installed machines are then offered that build. Other builds on `main` never reach them.
+3. Raise the version in `Cargo.toml` with the next change, so that two builds with different content don't share a number.

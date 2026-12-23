@@ -11,6 +11,7 @@
 - Keeps the last week of its charts over a restart.
 - Shows a start menu for five seconds, where you can pick the version before the last update. The machine's own boot list calls it halOS.
 - Installs on a drive that still has LVM, RAID or swap of an earlier system on it, which failed with "Device or resource busy".
+- Offers only releases as updates. Machines got every tested build before.
 - Asks at the start of an install whether to set it up in a browser or on the display.
 - Asks for no password on the display. The first visit to the page sets it, and a reinstall that keeps the data keeps it.
 - Opens without a password while you only try halOS, until you choose one.
