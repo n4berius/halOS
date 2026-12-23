@@ -339,7 +339,10 @@ fn start_menu() -> Result<()> {
     if fs::read(place).is_ok_and(|now| now == ours) {
         return Ok(());
     }
-    system::write_file(place, &ours, 0o644)
+    // /boot is read-only. Only this command sees it writable.
+    let copy = "mount -o remount,rw /boot && install -m 644 /usr/share/halos/start-menu.cfg /boot/grub2/custom.cfg";
+    run(Command::new("unshare").args(["--mount", "sh", "-c", copy]))?;
+    Ok(())
 }
 
 pub fn mount_models() -> Result<()> {

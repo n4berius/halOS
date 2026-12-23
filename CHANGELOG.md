@@ -8,6 +8,7 @@
 - Copies models you already have from an SMB or NFS share, under Models. It checks them like a download and only reads from the share.
 - Can keep conversations on the drive, so that long ones go on quickly after the engine restarts. A switch and a size in Halogen's settings, off by default because the files aren't encrypted.
 - Keeps a model usable when an engine update names a newer version of it.
+- Shows the start menu for five seconds on machines installed before 0.0.4 too.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
 
 ## 0.0.4
