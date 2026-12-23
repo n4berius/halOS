@@ -541,6 +541,7 @@ fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
         let line = format!("{ADMIN}:{password}\n");
         run_with_input(&mut Command::new("chpasswd"), Some(line.as_bytes()))
             .context("the password couldn't be changed")?;
+        halos::live::forget_first_password();
         return Ok(());
     }
     let hash = Hash::new(password)?;

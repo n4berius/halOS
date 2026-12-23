@@ -1,0 +1,105 @@
+#!/bin/bash
+# Starts halOS from the network in a virtual machine, through the real netboot.xyz, with an empty
+# disk in it. Checks that the disk stays untouched, then keeps models and settings on it, then
+# installs halOS there and starts that. Needs the network files made for http://10.0.2.2:8000 and
+# the image in a registry at port 5000.
+# Usage: tests/netboot/run.sh <folder with the network files> <new folder for the logs>
+set -euo pipefail
+files="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
+here="$(cd "$(dirname "$0")" && pwd)"
+password=vm-test-password
+ipxe=https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz
+mkdir "$out/tpm" "$out/tftp" "$out/sb"
+truncate -s 200G "$out/disk.img"
+python3 "$here/../vm/engine.py" "$out/whoami.json"
+
+curl -fsSL --retry 3 -o "$out/tftp/netboot.xyz.efi" https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz.efi
+# netboot.xyz reads this from the local network. It stands for a person choosing Utilities, "Set
+# custom menu", typing the address, and then choosing the custom menu.
+args="console=ttyS0 console=tty0 systemd.set_credential=halos.admin-password:$password"
+printf '%s\n' '#!ipxe' 'set custom_url http://10.0.2.2:8000' 'set menu custom-url' 'set halos_pick run' \
+  "set halos_args $args" > "$out/tftp/local-vars.ipxe"
+
+python3 -m http.server -d "$files" 8000 > "$out/http.log" 2>&1 &
+web=$!
+failed=""
+trap 'kill "${qemu:-}" "$web" 2> /dev/null || true' EXIT
+
+vm() { # name of the logs, firmware, its settings, more arguments...
+  local log="$1" code="$2" vars="$3"; shift 3
+  [ -e "$out/$vars" ] || cp "/usr/share/OVMF/$vars" "$out/$vars"
+  swtpm socket --tpm2 --daemon --terminate --tpmstate "dir=$out/tpm" --ctrl "type=unixio,path=$out/tpm/sock"
+  qemu-system-x86_64 -enable-kvm -cpu host -m "${memory:-8G}" -smp 4 -machine q35,smm=on \
+    -global driver=cfi.pflash01,property=secure,value=on \
+    -drive "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/$code" \
+    -drive "if=pflash,format=raw,unit=1,file=$out/$vars" \
+    -drive "file=$out/${disk:-disk.img},format=raw,if=none,id=disk,discard=unmap" -device virtio-blk-pci,drive=disk,serial=test \
+    -chardev "socket,id=tpm,path=$out/tpm/sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
+    -device virtio-rng-pci -vga virtio -display none \
+    -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
+  qemu=$!
+}
+ports=hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:8080
+from_net() { # name of the logs
+  vm "$1" OVMF_CODE_4M.fd OVMF_VARS_4M.fd -boot n \
+    -nic "user,model=virtio-net-pci,tftp=$out/tftp,bootfile=netboot.xyz.efi,$ports"
+}
+shot() { # name of the logs
+  python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(f"screendump {sys.argv[2]} -f png\n".encode()); time.sleep(2)' \
+    "$out/$1.monitor" "$out/$1.png" || true
+}
+opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o PubkeyAuthentication=no)
+remote() { sshpass -p "$password" ssh "${opts[@]}" -p 2222 halos_admin@127.0.0.1 "$@"; }
+check() { # name of the logs, stage
+  echo "=== $1"
+  local start=$SECONDS
+  for _ in $(seq 90); do
+    kill -0 "$qemu" 2> /dev/null || break
+    ! grep -qs 'Freezing execution\|Kernel panic' "$out/$1.log" || break
+    if remote true 2> /dev/null; then break; fi
+    sleep 4
+  done
+  echo "sign-in works after $((SECONDS - start)) seconds"
+  sleep 5; shot "$1"
+  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
+    || { echo "halos_admin couldn't sign in" >&2; tail -n 100 "$out/$1.log"; tail -n 5 "$out/http.log"; exit 1; }
+  # Later stages say more about a failure, so they still run.
+  remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
+  shot "$1"
+  curl -sf -m 10 http://127.0.0.1:18080/ | grep -x 'Name: two' > /dev/null \
+    || { echo "FAIL  the engine can't be reached over the network" >&2; exit 1; }
+}
+off() { # name of the logs
+  remote "echo '$password' | sudo -S -p '' systemctl poweroff" || true
+  timeout 180 tail --pid="$qemu" -f /dev/null || { shot "$1"; tail -n 60 "$out/$1.log"; echo "the machine didn't turn off" >&2; exit 1; }
+}
+
+from_net memory; check memory memory; off memory
+# 200 GB of nothing: a file without a single written block.
+if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
+else echo "FAIL  the disk was written to"; filefrag -v "$out/disk.img" | head; failed=1; fi
+
+from_net keep; check keep keep; off keep
+from_net kept; check kept kept; off kept
+from_net install; check install install; off install
+vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+check installed installed; off installed
+
+# The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.
+curl -fsSL --retry 3 "$ipxe" | tar -xz -C "$out/sb"
+shim="$out/sb/ipxeboot/x86_64-sb/ipxe-shim.efi"
+cat > "$(dirname "$shim")/autoexec.ipxe" <<S
+#!ipxe
+dhcp
+set halos_pick run
+set halos_args $args
+chain http://10.0.2.2:8000/custom.ipxe
+S
+# With an empty disk, or it would start the halOS that was just installed.
+truncate -s 200G "$out/empty.img"
+disk=empty.img vm secure OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd -boot n \
+  -nic "user,model=virtio-net-pci,tftp=$(dirname "$shim"),bootfile=$(basename "$shim"),$ports"
+check secure secure; off secure
+[ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
+echo "All of it works."

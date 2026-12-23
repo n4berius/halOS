@@ -9,6 +9,7 @@ use std::process::Command;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
+use crate::live;
 use crate::system::{run, write_file};
 
 /// Where the notes of each version are, for people and for the web UI.
@@ -41,6 +42,12 @@ impl Status {
 
 /// With `ask`, asks the release server first, which needs the internet.
 pub fn status(ask: bool) -> Result<Status> {
+    if live::is_live() {
+        return Ok(Status {
+            version: env!("CARGO_PKG_VERSION").into(),
+            ..Status::default()
+        });
+    }
     if ask {
         run(Command::new("bootc").args(["upgrade", "--check"]))
             .context("couldn't look for updates")?;
@@ -71,6 +78,10 @@ fn parse(json: &str) -> Result<Status> {
 }
 
 pub fn download() -> Result<()> {
+    ensure!(
+        !live::is_live(),
+        "halOS runs from the network here. Restart the machine to get the newest version"
+    );
     run(Command::new("bootc").args(["upgrade", "--download-only"]))?;
     Ok(())
 }

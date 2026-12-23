@@ -1,0 +1,87 @@
+name: Netboot
+# Makes the files that start halOS from the network, and tries them in a virtual machine. On main,
+# it uses each system image that passed its own test, and then publishes the files. Started by hand
+# on main, it builds the system itself.
+on:
+  pull_request:
+    paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: netboot-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: read
+
+env:
+  BUILDAH_LAYERS: "false"
+
+jobs:
+  netboot:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Install the test tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # GitHub's own mirror is at times too slow to use.
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
+          sudo apt-get update -q
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      - name: Build the system
+        if: github.event_name != 'workflow_run'
+        run: sudo -E scripts/build.sh image
+      - name: Download the system
+        if: github.event_name == 'workflow_run'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          sudo podman pull ghcr.io/n4berius/halos:edge
+      - name: Make the network files
+        run: |
+          sudo -E netboot/build.sh http://10.0.2.2:8000
+          sudo chown -R "$USER" output
+      - name: Put the system in a registry for the test
+        run: |
+          sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+          sudo podman push --tls-verify=false ghcr.io/n4berius/halos:edge localhost:5000/halos:edge
+      - name: Start, keep a disk, install, and start with Secure Boot
+        run: tests/netboot/run.sh output/netboot test-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: netboot-test
+          path: |
+            test-output/*.log
+            test-output/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Publish the network files
+        if: github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          netboot/build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/edge" menu
+          gh release view edge > /dev/null 2>&1 || gh release create edge --prerelease --target "$GITHUB_SHA" \
+            --title "Newest build" --notes "Built from every change that passed its tests. To start it from the network, see netboot/README.md."
+          # The menu last: it names the hash of the system that must be there by then.
+          (cd output/netboot && gh release upload edge --clobber -R "$GITHUB_REPOSITORY" rootfs.squashfs initrd.img vmlinuz shimx64.efi &&
+            gh release upload edge --clobber -R "$GITHUB_REPOSITORY" custom.ipxe)

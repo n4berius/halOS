@@ -101,6 +101,10 @@ pub fn open_with_key(typed: &str) -> Result<()> {
 
 /// A new recovery key. The old one stops working. halOS never stores it.
 pub fn new_recovery_key() -> Result<String> {
+    ensure!(
+        Path::new(&mapped()).exists(),
+        "the settings are in memory now, so there is nothing to recover. Keep them on a disk first"
+    );
     let out = run(Command::new("systemd-cryptenroll").args([
         "--unlock-tpm2-device=auto",
         "--recovery-key",

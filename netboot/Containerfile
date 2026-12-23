@@ -1,0 +1,16 @@
+# Makes what a machine loads to start halOS from the network: the halOS image's own kernel, and a
+# small first system that downloads the rest. The halOS image itself stays as it is.
+ARG HALOS_IMAGE
+FROM ${HALOS_IMAGE}
+RUN dnf -y --setopt=install_weak_deps=False install dracut-live dracut-network squashfs-tools policycoreutils
+COPY netboot/dracut/ /usr/lib/dracut/modules.d/
+COPY netboot/pack /usr/libexec/halos-pack
+# No display drivers: they are large, and the GPU's memory limit must be set before they load.
+RUN set -eu; mkdir -p /boot-files "$(realpath /root)"; kver="$(ls /usr/lib/modules)"; \
+    DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly \
+      --add "livenet dmsquash-live network-manager halos-live" --omit "plymouth drm" \
+      --omit-drivers "amdgpu nouveau xe i915 radeon" \
+      /boot-files/initrd.img "$kver"; \
+    cp "/usr/lib/modules/$kver/vmlinuz" /boot-files/; \
+    cp "$(find /usr/lib/efi/shim /boot/efi /usr/lib/bootupd -name shimx64.efi 2> /dev/null | head -n 1)" /boot-files/shimx64.efi; \
+    ls -l /boot-files

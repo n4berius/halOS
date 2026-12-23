@@ -1,0 +1,16 @@
+#!/bin/bash
+# Runs in the container of netboot/Containerfile, with the halOS image at /image and the output
+# folder at /out. Packs the image into one compressed file system.
+set -euo pipefail
+cp /boot-files/* /out/
+# Container storage has no SELinux labels. An install would add them; here they go into the file.
+# On a copy, because setfiles silently skips most files of a mounted image.
+tree=/out/tree
+rm -rf "$tree"
+cp -a /image "$tree"
+printf '%s\n' "$1" > "$tree/usr/share/halos/image"
+setfiles -F -r "$tree" "$tree/etc/selinux/targeted/contexts/files/file_contexts" "$tree"
+getfattr -n security.selinux "$tree/usr/lib/systemd/systemd" | grep init_exec_t
+rm -f /out/rootfs.squashfs
+mksquashfs "$tree" /out/rootfs.squashfs -comp zstd -Xcompression-level 19 -b 256K -noappend -no-progress
+rm -rf "$tree"

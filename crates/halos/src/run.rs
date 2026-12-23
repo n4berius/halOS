@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, model, power, unit, vault};
+use crate::{config, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -294,8 +294,13 @@ pub fn logs() -> Result<()> {
 /// Early at every start: opens the encrypted area and mounts the models.
 pub fn boot() -> Result<()> {
     fs::create_dir_all(RUN)?;
-    let models = mount_models();
-    let vault = vault::open_with_tpm();
+    let (models, vault) = if live::is_live() {
+        (live::boot(), Ok(()))
+    } else {
+        let models = mount_models();
+        live::tidy();
+        (models, vault::open_with_tpm())
+    };
     // Balanced until the settings can be read. Not having modes is no reason to fail a start.
     let mode = config::load().map(|c| c.power_mode).unwrap_or_default();
     if power::status().modes.contains(&mode) {
@@ -304,7 +309,7 @@ pub fn boot() -> Result<()> {
     models.and(vault)
 }
 
-fn mount_models() -> Result<()> {
+pub fn mount_models() -> Result<()> {
     if !system::is_mounted(MODELS) {
         fs::create_dir_all(MODELS)?;
         run(Command::new("mount").args([
