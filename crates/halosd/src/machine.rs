@@ -379,6 +379,16 @@ fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    if crate::recovery::made(app) == Some(false) {
+        add(
+            "recovery-key".into(),
+            "warning",
+            "Save a recovery key".into(),
+            "Without it, your settings and keys are lost if this machine breaks and you move its drive."
+                .into(),
+            "/system",
+        );
+    }
     let (total, free) = models::space(&app.env.models);
     if total > 0 && free < 20 << 30 && !app.env.dev() {
         add(
