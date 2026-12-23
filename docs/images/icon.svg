@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 64 64" fill="none" role="img" aria-label="halOS">
+  <rect width="64" height="64" rx="14" fill="#15171b"/>
+  <g transform="translate(6 7) scale(.78)">
+    <path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="#ffffff" stroke-width="9" stroke-linecap="round"/>
+    <ellipse cx="42" cy="13" rx="15" ry="5.5" transform="rotate(-8 42 13)" stroke="#7d9bff" stroke-width="5.5"/>
+  </g>
+</svg>
