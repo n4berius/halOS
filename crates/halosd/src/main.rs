@@ -7,6 +7,7 @@ mod estimate;
 mod gateway;
 mod hub;
 mod jobs;
+mod loom;
 mod machine;
 mod models;
 mod updates;
@@ -89,6 +90,7 @@ fn routes(app: Shared) -> Router {
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
         .route("/models/search", get(models::search))
+        .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
         .route("/models/{id}", delete(models::remove))
@@ -199,9 +201,12 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(12 * 3600), |a| {
         // Not at once: the network may not be up yet.
-        std::thread::sleep(Duration::from_secs(60));
-        if let Err(e) = updates::look(a) {
-            eprintln!("halosd: {e:#}");
+        let wait = if a.env.dev() { 1 } else { 45 };
+        std::thread::sleep(Duration::from_secs(wait));
+        for r in [updates::look(a), loom::look(a)] {
+            if let Err(e) = r {
+                eprintln!("halosd: {e:#}");
+            }
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());

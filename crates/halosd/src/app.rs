@@ -15,7 +15,7 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, jobs, machine, models, updates};
+use crate::{auth, engines, jobs, loom, machine, models, updates};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -77,6 +77,8 @@ pub struct Env {
     /// Set: engines are run with this program directly, not through systemd.
     pub podman: Option<String>,
     pub hugging_face: String,
+    pub github_api: String,
+    pub github_raw: String,
     /// Pretend to be a Strix Halo with this much memory.
     pub fake_memory: Option<u64>,
     /// The Hugging Face stand-in has small files with other hashes: read them from there.
@@ -103,6 +105,8 @@ impl Env {
             podman: var("HALOS_PODMAN"),
             hugging_face: var("HALOS_HF_ENDPOINT")
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
+            github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
+            github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             ui,
@@ -130,6 +134,7 @@ pub struct App {
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
     pub updates: updates::Updates,
+    pub programs: loom::Programs,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -146,6 +151,7 @@ impl App {
             engine: Default::default(),
             machine: Default::default(),
             updates: Default::default(),
+            programs: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),

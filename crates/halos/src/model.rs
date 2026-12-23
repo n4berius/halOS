@@ -12,6 +12,7 @@ use crate::engine::{Engine, Model, ModelFile};
 use crate::system::{MODELS, hex};
 
 pub const HUGGING_FACE: &str = "https://huggingface.co";
+pub const GITHUB: &str = "https://raw.githubusercontent.com";
 const TRIES: u32 = 8;
 
 /// NPU models share one folder, which the engine sees as /models/npu.
@@ -126,6 +127,9 @@ pub fn agent() -> ureq::Agent {
 
 pub fn url(base: &str, model: &Model, f: &ModelFile) -> String {
     let (repo, revision, path) = match &f.from {
+        Some(s) if s.github => {
+            return format!("{GITHUB}/{}/{}/{}", s.repo, s.revision, s.path);
+        }
         Some(s) => (&s.repo, &s.revision, &s.path),
         None => (&model.repo, &model.revision, &f.path),
     };

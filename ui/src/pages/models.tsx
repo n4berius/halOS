@@ -44,7 +44,7 @@ function Recommended({ data }: { data: Models }) {
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.tags.map((t) => <Chip key={t}>{t}</Chip>)}</div>
+              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}<Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { id: m.id, name: m.name, engine: m.engine }, now)}>Use this model</Btn>
@@ -142,13 +142,12 @@ function Find({ free }: { free: number }) {
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
-  const [open, setOpen] = useState<string | null>(null)
   const [direct, setDirect] = useState<string | null>(null)
   const search = async (e: Event) => {
     e.preventDefault()
     const text = q.trim()
     if (!text || searching) return
-    setSearching(true); setError(''); setDirect(null); setOpen(null)
+    setSearching(true); setError(''); setDirect(null)
     try {
       const repo = asRepo(text)
       if (repo) { setDirect(repo); setHits(null) }
@@ -166,19 +165,43 @@ function Find({ free }: { free: number }) {
       {error && <p class="err" role="alert">{error}</p>}
       {direct && <section class="pn c"><h2 class="mono" style={{ fontSize: '16px' }}>{direct}</h2><Repo key={direct} repo={direct} free={free} /></section>}
       {hits && (hits.length ? (
-        <section class="pn rows" style={{ paddingBlock: '8px 22px' }}>{hits.map((h, i) => (
-          <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
-            <div class="r">
-              <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{h.repo}</b><div class="mut sm">{plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
-              {h.gated && <Chip kind="wa">Needs access</Chip>}
-              {h.runs ? <Chip kind="ok">Runs here</Chip> : <Chip>No engine for it</Chip>}
-              <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : 'See versions'}</button>
-            </div>
-            {open === h.repo && <Repo repo={h.repo} free={free} gated={h.gated} />}
-          </div>
-        ))}</section>
+        <Hits hits={hits} free={free} />
       ) : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
+      {!hits && !direct && <Makers free={free} />}
       <Token />
+    </>
+  )
+}
+
+export const Tags = ({ tags }: { tags: string[] }) => <>{tags.map((t) => <Chip key={t} kind={t === 'Refusals removed' ? 'er' : ''}>{t}</Chip>)}</>
+
+function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <section class="pn rows" style={{ paddingBlock: '8px 22px' }}>{hits.map((h, i) => (
+      <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
+        <div class="r">
+          <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{h.repo}</b><div class="mut sm">{plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
+          {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
+          {h.gated && <Chip kind="wa">Needs access</Chip>}
+          {h.runs ? <Chip kind="ok">Runs here</Chip> : <Chip>No engine for it</Chip>}
+          <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : 'See versions'}</button>
+        </div>
+        {open === h.repo && <Repo repo={h.repo} free={free} gated={h.gated} />}
+      </div>
+    ))}</section>
+  )
+}
+
+function Makers({ free }: { free: number }) {
+  const { data, error } = useGet<{ makers: { maker: string; models: SearchHit[] }[] }>('/models/makers')
+  const found = data?.makers.filter((m) => m.models.length) ?? []
+  if (error) return <p class="mut">{error}</p>
+  if (!found.length) return null
+  return (
+    <>
+      <div><h2>From community makers</h2><p class="mut lead">These people publish models for Halogen. halOS hasn’t tested them. “Refusals removed” means the maker changed the model so that it no longer turns requests down, including harmful ones.</p></div>
+      {found.map((m) => <div key={m.maker} class="c"><h3>{m.maker}</h3><Hits hits={m.models} free={free} /></div>)}
     </>
   )
 }

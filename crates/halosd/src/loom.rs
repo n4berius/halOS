@@ -1,0 +1,355 @@
+//! The community's Loom programs, from github.com/peonist-ai/textiles. A program's own files are on
+//! GitHub; its weights are on Hugging Face, sometimes in more than one version.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use anyhow::{Context, Result, ensure};
+use halos::engine::{Engine, Format, MemoryDefaults, Model, ModelFile, ModelMemory, Source};
+use halos::system::hex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::Shared;
+use crate::app::lock;
+use crate::hub::{REFUSALS_REMOVED, Tree, checkpoint_env, is_repo, refusals_removed};
+use crate::models::hub;
+
+const CATALOG: &str = "peonist-ai/textiles";
+const MOST: u64 = 100 << 20;
+
+#[derive(Default)]
+pub struct Programs {
+    all: Mutex<Vec<Program>>,
+}
+
+/// One program with one version of its weights.
+#[derive(Clone)]
+pub struct Program {
+    /// As it is listed. Its files get their hashes when somebody downloads it.
+    pub model: Model,
+    pub size: u64,
+    /// Files on GitHub: path in the model's folder.
+    own: Vec<String>,
+    folder: String,
+    commit: String,
+}
+
+fn get(url: &str) -> Result<Vec<u8>> {
+    let mut r = halos::model::agent().get(url).call()?;
+    Ok(r.body_mut().with_config().limit(MOST).read_to_vec()?)
+}
+
+fn plain_path(p: &str) -> bool {
+    p.split('/').all(|s| {
+        !s.is_empty()
+            && !s.starts_with('.')
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    })
+}
+
+/// The files a program needs beside its weights. Tools to make the weights stay behind.
+fn belongs(path: &str) -> bool {
+    let root = !path.contains('/');
+    path.starts_with("program/")
+        || path.starts_with("tekken/")
+        || (root && !path.ends_with(".md") && path != "provenance.json")
+        || (root && path.contains("LICENSE"))
+}
+
+/// Weight files that the chat preset names.
+fn weights(card: &Value) -> Result<Vec<String>> {
+    let preset = &card["presets"]["chat"];
+    let (v, s) = (&preset["variant"], &preset["service"]);
+    let (Some(v), Some(s)) = (v.as_str(), s.as_str()) else {
+        anyhow::bail!("no chat preset");
+    };
+    let groups = &card["variants"][v]["services"][s]["parameters"];
+    let mut out = Vec::new();
+    for name in ["model", "vision"] {
+        let g = &groups[name];
+        if g.is_null() && name == "vision" {
+            continue;
+        }
+        ensure!(
+            g["origin"].is_null() || g["origin"] == "@prepared/",
+            "its weights need work before they run"
+        );
+        for f in g["files"].as_array().context("no weights")? {
+            let p = f["path"].as_str().context("no path")?;
+            ensure!(plain_path(p), "bad path {p:?}");
+            out.push(p.to_owned());
+        }
+    }
+    ensure!(!out.is_empty(), "no weights");
+    Ok(out)
+}
+
+/// Reads the catalog again. What was found before stays if that doesn't work.
+pub fn look(app: &Shared) -> Result<()> {
+    let Some(e) = app
+        .engines()
+        .into_iter()
+        .find(|e| checkpoint_env(e).is_some())
+    else {
+        return Ok(());
+    };
+    let (api, raw) = (&app.env.github_api, &app.env.github_raw);
+    let json = |url: &str| -> Result<Value> { Ok(serde_json::from_slice(&get(url)?)?) };
+    let head = json(&format!("{api}/repos/{CATALOG}/commits/main"))?;
+    let commit = head["sha"].as_str().context("no commit")?;
+    ensure!(
+        commit.len() == 40 && commit.chars().all(|c| c.is_ascii_hexdigit()),
+        "bad commit"
+    );
+    let tree = json(&format!(
+        "{api}/repos/{CATALOG}/git/trees/{commit}?recursive=1"
+    ))?;
+    let files: BTreeMap<&str, u64> = tree["tree"]
+        .as_array()
+        .context("no files")?
+        .iter()
+        .filter(|f| f["type"] == "blob" && f["mode"] != "120000")
+        .filter_map(|f| Some((f["path"].as_str()?, f["size"].as_u64()?)))
+        .collect();
+    let mut all = Vec::new();
+    for path in files.keys() {
+        let Some(folder) = path
+            .strip_suffix("/model.json")
+            .filter(|f| f.starts_with("programs/") && f.split('/').count() == 3 && plain_path(f))
+        else {
+            continue;
+        };
+        let found = json(&format!("{raw}/{CATALOG}/{commit}/{path}"))
+            .and_then(|card| programs(app, &e, &card, folder, commit, &files));
+        match found {
+            Ok(p) => all.extend(p),
+            Err(err) => eprintln!("halosd: {folder}: {err:#}"),
+        }
+    }
+    *lock(&app.programs.all) = all;
+    Ok(())
+}
+
+fn programs(
+    app: &Shared,
+    e: &Engine,
+    card: &Value,
+    folder: &str,
+    commit: &str,
+    files: &BTreeMap<&str, u64>,
+) -> Result<Vec<Program>> {
+    let wanted = weights(card)?;
+    let prefix = format!("{folder}/");
+    let own: Vec<(String, u64)> = files
+        .iter()
+        .filter_map(|(p, n)| Some((p.strip_prefix(&prefix)?.to_owned(), *n)))
+        .filter(|(p, _)| belongs(p) && plain_path(p))
+        .collect();
+    let author = folder.split('/').nth(1).unwrap_or_default();
+    let name = card["model"]["name"]
+        .as_str()
+        .or(card["model"]["id"].as_str());
+    let name = name.context("no name")?;
+    let id = card["model"]["id"].as_str().unwrap_or(name);
+    let origins = card["origins"].as_object().context("no origins")?;
+    let mut out = Vec::new();
+    for (key, origin) in origins {
+        let Some(rest) = key.strip_prefix("prepared") else {
+            continue;
+        };
+        let version = rest.trim_start_matches('_');
+        let (Some(repo), Some(revision)) =
+            (origin["repository"].as_str(), origin["revision"].as_str())
+        else {
+            continue;
+        };
+        ensure!(is_repo(repo), "bad repository {repo:?}");
+        // Not there or not open to everyone: nothing to offer.
+        let t = match hub(app).tree(repo, Some(revision)) {
+            Ok(t) => t,
+            Err(err) => {
+                eprintln!("halosd: {folder}: {err:#}");
+                continue;
+            }
+        };
+        let size = own.iter().map(|o| o.1).sum::<u64>()
+            + wanted
+                .iter()
+                .map(|w| {
+                    let f = t.files.get(w);
+                    f.map(|f| f.size)
+                        .with_context(|| format!("{repo} has no {w}"))
+                })
+                .sum::<Result<u64>>()?;
+        out.push(Program {
+            model: model(e, name, id, author, version, &t, &wanted, size)?,
+            size,
+            own: own.iter().map(|o| o.0.clone()).collect(),
+            folder: folder.into(),
+            commit: commit.into(),
+        });
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn model(
+    e: &Engine,
+    name: &str,
+    served: &str,
+    author: &str,
+    version: &str,
+    t: &Tree,
+    wanted: &[String],
+    size: u64,
+) -> Result<Model> {
+    let gib = size as f64 / (1u64 << 30) as f64;
+    let removed = refusals_removed(version) || refusals_removed(&t.repo);
+    let mut slug: String = format!("loom-{served}-{version}")
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .take(60)
+        .collect();
+    slug.truncate(slug.trim_end_matches('-').len());
+    let name = match (removed, version) {
+        (true, _) => format!("{name} ({})", REFUSALS_REMOVED.to_lowercase()),
+        (_, "") => name.to_owned(),
+        _ => format!("{name} ({version})"),
+    };
+    let mut settings = BTreeMap::new();
+    if e.setting("HALOGEN_LOOM_PRESET").is_ok() {
+        settings.insert("HALOGEN_LOOM_PRESET".into(), "chat".into());
+    }
+    if removed && e.setting("HALOGEN_MODEL_ID").is_ok() {
+        // Apps can tell the versions apart too.
+        settings.insert("HALOGEN_MODEL_ID".into(), format!("{served}-{version}"));
+    }
+    let mut tags = vec![format!("By {author}")];
+    if removed {
+        tags.push(REFUSALS_REMOVED.into());
+    }
+    let hash = |path: &String| t.files.get(path).and_then(|f| f.sha256.clone());
+    let files = wanted
+        .iter()
+        .map(|p| {
+            Ok(ModelFile {
+                path: p.clone(),
+                sha256: hash(p).with_context(|| format!("{p} has no published hash"))?,
+                from: None,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Model {
+        id: slug,
+        name,
+        about: format!(
+            "A Loom program made by {author}. It brings its own model and is built on this machine \
+             at each start. halOS hasn't tested it."
+        ),
+        min_memory_gib: 0,
+        download_gib: size.div_ceil(1 << 30),
+        repo: t.repo.clone(),
+        revision: t.commit.clone(),
+        env: BTreeMap::from([(
+            checkpoint_env(e).context("no Loom here")?,
+            "{dir}".to_owned(),
+        )]),
+        memory_defaults: vec![MemoryDefaults {
+            max_memory_gib: 1 << 20,
+            settings,
+        }],
+        needs: vec![],
+        format: Format::Loom,
+        memory: Some(loom_memory(gib)),
+        speed: String::new(),
+        tags,
+        files,
+    })
+}
+
+/// A package says how large its weights are, and little else. Ten GiB more is what nemochonk, the
+/// first one, was measured to take.
+pub fn loom_memory(weights: f64) -> ModelMemory {
+    ModelMemory {
+        weights_gib: (weights * 10.0).round() / 10.0,
+        position_bytes: 0.0,
+        position_bytes_compact: 0.0,
+        work_gib: 10.0,
+        work_small_gib: 10.0,
+        reserve_gib: 16.0,
+        slots: 4,
+    }
+}
+
+impl Programs {
+    pub fn all(&self) -> Vec<Program> {
+        lock(&self.all).clone()
+    }
+
+    pub fn find(&self, id: &str) -> Option<Program> {
+        self.all().into_iter().find(|p| p.model.id == id)
+    }
+}
+
+/// The model with the hash of every file, ready to download.
+pub fn ready(app: &Shared, p: &Program) -> Result<Model> {
+    let mut m = p.model.clone();
+    for path in &p.own {
+        let there = format!("{}/{path}", p.folder);
+        let url = format!("{}/{CATALOG}/{}/{there}", app.env.github_raw, p.commit);
+        let data = get(&url).with_context(|| format!("{there} can't be read"))?;
+        m.files.push(ModelFile {
+            path: path.clone(),
+            sha256: hex(&Sha256::digest(&data)),
+            from: Some(Source {
+                repo: CATALOG.into(),
+                revision: p.commit.clone(),
+                path: there,
+                github: true,
+            }),
+        });
+    }
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_what_runs_is_downloaded() {
+        for yes in [
+            "model.json",
+            "weights.loom",
+            "program/llm.loom",
+            "MISTRAL-LICENSE.md",
+            "tokenizer.json",
+        ] {
+            assert!(belongs(yes), "{yes}");
+        }
+        for no in [
+            "README.md",
+            "packing/prep.py",
+            "variants/a/b.loom",
+            "provenance.json",
+        ] {
+            assert!(!belongs(no), "{no}");
+        }
+        assert!(!plain_path("../x") && !plain_path("a//b") && plain_path("a/b.c"));
+    }
+
+    #[test]
+    fn weights_come_from_the_chat_preset() {
+        let mut card = json!({ "presets": { "chat": { "variant": "n", "service": "c" } }, "variants": { "n":
+            { "services": { "c": { "parameters": { "model": { "origin": "@prepared/", "files": [{ "path": "parameter/a" }] },
+              "vision": { "files": [{ "path": "parameter/v" }] } } } } } } });
+        assert_eq!(weights(&card).unwrap(), ["parameter/a", "parameter/v"]);
+        card["variants"]["n"]["services"]["c"]["parameters"]["model"]["origin"] =
+            json!("@checkpoint/");
+        assert!(weights(&card).is_err());
+    }
+}

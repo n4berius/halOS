@@ -171,6 +171,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     return { checked: now(), items: [one('halos', 'halOS', '0.1.0', null), one('halogen', 'Halogen Flash Server', w.engine.version, '0.25.0')] }
   }
   if (/^POST \/updates\//.test(r)) return {}
+  if (r === 'GET /models/makers') return { makers: [{ maker: 'Quat3rnion', models: [{ repo: 'Quat3rnion/Sample-abliterated-HGN', downloads: 88, updated: '2026-12-14', runs: true, gated: false, refusals_removed: true }] }] }
   if (r === 'GET /power') return { mode: 'balanced', watts: 41, modes: [['low-power', 'Quiet', 50], ['balanced', 'Balanced', 100], ['performance', 'Performance', null]].map(([id, name, w]) => ({ id, name, text: 'Sample text.', recommended: id === 'balanced', limit_watts: null, measured_watts: w })) }
   if (r === 'PUT /power') return {}
   if (r === 'GET /settings') return { hf_token_set: w.hf }

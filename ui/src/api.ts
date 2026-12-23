@@ -208,7 +208,9 @@ export interface SearchHit {
   updated: string
   runs: boolean // looks like something an installed engine can run
   gated: boolean
+  refusals_removed: boolean // show this clearly wherever the model shows
 }
+// GET /api/models/makers -> {makers: {maker, models: SearchHit[]}[]}   community makers, only what runs
 // GET /api/models/repo?source=huggingface&repo=owner/name -> RepoInfo
 export interface RepoInfo {
   repo: string

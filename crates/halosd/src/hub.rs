@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use halos::engine::{Engine, Format, Model, ModelFile, ModelMemory, Source};
+use halos::engine::{Engine, Format, Model, ModelFile, Source};
 use halos::system::hex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -219,15 +219,25 @@ impl Hub {
         Ok(Some(String::from_utf8_lossy(name).into_owned()))
     }
 
-    pub fn search(&self, engines: &[std::sync::Arc<Engine>], q: &str) -> Result<Value> {
+    pub fn search(&self, engines: &[std::sync::Arc<Engine>], q: &str) -> Result<Vec<Value>> {
         let q = q.trim();
-        let query = if q.is_empty() {
-            "filter=halogen".into()
+        if q.is_empty() {
+            self.find(engines, "filter=halogen")
         } else {
-            format!("search={}", enc(q))
-        };
+            self.find(engines, &format!("search={}", enc(q)))
+        }
+    }
+
+    /// What one maker published that runs here.
+    pub fn by(&self, engines: &[std::sync::Arc<Engine>], maker: &str) -> Result<Vec<Value>> {
+        let mut all = self.find(engines, &format!("author={}", enc(maker)))?;
+        all.retain(|m| m["runs"] == true);
+        Ok(all)
+    }
+
+    fn find(&self, engines: &[std::sync::Arc<Engine>], query: &str) -> Result<Vec<Value>> {
         let url = format!(
-            "{}/api/models?{query}&sort=downloads&direction=-1&limit=40",
+            "{}/api/models?{query}&sort=downloads&direction=-1&limit=100",
             self.base
         );
         let (found, _) = self.json(&url, "that page")?;
@@ -242,11 +252,12 @@ impl Hub {
                     "downloads": m["downloads"].as_u64().unwrap_or(0),
                     "updated": m["lastModified"].as_str().unwrap_or_default(),
                     "runs": looks_right(engines, repo, &m["tags"]),
+                    "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
                     "gated": m["gated"] != false && !m["gated"].is_null(),
                 }))
             })
             .collect();
-        Ok(json!({ "results": hits }))
+        Ok(hits)
     }
 
     /// What of this repository an engine can run.
@@ -399,16 +410,13 @@ impl Hub {
                             repo: like.repo.clone(),
                             revision: like.revision.clone(),
                             path: f.path.clone(),
+                            github: false,
                         })),
                     }
                 }
             });
         }
-        let (env, _) = e
-            .models
-            .iter()
-            .find_map(checkpoint)
-            .context("this engine takes no other models")?;
+        let env = checkpoint_env(e).context("this engine takes no other models")?;
         let main_size = t.files.get(&v.main).map_or(0, |f| f.size);
         let gib = |n: u64| (n as f64 / GIB as f64 * 10.0).round() / 10.0;
         let memory = match like.and_then(|l| Some((l, l.memory.clone()?))) {
@@ -420,21 +428,19 @@ impl Hub {
                 }
                 Some(m)
             }
-            None if v.format == Format::Loom => Some(ModelMemory {
-                weights_gib: gib(v.size),
-                position_bytes: 0.0,
-                position_bytes_compact: 0.0,
-                work_gib: 10.0,
-                work_small_gib: 10.0,
-                reserve_gib: 16.0,
-                slots: 4,
-            }),
+            None if v.format == Format::Loom => Some(crate::loom::loom_memory(gib(v.size))),
             None => None,
         };
         let short = t.repo.split('/').next_back().unwrap_or(&t.repo);
         let name = match (v.format, v.main.as_str()) {
             (Format::Loom, _) | (_, "model.hgn") => short.to_owned(),
             _ => format!("{short} · {}", v.name),
+        };
+        let removed = refusals_removed(&t.repo) || refusals_removed(&v.name);
+        let name = if removed {
+            format!("{name} ({})", REFUSALS_REMOVED.to_lowercase())
+        } else {
+            name
         };
         Ok(Model {
             id: id.into(),
@@ -457,7 +463,10 @@ impl Hub {
             format: v.format,
             memory,
             speed: String::new(),
-            tags: vec![],
+            tags: removed
+                .then(|| REFUSALS_REMOVED.into())
+                .into_iter()
+                .collect(),
             files,
         })
     }
@@ -472,6 +481,28 @@ impl Hub {
                 }
         })
     }
+}
+
+pub const REFUSALS_REMOVED: &str = "Refusals removed";
+
+/// Whether a model was changed so that it no longer refuses. Makers say so in the name.
+pub fn refusals_removed(name: &str) -> bool {
+    let name = name.to_lowercase();
+    [
+        "abliterat",
+        "heretic",
+        "uncensored",
+        "decensored",
+        "derestricted",
+        "unfiltered",
+    ]
+    .iter()
+    .any(|w| name.contains(w))
+}
+
+/// The variable this engine takes a model of the user's in.
+pub fn checkpoint_env(e: &Engine) -> Option<String> {
+    e.models.iter().find_map(checkpoint).map(|c| c.0)
 }
 
 /// The variable that names a model's main file, and the file.
@@ -531,6 +562,7 @@ fn pinned(lock: &Value, path: &str, origin: &str) -> Result<ModelFile> {
             repo: repo.into(),
             revision: revision.into(),
             path: file.into(),
+            github: false,
         }),
     })
 }
