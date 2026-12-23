@@ -20,7 +20,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 ## Try it
 
-Download `halos-usb-image` from a finished [Image run](https://github.com/n4berius/halOS/actions/workflows/image.yml), write it to a USB drive and start the machine from it. **The disk you choose is erased.**
+Download the `.iso` file of the [latest release](https://github.com/n4berius/halOS/releases/latest), write it to a USB drive with a tool such as [balenaEtcher](https://etcher.balena.io) and start the machine from it. **The disk you choose is erased.**
 
 The display shows the machine's address. Open it in a browser and sign in as `halos_admin`. Apps use `http://<address>/v1` with a key from Credentials.
 
