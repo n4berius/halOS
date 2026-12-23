@@ -65,7 +65,8 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          sudo podman pull ghcr.io/n4berius/halos:edge
+          sudo podman pull ghcr.io/n4berius/halos:main
+          sudo podman tag ghcr.io/n4berius/halos:main ghcr.io/n4berius/halos:edge
       - name: Make the network files
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000

@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration } from '../format'
-import { ask, refresh, set, useGet } from '../store'
+import { ask, refresh, set, useGet, useStore } from '../store'
 import { Btn, Chip, Copy, Dialog, Wait } from '../ui'
 import { Account } from './account'
 import { BackupPanel } from './backup'
@@ -11,6 +11,7 @@ import { NetworkPanel } from './network'
 import { PowerPanel, UpdatesPanel } from './updates'
 
 export function SystemPage() {
+  const { session } = useStore()
   const { data: s, error, reload } = useGet<System>('/system', '', 60000)
   const power = (action: 'restart' | 'shutdown') => async () => {
     await post('/system/power', { action })
@@ -52,7 +53,7 @@ export function SystemPage() {
       <UpdatesPanel />
       <PowerPanel />
       <div class="g2">
-        <section class="pn c"><h2>Change your password</h2><Account /></section>
+        <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
         <section class="pn c">
           <h2>Power</h2>
           <p class="mut">Everyone using this machine loses their connection. Models, settings and keys stay as they are.</p>

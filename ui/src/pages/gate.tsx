@@ -40,7 +40,7 @@ function SignIn() {
     <main class="gate"><section class="pn c">
       <Brand />
       <h1>{setup ? 'Welcome to halOS' : 'Sign in'}</h1>
-      {setup && <p class="mut">Choose a password for the main admin, <b>halos_admin</b>. You use this name and password to sign in from now on.</p>}
+      {setup && <p class="mut">Choose a password for the main admin, <b>halos_admin</b>. You sign in with it here, and it is also the password at the machine itself.</p>}
       <Form key={session!.state} ok={setup ? 'Save and continue' : 'Sign in'} busy={setup ? 'Saving' : 'Signing in'} run={run}>
         {setup
           ? <input type="text" name="username" autocomplete="username" value="halos_admin" readOnly hidden />

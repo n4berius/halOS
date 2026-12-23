@@ -39,6 +39,10 @@ fn mount() -> Result<()> {
     run(Command::new("chmod").args(["0700", SECURE]))?;
     // A new disk has no SELinux labels yet.
     let _ = run(Command::new("restorecon").args(["-R", SECURE]));
+    // After a reinstall that kept this area, the password comes from here.
+    if let Err(e) = crate::admin::sync() {
+        eprintln!("the password of halos_admin couldn't be brought back: {e:#}");
+    }
     Ok(())
 }
 
