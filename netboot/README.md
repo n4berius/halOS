@@ -15,6 +15,19 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 The display then shows the machine's address and a password for `halos_admin`, new at every start.
 
+### From your own netboot.xyz server
+
+A netboot.xyz server on your network, such as the [Proxmox community script](https://community-scripts.org/scripts/netboot-xyz)'s container, can show halOS without anyone typing the address. Add this line to its `boot.cfg` (`/var/www/html/boot.cfg` in that container), below `set site_name`:
+
+```
+set custom_url https://github.com/n4berius/halOS/releases/download/edge
+```
+
+- Turn Secure Boot off: `netboot.xyz.efi` isn't signed.
+- Start the machine with PXE. With UEFI HTTP boot, netboot.xyz loads its public menu and not your server's.
+- `PXE-E23` with that container: run `systemctl restart tftpd-hpa` in it once. The script changes the served folder without restarting the service.
+- netboot.xyz starts but finds no network: use `netboot.xyz-snponly.efi` as the boot file.
+
 ## From a USB drive instead
 
 `halos-live.img` does the same without netboot.xyz, an address to type, or a network while it starts. It also starts with Secure Boot on when a machine trusts only Microsoft's newer 2023 key, which netboot.xyz's signed image doesn't. Write it to a USB drive of 2 GB or more, start the machine from that, and choose **Run halOS without installing it**. The whole system is copied into memory, so the drive can be unplugged once the display shows the address.
