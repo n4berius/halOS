@@ -254,7 +254,7 @@ class Test:
         print("     states: " + ", ".join(seen))
         check("starting" in seen, f"never saw it starting: {seen}")
         e = self.engine()
-        check(e["model"]["id"] == self.model["id"] and e["model_name"], f"engine: {e}")
+        check(e["model"]["id"] == self.model["id"] and e["model_name"] and e["context"] >= 8192, f"engine: {e}")
         self.name = e["model_name"]
         check(next(x for x in a.api("GET", "/models")["installed"] if x["id"] == self.model["id"])["in_use"], "the model is not marked in use")
 
@@ -266,6 +266,14 @@ class Test:
         step("Metrics move")
         n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
         check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+        step("Speed test")
+        # The last reading may still count the chat before.
+        wait("the test to start", lambda: self.admin.raw("POST", "/api/speed", {}).status == 200, 20)
+        self.admin.api("POST", "/speed", {}, expect=409)
+        s = wait("its result", lambda: (lambda s: s["step"] is None and s)(self.admin.api("GET", "/speed")), 90)
+        check(not s["error"] and len(s["results"]) == 1, f"speed: {s}")
+        r = s["results"][0]
+        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {r}")
 
     def change(self):
         a = self.admin
@@ -288,6 +296,25 @@ class Test:
         check(f"HALOGEN_KV_SLOTS={new}" in text and f"{new} slots" in text, f"the engine did not start with {new} slots: {text[:600]}")
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
         check(self.engine()["state"] == "running", "the engine is not running after the restart")
+
+    def cache(self):
+        a = self.admin
+        step("Keep conversations over a restart, then turn it off")
+        d = a.api("GET", "/engines/halogen")["config"]
+        used = lambda: a.api("GET", "/models")["disk"]["cache"]
+        if self.model["id"] == "qwen3.8-27b":
+            e = a.api("PUT", "/engines/halogen/config", {**d, "values": {"HALOGEN_CTX": "524288"}}, expect=400)["error"]
+            check("at most 262144" in e, f"this model can't: {e}")
+        for on in ("1", "0"):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", {**d, "values": {**d["values"], "HALOGEN_CACHE_DIR": on, "HALOGEN_CACHE_DISK_GIB": "32"}})
+            self.running(after=t)
+            command = a.api("GET", "/engines/halogen/command")["text"]
+            check((":/cache:rw" in command) == (on == "1") == ("HALOGEN_CACHE_DIR=/cache" in command.replace("'", "")), f"switch {on}:\n{command}")
+            if on == "1":
+                "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "Remember this"}]})[0])
+                wait("something kept", used, 10)
+        check(used() == 0, "turning it off should delete what was kept")
 
     def keys(self):
         a, nobody = self.admin, Client(self.base)
@@ -337,12 +364,46 @@ class Test:
         secret = sam.api("POST", "/keys", {"name": "laptop", "kind": "user"})["secret"]
         check([k["name"] for k in sam.api("GET", "/keys")] == ["laptop"], "a user sees only their own keys")
         check(wait("their use", lambda: sam.api("GET", "/usage/me")["tokens_month"], 10) > 0, "usage")
+        step("Token totals, and a key that expires")
+        r = json.loads(sam.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Count me"}]}, headers={"Authorization": "Bearer " + secret}).read())["usage"]
+        usage = lambda range_="all": a.api("GET", "/usage?range=" + range_)
+        rows = lambda: {(x["kind"], x["name"]): x for x in usage()["rows"]}
+        k = wait("the key's use", lambda: (x := rows()["key", "laptop"])["requests"] and x, 10)
+        check((k["input"], k["output"], k["requests"], k["owner"]) == (r["prompt_tokens"], r["completion_tokens"], 1, "sam"), f"the key's row: {k}, the answer said {r}")
+        u, t = rows()["user", "sam"], usage()["total"]
+        check(u["requests"] == 2 and u["input"] > k["input"] and u["output"] > k["output"], f"a key counts for its owner too: {u}")
+        check(usage("7d")["total"] == t, "everything was in the last 7 days")
+        for f in ("input", "output", "requests"):
+            check(sum(x[f] for x in usage()["rows"] if x["kind"] != "key") == t[f], f"people and service tokens should add up to the total of {f}: {usage()}")
+        sam.api("GET", "/usage", expect=403)
+        login = {x["name"]: x["last_login"] for x in a.api("GET", "/users")}
+        check(all(x and abs(x - time.time()) < 600 for x in login.values()), f"last sign-ins: {login}")
+        sam.api("POST", "/keys", {"name": "old", "kind": "user", "expires": int(time.time()) - 5}, expect=400)
+        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 3})
+        models = lambda s: Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + s})
+        check(short["key"]["expires"] and models(short["secret"]).status == 200, "it works until then")
+        time.sleep(4)
+        r = models(short["secret"])
+        check(r.status == 401 and b"expired" in r.read() and models(secret).status == 200, "an expired key still works, or doesn't say why")
+        check(next(x for x in sam.api("GET", "/keys") if x["name"] == "short")["last_used"], "the last use of a key that only listed the models")
         sam.api("POST", "/me/password", {"current": "sams long password", "password": "a new long password"})
         Client(self.base).api("POST", "/login", {"name": "sam", "password": "a new long password"})
         a.api("DELETE", "/users/halos_admin", expect=(400, 403, 409, 422))
+        chat = "/chats/" + "0a" * 16
+        sam.api("PUT", chat, {"title": "Mine", "messages": [{"role": "user", "text": "secret"}]})
+        check([c["title"] for c in sam.api("GET", "/chats")] == ["Mine"] and sam.api("GET", chat)["messages"][0]["text"] == "secret", "a chat is kept")
+        check(a.api("GET", "/chats") == [], "nobody sees another person's chats")
+        a.api("GET", chat, expect=404)
+        sam.api("GET", "/chats/list", expect=404)
         a.api("DELETE", "/users/sam")
+        gone = [x for x in usage()["rows"] if x["removed"]]
+        check({x["kind"] for x in gone} == {"user", "key"} and usage()["total"] == t, f"the totals keep what a removed user used: {usage()}")
         sam.api("GET", "/overview", expect=401)
         check(Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + secret}).status == 401, "a removed user's key still works")
+        a.api("POST", "/users", {"name": "sam", "password": "another sams password", "role": "user"})
+        sam.api("POST", "/login", {"name": "sam", "password": "another sams password"})
+        check(sam.api("GET", "/chats") == [], "a new user gets the chats of an old one with that name")
+        a.api("DELETE", "/users/sam")
 
     def stop(self):
         a = self.admin
@@ -391,23 +452,103 @@ class Test:
         before = self.fake()["stats"]["dropped"]
         self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5"})["job"])
         check(self.fake(fail_every=0)["stats"]["dropped"] > before, "the stand-in dropped nothing, so this tested nothing")
+        step("Two models that share a file")
+        check([m["id"] for m in a.api("GET", "/models")["installed"] if m["repo"].endswith("a3b-ht5")] == ["qwen4-35b-a3b-ht5"], "ht5 is one of the engine file's own models")
+        before = self.fake()["stats"]["bytes"]
+        self.finish(a.api("POST", "/models/download", {"catalog": "qwen4-35b-a3b"})["job"])
+        came = (self.fake()["stats"]["bytes"] - before) / 1e6
+        check(came < 30, f"{came:.0f} MB came, so the lookup table of 24 MB was downloaded again")
         step("Community makers and the Loom catalog, with their labels")
         made = {m["maker"]: m["models"] for m in a.api("GET", "/models/makers")["makers"]}
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["name"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
-        name = "NemoChonk Nano (refusals removed)"
-        m = wait("the Loom catalog", lambda: loom().get(name), 20)
-        check("Refusals removed" in m["tags"] and "NemoChonk Nano" in loom(), f"loom: {loom()}")
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
+        name = "NemoChonk Nano"
+        m = wait("the Loom catalog", lambda: loom().get(True), 20)
+        check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
+        step("A model without refusals waits until somebody accepts the warning")
+        accept = lambda repo: a.api("POST", "/models/accept", {"repo": repo})
+        e = a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)["error"]
+        check("Accept the warning" in e, e)
+        a.api("POST", "/models/download", {"source": "huggingface", "repo": "Quat3rnion/NemoChonk-abliterated-Halogen-Loom"}, expect=428)
+        for r in ("johnlockejrr/Quiet-Flash-HGN", "johnlockejrr/Titled-Flash-HGN"):
+            check(repo(r)["refusals_removed"], f"{r} says so in its tags or its title")
+        check(not repo("johnlockejrr/Sample-1-HGN")["refusals_removed"], "a card's text that names another model doesn't count")
+        quiet = {"source": "huggingface", "repo": "johnlockejrr/Quiet-Flash-HGN"}
+        j = a.api("POST", "/models/download", quiet)["job"]
+        j = wait("the refusal", lambda: (x := self.job(j))["state"] == "failed" and x, 20)
+        check("Accept the warning" in j["message"], f"its tags were not looked at: {j}")
+        accept(quiet["repo"])
+        self.finish(a.api("POST", "/models/download", quiet)["job"])
+        x = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == quiet["repo"])
+        check(x["name"] == "Quiet-Flash-HGN" and x["refusals_removed"] and x["accepted"]["by"] == "halos_admin", f"installed: {x}")
+        accept(m["repo"])
         self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
-        check(loom()[name]["state"] == "installed", "the Loom program is not installed")
+        check(loom()[True]["state"] == "installed", "the Loom program is not installed")
         before = self.engine()["model"]["id"]
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": m["id"]})
         self.running(after=t)
         e = self.engine()
-        check(e["model"]["name"] == name and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        check(e["model"]["name"] == name and e["model"]["refusals_removed"] and e["model"]["accepted"] and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
+        step("A newer version of a model: offered only when its files changed, and back again")
+        row = lambda: next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
+        look = lambda **o: (self.fake(**o), a.api("POST", "/models/check"), row())[2]
+        first = look()
+        check(first["update"] is None and first["previous"] is None, f"nothing is newer: {first}")
+        check(look(touch=gated)["update"] is None, "a new description isn't a newer model")
+        a.api("POST", f"/models/{first['id']}/update", {}, expect=404)
+        new = look(publish=gated)
+        check(0 < new["update"]["download"] < new["size"] / 2, f"only the changed file should download: {new}")
+        check(any(x["id"].startswith("model-") for x in a.api("GET", "/overview")["alerts"]), "the bell should tell")
+        self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
+        check((m := row())["update"] is None and 0 <= m["previous"] - new["update"]["download"] < 100 and m["size"] == first["size"], f"the new one, with the old one kept: {m}")
+        a.api("POST", f"/models/{first['id']}/back")
+        check((m := row())["update"] and m["previous"] is None, f"it should be offered again: {m}")
+        step("Update the model the engine runs with: it goes on until the restart")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": first["id"]})
+        self.running(after=t)
+        d = a.api("GET", "/engines/halogen")
+        s = next(s for s in d["settings"] if s["key"] == "HALOGEN_CTX")
+        check(s["max"] == 1048576 and s["choices"][-1]["value"] == "1048576" and s["note"]["above"] == 262144, f"a model of this family can be stretched: {s}")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", {**d["config"], "values": {"HALOGEN_CTX": "1048576"}})
+        self.running(after=t)
+        check("HALOGEN_ROPE_YARN=4" in a.api("GET", "/engines/halogen/command")["text"].replace("'", ""), "a million tokens need YaRN here")
+        later = self.finish(a.api("POST", f"/models/{first['id']}/update", {"at": int(time.time()) + 3600})["job"])
+        check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
+        u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
+        check(u()["restart_at"], "the restart should wait")
+        time.sleep(1.1)
+        a.api("DELETE", f"/models/{first['id']}/previous", expect=409)
+        a.api("POST", "/updates/halogen/cancel")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/restart")
+        self.running(after=t)
+        a.api("DELETE", f"/models/{first['id']}/previous")
+        check(row()["previous"] is None, "the earlier version is gone")
+        look(publish=gated)
+        t = int(time.time())
+        self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
+        self.running(after=t)
+        t = int(time.time())
+        a.api("POST", f"/models/{first['id']}/back")
+        self.running(after=t)
+        step("Stop an update halfway: the version that is here stays")
+        self.fake(rate=2_000_000)
+        look()
+        job = a.api("POST", f"/models/{first['id']}/update", {})["job"]
+        wait("progress", lambda: self.job(job)["done"] > 0, 20)
+        a.api("DELETE", f"/models/{first['id']}", expect=409)
+        a.api("POST", f"/jobs/{job}/cancel")
+        wait("the end", lambda: self.job(job)["state"] == "cancelled", 10)
+        self.fake(rate=0)
+        check((m := row())["size"] == first["size"] and m["in_use"] and m["update"], f"it should be as before: {m}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
@@ -475,7 +616,10 @@ def from_the_network(saved):
         r = a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
         check(len(r["missing"]) >= 2, f"a new machine has none of the models: {r}")
         check(a.api("GET", "/overview")["engines"][0]["state"] == "stopped", "the engine can't start without its model")
-        a.api("POST", "/models/download", {"catalog": r["missing"][0]["id"]})
+        m = next(m for m in r["missing"] if m["refusals_removed"])
+        a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)
+        a.api("POST", "/models/accept", {"repo": m["repo"]})
+        a.api("POST", "/models/download", {"catalog": m["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
         drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "1234"}
@@ -526,7 +670,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

@@ -9,7 +9,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use halos::config::Choice;
 use halos::engine::{Engine, Model};
-use halos::model::{bytes_in, folder_in, free_bytes, is_complete};
+use halos::model::{bytes_in, folder_in, free_bytes, is_here};
 use halos::run;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,18 +29,26 @@ pub fn hub(app: &Shared) -> Hub {
 }
 
 pub fn installed(app: &App, e: &Engine, m: &Model) -> bool {
-    is_complete(&folder_in(&app.env.models, e, m), m)
+    is_here(&folder_in(&app.env.models, e, m), m)
+}
+
+/// Whether the engine is set to run it.
+pub fn in_use(e: &Engine, choice: &Choice, id: &str) -> bool {
+    choice.model.as_deref() == Some(id)
+        || e.npu_files_for(&choice.npu_models)
+            .is_ok_and(|n| n.iter().any(|x| x.id == id))
 }
 
 pub fn disk(app: &App) -> Value {
     let (mut total, mut free) = space(&app.env.models);
-    let models = bytes_in(&app.env.models);
+    let cache = bytes_in(&app.env.models.join(".cache"));
+    let models = bytes_in(&app.env.models) - cache;
     if app.env.fake_files {
         // The pretend machine has a 2 TB drive too, or its small downloads would seem not to fit.
         total = 2_000_000_000_000;
-        free = total - models;
+        free = total - models - cache;
     }
-    json!({ "total": total, "free": free, "models": models })
+    json!({ "total": total, "free": free, "models": models, "cache": cache })
 }
 
 pub fn space(path: &std::path::Path) -> (u64, u64) {
@@ -63,11 +71,7 @@ fn list(app: &Shared) -> Answer<Value> {
     let mut here = Vec::new();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let in_use = |m: &Model| {
-            choice.model.as_deref() == Some(&m.id)
-                || e.npu_files_for(&choice.npu_models)
-                    .is_ok_and(|n| n.iter().any(|x| x.id == m.id))
-        };
+        let in_use = |m: &Model| in_use(&e, &choice, &m.id);
         for m in e.all_models() {
             let ready = installed(app, &e, m);
             let npu = e.is_npu_model(&m.id);
@@ -76,9 +80,12 @@ fn list(app: &Shared) -> Answer<Value> {
                 .any(|a| a.id == m.id);
             if ready {
                 here.push(json!({
-                    "id": m.id, "name": m.name, "source": "huggingface", "repo": m.repo, "engine": e.id,
+                    "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
+                    "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
+                    "previous": crate::newer::previous_size(app, &m.id),
+                    "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
                 }));
             }
             if npu || from_user {
@@ -100,6 +107,7 @@ fn list(app: &Shared) -> Answer<Value> {
             recommended.push(json!({
                 "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
+                "refusals_removed": m.refusals_removed(),
                 "best": false, "estimate": estimate(&e, Some(m), &plain, memory), "state": state,
             }));
         }
@@ -124,6 +132,7 @@ fn list(app: &Shared) -> Answer<Value> {
         recommended.push(json!({
             "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
+            "refusals_removed": m.refusals_removed(),
             "estimate": estimate(&e, Some(m), &Choice::default(), memory), "state": state,
         }));
     }
@@ -210,7 +219,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
                         .map(|v| json!({ "name": v.name, "files": v.files(), "size": v.size }))
                         .collect();
                     return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
-                        "size": size, "engine": e.id, "note": "" })));
+                        "size": size, "engine": e.id, "note": "", "refusals_removed": t.refusals_removed })));
                 }
                 Ok(_) => {}
                 Err(e) => problem = Some(e),
@@ -222,7 +231,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
         }
         let note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.";
         Ok(Json(json!({ "repo": t.repo, "files": files, "variants": [], "size": size,
-            "engine": null, "note": note })))
+            "engine": null, "note": note, "refusals_removed": t.refusals_removed })))
     })
     .await
 }
@@ -239,6 +248,7 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
     blocking(move || {
         let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
         let (what, title) = if let Some(p) = program {
+            crate::accept::check(&app, &p.model)?;
             (
                 What::Loom {
                     program: p.model.id,
@@ -249,16 +259,22 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
             let found = app
                 .engines()
                 .into_iter()
-                .find_map(|e| Some((e.id.clone(), e.any_model(&id).ok()?.name.clone())));
-            let Some((engine, name)) = found else {
+                .find_map(|e| Some((e.id.clone(), e.any_model(&id).ok()?.clone())));
+            let Some((engine, m)) = found else {
                 return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that model.");
             };
+            crate::accept::check(&app, &m)?;
+            let name = m.name;
             (What::Known { engine, model: id }, name)
         } else {
             only_hugging_face(b.source.as_deref())?;
             let repo = b.repo.unwrap_or_default().trim().to_owned();
             if !is_repo(&repo) {
                 return refuse(StatusCode::BAD_REQUEST, "Write the model as owner/name.");
+            }
+            // What only its tags say is checked once the list of files is here.
+            if halos::engine::refusals_removed(&repo) {
+                crate::accept::needed(&app, &repo)?;
             }
             let title = repo.split('/').next_back().unwrap_or_default().to_owned();
             (
@@ -289,10 +305,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         }
         let conf = app.config()?;
         let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let used = c.model.as_deref() == Some(&id)
-            || e.npu_files_for(&c.npu_models)
-                .is_ok_and(|n| n.iter().any(|x| x.id == id));
-        if used {
+        if in_use(&e, &c, &id) {
             return refuse(
                 StatusCode::CONFLICT,
                 format!(
@@ -314,6 +327,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        crate::newer::forget_previous(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {
             added.retain(|a| a.id != id);

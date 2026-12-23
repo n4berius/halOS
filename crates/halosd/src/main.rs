@@ -1,15 +1,21 @@
 //! The service behind the halOS web UI: its pages, their API, and the model API for apps.
 
+mod accept;
 mod app;
 mod auth;
+mod autosave;
 mod backup;
+mod chats;
+mod copies;
 mod dns;
 mod engines;
 mod estimate;
 mod factors;
 mod gateway;
+mod health;
 mod https;
 mod hub;
+mod iommu;
 mod jobs;
 mod live;
 mod loom;
@@ -17,9 +23,13 @@ mod machine;
 mod mail;
 mod models;
 mod network;
+mod newer;
 mod recovery;
+mod shares;
+mod speed;
 mod ssh;
 mod updates;
+mod usage;
 mod visitor;
 
 use std::net::SocketAddr;
@@ -85,6 +95,7 @@ fn routes(app: Shared) -> Router {
         .route("/me/totp/finish", post(factors::add_totp))
         .route("/me/totp/remove", post(factors::remove_totp))
         .route("/users/{name}/factors", delete(factors::remove_all))
+        .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(
@@ -93,9 +104,22 @@ fn routes(app: Shared) -> Router {
         )
         .route("/keys", get(auth::keys).post(auth::add_key))
         .route("/keys/{id}", delete(auth::remove_key))
+        .route("/chats", get(chats::all).delete(chats::remove_all))
+        .route(
+            "/chats/{id}",
+            get(chats::get)
+                .put(chats::put)
+                .delete(chats::remove)
+                .layer(DefaultBodyLimit::max(chats::LARGEST)),
+        )
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))
+        .route(
+            "/backup/auto",
+            get(autosave::get).put(autosave::set).delete(autosave::off),
+        )
+        .route("/backup/auto/run", post(autosave::run_now))
         .route(
             "/backup/restore",
             post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
@@ -116,6 +140,7 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
         .route("/updates/{id}/install", post(updates::install))
@@ -123,14 +148,27 @@ fn routes(app: Shared) -> Router {
         .route("/updates/{id}/cancel", post(updates::cancel))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route(
+            "/speed",
+            get(speed::get).post(speed::start).delete(speed::clear),
+        )
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
+        .route("/models/accept", post(accept::accept))
         .route("/models/search", get(models::search))
         .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
+        .route("/models/check", post(newer::check))
         .route("/models/{id}", delete(models::remove))
+        .route("/models/{id}/update", post(newer::update))
+        .route("/models/{id}/back", post(newer::back))
+        .route("/models/{id}/previous", delete(newer::forget))
+        .route("/shares", get(shares::get).put(shares::save))
+        .route("/shares/{id}", delete(shares::remove))
+        .route("/shares/{id}/files", get(copies::browse))
+        .route("/shares/{id}/copy", post(copies::begin))
         .route("/engines/{id}", get(engines::get))
         .route("/engines/{id}/estimate", post(engines::estimate_route))
         .route("/engines/{id}/config", put(engines::set_config))
@@ -263,6 +301,7 @@ async fn main() -> Result<()> {
         if start.env.fake_files {
             wait_for_stand_in(&start);
         }
+        shares::clean_up();
         engines::first_look(&start);
         jobs::load(&start);
         if let Err(e) = https::load(&start) {
@@ -289,11 +328,17 @@ async fn main() -> Result<()> {
         machine::sample(a);
         updates::note_power(a);
     });
+    every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
+    every(&app, Duration::from_secs(5 * 60), |a| {
+        // First, so that the network has time to come up.
+        std::thread::sleep(Duration::from_secs(60));
+        autosave::look(a);
+    });
     every(&app, Duration::from_secs(12 * 3600), |a| {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };
         std::thread::sleep(Duration::from_secs(wait));
-        for r in [updates::look(a), loom::look(a)] {
+        for r in [updates::look(a), loom::look(a), newer::look(a)] {
             if let Err(e) = r {
                 eprintln!("halosd: {e:#}");
             }
@@ -312,7 +357,10 @@ async fn main() -> Result<()> {
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
-    every(&app, Duration::from_secs(30), |a| a.tidy());
+    every(&app, Duration::from_secs(30), |a| {
+        a.tidy();
+        shares::rest(a);
+    });
 
     let l = listen("HALOS_LISTEN", 80).await?;
     println!("halosd: listening on {}", l.local_addr()?);

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use halos::engine::{Engine, Format, Model, ModelFile, Source};
+use halos::engine::{Engine, Format, Model, ModelFile, REFUSALS_REMOVED, Source, refusals_removed};
 use halos::system::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,6 +40,10 @@ pub struct Tree {
     pub repo: String,
     pub commit: String,
     pub files: BTreeMap<String, Entry>,
+    /// A folder of a share instead.
+    pub on_share: Option<(std::sync::Arc<crate::shares::Mounted>, String)>,
+    /// Its name, its tags or its model card's title say that it no longer refuses.
+    pub refusals_removed: bool,
 }
 
 /// A file somebody can pick to run, with everything that has to come with it.
@@ -56,6 +60,16 @@ pub struct Variant {
 impl Variant {
     pub fn files(&self) -> Vec<&str> {
         self.parts.iter().map(|p| p.0.as_str()).collect()
+    }
+
+    /// The files that are there themselves, not somewhere else: path and size.
+    pub fn own(&self) -> Vec<(String, u64)> {
+        let own = self.parts.iter().filter(|p| p.1.is_none());
+        own.map(|p| (p.0.clone(), p.3)).collect()
+    }
+
+    pub fn main(&self) -> &str {
+        &self.main
     }
 }
 
@@ -108,7 +122,7 @@ impl Hub {
     pub fn explain(&self, e: ureq::Error, repo: &str) -> anyhow::Error {
         match e {
             ureq::Error::StatusCode(401 | 403) if self.token.is_none() => anyhow!(
-                "{repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
+                "the model {repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
                  terms on huggingface.co/{repo}, then add your token under Credentials"
             ),
             // It says this for models that are open to everyone, too.
@@ -191,10 +205,15 @@ impl Hub {
     /// The files of a repository, at the newest commit or a given one.
     pub fn tree(&self, repo: &str, commit: Option<&str>) -> Result<Tree> {
         ensure!(is_repo(repo), "write the model as owner/name");
+        let mut removed = refusals_removed(repo);
+        let newest = commit.is_none();
         let commit = match commit {
             Some(c) => c.to_owned(),
             None => {
                 let (info, _) = self.json(&format!("{}/api/models/{repo}", self.base), repo)?;
+                // Among them the model it was made from.
+                removed |= refusals_removed(&info["tags"].to_string())
+                    || refusals_removed(&info["cardData"]["base_model"].to_string());
                 info["sha"].as_str().context("no commit")?.to_owned()
             }
         };
@@ -221,15 +240,28 @@ impl Hub {
             ensure!(files.len() < 20000, "{repo} has too many files");
             next = more;
         }
-        Ok(Tree {
+        let mut t = Tree {
             repo: repo.into(),
             commit,
             files,
-        })
+            on_share: None,
+            refusals_removed: removed,
+        };
+        if newest && !removed && t.files.contains_key("README.md") {
+            // Only its title: a card's text also names other models. One that can't be read says
+            // nothing, and a download that needs access fails with a reason later.
+            let card = self.read(&t, "README.md", 1 << 20).unwrap_or_default();
+            t.refusals_removed =
+                title(&String::from_utf8_lossy(&card)).is_some_and(refusals_removed);
+        }
+        Ok(t)
     }
 
     /// The start of a file. A connection that breaks is tried again; a refusal is not.
     fn read(&self, t: &Tree, path: &str, most: u64) -> Result<Vec<u8>> {
+        if let Some((share, folder)) = &t.on_share {
+            return share.read(&format!("{folder}/{path}"), most);
+        }
         let url = format!("{}/{}/resolve/{}/{path}", self.base, t.repo, t.commit);
         let range = format!("bytes=0-{}", most - 1);
         let mut tries = 0;
@@ -296,11 +328,13 @@ impl Hub {
             .flatten()
             .filter_map(|m| {
                 let repo = m["id"].as_str()?;
+                let engine = looks_right(engines, repo, &m["tags"]);
                 Some(json!({
                     "repo": repo,
                     "downloads": m["downloads"].as_u64().unwrap_or(0),
                     "updated": m["lastModified"].as_str().unwrap_or_default(),
-                    "runs": looks_right(engines, repo, &m["tags"]),
+                    "runs": engine.is_some(),
+                    "engine": engine,
                     "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
                     "gated": m["gated"] != false && !m["gated"].is_null(),
                 }))
@@ -430,8 +464,20 @@ impl Hub {
 
     /// Everything halOS needs to download this variant and run it.
     pub fn model(&self, e: &Engine, t: &Tree, v: &Variant, id: &str) -> Result<Model> {
+        self.model_with(e, t, v, id, &|path| self.read(t, path, 4 << 20))
+    }
+
+    /// The same, with another way to read a small file of it.
+    pub fn model_with(
+        &self,
+        e: &Engine,
+        t: &Tree,
+        v: &Variant,
+        id: &str,
+        read: &dyn Fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<Model> {
         let lock: Value = if v.format == Format::Loom && t.files.contains_key("model.json.lock") {
-            serde_json::from_slice(&self.read(t, "model.json.lock", 4 << 20)?)?
+            serde_json::from_slice(&read("model.json.lock")?)?
         } else {
             Value::Null
         };
@@ -485,12 +531,7 @@ impl Hub {
             (Format::Loom, _) | (_, "model.hgn") => short.to_owned(),
             _ => format!("{short} · {}", v.name),
         };
-        let removed = refusals_removed(&t.repo) || refusals_removed(&v.name);
-        let name = if removed {
-            format!("{name} ({})", REFUSALS_REMOVED.to_lowercase())
-        } else {
-            name
-        };
+        let removed = t.refusals_removed || refusals_removed(&v.name);
         let m = Model {
             id: id.into(),
             name,
@@ -512,6 +553,7 @@ impl Hub {
             format: v.format,
             memory,
             speed: String::new(),
+            reach: None,
             tags: removed
                 .then(|| REFUSALS_REMOVED.into())
                 .into_iter()
@@ -535,26 +577,19 @@ impl Hub {
     }
 }
 
-pub const REFUSALS_REMOVED: &str = "Refusals removed";
-
-/// Whether a model was changed so that it no longer refuses. Makers say so in the name.
-pub fn refusals_removed(name: &str) -> bool {
-    let name = name.to_lowercase();
-    [
-        "abliterat",
-        "heretic",
-        "uncensored",
-        "decensored",
-        "derestricted",
-        "unfiltered",
-    ]
-    .iter()
-    .any(|w| name.contains(w))
+/// The first heading of a model card.
+pub fn title(card: &str) -> Option<&str> {
+    card.lines().find_map(|l| l.trim().strip_prefix("# "))
 }
 
 /// The variable this engine takes a model of the user's in.
 pub fn checkpoint_env(e: &Engine) -> Option<String> {
     e.models.iter().find_map(checkpoint).map(|c| c.0)
+}
+
+/// The main file of a model.
+pub fn checkpoint_file(m: &Model) -> Option<String> {
+    checkpoint(m).map(|c| c.1)
 }
 
 /// The variable that names a model's main file, and the file.
@@ -619,20 +654,28 @@ fn pinned(lock: &Value, path: &str, origin: &str) -> Result<ModelFile> {
     })
 }
 
-fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> bool {
+/// The engine that seems to run it. Only the list of files tells for sure.
+fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> Option<String> {
     let name = repo.to_lowercase();
     let tag = |t: &str| tags.as_array().is_some_and(|a| a.iter().any(|x| x == t));
     if name.contains("gguf") {
-        return false;
+        return None;
     }
-    engines
+    if let Some(e) = engines
         .iter()
-        .any(|e| e.all_models().any(|m| m.repo == repo))
-        || tag("halogen")
+        .find(|e| e.all_models().any(|m| m.repo == repo))
+    {
+        return Some(e.id.clone());
+    }
+    let fits = tag("halogen")
         || tag("loom")
         || name.contains("halogen")
         || name.ends_with("-hgn")
-        || name.ends_with("-loom")
+        || name.ends_with("-loom");
+    let e = engines
+        .iter()
+        .find(|e| fits && checkpoint_env(e).is_some())?;
+    Some(e.id.clone())
 }
 
 #[cfg(test)]

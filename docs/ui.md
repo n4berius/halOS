@@ -30,7 +30,7 @@ Every setting explained, with the name of its variable below. The memory estimat
 
 ## Chat
 
-Talk to the running model. What you write stays on the machine, and is gone when you close the page.
+Talk to the running model. What you write stays on the machine, encrypted, and only you can open it again. The line above the message box shows how full the model's context is, how fast it writes, and the tokens in and out.
 
 ![The Chat page](images/ui/chat.webp)
 
@@ -42,13 +42,13 @@ Users, a key for each app, service tokens for a proxy, and your Hugging Face tok
 
 ## Reporting
 
-Speed, waiting requests, memory and temperatures for the last hour, day or week. Prometheus can read them too.
+Speed, waiting requests, memory and temperatures for the last hour, day or week, and a speed test. Prometheus can read them too.
 
 ![The Reporting page](images/ui/reporting.webp)
 
 ## System
 
-The hardware, updates, performance modes, network, HTTPS, email alerts, recovery key and settings backup.
+The hardware and performance modes, with tabs for updates, the network and HTTPS, email alerts, and backups.
 
 ![The System page](images/ui/system.webp)
 
@@ -60,6 +60,6 @@ The Dark button at the top switches the theme. Until you use it, halOS follows y
 
 ## On a phone
 
-Every page also fits a small screen.
+Every page also fits a small screen. In Chat, the message box stays above the keyboard.
 
-<img src="images/ui/phone.webp" alt="The Dashboard page on a phone" width="320">
+<img src="images/ui/phone.webp" alt="The Dashboard page on a phone" width="320"> <img src="images/ui/phone-chat.webp" alt="The Chat page on a phone" width="320">

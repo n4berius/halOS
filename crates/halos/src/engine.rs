@@ -1,6 +1,9 @@
 //! Engine files: everything halOS needs to know to run an engine, as data.
 //!
 //! A new engine is a new JSON file. Nothing in this program names an engine.
+//!
+//! Installed machines read the newest engine files, so one with a field they don't know must still
+//! work there. Only the tests are strict, to find misspelled ones.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Engine {
     pub id: String,
     pub name: String,
@@ -67,7 +70,7 @@ pub struct Engine {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Npu {
     pub about: String,
     pub devices: Vec<String>,
@@ -84,7 +87,7 @@ pub struct Npu {
 
 /// The names of the settings that decide how much memory the engine takes.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct MemorySettings {
     pub context: String,
     pub pool: String,
@@ -93,10 +96,38 @@ pub struct MemorySettings {
     pub batch: String,
     pub images: String,
     pub reserve: String,
+    /// The factor that takes a model past the context it was trained for (YaRN).
+    #[serde(default)]
+    pub stretch: Option<String>,
+}
+
+/// How long one conversation can get, in tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reach {
+    /// What the model was trained for.
+    pub native: u64,
+    /// With YaRN, for models whose maker says they can take it.
+    pub most: u64,
+}
+
+impl Default for Reach {
+    fn default() -> Reach {
+        Reach {
+            native: 262144,
+            most: 262144,
+        }
+    }
+}
+
+impl Reach {
+    /// The factor for this context, or none while the model doesn't need it.
+    pub fn stretch(&self, context: u64) -> Option<u64> {
+        (context > self.native).then(|| context.div_ceil(self.native).next_power_of_two())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Health {
     pub path: String,
     pub timeout_s: u64,
@@ -113,7 +144,7 @@ pub enum Kind {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Setting {
     pub env: String,
     pub label: String,
@@ -149,7 +180,7 @@ pub struct Setting {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Preset {
     pub value: String,
     pub label: String,
@@ -167,7 +198,7 @@ pub enum Format {
 
 /// What a model takes, to tell whether it fits before anybody downloads it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct ModelMemory {
     pub weights_gib: f64,
     /// Bytes for each token the engine keeps ready, and with compact memory.
@@ -182,7 +213,7 @@ pub struct ModelMemory {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Model {
     pub id: String,
     pub name: String,
@@ -208,21 +239,84 @@ pub struct Model {
     /// "100 tokens a second", as its maker published it.
     #[serde(default)]
     pub speed: String,
+    /// Not kept with a model the user added: it follows from the engine's own model of its family,
+    /// and an earlier halOS doesn't know the field.
+    #[serde(default, skip_serializing)]
+    pub reach: Option<Reach>,
     /// Short facts to show beside it.
     #[serde(default)]
     pub tags: Vec<String>,
     pub files: Vec<ModelFile>,
 }
 
+/// The tag of a model that was changed so that it no longer refuses.
+pub const REFUSALS_REMOVED: &str = "Refusals removed";
+
+/// Whether a name, a tag or a title says so. Makers have many words for it.
+pub fn refusals_removed(text: &str) -> bool {
+    let text: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if " _.".contains(c) { '-' } else { c })
+        .collect();
+    [
+        "abliterat",
+        "ablated",
+        "heretic",
+        "uncensor",
+        "un-censor",
+        "decensor",
+        "de-censor",
+        "censorship-removed",
+        "derestrict",
+        "unrestricted",
+        "unfiltered",
+        "unaligned",
+        "de-aligned",
+        "refusals-removed",
+        "refusal-removed",
+        "no-refusal",
+        "norefus",
+        "zero-refusal",
+        "derefus",
+        "anti-refusal",
+        "antirefusal",
+        "orthogonalized",
+        "jailbroken",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+}
+
+impl Model {
+    pub fn refusals_removed(&self) -> bool {
+        self.tags.iter().any(|t| t == REFUSALS_REMOVED)
+            || [&self.name, &self.repo, &self.id]
+                .into_iter()
+                .chain(self.files.iter().map(|f| &f.path))
+                .any(|t| refusals_removed(t))
+    }
+
+    /// The tag for it, and the name as its maker wrote it: up to 0.0.4 halOS added to that.
+    fn label(&mut self) {
+        if self.refusals_removed() && !self.tags.iter().any(|t| t == REFUSALS_REMOVED) {
+            self.tags.push(REFUSALS_REMOVED.into());
+        }
+        if let Some(name) = self.name.strip_suffix(" (refusals removed)") {
+            self.name = name.to_owned();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct MemoryDefaults {
     pub max_memory_gib: u64,
     pub settings: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct ModelFile {
     pub path: String,
     pub sha256: String,
@@ -232,7 +326,7 @@ pub struct ModelFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
 pub struct Source {
     pub repo: String,
     pub revision: String,
@@ -401,10 +495,19 @@ impl Engine {
     /// The engine with models the user added. One that doesn't pass the same checks, or has a name
     /// that is taken, is left out.
     pub fn with_models(mut self, added: Vec<Model>) -> Engine {
-        for m in added {
+        for mut m in added {
+            m.label();
             if self.any_model(&m.id).is_ok() {
                 continue;
             }
+            // Files of one family take the same memory for each token.
+            let bytes = |m: &Model| m.memory.as_ref().map(|x| x.position_bytes.to_bits());
+            let mut own = self.models.iter();
+            m.reach = own
+                .find(|o| {
+                    m.format == Format::Native && o.format == m.format && bytes(o) == bytes(&m)
+                })
+                .and_then(|o| o.reach);
             match m.check(&self) {
                 Ok(()) => self.models.push(m),
                 Err(e) => eprintln!("halos: model {:?}: {e:#}", m.id),
@@ -599,12 +702,18 @@ impl Setting {
     /// What the engine is given for this value, or nothing when the variable stays unset.
     pub fn env_value(&self, value: &str) -> Option<String> {
         match (self.kind, value) {
+            // A switch for a folder that halOS provides.
+            (Kind::Bool, "on") if self.env.ends_with("_DIR") => Some(CACHE.into()),
             (Kind::Bool, "on") => Some("1".into()),
             (Kind::Bool, _) => self.off_value.clone(),
             _ => Some(value.into()),
         }
     }
 }
+
+/// Where an engine finds the folder that outlives it, if a variable of it says so. By its value and
+/// not by an entry in the engine file, which an earlier halOS wouldn't read any more.
+pub const CACHE: &str = "/cache";
 
 /// Every engine in these folders. A broken file is reported and skipped, so it can't take the
 /// others down. The first file with an id wins.
@@ -654,10 +763,51 @@ pub mod tests {
     }
 
     #[test]
+    fn every_engine_file_is_right() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
+        for f in fs::read_dir(dir).unwrap() {
+            let text = fs::read_to_string(f.unwrap().path()).unwrap();
+            Engine::parse(&text).unwrap();
+            let typo = text.replacen("\"about\"", "\"abuot\": \"\", \"about\"", 1);
+            assert!(Engine::parse(&typo).is_err());
+        }
+    }
+
+    #[test]
+    fn models_without_refusals_are_told_by_their_names() {
+        for yes in [
+            "Quat3rnion/NemoChonk-abliterated-Loom",
+            "Some Model Uncensored",
+            "x/qwen_no_refusals",
+            "Heretic v2",
+            "base_model:a/b-Decensored",
+        ] {
+            assert!(refusals_removed(yes), "{yes}");
+        }
+        for no in [
+            "peonist-ai/halogen-qwen3.8-27b-ht4",
+            "NemoChonk Nano",
+            "Laboratory 7B",
+        ] {
+            assert!(!refusals_removed(no), "{no}");
+        }
+        let e = halogen();
+        assert!(!e.all_models().any(Model::refusals_removed));
+        let mut m = e.models[0].clone();
+        m.id = "mine".into();
+        m.repo = "a/Some-Abliterated".into();
+        m.name = "Some Model (refusals removed)".into();
+        let e = e.with_models(vec![m]);
+        let m = e.model("mine").unwrap();
+        assert_eq!(m.name, "Some Model");
+        assert!(m.tags.iter().any(|t| t == REFUSALS_REMOVED));
+    }
+
+    #[test]
     fn halogen_file_is_valid() {
         let e = halogen();
         assert_eq!(e.id, "halogen");
-        assert!(e.model_required && e.models.len() == 3);
+        assert!(e.model_required && e.models.len() == 4);
         // Each checkpoint named in a model's variables is one of its files.
         for m in &e.models {
             for v in m.env.values() {

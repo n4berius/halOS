@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,24 @@ pub fn folder_in(models: &Path, engine: &Engine, model: &Model) -> PathBuf {
     }
 }
 
+/// What an engine keeps over a restart. On the disk for models: it can be as large as one.
+pub fn cache_dir(models: &Path, engine: &str) -> PathBuf {
+    models.join(".cache").join(engine)
+}
+
+/// Makes the folder, or deletes it with all that is in it once the user turned it off: it holds
+/// what people wrote. Only while the engine doesn't run.
+pub fn prepare_cache(models: &Path, engine: &str, on: bool) -> Result<()> {
+    let dir = cache_dir(models, engine);
+    if on {
+        fs::create_dir_all(&dir)?;
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    } else if dir.exists() {
+        fs::remove_dir_all(&dir).context("the saved conversations couldn't be deleted")?;
+    }
+    Ok(())
+}
+
 /// How whoever asked for a download follows it, and stops it.
 pub trait Watch: Sync {
     /// This many more bytes of the file are here. Negative when a file starts over.
@@ -48,7 +67,13 @@ pub fn marker(dir: &Path) -> PathBuf {
 }
 
 pub fn is_downloaded(engine: &Engine, model: &Model) -> bool {
-    is_complete(&folder(engine, model), model)
+    is_here(&folder(engine, model), model)
+}
+
+/// Whether the engine can run it: the version its file names, or one that was whole before an update
+/// of the engine named a newer one. So an update never leaves the engine without its model.
+pub fn is_here(dir: &Path, model: &Model) -> bool {
+    marker(dir).is_file() && model.files.iter().all(|f| dir.join(&f.path).is_file())
 }
 
 pub fn is_complete(dir: &Path, model: &Model) -> bool {
@@ -341,6 +366,7 @@ mod tests {
             format: Default::default(),
             memory: None,
             speed: String::new(),
+            reach: None,
             tags: vec![],
             files: vec![ModelFile {
                 path: "sub/f.bin".into(),

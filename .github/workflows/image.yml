@@ -50,7 +50,8 @@ jobs:
           # GitHub's own mirror is at times too slow to use.
           sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
           sudo apt-get update -q
-          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools swtpm swtpm-tools sshpass
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf mtools swtpm swtpm-tools sshpass \
+            samba nfs-kernel-server
           # Ubuntu's profile for the TPM emulator allows only libvirt's folders.
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm

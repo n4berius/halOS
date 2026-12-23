@@ -32,11 +32,13 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 **Models and chat**
 - Recommends models that fit your machine's memory, and shows how much each one needs.
 - Downloads only what you pick, from Hugging Face, and checks every file.
-- Lets you chat with the running model in the browser.
+- Shows when a model has a newer version, and updates it when you say so.
+- Copies models you already have from an SMB or NFS share.
+- Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
 - Runs engines in locked-down Podman containers without internet access. The first is [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages.
-- Uses the GPU, or the GPU with small helper models on the NPU.
+- Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.
 
 **Apps and people**
@@ -46,9 +48,10 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 **Looking after the machine**
 - Updates halOS and engines from the browser, now or at a time you pick, and goes back if you don't like the result.
 - Charts speed, memory, power and temperature, and exports them to Prometheus.
-- Sends an email when something needs you.
+- Warns about a drive that is failing, full or worn out, and about heat. By email too, if you like.
+- Measures how fast your model reads and writes.
 - Gets a free HTTPS certificate from Let's Encrypt and renews it, through your DNS provider or over port 80.
-- Saves all settings in one file, locked with a password.
+- Saves all settings in one file, locked with a password. It can go to an SMB or NFS share by itself, every day or week.
 - Signs people in with a passkey instead of the password once HTTPS is on, or asks for a code from an authenticator app after the password. Both are optional.
 - Shows a small menu on the display: address, network, password reset, restart.
 
@@ -58,7 +61,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Runs [straight from the network](netboot/README.md) through netboot.xyz, or from a USB drive, without being installed.
 - Encrypts settings and keys. The machine's TPM unlocks them at every start. A recovery key does if the TPM can't.
 
-**Planned, not there yet:** more engines, updates for downloaded models, copying your own models from a network share, and turning the IOMMU off for more GPU speed.
+**Planned, not there yet:** more engines.
 
 The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password and remove its passkeys.
 
@@ -66,7 +69,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 [INSTALL.md](INSTALL.md) has the steps, from a USB drive or from the network. With Secure Boot on, use the USB drive. **The drive you choose is erased.**
 
-The display shows the machine's address. Open it in a browser and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
+Open `http://halos.local` in a browser on the same network, or the address that the display shows, and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
 Everything also works over SSH, once you turn it on under System: see `sudo halos help`.
 

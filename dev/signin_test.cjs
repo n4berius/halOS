@@ -94,15 +94,15 @@ async function main() {
       check((await post('/setup', { password: PASSWORD })).status === 200, 'setup')
       old = (await login('halos_admin', PASSWORD)).cookie
       await post('/users', { name: 'sam', password: 'sams long password', role: 'user' }, old)
-      await page.goto(plain + '/#/system')
+      await page.goto(plain + '/#/system/signin')
       await typed('halos_admin', PASSWORD)
       await page.getByText('To add one, open halOS at').waitFor()
       check(await button('Add a passkey').count() === 0, 'the button should be missing')
     })
     await step('Add a passkey: a wrong password is refused, and other sign-ins end', async () => {
-      await page.goto(safe + '/#/system')
+      await page.goto(safe + '/#/system/signin')
       await typed('halos_admin', PASSWORD)
-      await open('/system')
+      await open('/system/signin')
       await button('Add a passkey').click()
       await page.getByLabel('Name for the passkey').fill('My laptop')
       await page.getByLabel('Your password').fill('something else')
@@ -120,7 +120,7 @@ async function main() {
     })
     await step('Sign in with the passkey, twice', async () => {
       for (let i = 0; i < 2; i++) { await signOut(); await button('Sign in with a passkey').click(); await ready() }
-      await open('/system')
+      await open('/system/signin')
       await page.getByText('Last used', { exact: false }).waitFor()
     })
     await step('An answer can’t be used again, and a passkey for another account or a changed one is refused', async () => {
@@ -163,7 +163,7 @@ async function main() {
       check((await fetch(plain + '/api/usage/me', { headers: { cookie: sam } })).status === 401, 'sam should be signed out')
     })
     await step('Turning off HTTPS says what happens to passkeys, and the password works again', async () => {
-      await open('/system')
+      await page.goto(safe + '/#/system/network')
       await page.locator('section').filter({ has: page.getByRole('heading', { name: 'HTTPS', exact: true }) }).getByRole('button', { name: 'Turn off' }).click()
       await page.getByRole('dialog').getByText('back to the password', { exact: false }).waitFor()
       await inDialog('Cancel').click()
@@ -186,7 +186,7 @@ async function main() {
     })
     let secret, recovery
     await step('Set up an authenticator app', async () => {
-      await open('/system')
+      await open('/system/signin')
       await page.locator('section').filter({ has: page.getByRole('heading', { name: 'How you sign in' }) }).getByRole('button', { name: 'Set up' }).click()
       await page.getByLabel('Your password').fill(PASSWORD)
       await inDialog('Continue').click()
@@ -224,7 +224,7 @@ async function main() {
       for (let i = 0; i < 6; i++) last = await login('halos_admin', PASSWORD, { code: 'zzzzzz' })
       check(last.status === 429, 'the sixth should be held back: ' + last.status)
       check((await login('halos_admin', PASSWORD, { code: recovery[2] })).status === 429, 'a right one too')
-      await open('/system')
+      await open('/system/signin')
       await button('Turn off').last().click()
       await page.getByLabel('Your password').fill(PASSWORD)
       await inDialog('Turn off').click()

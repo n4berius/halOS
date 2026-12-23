@@ -4,9 +4,16 @@ import { bytes } from './format'
 import { activeJobs, ask, go, refresh, useStore } from './store'
 import { Bar, Btn, left, part } from './ui'
 
-export const start = async (e: EngineSummary) => { await post(`/engines/${e.id}/start`); await refresh() }
+const unread = (m: { repo: string; refusals_removed: boolean; accepted: unknown } | null) => (m?.refusals_removed && !m.accepted ? m.repo : undefined)
+
+export const start = async (e: EngineSummary) => {
+  const run = async () => { await post(`/engines/${e.id}/start`); await refresh() }
+  const removed = unread(e.model)
+  if (!removed) return run()
+  ask({ title: 'Start ' + e.model!.name + '?', text: '', ok: 'Accept and start', removed, run })
+}
 export const restart = (e: EngineSummary) => ask({
-  title: 'Restart ' + e.name + '?', text: 'Replies being written now stop. The model takes a few minutes to load again.', ok: 'Restart',
+  title: 'Restart ' + e.name + '?', text: 'Replies being written now stop. The model takes a few minutes to load again.', ok: 'Restart', removed: unread(e.model),
   run: async () => { await post(`/engines/${e.id}/restart`); await refresh() },
 })
 export const stop = (e: EngineSummary) => ask({
@@ -19,12 +26,13 @@ const switchTo = async (m: { id: string; engine: string | null }) => {
   go('/dashboard')
 }
 // Picks a model and goes to the dashboard, where the start can be followed. Asks first when it would interrupt someone.
-export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine'>, now: EngineSummary | null) {
-  if (!now?.model) return switchTo(m)
+export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine' | 'repo' | 'refusals_removed' | 'accepted'>, now: EngineSummary | null) {
+  const removed = unread(m)
+  if (!now?.model && !removed) return switchTo(m)
   ask({
-    title: 'Switch to ' + m.name + '?',
-    text: (now.state === 'running' || now.state === 'starting' ? now.name + ' restarts, so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
-    ok: 'Switch', run: () => switchTo(m),
+    title: (now?.model ? 'Switch to ' : 'Start ') + m.name + '?',
+    text: !now?.model ? '' : (now.state === 'running' || now.state === 'starting' ? now.name + ' restarts, so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
+    ok: now?.model ? 'Switch' : 'Start', removed, run: () => switchTo(m),
   })
 }
 

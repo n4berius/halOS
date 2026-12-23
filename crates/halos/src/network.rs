@@ -8,6 +8,26 @@ use serde::Serialize;
 
 use crate::system::run;
 
+/// The name that opens halOS from other machines, such as halos.local. systemd-resolved answers to it,
+/// and adds a number when another machine on the network has it already.
+pub fn local_name() -> Option<String> {
+    let out = run(Command::new("busctl").args([
+        "get-property",
+        "org.freedesktop.resolve1",
+        "/org/freedesktop/resolve1",
+        "org.freedesktop.resolve1.Manager",
+        "LLMNRHostname",
+    ]));
+    local_name_in(&out.ok()?)
+}
+
+/// busctl prints the type and the value: s "halos"
+fn local_name_in(out: &str) -> Option<String> {
+    let name = out.trim().strip_prefix("s \"")?.strip_suffix('"')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
+    (!name.is_empty() && name.chars().all(plain)).then(|| format!("{name}.local"))
+}
+
 /// What nmcli is told about a port: pairs of a property and its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings(Vec<(&'static str, String)>);
@@ -204,6 +224,17 @@ pub fn apply(port: &str, settings: &Settings) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_name_on_the_network_is_read() {
+        assert_eq!(
+            local_name_in("s \"halos2\"\n").as_deref(),
+            Some("halos2.local")
+        );
+        for bad in ["", "s \"\"", "s \"a b\"", "u 5"] {
+            assert_eq!(local_name_in(bad), None, "{bad}");
+        }
+    }
 
     #[test]
     fn a_fixed_address_is_checked() {

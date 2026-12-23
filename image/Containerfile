@@ -23,14 +23,15 @@ FROM ${FEDORA_BOOTC_IMAGE} AS os
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
 RUN dnf -y --setopt=install_weak_deps=False install \
       amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils \
-      dosfstools jq openssl pciutils && \
+      dosfstools jq openssl pciutils cifs-utils nfs-utils && \
     dnf -y remove \
       nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \
       cirrus-audio-firmware brcmfmac-firmware tiwilink-firmware nxpwireless-firmware qcom-wwan-firmware \
       'qemu-user-static*' toolbox sos 'sssd*' && \
     dnf clean all && rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf && \
     for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd \
-      mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo flock dmsetup swapoff efibootmgr; do \
+      mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo flock dmsetup swapoff efibootmgr \
+      mount.cifs mount.nfs; do \
       command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 
@@ -63,6 +64,9 @@ RUN set -eu; \
 RUN set -eu; \
     mkdir -p "$(realpath /root)"; \
     kver="$(ls /usr/lib/modules)"; \
+    : 'To copy models from a share. Only as a client: nothing here serves files.'; \
+    for m in cifs nfsv4; do modinfo -k "$kver" "$m" > /dev/null; done; \
+    systemctl mask nfs-server.service rpcbind.service rpcbind.socket; \
     DRACUT_NO_XATTR=1 dracut --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
     rm -rf /sysroot/ostree /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
     bootc container lint

@@ -9,8 +9,8 @@ use std::process::Command;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 
-use crate::live;
 use crate::system::{run, write_file};
+use crate::{iommu, live};
 
 /// Where the notes of each version are, for people and for the web UI.
 pub const NOTES: &str = "https://github.com/n4berius/halOS/releases/tag/v";
@@ -67,13 +67,15 @@ fn parse(json: &str) -> Result<Status> {
     let digest = |image: &Value| image["imageDigest"].as_str().map(str::to_owned);
     let booted = &s["booted"]["image"];
     let staged = &s["staged"]["image"];
+    let rollback = &s["rollback"]["image"];
     let newer = &s["booted"]["cachedUpdate"];
     Ok(Status {
         version: version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
         available: version(newer)
             .filter(|_| digest(newer) != digest(booted) && digest(newer) != digest(staged)),
-        downloaded: version(staged),
-        previous: version(&s["rollback"]["image"]),
+        // The same version with other kernel arguments is no update.
+        downloaded: version(staged).filter(|_| digest(staged) != digest(booted)),
+        previous: version(rollback).filter(|_| digest(rollback) != digest(booted)),
     })
 }
 
@@ -83,13 +85,13 @@ pub fn download() -> Result<()> {
         "halOS isn't installed here. Start it from the network again, or from a newer USB drive, to get the newest version"
     );
     run(Command::new("bootc").args(["upgrade", "--download-only"]))?;
-    Ok(())
+    iommu::after_download()
 }
 
-/// Restarts the machine into the downloaded version.
+/// Restarts the machine into what waits for it: the downloaded version, a change of the IOMMU, or both.
 pub fn apply() -> Result<()> {
     ensure!(
-        status(false)?.downloaded.is_some(),
+        iommu::waits() || status(false)?.downloaded.is_some(),
         "no update is downloaded"
     );
     cancel(Job::System)?;
@@ -117,6 +119,8 @@ pub enum Job {
     System,
     /// Restart the engine, into its newest version and settings.
     Engine,
+    /// Restart the machine for a change of the IOMMU.
+    Restart,
 }
 
 impl Job {
@@ -124,6 +128,7 @@ impl Job {
         match self {
             Job::System => ("halos-update-later", "update apply"),
             Job::Engine => ("halos-engine-later", "engine restart"),
+            Job::Restart => ("halos-restart-later", "iommu restart"),
         }
     }
 
@@ -214,6 +219,9 @@ mod tests {
         assert_eq!(waiting.downloaded.as_deref(), Some("0.0.2"));
         assert_eq!(waiting.available, None);
         assert_eq!(waiting.version, "0.0.1");
+        let same = image("0.0.1", "sha256:1");
+        let other_arguments = status("null", &format!(r#"{{"image":{same}}}"#));
+        assert_eq!(other_arguments.downloaded, None);
     }
 
     #[test]

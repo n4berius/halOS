@@ -6,6 +6,8 @@ export function bytes(n: number): string {
   return num(n / 1e12, 2) + ' TB'
 }
 export const gib = (n: number) => num(n, 1) + ' GB'
+/** 940, 40.1K, 1.2M */
+export const short = (n: number) => n.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 export function tokens(n: number): string {
   if (n >= 1e9) return num(n / 1e9, 1) + ' billion'
   if (n >= 1e6) return num(n / 1e6, 1) + ' million'
@@ -18,11 +20,12 @@ export function duration(s: number): string {
   if (s < 86400) return plural(Math.round(s / 3600), 'hour')
   return plural(Math.round(s / 86400), 'day')
 }
+export const date = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
 export function ago(t: number | null): string {
   if (!t) return 'Never'
   const s = Date.now() / 1000 - t
   if (s < 60) return 'Just now'
   if (s < 86400) return duration(s) + ' ago'
-  return new Date(t * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+  return date(t)
 }
 export const plain = (n: number, w: string) => num(n) + ' ' + w + (n === 1 ? '' : 's')

@@ -52,6 +52,14 @@ fn value(model: &Model, choice: &Choice, memory: u64, env: &str) -> Option<Strin
     set.or_else(|| model.defaults_for(memory).remove(env))
 }
 
+/// Whether the model reads pictures with these settings.
+pub fn reads_images(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> bool {
+    let Some(s) = &engine.memory else {
+        return false;
+    };
+    value(model, choice, memory, &s.images).as_deref() == Some("on")
+}
+
 /// None when nobody knows what this model takes.
 pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
     let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);
@@ -60,7 +68,9 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
     let on = |env: &str| get(env).as_deref() == Some("on");
     let context = num(&s.context).unwrap_or(NATIVE_CONTEXT);
     let slots = num(&s.slots).unwrap_or(m.slots.into());
-    let small_batch = num(&s.batch).is_some_and(|b| b <= SMALL_BATCH);
+    // The engine reads in smaller parts by itself then.
+    let stretched = model.reach.unwrap_or_default().stretch(context).is_some();
+    let small_batch = stretched || num(&s.batch).is_some_and(|b| b <= SMALL_BATCH);
     let position = if on(&s.compact) {
         m.position_bytes_compact
     } else {
@@ -248,6 +258,15 @@ pub fn default_value(engine: &Engine, model: Option<&Model>, env: &str, memory: 
             }
         }
     }
+    if model.is_some_and(|m| m.format == Format::Loom)
+        && engine
+            .memory
+            .as_ref()
+            .is_some_and(|s| [&s.context, &s.pool, &s.slots].contains(&&env.to_owned()))
+    {
+        // The package decides.
+        return String::new();
+    }
     // The engine file says it in words where it isn't a value.
     engine
         .setting(env)
@@ -280,7 +299,10 @@ mod tests {
     fn the_right_models_fit() {
         let v = |m, gib| verdict(m, &[], gib)["verdict"].as_str().unwrap().to_owned();
         assert_eq!(v("qwen3.8-flash-next", 125), "fits");
-        assert_eq!(v("qwen4-35b-a3b", 125), "fits");
+        for m in ["qwen4-35b-a3b", "qwen4-35b-a3b-ht5"] {
+            assert_eq!(v(m, 125), "fits");
+            assert_eq!(v(m, 62), "too_big");
+        }
         assert_eq!(v("qwen3.8-27b", 125), "fits");
         assert_eq!(v("qwen3.8-27b", 62), "fits");
         assert_eq!(v("qwen3.8-flash-next", 62), "too_big");
@@ -304,6 +326,22 @@ mod tests {
         assert_eq!(e["verdict"], "too_big", "{e}");
         set[0].1 = e["fix"]["HALOGEN_KV_POOL_POSITIONS"].as_str().unwrap();
         assert_eq!(verdict(m, &set, 125)["verdict"], "fits");
+    }
+
+    #[test]
+    fn a_million_tokens_fit_where_they_should() {
+        let v = |m, tokens, gib| verdict(m, &[("HALOGEN_CTX", tokens)], gib);
+        for m in ["qwen3.8-flash-next", "qwen4-35b-a3b"] {
+            let e = v(m, "1048576", 125);
+            assert_eq!(e["verdict"], "fits", "{e}");
+            assert_eq!(v(m, "1048576", 62)["verdict"], "too_big");
+        }
+        let more = |t| {
+            v("qwen3.8-flash-next", t, 125)["used_gib"]
+                .as_f64()
+                .unwrap()
+        };
+        assert!(more("1048576") > more("262144") + 9.0);
     }
 
     #[test]

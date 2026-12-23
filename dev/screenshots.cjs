@@ -38,6 +38,7 @@ const PICTURES = [
   { name: 'reporting', page: 'reporting' },
   { name: 'system', page: 'system' },
   { name: 'phone', page: 'dashboard', size: PHONE },
+  { name: 'phone-chat', page: 'chat', size: PHONE },
 ]
 
 const freePort = () => new Promise((resolve, reject) => {
@@ -76,23 +77,24 @@ async function take(browser, base, blank, { name, page: to, dark = false, size =
     await page.route(HOME + '/**', async (route) => {
       const { pathname, search } = new URL(route.request().url())
       if (pathname === '/v1/chat/completions') {
-        const part = { choices: [{ index: 0, delta: { content: ANSWER }, finish_reason: 'stop' }], timings: { predicted_per_second: 98.4 } }
+        const part = { choices: [{ index: 0, delta: { content: ANSWER }, finish_reason: 'stop' }], timings: { prompt_n: 214, cache_n: 0, predicted_n: 162, predicted_per_second: 98.4 } }
         return route.fulfill({ contentType: 'text/event-stream', body: `data: ${JSON.stringify(part)}\n\ndata: [DONE]\n\n` })
       }
       const response = await route.fetch({ url: base + pathname + search })
       if (!pathname.startsWith('/api/')) return route.fulfill({ response })
-      // The sample data has a made-up version, and a name that halOS doesn't answer to yet.
-      const body = (await response.text()).replaceAll('"version":"0.1.0"', `"version":"${VERSION}"`).replace(',"http://halos.local"', '')
+      // The sample data has a made-up version.
+      const body = (await response.text()).replaceAll('"version":"0.1.0"', `"version":"${VERSION}"`)
       return route.fulfill({ response, body })
     })
     // The conversation lives in the tab, so it stays when the page changes.
     await page.goto(HOME + '/#/chat')
     await page.getByLabel('Your message').fill(QUESTION)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
-    await page.getByText(/tokens per second/).waitFor()
+    await page.locator('.msg.bot').getByText(/tokens per second/).waitFor()
     await page.evaluate((hash) => { location.hash = hash }, '#/' + to)
     await page.waitForTimeout(1200) // for the data and charts of the page
     await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); return document.fonts.ready })
+    if (await page.getByText('The mock has no answer').count()) throw new Error(`The sample data lacks something that ${to} asks for.`)
     const png = await page.screenshot()
     await page.unrouteAll({ behavior: 'ignoreErrors' }) // the page keeps asking for news
     await save(blank, name, png)

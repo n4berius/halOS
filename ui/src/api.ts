@@ -72,8 +72,11 @@ export interface EngineSummary {
   version: string // image tag, "0.24.1"
   state: EngineState
   message: string // progress or the reason it failed, in plain words; may be empty
-  model: { id: string; name: string } | null
+  // accepted: an admin has read the warning about removed refusals and takes responsibility
+  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean } | null
   model_name: string // the id apps send as "model"
+  images: boolean // the model reads pictures sent along
+  context: number | null // the most tokens one conversation can hold; null while nothing runs
   since: number | null
 }
 export interface Job {
@@ -85,6 +88,7 @@ export interface Job {
   total: number // 0 when unknown
   rate: number // bytes per second
   message: string // e.g. "Checking files", or the error
+  copy?: boolean // from a share, not a download
   model?: string // InstalledModel.id it will become
   updated: number
 }
@@ -110,8 +114,18 @@ export interface System {
   usable_gib: number // what the system sees
   gpu: { present: boolean; name: string; supported: boolean }
   npu: { present: boolean }
-  disk: { total: number; free: number; models: number }
-  addresses: string[] // "http://192.168.1.40"
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
+  drives: Drive[] // the NVMe drives that tell their health
+  addresses: string[] // "http://halos.local", "http://192.168.1.40"
+}
+export interface Drive {
+  id: string
+  name: string
+  temp_c: number
+  worn: number // percent of the writes the maker planned for, can pass 100
+  hours: number // switched on
+  lost: number // times that data couldn't be read back
+  problem: string // plain sentence, or empty
 }
 // POST /api/system/power {action: "restart" | "shutdown"} -> {}
 
@@ -148,6 +162,7 @@ export interface Setting {
   min?: number
   max?: number
   advanced: boolean // hidden until "Show all settings"
+  note?: { above: number; text: string } | null // to show while the value is above this
   only: 'loom' | 'native' | null // show only when the chosen model has that format
 }
 export interface Mode {
@@ -233,7 +248,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
-// POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}
+// POST /api/backup/restore {password, file} -> {missing: MissingModel[]}   models to get with /models/download {catalog: id}
 
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
@@ -267,12 +282,22 @@ export interface PowerModes {
   watts: number | null
 }
 
+// ---- The IOMMU, which the NPU needs and which costs the GPU some speed (admin) ----
+// GET /api/iommu -> Iommu     PUT /api/iommu {off, at?} -> {}
+//   for the next start; at: restart the machine then. What it has now takes back a change that waits.
+export interface Iommu {
+  off: boolean
+  off_next: boolean // differs from off: waits for a restart of the machine
+  can_change: boolean
+  restart_at: number | null
+}
+
 // ---- Models (admin) ----
 // GET /api/models -> Models
 export interface Models {
   recommended: CatalogModel[] // best first
   installed: InstalledModel[]
-  disk: { total: number; free: number; models: number }
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
 }
 export interface CatalogModel {
   id: string
@@ -284,6 +309,7 @@ export interface CatalogModel {
   download: number
   speed: string // "100 tokens a second", may be empty
   tags: string[] // "Reads images"
+  refusals_removed: boolean
   best: boolean // the one to highlight
   estimate: Estimate // with the recommended settings
   state: 'available' | 'downloading' | 'installed' | 'in_use'
@@ -299,7 +325,36 @@ export interface InstalledModel {
   kind: 'main' | 'npu'
   format: 'native' | 'loom'
   tags: string[]
+  update: { download: number; changes: string } | null // a newer version: bytes to fetch, and a page with what changed
+  updating: boolean
+  previous: number | null // bytes that deleting the version before the update would free
+  refusals_removed: boolean
+  accepted: { by: string; at: number } | null
 }
+// POST /api/models/check -> {found}            looks for newer versions now
+// POST /api/models/{id}/update {at?} -> {job}  downloads it; an engine that runs with it restarts then, or at that time
+// POST /api/models/{id}/back -> {}             to the version before the update; the engine restarts
+// DELETE /api/models/{id}/previous -> {}
+// Folders on other machines
+// GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
+export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
+export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
+// GET /api/backup/auto -> AutoBackup, or {share: ""} while they are off   PUT /api/backup/auto AutoBackupForm -> AutoBackup (kept once a first backup worked)
+// POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
+export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
+export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
+// GET /api/shares/{id}/files?path= -> ShareFolder
+export interface ShareFolder {
+  folders: string[]
+  files: { name: string; size: number }[]
+  models: ShareModel[] // what an engine here can run
+  note: string // why there are none, if there is a reason
+}
+export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
+// POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
+
+// POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
@@ -308,6 +363,7 @@ export interface SearchHit {
   downloads: number
   updated: string
   runs: boolean // looks like something an installed engine can run
+  engine: string | null // that engine
   gated: boolean
   refusals_removed: boolean // show this clearly wherever the model shows
 }
@@ -320,6 +376,7 @@ export interface RepoInfo {
   size: number
   engine: string | null
   note: string
+  refusals_removed: boolean
 }
 
 // ---- Accounts ----
@@ -334,9 +391,10 @@ export interface User {
   created: number
   passkeys: number
   totp: boolean
+  last_login: number | null // here in the browser
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
-// POST /api/keys {name, kind, owner?, scope?} -> {secret, key: Key}   the secret is shown once
+// POST /api/keys {name, kind, owner?, scope?, expires?} -> {secret, key: Key}   the secret is shown once
 // DELETE /api/keys/{id} -> {}
 export interface Key {
   id: string
@@ -347,7 +405,25 @@ export interface Key {
   hint: string // "hal_ab12…9f"
   created: number
   last_used: number | null
+  expires: number | null // null: never
   tokens_month: number
+}
+// GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
+export interface Usage {
+  since: number
+  total: { input: number; output: number; requests: number }
+  rows: UsageRow[] // use of an API key is in its own row and in its owner's
+}
+export interface UsageRow {
+  kind: 'user' | 'key' | 'service'
+  id: string
+  name: string
+  owner: string // of an API key
+  removed: boolean // everything of this kind that is gone, together
+  input: number
+  output: number
+  requests: number
+  last_used: number | null
 }
 // GET /api/usage/me -> {tokens_month, requests_month}
 
@@ -377,6 +453,33 @@ export interface Metrics {
   pool_used: number | null // percent of conversation memory
   cache_hit: number | null // percent of prompt text reused
 }
+// ---- Chats: each person's own, kept in the encrypted area ----
+// GET /api/chats          -> SavedChat[], newest first. DELETE removes them all.
+// GET /api/chats/{id}     -> {messages}
+// PUT /api/chats/{id} {title, messages} -> {}   the browser picks the id: 32 hex digits
+// DELETE /api/chats/{id}  -> {}
+export interface SavedChat { id: string; title: string; updated: number }
+
+// GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
+export interface SpeedTest {
+  step: string | null // what the running test does; null: none runs
+  error: string // why the last one failed
+  results: Score[] // newest first
+}
+export interface Score {
+  at: number
+  engine: string
+  version: string
+  model: string
+  npu: boolean // helper models ran on the NPU beside it
+  power: string | null // PowerModes.modes[].id
+  iommu: boolean
+  read_tps: number
+  read_tokens: number
+  write_tps: number
+  write_tokens: number
+}
+
 // GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 

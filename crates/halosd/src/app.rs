@@ -15,7 +15,10 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, https, jobs, live, loom, machine, models, recovery, updates};
+use crate::{
+    auth, autosave, chats, engines, health, https, jobs, live, loom, machine, models, recovery,
+    speed, updates,
+};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -136,13 +139,21 @@ pub struct App {
     pub web: Mutex<Option<auth::Web>>,
     /// Requests counted since the last save. See auth::Web.
     pub usage_changed: AtomicBool,
+    pub usage: crate::usage::Usage,
     pub jobs: jobs::Jobs,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
+    pub health: health::Health,
+    pub chats: chats::Chats,
+    pub autosave: autosave::Autosave,
+    pub speed: speed::Speed,
     pub updates: updates::Updates,
     pub programs: loom::Programs,
+    pub shares: crate::shares::Shares,
+    pub newer: crate::newer::Newer,
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
+    pub iommu: crate::iommu::Pretend,
     pub https: https::Https,
     pub mail: crate::mail::Mail,
     pub network: crate::network::Network,
@@ -158,13 +169,21 @@ impl App {
             env,
             web: Mutex::new(None),
             usage_changed: AtomicBool::new(false),
+            usage: Default::default(),
             jobs: Default::default(),
             engine: Default::default(),
             machine: Default::default(),
+            health: Default::default(),
+            chats: Default::default(),
+            autosave: Default::default(),
+            speed: Default::default(),
             updates: Default::default(),
             programs: Default::default(),
+            shares: Default::default(),
+            newer: Default::default(),
             recovery: Default::default(),
             live: Default::default(),
+            iommu: Default::default(),
             https: Default::default(),
             mail: Default::default(),
             network: Default::default(),

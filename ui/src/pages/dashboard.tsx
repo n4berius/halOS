@@ -4,7 +4,8 @@ import { CHARTS, LineChart } from '../charts'
 import { Progress, StartStop, use } from '../engine'
 import { bytes, duration } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, Wait, left, part } from '../ui'
+import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, Wait, left, part } from '../ui'
+import { Tally } from './usage'
 
 export function Dashboard() {
   const { overview } = useStore()
@@ -23,6 +24,7 @@ export function Dashboard() {
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
           <a class="b" href="#/credentials/keys">Create an API key</a>
         </section>
+      <Tally />
       <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
       <LineChart def={CHARTS.system[0]} points={points} range="1h" />
       {/* Memory, power and temperature, where there is room for them. */}
@@ -40,6 +42,7 @@ function Status({ e }: { e: EngineSummary }) {
         <div class="big">{e.model?.name}</div>
         <p class="mut" style={{ marginTop: '6px' }}>{e.state === 'running' ? 'Ready to answer.' + (e.since ? ' Running for ' + duration(Date.now() / 1000 - e.since) + '.' : '') : e.state === 'stopped' ? 'Start it to chat or connect apps.' : ''}</p>
       </div>
+      {e.model?.refusals_removed && <RemovedBanner />}
       <Progress e={e} />
       <div class="r">
         {e.state === 'running' && <a class="b p" href="#/chat">Open chat</a>}

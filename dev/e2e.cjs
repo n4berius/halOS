@@ -11,9 +11,10 @@
 //   E2E_HEADED=1                     show the browser
 'use strict'
 const { chromium } = require('playwright')
-const { spawn } = require('child_process')
+const { execFileSync, spawn } = require('child_process')
 const fs = require('fs')
 const net = require('net')
+const os = require('os')
 const path = require('path')
 
 const PASSWORD = 'correct horse battery'
@@ -108,8 +109,16 @@ async function startAll(more = {}) {
   return { base: 'http://127.0.0.1:' + port, hf: 'http://127.0.0.1:' + hf, stop, log: () => lines.join('').slice(-4000) }
 }
 
+// A pretend NAS with a few models. See dev/bin/mount.
+function nas() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'halos-nas-'))
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+  execFileSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import shares_test; shares_test.fill(sys.argv[2])', __dirname, path.join(dir, 'nas')], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
+  return dir
+}
+
 async function main() {
-  let own = process.env.E2E_BASE ? null : await startAll()
+  let own = process.env.E2E_BASE ? null : await startAll({ FAKE_SHARES: nas() })
   const base = process.env.E2E_BASE || own.base
   const hf = process.env.E2E_HF || own?.hf
   const speed = async (rate) => { if (hf) await fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify({ rate }) }) }
@@ -185,6 +194,8 @@ async function main() {
     })
 
     const chat = async (text) => {
+      const menu = button(page, 'Menu')
+      if (await menu.isVisible()) await menu.click()
       await at.nav(page, 'Chat').click()
       await at.message(page).fill(text)
       const before = await at.replies(page).count() // an earlier reply in the same chat is already done
@@ -199,6 +210,68 @@ async function main() {
     await step('Chat, and see the answer stream in', async () => {
       const reply = await chat('Hello there')
       check(reply.length > 40, 'The reply is too short: ' + reply)
+    })
+
+    // What the chat says about its tokens: context, speed, in, out.
+    const counts = async () => {
+      const text = await page.locator('.use summary').innerText()
+      const [, context, , read, wrote] = text.match(/Context (under 1|\d+)%\s+([\d.,]+) tokens\/s\s+([\d.,]+K?) in\s+([\d.,]+K?) out/) ?? []
+      check(context && read !== '0' && wrote !== '0', 'The numbers of the chat are missing: ' + text)
+      return text
+    }
+    const number = async (name) => Number((await page.locator('.use dl > div').filter({ hasText: name }).locator('dd').innerText()).split(' ')[0].replaceAll(',', ''))
+
+    await step('Reload: the chat is among the past ones, and goes on', async () => {
+      await page.reload()
+      await visible(at.message(page))
+      check(await at.replies(page).count() === 0, 'A reload starts a new chat')
+      await button(page, 'Past chats').click()
+      await button(page, 'Open Hello there').click()
+      await visible(at.reply(page))
+      await counts()
+      await page.locator('.use summary').click()
+      const [read, wrote] = [await number('Tokens in'), await number('Tokens out')]
+      await chat('And again')
+      await counts()
+      check(await number('Tokens in') > read && await number('Tokens out') > wrote, 'The numbers must grow with the chat')
+      check(await number('Context used') < await number('Tokens in') + await number('Tokens out'), 'The context holds each message once')
+      await button(page, 'Past chats').click()
+      await visible(button(page, 'Open Hello there').first())
+      check(await button(page, 'Open Hello there').count() === 1, 'The chat that went on is there once')
+      await button(page, 'Delete Hello there').click()
+      await at.dialogOk(page, 'Delete').click()
+      await visible(page.getByText('None yet.'))
+      await button(page, 'Back to chat').click()
+    })
+
+    await step('On a phone: the message box stays above the keyboard, and only the messages scroll', async () => {
+      const size = page.viewportSize()
+      await page.setViewportSize({ width: 360, height: 740 })
+      await chat('Hello from a phone')
+      await page.setViewportSize({ width: 360, height: 400 }) // what a keyboard leaves
+      await until('the box to be in sight', 5, () => page.evaluate(() => {
+        const box = document.querySelector('.ask form').getBoundingClientRect(), list = document.querySelector('.msgs')
+        const root = document.documentElement
+        return box.bottom <= innerHeight && root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth && list.clientHeight > 100 && list.scrollHeight - list.scrollTop - list.clientHeight < 5
+      }))
+      await page.setViewportSize(size)
+      await button(page, 'New chat').click()
+    })
+
+    await step('Send a picture', async () => {
+      await button(page, 'Picture').click()
+      await visible(dialog(page).getByText(/more memory/))
+      await at.dialogOk(page, 'Open the settings').click()
+      const row = at.setting(page, 'HALOGEN_VISION_TOWER')
+      await row.getByRole('switch').click()
+      await at.apply(page).click()
+      await visible(at.engineState(page, /^(Installing|Starting)$/))
+      await visible(at.engineState(page, 'Running'), 90)
+      await at.nav(page, 'Chat').click()
+      await page.getByLabel('Pictures').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await visible(button(page, 'Remove picture 1'))
+      await chat('What is this?')
+      await visible(page.getByRole('img', { name: 'Picture 1' }))
     })
 
     let value
@@ -228,11 +301,87 @@ async function main() {
       })
     }
 
+    if (own) await step('A million tokens: the note, the memory, and back', async () => {
+      await page.goto(base + '/#/engines/halogen/settings')
+      const row = at.setting(page, 'HALOGEN_CTX')
+      await at.settingInput(row).selectOption('1048576')
+      await visible(row.getByText(/YaRN/))
+      await sleep(800)
+      await shot('million-tokens')
+      await button(page, 'Discard').click()
+      await row.getByText(/YaRN/).waitFor({ state: 'detached' })
+      await at.setting(page, 'HALOGEN_CACHE_DIR').scrollIntoViewIfNeeded()
+      await shot('disk-cache')
+    })
+
+    await step('Turn the IOMMU off later, then not after all', async () => {
+      await page.goto(base + '/#/engines/halogen/hardware')
+      const card = page.getByRole('button', { name: /IOMMU off/ })
+      await card.click()
+      await visible(dialog(page).getByText(/Less protection/))
+      await shot('iommu-dialog')
+      await dialog(page).getByRole('radio', { name: 'Restart at a time I choose' }).check()
+      await at.dialogOk(page, 'Restart later').click()
+      await visible(page.getByText('The IOMMU is turned off at the next restart of the machine.'))
+      await shot('iommu-waits')
+      await button(page, 'Don’t change it').click()
+      await page.getByText('The IOMMU is turned off at the next restart').waitFor({ state: 'detached' })
+      check(await card.getAttribute('aria-pressed') === 'false', 'The IOMMU should still be on')
+    })
+
+    if (own) await step('Copy a model from a share, after a wrong password', async () => {
+      await page.goto(base + '/#/models/share')
+      await button(page, 'Connect a share').click()
+      await dialog(page).getByLabel('Server').fill('nas')
+      await dialog(page).getByLabel('Shared folder').fill('llm')
+      await dialog(page).getByLabel(/^Name/).fill('tester')
+      await dialog(page).getByLabel(/^Password/).fill('wrong')
+      await at.dialogOk(page, 'Connect').click()
+      await visible(dialog(page).getByText(/doesn't accept this name and password/))
+      await shot('share-refused')
+      await dialog(page).getByLabel(/^Password/).fill('secret')
+      await at.dialogOk(page, 'Connect').click()
+      await visible(page.getByRole('heading', { name: 'llm on nas' }))
+      await visible(button(page, 'My tune'))
+      await shot('share-top')
+      await button(page, 'My tune').click()
+      await visible(button(page, /^Copy /))
+      await shot('share-model')
+      await button(page, /^Copy /).click()
+      await visible(at.finished(at.card(page, 'qwen38-27b-ht4')), 60)
+      await shot('share-copied')
+    })
+
+    if (own) await step('A newer version of a model: update it, then go back', async () => {
+      const fake = (body) => fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify(body) })
+      const repo = 'loom-examples/Qwen3-4B-loom'
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('searchbox').fill(repo)
+      await button(page, 'Search').click()
+      await button(page, /^Download/).click()
+      await visible(at.finished(at.card(page, 'Qwen3-4B-loom')), 60)
+      await fake({ publish: repo })
+      await page.goto(base + '/#/models/installed')
+      await button(page, 'Check for newer versions').click()
+      await button(page, 'Update Qwen3-4B-loom').click()
+      await visible(dialog(page).getByText(/to download/))
+      await shot('model-update')
+      await at.dialogOk(page, 'Download').click()
+      await visible(at.finished(at.card(page, 'Qwen3-4B-loom, newer version')), 60)
+      await page.goto(base + '/#/models/installed')
+      await visible(page.getByText(/The version before is still here/))
+      await shot('model-updated')
+      await button(page, 'Go back to the earlier Qwen3-4B-loom').click()
+      await at.dialogOk(page, 'Go back').click()
+      await visible(button(page, 'Update Qwen3-4B-loom'))
+    })
+
     await step('Create an API key', async () => {
       await at.nav(page, 'Credentials').click()
       await at.tab(page, 'API keys').click()
       await at.createKey(page).click()
       await at.dialogName(page).fill('test app')
+      await page.getByLabel('Stops working').selectOption('7')
       await at.dialogOk(page, 'Create').click()
       await visible(at.secret(page))
       secret = (await at.secret(page).innerText()).trim()
@@ -248,8 +397,32 @@ async function main() {
         const none = await program()
         check(none.status === 401, 'Without a key: ' + none.status + ', expected 401')
       })
+      await step('Token totals on the dashboard, and by key in Reporting', async () => {
+        await page.goto(base + '/#/credentials/keys')
+        await visible(at.row(page, 'test app').getByText(/^[A-Z][a-z]{2} \d+, \d{4}$/))
+        await shot('keys')
+        await page.goto(base + '/#/dashboard')
+        await visible(page.getByRole('heading', { name: 'Tokens so far' }))
+        await shot('dashboard-tokens')
+        await page.getByRole('link', { name: 'See who used them' }).click()
+        await button(page, 'API keys').click()
+        await visible(at.row(page, 'test app'))
+        await button(page, 'Users').click()
+        const names = async () => page.locator('table tbody th').allInnerTexts()
+        await button(page, 'Name').click()
+        const up = await names()
+        await visible(page.locator('th[aria-sort=ascending]'))
+        await button(page, 'Name').click()
+        check(up.join() === (await names()).reverse().join(), 'The order did not turn around: ' + up)
+        await shot('tokens')
+        await page.setViewportSize({ width: 390, height: 844 })
+        await visible(page.getByLabel('Sort by'))
+        await shot('tokens-phone')
+        await page.setViewportSize({ width: 1280, height: 900 })
+      })
     }
     await step('Revoke the key', async () => {
+      await page.goto(base + '/#/credentials/keys')
       await at.revoke(at.row(page, 'test app')).click()
       await at.dialogOk(page, 'Revoke').click()
       await at.row(page, 'test app').waitFor({ state: 'detached' })
@@ -280,8 +453,64 @@ async function main() {
       await visible(button(page, 'Check and save'))
     })
 
+    if (!MOCK) await step('A search shows what an engine here runs, and the rest on request', async () => {
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('searchbox').fill('qwen')
+      await button(page, 'Search').click()
+      const others = page.getByText('No engine for it', { exact: true })
+      await visible(button(page, 'Show them'))
+      check(await others.count() === 0, 'Models without an engine show at once')
+      await shot('search')
+      await button(page, 'Show them').click()
+      await visible(others.first())
+      await shot('search-all')
+      await button(page, 'Hide them').click()
+      check(await others.count() === 0, 'They should be hidden again')
+      await page.getByRole('searchbox').fill('')
+      await visible(page.getByRole('heading', { name: 'From community makers' }))
+    })
+
+    const WARNING = 'WARNING: This model has had its refusals removed'
+    if (!MOCK) await step('Community makers fold, show five first, and scroll', async () => {
+      await page.goto(base + '/#/models/find')
+      const maker = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*johnlockejrr/ }) })
+      const rows = maker.getByRole('button', { name: /^See versions/ })
+      await visible(rows.first())
+      check(await rows.count() === 5, 'Not five at first: ' + await rows.count())
+      await shot('makers')
+      await maker.getByRole('button', { name: /^Show \d+ more$/ }).click()
+      check(await rows.count() > 5, 'Show more shows no more')
+      await shot('makers-all')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await shot('makers-phone')
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await maker.getByRole('button', { name: /johnlockejrr/ }).first().click()
+      check(await rows.first().isHidden(), 'It does not fold')
+    })
+    if (!MOCK) await step('A model without refusals: the banner, and a warning to accept', async () => {
+      await page.goto(base + '/#/models/recommended')
+      const card = page.locator('section').filter({ hasText: WARNING })
+      await visible(card.getByRole('heading', { name: 'NemoChonk Nano', exact: true }))
+      await shot('refusals-card')
+      await card.getByRole('button', { name: /^Download/ }).click()
+      const ok = at.dialogOk(page, 'Accept and download')
+      check(await ok.isDisabled(), 'It can be downloaded without accepting')
+      await dialog(page).getByRole('checkbox').check()
+      await shot('refusals-dialog')
+      await ok.click()
+      await visible(at.finished(at.card(page, 'NemoChonk Nano')), 90)
+      await page.goto(base + '/#/models/installed')
+      await visible(page.getByText(/^Accepted by halos_admin on/))
+      await shot('refusals-installed')
+      await button(page, 'Use NemoChonk Nano').click()
+      await at.dialogOk(page, 'Switch').click()
+      await visible(page.getByText('Ready to answer.', { exact: false }), 90)
+      await visible(page.getByText(WARNING).first())
+      await shot('refusals-dashboard')
+    })
+
     await step('Add a user and sign in as them', async () => {
-      await at.tab(page, 'Users').click()
+      await page.goto(base + '/#/credentials/users')
       await at.addUser(page).click()
       await at.dialogName(page).fill(USER.name)
       await at.dialogPassword(page).fill(USER.password)
@@ -289,6 +518,7 @@ async function main() {
       await visible(at.row(page, USER.name))
       await at.account(page).click()
       await at.signOut(page).click()
+      check((await at.name(page).inputValue()) === '' && !(await page.content()).includes('halos_admin'), 'The sign-in page names the main admin')
       await visible(at.signInTitle(page))
       await at.name(page).fill(USER.name)
       await at.password(page).fill(USER.password)
@@ -297,6 +527,7 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,My access', 'A user should see only Chat and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
+      if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })
 
     if (own) {
@@ -311,6 +542,7 @@ async function main() {
         await at.account(page).click()
         await at.signOut(page).click()
         await system()
+        await at.tab(page, 'Email alerts').click()
         await panel('Alerts by email').getByRole('button', { name: 'Set up' }).click()
         await dialog(page).getByLabel('Your mail service').selectOption('gmail')
         await visible(dialog(page).getByLabel('App password'))
@@ -324,13 +556,15 @@ async function main() {
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
       })
       await step('Change the address: the page moves there by itself', async () => {
+        await at.tab(page, 'Network').click()
         await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()
         await dialog(page).getByLabel('How this machine gets its address').selectOption('fixed')
         await dialog(page).getByLabel('Address', { exact: true }).fill('127.0.0.2/8')
         await at.dialogOk(page, 'Change').click()
-        await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system$/)
+        await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system\/network$/)
         await visible(at.signInTitle(page))
         await system()
+        await at.tab(page, 'Network').click()
         await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
       })
     }

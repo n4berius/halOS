@@ -1,4 +1,4 @@
-//! One file with every setting, locked with a password the user picks. Models aren't in it, since
+//! One file with every setting, locked with a password the user picks. Chats aren't in it, nor models, since
 //! they can be downloaded again, and neither is halos_admin's password, which is the machine's.
 
 use std::collections::BTreeMap;
@@ -45,6 +45,8 @@ struct Content {
     engines: BTreeMap<String, String>,
     #[serde(default)]
     https: Option<https::Saved>,
+    #[serde(default)]
+    usage: Option<crate::usage::Totals>,
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
@@ -126,6 +128,7 @@ fn collect(app: &App) -> Answer<Content> {
         models,
         engines,
         https: https::read(app)?,
+        usage: Some(crate::usage::to_keep(app)?),
     })
 }
 
@@ -171,7 +174,7 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     }
 
     let mut conf = c.config;
-    let mut missing: BTreeMap<String, String> = BTreeMap::new();
+    let mut missing: BTreeMap<String, Model> = BTreeMap::new();
     let mut start = conf.active.take();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
@@ -181,12 +184,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         for m in wanted.into_iter().filter_map(|id| e.any_model(id).ok()) {
             if !models::installed(app, &e, m) {
                 ready = false;
-                missing.insert(m.id.clone(), m.name.clone());
+                missing.insert(m.id.clone(), m.clone());
             }
         }
         for m in added_models(&app.env.secure, &e.id) {
             if !models::installed(app, &e, &m) {
-                missing.insert(m.id, m.name);
+                missing.insert(m.id.clone(), m);
             }
         }
         if !ready && start.as_deref() == Some(e.id.as_str()) {
@@ -199,6 +202,10 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         w.put_back(c.web);
         Ok(())
     })?;
+    if let Some(u) = c.usage {
+        crate::usage::put_back(app, u)?;
+    }
+    crate::usage::sweep(app)?;
     if let Some(h) = c.https {
         https::write(app, &h)?;
         https::load(app)?;
@@ -212,8 +219,11 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         engines::launch(app, &id)?;
     }
     let missing: Vec<_> = missing
-        .into_iter()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .into_values()
+        .map(|m| {
+            let removed = m.refusals_removed();
+            json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed })
+        })
         .collect();
     Ok(json!({ "missing": missing }))
 }
@@ -221,6 +231,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
 #[derive(Deserialize)]
 pub struct Make {
     password: String,
+}
+
+/// The file as it is saved.
+pub fn sealed(app: &App, password: &str) -> Answer<Vec<u8>> {
+    let s = seal(&collect(app)?, password)?;
+    Ok(serde_json::to_vec(&s).map_err(anyhow::Error::from)?)
 }
 
 pub async fn make(
@@ -276,6 +292,7 @@ mod tests {
             models: BTreeMap::new(),
             engines: BTreeMap::new(),
             https: None,
+            usage: None,
         };
         let mut s = seal(&content, "a password").unwrap();
         assert!(!serde_json::to_string(&s).unwrap().contains("secret"));

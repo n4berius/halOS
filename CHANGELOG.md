@@ -9,7 +9,37 @@
 - An admin can take both off a user's account, and the menu on the display takes them off halos_admin.
 - **Security:** a new password for halos_admin ends the sign-ins that used the old one. Until someone has chosen a password, only the local network can open halOS.
 - Uses the whole width of a large screen, with a chat beside every page that you can hide.
+- Answers at http://halos.local, so you don't need to look up its address.
+- Warns when an NVMe drive wears out or fails, or when the machine stays too hot.
+- Measures how fast your model reads and writes, under Reporting.
+- Keeps your chats, encrypted and only for you, and lets models that can see read pictures.
+- Saves a settings backup to your SMB or NFS share every day or every week, locked with a password you choose. It warns if one fails.
+- Shows in Chat how full the model's context is, how fast it writes, and the tokens in and out of the conversation.
+- Fits phones: Chat keeps the message box above the keyboard, and only the messages scroll.
+- Sorts the System page into tabs.
 - Has a logo, and a button to report an issue.
+- Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
+- Is called halOS in the machine's own start menu too if it was installed before 0.0.4. That said Fedora.
+- Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
+- Copies models you already have from an SMB or NFS share, under Models. It checks them like a download and only reads from the share.
+- Can keep conversations on the drive, so that long ones go on quickly after the engine restarts. A switch and a size in Halogen's settings, off by default because the files aren't encrypted.
+- Conversations of up to a million tokens with Qwen3.8-Flash-Next and Qwen4-35B-A3B. Halogen's settings show the memory it takes, and halOS sets YaRN by itself for the model that needs it.
+- Offers Halogen's 5-bit Qwen4-35B-A3B (ht5), which stays closer to the original model, beside the 4-bit one (ht4). Files that both use download once and take their space once.
+- Counts the tokens the models read and wrote, on the dashboard and under Reporting, for each user, API key and service token. The totals start with this version and stay over restarts and engine changes.
+- API keys and service tokens can expire on a day you choose, and users show when they last signed in.
+- The sign-in page no longer fills in or names the main admin once the password is set.
+- Asks for the same confirmation before copying a model without refusals from a share.
+- Shows the models an engine on this machine runs when you search, and the others on request.
+- Keeps a model usable when an engine update names a newer version of it.
+- Shows the start menu for five seconds on machines installed before 0.0.4 too.
+- Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
+
+## 0.0.5
+
+- Warns about models that had their refusals removed, such as abliterated, uncensored or heretic ones: a red banner wherever such a model shows, also in Chat, and a warning an admin accepts before the download or the first start. halOS tells them by their name, tags and model card. A model that runs already keeps running.
+- Shows each model under the name its maker gave it.
+- Folds each community maker away, shows five models first, and scrolls the rest.
+- Says which engine a model runs on.
 
 ## 0.0.4
 
