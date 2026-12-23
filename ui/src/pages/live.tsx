@@ -50,7 +50,7 @@ function Installed() {
 }
 
 function Failed({ job }: { job: Job }) {
-  return <div class="note er" role="alert"><b>{job.what === 'install' ? 'halOS was not installed.' : 'Models and settings were not moved.'}</b>{job.log.filter((l) => l.trim()).slice(-4).map((l, i) => <div key={i} class="sm">{l}</div>)}</div>
+  return <div class="note er" role="alert"><b>{job.what === 'install' ? 'halOS was not installed.' : 'Models and settings were not moved.'}</b>{job.log.filter((l) => l.trim()).slice(-12).map((l, i) => <div key={i} class="sm">{l}</div>)}</div>
 }
 
 export function LivePanel() {
