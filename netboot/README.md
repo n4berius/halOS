@@ -13,7 +13,7 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 3. Go back to the main menu and choose **Custom URL Menu**, then **Run halOS without installing it**.
 
-The display then shows the machine's address and a password for `halos_admin`, new at every start.
+The display then shows the machine's address. Open it in a browser: no password is needed until you choose one, so anyone on your network can use it too.
 
 ### From your own netboot.xyz server
 
@@ -30,9 +30,9 @@ set custom_url https://github.com/n4berius/halOS/releases/download/edge
 
 ## From a USB drive instead
 
-`halos-live.img` does the same without netboot.xyz, an address to type, or a network while it starts. It also starts with Secure Boot on when a machine trusts only Microsoft's newer 2023 key, which netboot.xyz's signed image doesn't. Write it to a USB drive of 2 GB or more, start the machine from that, and choose **Run halOS without installing it**. The whole system is copied into memory, so the drive can be unplugged once the display shows the address.
+The USB image of the [latest release](https://github.com/n4berius/halOS/releases/latest) does the same without netboot.xyz, an address to type, or a network while it starts. It also starts with Secure Boot on when a machine trusts only Microsoft's newer 2023 key, which netboot.xyz's signed image doesn't. Write it to a USB drive of 2 GB or more, start the machine from that, and choose **Run halOS without installing it**. The whole system is copied into memory, so the drive can be unplugged once the display shows the address. Leave it in for an install: the halOS image to install is on it too. Without the drive, an install downloads it.
 
-The image isn't published yet. `sudo netboot/build.sh <any address>` makes it in `output/netboot`.
+`sudo netboot/build.sh <any address>` makes it too, as `output/netboot/halos-live.img`.
 
 ## What is kept
 
@@ -56,4 +56,4 @@ There are no updates in this mode. Every start from the network loads the newest
 
 `build.sh` takes the halOS image as it is. `vmlinuz` is its kernel. `initrd.img` is a small first system that downloads `rootfs.squashfs`, the whole image in one compressed file, checks its hash and starts it with changes going to memory. `shimx64.efi` is Fedora's signed loader for machines with Secure Boot on.
 
-`halos-live.img` has the same kernel, `initrd.img` and Fedora loaders on one partition, and `rootfs.squashfs` on a second one. `netboot/usb` puts it together.
+`halos-live.img` has the same kernel, `initrd.img` and Fedora loaders on one partition, and `rootfs.squashfs` on a second one. A third holds the halOS image for installs. `netboot/usb` puts it together.

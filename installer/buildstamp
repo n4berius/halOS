@@ -1,6 +1,0 @@
-[Main]
-Product=halOS
-Version=45
-BugURL=https://github.com/n4berius/halOS/issues
-IsFinal=True
-UUID=202612230000.x86_64

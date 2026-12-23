@@ -1,19 +1,24 @@
 # What's new
 
-## 0.0.3
+## 0.0.4
 
-- Installs from a browser: pick the drive and a password there, and restart when it is done.
-- Installs on a drive that still has LVM, RAID or swap of an earlier system on it, which failed with "Device or resource busy".
+- Installs from a browser: pick the drive there, and restart when it is done.
 - Has a place for your Hugging Face token, under Credentials. It is checked when you save it. If a model asks for its terms to be accepted, halOS says where.
 - Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.
 - Shows and changes the machine's address in the browser. If the new address doesn't work, the old one comes back by itself.
 - Goes back to the version before an update, for halOS and for each engine.
 - Moves to HTTPS by itself when you open its name. The machine's address stays on http, as a way in if the certificate fails.
 - Keeps the last week of its charts over a restart.
-- Runs from a USB drive without being installed or needing a network to start, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
+- Shows a start menu for five seconds, where you can pick the version before the last update. The machine's own boot list calls it halOS.
+- Installs on a drive that still has LVM, RAID or swap of an earlier system on it, which failed with "Device or resource busy".
+- Offers only releases as updates. Machines got every tested build before.
+- Asks at the start of an install whether to set it up in a browser or on the display.
+- Asks for no password on the display. The first visit to the page sets it, and a reinstall that keeps the data keeps it.
+- Opens without a password while you only try halOS, until you choose one.
 - Fixes installing from the browser and from the display after a network start, which always failed. If an install fails, the page shows why.
-- **Security:** a model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
-- **Security:** API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
+- Has one USB drive for both: it installs halOS, or runs it without installing. Neither needs the internet, and both also start on machines whose Secure Boot trusts only Microsoft's 2023 key.
+- **Security, in 0.0.1 and 0.0.2:** a Loom model package made to do harm could write files outside its own folder. Downloads now refuse such packages. Update before you download models from makers you don't know.
+- **Security:** the engine answers only halOS itself, no longer the whole network. API keys reach only the model API of an engine, and pages of other programs on the same address can't change anything in halOS.
 
 ## 0.0.2
 

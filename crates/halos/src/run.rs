@@ -296,12 +296,28 @@ pub fn boot() -> Result<()> {
         live::tidy();
         (models, vault::open_with_tpm())
     };
+    // Machines installed before 0.0.4 don't have it. No reason to fail a start either.
+    if !live::is_live()
+        && let Err(e) = start_menu()
+    {
+        eprintln!("the start menu couldn't be set up: {e:#}");
+    }
     // Balanced until the settings can be read. Not having modes is no reason to fail a start.
     let mode = config::load().map(|c| c.power_mode).unwrap_or_default();
     if power::status().modes.contains(&mode) {
         power::set(mode)?;
     }
     models.and(vault)
+}
+
+/// The start menu shows for one second otherwise, too short to pick the version before.
+fn start_menu() -> Result<()> {
+    let ours = fs::read("/usr/share/halos/start-menu.cfg")?;
+    let place = Path::new("/boot/grub2/custom.cfg");
+    if fs::read(place).is_ok_and(|now| now == ours) {
+        return Ok(());
+    }
+    system::write_file(place, &ours, 0o644)
 }
 
 pub fn mount_models() -> Result<()> {

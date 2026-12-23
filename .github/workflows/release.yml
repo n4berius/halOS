@@ -1,5 +1,6 @@
 name: Release
-# Publishes the USB image of an Image run that passed its test, as the version in Cargo.toml.
+# Publishes an Image run that passed its test, as the version in Cargo.toml: the USB image as a
+# release, and the system image as the update that installed machines get.
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +11,7 @@ on:
 permissions:
   actions: read
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -36,9 +38,21 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           gh run download "$RUN" -n halos-usb-image -D usb
-          mv usb/halos.iso "halos-$version.iso"
-          sha256sum "halos-$version.iso" > "halos-$version.iso.sha256"
+          mv usb/halos.img "halos-$version.img"
+          sha256sum "halos-$version.img" > "halos-$version.img.sha256"
           awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
           grep . notes.md > /dev/null || { echo "CHANGELOG.md says nothing about $version."; exit 1; }
-          gh release create "v$version" "halos-$version.iso" "halos-$version.iso.sha256" \
+          gh release create "v$version" "halos-$version.img" "halos-$version.img.sha256" \
             --target "$COMMIT" --title "halOS $version" --notes-file notes.md
+      # Last, so that the release notes are there when machines see the update.
+      - name: Offer it to installed machines and network installs
+        env:
+          TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.built.outputs.commit }}
+        run: |
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          # As it is, so that a machine installed from this USB image isn't offered it as an update.
+          for tag in "$version" edge; do
+            skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos:$version-${COMMIT::7}" "docker://ghcr.io/n4berius/halos:$tag"
+          done

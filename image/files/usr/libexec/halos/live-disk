@@ -1,5 +1,5 @@
 #!/bin/bash
-# When halOS runs from the network: installs it on a disk, or prepares a disk for models and
+# When halOS runs from the network or a USB drive: installs it on a disk, or prepares a disk for models and
 # settings only. Usage: live-disk install|data [file with the answers]
 # Without answers it asks on the terminal. It changes no disk before the user agreed to it.
 set -euo pipefail
@@ -19,18 +19,27 @@ cleanup() {
   # bootc keeps the new system mounted here too.
   if mountpoint -q /run/bootc/storage; then umount /run/bootc/storage || true; fi
   if mountpoint -q "$root"; then umount -R "$root" || umount -Rl "$root"; fi
+  if mountpoint -q "$work/image"; then umount "$work/image" || umount -l "$work/image"; fi
   rm -rf --one-file-system "$work"
 }
 trap cleanup EXIT
 
-export HALOS_LIVE="$what"
+# The USB drive carries the image, so an install needs no internet. If it was unplugged, the image
+# comes from the network.
+carried=/dev/disk/by-partlabel/halos-image
+if [ "$what" = install ] && [ -e "$carried" ]; then
+  mkdir "$work/image"
+  mount -o ro "$carried" "$work/image"
+  source="oci:$work/image:edge"
+fi
+
 if [ $# -gt 1 ]; then
   # Another source can only be named by root, which writes this file. The tests use it.
   other="$(sed -n 's/^source=//p' "$2")"; source="${other:-$source}"
   export HALOS_ANSWERS="$2"
 fi
-"$here/plan" "$work/plan"
-{ read -r disk; read -r keep; read -r hash; read -r kargs; } < "$work/plan"
+"$here/plan" "$what" "$work/plan"
+{ read -r disk; read -r keep; read -r kargs; } < "$work/plan"
 # By number, as in plan: 1 EFI, 2 boot, 3 root, 4 halos-secure, 5 halos-models.
 part() { lsblk -nrpo PARTN,PATH "/dev/$disk" | awk -v n="$1" '$1 == n { print $2 }'; }
 
@@ -39,25 +48,44 @@ if [ "$what" = install ]; then
   mkfs.vfat -F 32 "$(part 1)" > /dev/null
   mkfs.xfs -q -f "$(part 2)"
   mkfs.xfs -q -f "$(part 3)"
+  # The new partitions can still be on their way to udev. With the types named, mount guesses nothing.
+  udevadm settle
   mkdir "$root"
-  mount "$(part 3)" "$root"
-  mkdir "$root/boot"; mount "$(part 2)" "$root/boot"
-  mkdir "$root/boot/efi"; mount "$(part 1)" "$root/boot/efi"
+  mount -t xfs "$(part 3)" "$root"
+  mkdir "$root/boot"; mount -t xfs "$(part 2)" "$root/boot"
+  mkdir "$root/boot/efi"; mount -t vfat "$(part 1)" "$root/boot/efi"
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
   # Started by systemd itself: from a script in a service, as here, SELinux doesn't give bootc the
-  # rights it needs to label the new system.
-  systemd-run --quiet --collect --wait --pipe \
-    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
+  # rights it needs to label the new system. SELinux doesn't let systemd take over the display
+  # either, so what bootc says goes through a file.
+  said="$work/bootc.log"
+  : > "$said"
+  tail -n +1 -f "$said" &
+  follow=$!
+  ok=yes
+  systemd-run --quiet --collect --wait \
+    --property "StandardOutput=append:$said" --property "StandardError=append:$said" \
+    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root" || ok=no
+  sleep 1
+  kill "$follow"
+  [ "$ok" = yes ] || { echo "The new system couldn't be written to the disk."; exit 1; }
 
   # The admin account. What the image says about accounts stays as it is.
   system="$(find "$root/ostree/deploy/default/deploy" -mindepth 1 -maxdepth 1 -type d)"
   data="$root/ostree/deploy/default/var"
   # bootc can leave the finished system read-only.
   mount -o remount,rw "$root"
+  mount -o remount,rw "$root/boot"
+  cp /usr/share/halos/start-menu.cfg "$root/boot/grub2/custom.cfg"
   mkdir -p "$data/home"
   mount --bind "$data" "$system/var"
-  chroot "$system" useradd --create-home --groups wheel --password "$hash" halos_admin
+  # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it.
+  # Never with kept settings: they bring their owner's password, and here any visitor may have
+  # chosen one.
+  hash=""
+  [ "$keep" = yes ] || hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
+  chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   echo halos > "$system/etc/hostname"
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"
   umount "$system/var"

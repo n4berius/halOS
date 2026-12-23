@@ -6,11 +6,14 @@
 # Usage: tests/netboot/run.sh <folder with the network files> <new folder for the logs> [address]
 # With an address, the machine loads the files from there, and only the starts are tested.
 # With "usb" as the address, only the USB image is tested.
+# With "update", the folder holds the image of a newer version, named "edge". An older one, $FROM in
+# the public registry, is installed as people do it, updated to the newer one, and taken back.
 set -euo pipefail
 files="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
 address="${3:-http://10.0.2.2:8000}"
 only="${3:-}"
+[ "$only" != update ] || address=https://github.com/n4berius/halOS/releases/download/edge
 password=vm-test-password
 ipxe=https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz
 mkdir "$out/tpm" "$out/tftp" "$out/sb"
@@ -112,6 +115,39 @@ off() { # name of the logs
   timeout 180 tail --pid="$qemu" -f /dev/null || { shot "$1"; tail -n 60 "$out/$1.log"; echo "the machine didn't turn off" >&2; exit 1; }
 }
 
+version_of() { skopeo inspect "$@" | jq -r '.Labels["org.opencontainers.image.version"]'; }
+runs() { # name of the logs, version: waits until the machine has restarted into it
+  for _ in $(seq 150); do
+    if [ "$(remote halos version 2> /dev/null)" = "halOS $2" ]; then return; fi
+    sleep 4
+  done
+  shot "$1"; tail -n 100 "$out/$1.log"
+  remote "echo '$password' | sudo -S -p '' journalctl -b --no-pager -u 'halos*' -n 60" || true
+  echo "FAIL  the machine didn't restart into version $2" >&2; exit 1
+}
+update() {
+  local old new
+  skopeo copy -q --preserve-digests --dest-tls-verify=false "docker://ghcr.io/n4berius/halos:$FROM" docker://localhost:5000/halos:edge
+  old="$(version_of --tls-verify=false docker://localhost:5000/halos:edge)"
+  new="$(version_of "oci:$files:edge")"
+  echo "From $old to $new"
+  [ "$old" != "$new" ] || { echo "Both have the same version, so nobody could tell them apart." >&2; exit 1; }
+  from_net fresh; check fresh fresh; off fresh
+  [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
+  vm updated OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+  check updated "before $old"
+  skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$files:edge" docker://localhost:5000/halos:edge
+  check updated "update $new"; runs updated "$new"; check updated "after $new"
+  check updated "return $old"; runs updated "$old"; check updated "again $old"
+  off updated
+}
+
+if [ "$only" = update ]; then
+  update
+  [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
+  echo "All of it works."
+  exit
+fi
 if [ "$only" = usb ]; then
   usb
   [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
