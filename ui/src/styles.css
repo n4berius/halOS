@@ -1,7 +1,7 @@
 /* Colors, spacing and sizes live here as variables. Change the look in this block first. */
 :root {
   --bg: #f1f2f0; --pn: #fff; --ink: #15171b; --mut: #5a5f69; --ln: #dcded9; --ctl: #868b95;
-  --ac: #1f4ad6; --acs: #e6ecff; --btn: #1f4ad6; --btnh: #1839ac;
+  --halo: #2456e6; --ac: #1f4ad6; --acs: #e6ecff; --btn: #1f4ad6; --btnh: #1839ac;
   --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --fr: #e3e5e1;
   --ok: #0b6b2b; --okb: #dcf3e2; --wa: #7a4a00; --wab: #fdecc8; --er: #a81f22; --erb: #fde2e1;
   --side: #15171b; --side-hover: #25282e; --side-text: #c4c8d0; --code: #15171b; --code-text: #dfe2e8;
@@ -11,7 +11,7 @@
 }
 :root.dark {
   --bg: #101114; --pn: #1b1d21; --ink: #eef0f3; --mut: #a7adb8; --ln: #32353c; --ctl: #868b95;
-  --ac: #8ba8ff; --acs: #232d4d;
+  --halo: #7d9bff; --ac: #8ba8ff; --acs: #232d4d;
   --s1: #4b7bff; --s5: #6d737e; --fr: #2b2e34;
   --ok: #7fdc98; --okb: #17351f; --wa: #ffcf7a; --wab: #3d2d0d; --er: #ff9d99; --erb: #451b1c;
   color-scheme: dark;
@@ -56,6 +56,7 @@ h1:focus { outline: none; }
 .head .tools { position: relative; gap: 8px; margin-left: auto; }
 .gate { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px; background: #15171b; }
 .gate > .pn { width: 100%; max-width: 480px; padding: clamp(22px, 5vw, 40px); gap: 20px; }
+.nav .brand { --halo: #7d9bff; }
 .gate .brand { padding: 0; color: var(--ink); }
 
 .pn { background: var(--pn); border: 1px solid var(--ln); border-radius: var(--radius); padding: var(--pad); }
