@@ -32,12 +32,13 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 **Models and chat**
 - Recommends models that fit your machine's memory, and shows how much each one needs.
 - Downloads only what you pick, from Hugging Face, and checks every file.
-- Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
+- Shows when a model has a newer version, and updates it when you say so.
 - Copies models you already have from an SMB or NFS share.
+- Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
 - Runs engines in locked-down Podman containers without internet access. The first is [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages.
-- Uses the GPU, or the GPU with small helper models on the NPU.
+- Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.
 
 **Apps and people**
@@ -59,7 +60,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Runs [straight from the network](netboot/README.md) through netboot.xyz, or from a USB drive, without being installed.
 - Encrypts settings and keys. The machine's TPM unlocks them at every start. A recovery key does if the TPM can't.
 
-**Planned, not there yet:** more engines, updates for downloaded models, copying your own models from a network share, and turning the IOMMU off for more GPU speed.
+**Planned, not there yet:** more engines.
 
 The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password.
 

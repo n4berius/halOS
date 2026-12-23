@@ -1,6 +1,6 @@
 # What's new
 
-## 0.0.5
+## 0.0.6
 
 - Uses the whole width of a large screen, with a chat beside every page that you can hide.
 - Answers at http://halos.local, so you don't need to look up its address.
