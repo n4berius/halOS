@@ -12,8 +12,8 @@ ssh = ["sshpass", "-p", password, "ssh", "-o", "StrictHostKeyChecking=no", "-o",
 
 
 def screen():
-    # The text on the first console, without line ends.
-    r = subprocess.run([*ssh, "sudo -S -p '' cat /dev/vcs1"], input=password + "\n", capture_output=True, text=True)
+    # The text on the first console, without line ends. Signs that its font lacks are no valid text.
+    r = subprocess.run([*ssh, "sudo -S -p '' cat /dev/vcs1"], input=password + "\n", capture_output=True, text=True, errors="replace")
     return r.stdout
 
 

@@ -60,8 +60,10 @@ def main(a):
         s["up"] = a[4]
     else:
         stop(f"the stand-in doesn't know: {a}", 2)
-    with open(FILE, "w") as f:
+    # In one step: another call may be reading it.
+    with open(f"{FILE}.{os.getpid()}", "w") as f:
         json.dump(s, f)
+    os.replace(f.name, FILE)
 
 
 main(sys.argv[1:])

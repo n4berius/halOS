@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 MB = 1000 * 1000
 MIB = 1 << 20
 TOKEN = "hf_test"  # the one token that has access to gated repositories
+TOKENS = {TOKEN: "read", "hf_stranger": "write", "hf_fine": "fineGrained"}  # every other one is refused everywhere
 
 
 # ---- Files -------------------------------------------------------------------------------------
@@ -355,10 +356,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, {"tree": [{"path": k, "mode": "100644", "type": "blob", "size": f.size} for k, f in files.items()]})
             f = files.get("/".join(p[4:]))
             return self.send_data(200, f.data, "text/plain") if f and p[3] == GH_COMMIT else self.fail(404, "Not Found")
+        if self.token() and self.token() not in TOKENS:
+            return self.fail(401, "Invalid credentials in Authorization header")
         if p == ["api", "models"]:
             return self.search(q)
         if p[:2] == ["api", "whoami-v2"]:
-            return self.send_json(200, {"type": "user", "name": "tester"}) if self.token() == TOKEN else self.fail(401, "Invalid username or password.")
+            return self.send_json(200, {"type": "user", "name": "tester", "auth": {"type": "access_token", "accessToken": {"displayName": "halos", "role": TOKENS[self.token()]}}}) if self.token() in TOKENS else self.fail(401, "Invalid username or password.")
         if p[:2] == ["api", "models"] and len(p) >= 4:
             r = self.repo("/".join(p[2:4]))
             if not r:

@@ -313,9 +313,10 @@ export interface Key {
 // GET /api/usage/me -> {tokens_month, requests_month}
 
 // ---- Settings (admin) ----
-// GET /api/settings -> Settings    PUT /api/settings Partial<{hf_token: string}> -> {}    ("" clears it)
+// GET /api/settings -> Settings    PUT /api/settings Partial<{hf_token: string}> -> {}    (checked with Hugging Face first; "" clears it)
 export interface Settings {
   hf_token_set: boolean
+  hf_account: { name: string; role: 'read' | 'write' | 'fineGrained' | '' } | null // whose token it is
 }
 
 // ---- Metrics ----
