@@ -4,8 +4,13 @@
 # Without answers it asks on the terminal. It changes no disk before the user agreed to it.
 set -euo pipefail
 what="$1"
+# On the display, errors have to be on it too. Its service sends them to the log otherwise.
+[ $# -gt 1 ] || exec 2>&1
 here="$(dirname "$0")"
 grep -qw halos.live /proc/cmdline || { echo "halOS isn't running from the network." >&2; exit 1; }
+# The display and the web UI could both start one.
+exec 9> /run/halos/disk.lock
+flock -n 9 || { echo "An install or a move to a disk is being set up already, on the display or in a browser."; exit 1; }
 image="$(cat /usr/share/halos/image)"
 source="docker://$image"
 work="$(mktemp -d /run/halos/disk.XXXXXX)"
