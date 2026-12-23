@@ -1,0 +1,172 @@
+#!/bin/bash
+# Asks which disk to use and for the admin password, prepares the disk, and writes the rest of
+# the kickstart. Usage: plan <kickstart to write>
+#
+# The disk has five parts, found by name later on: halos-efi, halos-boot and halos-root are the
+# system, which a reinstall replaces. halos-secure (encrypted) and halos-models are the user's
+# data, which a reinstall can keep. Anaconda is told only about the first three.
+set -uo pipefail
+out="${1:?usage: plan <kickstart to write>}"
+export LC_ALL=C
+MIN_BYTES=100000000000
+PARTS=(halos-efi halos-boot halos-root halos-secure halos-models)
+
+say() { printf '%s\n' "$@"; }
+human() { numfmt --to=si --round=nearest --suffix=B --format='%.0f' "$1"; }
+changed="Nothing on any disk was changed."
+stop() {
+  say "" "$@" "" "$changed"
+  [ -z "$unattended" ] || exit 1
+  say "Press Enter to turn the machine off."
+  read -r _
+  systemctl poweroff
+  exit 1
+}
+ask() {
+  printf '%s ' "$1"
+  IFS= read -r REPLY || stop "No more input."
+}
+
+unattended="${HALOS_UNATTENDED:-}"
+declare -A answer=()
+answers="$(blkid -L HALOS_ANSWERS || true)"
+if [ -n "$unattended" ]; then
+  [ -n "$answers" ] || stop "The unattended install needs a volume labelled HALOS_ANSWERS."
+  dir="$(mktemp -d)"
+  mount -o ro "$answers" "$dir" || stop "The answers can't be read."
+  while IFS='=' read -r key value; do answer[$key]="$value"; done < "$dir/answers"
+  umount "$dir"
+fi
+
+# Internal disks only, and never the one this runs from.
+skip=" "
+for src in "$answers" "$(findmnt -nvo SOURCE /run/install/repo)" "$(findmnt -nvo SOURCE /run/initramfs/live)"; do
+  [ -z "$src" ] || skip+="$(lsblk -ndo PKNAME "$src" 2> /dev/null) ${src#/dev/} "
+done
+disks=()
+declare -A size=() model=()
+while IFS=$'\x1f' read -r name bytes mdl; do
+  case "$skip" in *" $name "*) continue ;; esac
+  [ "$bytes" -ge "$MIN_BYTES" ] || continue
+  disks+=("$name"); size[$name]="$bytes"; model[$name]="$mdl"
+done < <(lsblk -J -b -d -o NAME,TYPE,TRAN,RM,RO,SIZE,MODEL | jq -r '.blockdevices[]
+  | select(.type == "disk" and .tran != "usb" and (.rm or .ro | not) and (.name | test("^(zram|ram|loop|sr|fd)") | not))
+  | [.name, (.size | tostring), ((.model // "disk") | gsub("[^ -~]"; ""))] | join("\u001f")')
+[ "${#disks[@]}" -gt 0 ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
+
+part() { # disk name: the partition with that name on that disk
+  lsblk -nrpo PATH,PARTLABEL "/dev/$1" | awk -v l="$2" '$2 == l { print $1; exit }'
+}
+has_halos() {
+  local p
+  for p in "${PARTS[@]}"; do [ -n "$(part "$1" "$p")" ] || return 1; done
+}
+content() {
+  if has_halos "$1"; then echo "has halOS on it"
+  elif [ -n "$(wipefs -n --noheadings "/dev/$1")" ]; then echo "has data on it"
+  else echo "empty"; fi
+}
+
+say "" "  Install halOS" ""
+if [ -n "$unattended" ]; then
+  disk="${answer[disk]:-}"
+  [ -n "${size[$disk]:-}" ] || stop "There is no usable disk '$disk'."
+else
+  say "  Which disk should halOS use?" ""
+  for i in "${!disks[@]}"; do
+    d="${disks[$i]}"
+    printf '  %d  %s, %s (%s, %s)\n' $((i + 1)) "${model[$d]}" "$(human "${size[$d]}")" "$d" "$(content "$d")"
+  done
+  while :; do
+    say ""; ask "  Type its number, or q to stop:"
+    [ "$REPLY" != q ] || stop "Stopped."
+    if [[ "$REPLY" =~ ^[1-9][0-9]?$ ]] && [ "$REPLY" -le "${#disks[@]}" ]; then disk="${disks[$((REPLY - 1))]}"; break; fi
+  done
+fi
+
+# Two halOS disks in one machine would answer to the same names.
+for d in $(lsblk -dnro NAME); do
+  if [ "$d" != "$disk" ] && lsblk -nro PARTLABEL "/dev/$d" | grep -x 'halos-secure\|halos-models' > /dev/null; then
+    stop "Another disk ($d) has halOS on it. Remove or erase that disk first, or install on it."
+  fi
+done
+
+keep=""
+if has_halos "$disk"; then
+  if [ -n "$unattended" ]; then
+    keep="${answer[keep]:-}"
+  else
+    say "" "  This disk has halOS on it already." "" \
+      "  1  Reinstall halOS and keep the models and settings" "  2  Erase everything and start new" ""
+    while :; do
+      ask "  Type 1 or 2, or q to stop:"
+      case "$REPLY" in 1) keep=yes; break ;; 2) break ;; q) stop "Stopped." ;; esac
+    done
+  fi
+fi
+
+if [ -n "$unattended" ]; then
+  password="${answer[password]:-}"
+  [ "${#password}" -ge 8 ] || stop "The answers have no password of 8 characters or more."
+else
+  say "" "  Choose the password for halos_admin, the account that manages halOS."
+  while :; do
+    IFS= read -rs -p "  Password: " password || stop "No more input."; echo
+    if [ "${#password}" -lt 8 ]; then say "  Use at least 8 characters."; continue; fi
+    IFS= read -rs -p "  Again: " again || stop "No more input."; echo
+    [ "$password" != "$again" ] || break
+    say "  The two didn't match."
+  done
+  if [ "$keep" != yes ]; then
+    say "" "  EVERYTHING on ${model[$disk]} ($(human "${size[$disk]}"), $disk) will be erased."
+    ask "  Type erase to go on:"
+    [ "$REPLY" = erase ] || stop "Stopped."
+  fi
+fi
+hash="$(printf '%s' "$password" | openssl passwd -6 -stdin)" || stop "The password can't be used."
+
+if [ "$keep" != yes ]; then
+  changed="The disk $disk was already erased. Start the install again to finish it."
+  if [ "${size[$disk]}" -ge 900000000000 ]; then root=100 secure=100; else root=50 secure=16; fi
+  for p in $(lsblk -nrpo PATH "/dev/$disk" | tail -n +2); do wipefs -aq "$p"; done
+  wipefs -aq "/dev/$disk"
+  sfdisk -q "/dev/$disk" <<S || stop "The disk couldn't be prepared."
+label: gpt
+name=halos-efi, size=1GiB, type=uefi
+name=halos-boot, size=2GiB, type=linux
+name=halos-root, size=${root}GiB, type=linux
+name=halos-secure, size=${secure}GiB, type=linux
+name=halos-models, type=linux
+S
+  udevadm settle
+  # Leftovers of an earlier system can turn up where a new part starts.
+  for p in "${PARTS[@]}"; do wipefs -aq "$(part "$disk" "$p")" || stop "The disk couldn't be prepared."; done
+  udevadm settle
+fi
+
+# On Strix Halo the GPU may use nearly all memory. Halogen's guide gives 124 of 128 GiB and 62 of
+# 64, which is 31/32. What the system sees is a little less than what is installed.
+kargs="iommu=pt"
+if lspci -n -d 1002:1586 | grep . > /dev/null; then
+  installed=$(( ($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) / 1048576 + 31) / 32 * 32 ))
+  gtt=$(( installed * 1024 * 31 / 32 ))
+  kargs+=" amdgpu.gttsize=$gtt ttm.pages_limit=$((gtt * 256))"
+fi
+
+dev() { local p; p="$(part "$disk" "$1")"; echo "${p#/dev/}"; }
+umask 077
+cat > "$out" <<K || stop "The plan couldn't be written."
+user --name=halos_admin --groups=wheel --iscrypted --password=$hash
+ignoredisk --only-use=$disk
+clearpart --none
+part /boot/efi --fstype=efi --onpart=$(dev halos-efi)
+part /boot --fstype=xfs --onpart=$(dev halos-boot)
+part / --fstype=xfs --onpart=$(dev halos-root)
+bootloader --append="$kargs"
+$([ "${answer[finish]:-}" = poweroff ] && echo poweroff || echo reboot)
+%post --nochroot --erroronfail --interpreter=/usr/bin/bash
+/usr/libexec/halos/setup-data $(part "$disk" halos-secure) $(part "$disk" halos-models) ${keep:-no}
+%end
+K
+say "" "  Installing on $disk. This takes a few minutes, then the machine restarts." \
+  "  Take the USB drive out when it does."

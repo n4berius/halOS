@@ -1,0 +1,22 @@
+[Unit]
+Description=halOS menu on the display
+After=systemd-user-sessions.service plymouth-quit-wait.service halos-storage.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/halos menu
+Environment=TERM=linux
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=2
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

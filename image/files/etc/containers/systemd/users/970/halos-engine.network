@@ -1,0 +1,5 @@
+# Engines answer requests here and can't reach the internet or the local network from it.
+[Network]
+NetworkName=halos-engine
+Internal=true
+DisableDNS=true

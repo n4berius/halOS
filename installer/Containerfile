@@ -1,0 +1,48 @@
+# What runs from the USB drive: Anaconda with the halOS questions. The installed system comes only
+# from the halOS image that the drive also carries.
+ARG FEDORA_BOOTC_IMAGE
+FROM ${FEDORA_BOOTC_IMAGE}
+ARG TARGET_IMAGE
+
+RUN dnf -y install \
+      anaconda-tui anaconda-install-img-deps anaconda-dracut \
+      dracut-config-generic dracut-live dracut-network \
+      plymouth jq isomd5sum xorrisofs squashfs-tools tpm2-tss pciutils cryptsetup openssl \
+      grub2-efi-x64-cdboot grub2-pc-modules && \
+    dnf -y remove \
+      nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \
+      cirrus-audio-firmware brcmfmac-firmware tiwilink-firmware nxpwireless-firmware qcom-wwan-firmware \
+      'qemu-user-static*' toolbox sos && \
+    dnf clean all && rm -rf /sysroot/ostree && \
+    mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
+
+COPY installer/buildstamp /.buildstamp
+COPY installer/iso.yaml /usr/lib/image-builder/bootc/iso.yaml
+COPY installer/halos.ks /usr/share/anaconda/halos.ks
+COPY installer/plan installer/setup-data /usr/libexec/halos/
+
+RUN set -eu; \
+    sed -i "s|@TARGET_IMAGE@|${TARGET_IMAGE}|g" /usr/share/anaconda/halos.ks; \
+    for c in chvt jq sfdisk wipefs lsblk blkid findmnt openssl lspci systemd-cryptenroll cryptsetup mkfs.xfs udevadm; do \
+      command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done; \
+    ls /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
+
+# What lorax would do so that Anaconda runs, from image-builder's example.
+RUN echo 'install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda' >> /etc/passwd && \
+    echo 'install::14438:0:99999:7:::' >> /etc/shadow && \
+    passwd -d root && \
+    mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives && \
+    mv /etc/yum.repos.d /etc/anaconda.repos.d && \
+    ln -s /lib/systemd/system/anaconda.target /etc/systemd/system/default.target && \
+    rm -v /usr/lib/systemd/system-generators/systemd-gpt-auto-generator && \
+    ln -s /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service && \
+    mkdir -p /usr/lib/systemd/logind.conf.d && \
+    printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf && \
+    systemctl mask bootloader-update.service
+
+RUN mkdir -p "$(realpath /root)" && \
+    kernel="$(ls /usr/lib/modules)" && \
+    DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly \
+      --add "anaconda dmsquash-live" \
+      --include /usr/share/anaconda/halos.ks /halos.ks \
+      "/usr/lib/modules/${kernel}/initramfs.img" "${kernel}"

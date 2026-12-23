@@ -1,0 +1,65 @@
+#!/bin/bash
+# Runs inside the installed system, as root. Usage: check.sh first|restarted|reinstalled
+set -uo pipefail
+stage="$1"
+failed=0
+ok() { # description, shell command
+  local out
+  if out="$(bash -o pipefail -c "$2" 2>&1)"; then echo "ok    $1"; else echo "FAIL  $1: $out"; failed=1; fi
+}
+
+ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
+ok "Secure Boot is on" "bootctl status 2> /dev/null | grep -i 'secure boot: enabled'"
+ok "the encrypted settings opened by themselves" "halos vault status | grep -x open"
+ok "the settings are on an encrypted disk" "cryptsetup status halos-secure | grep LUKS2"
+ok "the settings can't hold programs" "findmnt -no OPTIONS /var/lib/halos/secure | grep noexec"
+ok "the models belong to the engine account" "stat -c %U /var/lib/halos/models | grep -x halos-engine"
+ok "the display shows the menu" "systemctl is-active halos-menu"
+ok "SELinux is on" "getenforce | grep -x Enforcing"
+ok "the system follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
+[ ! -e /usr/bin/halosd ] || ok "the web service runs" "systemctl is-active halosd"
+
+case "$stage" in
+  first)
+    # The install's random key must be gone: only the TPM opens it.
+    ok "only the TPM has a key" "cryptsetup luksDump --dump-json-metadata /dev/disk/by-partlabel/halos-secure | jq -e '.keyslots | length == 1'"
+    ok "Halogen is in the list" "halos engine list | grep '^halogen '"
+    ok "Halogen says why it can't start here" "! halos engine start halogen 2> /tmp/why && grep 'no model is chosen' /tmp/why"
+    ok "an engine can be added" "halos engine add /tmp/whoami.json"
+    ok "its model downloads" "halos model pull whoami tiny"
+    ok "a model can be chosen" "halos engine model whoami tiny"
+    ok "a setting can be changed" "halos engine set whoami WHOAMI_NAME=two"
+    ok "a wrong setting is refused" "! halos engine set whoami WHOAMI_NAME=three"
+    ok "the engine starts" "halos engine start whoami"
+    # As after moving the disk to another machine: closed, and no TPM key that fits.
+    halos vault recovery-key > /tmp/key 2> /dev/null
+    ok "a recovery key is made" "wc -c < /tmp/key | grep -x 72"
+    ok "the engine stops" "halos engine stop"
+    ok "the settings can be locked" "umount /var/lib/halos/secure && cryptsetup close halos-secure && systemd-cryptenroll --wipe-slot=tpm2 /dev/disk/by-partlabel/halos-secure"
+    ok "settings can't be read while locked" "! halos key"
+    ok "a wrong recovery key is refused" "! tr c b < /tmp/key | halos vault unlock"
+    ok "the recovery key unlocks" "tr -d - < /tmp/key | halos vault unlock"
+    ok "the engine starts again" "halos engine start whoami"
+    ;;
+  reinstalled)
+    ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
+    ;;
+esac
+# After a restart, the engine starts by itself. Before that, the TPM opened the settings with the
+# key that the recovery gave it.
+for _ in $(seq 60); do
+  if halos engine status | grep 'is running' > /dev/null; then break; fi
+  sleep 3
+done
+ok "the engine is running" "halos engine status | grep 'is running'"
+ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
+ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
+
+if [ "$failed" = 1 ]; then
+  echo "--- journal"
+  journalctl -b --no-pager -p warning | tail -n 60
+  journalctl -b --no-pager -u 'halos*' | tail -n 40
+  journalctl -b --no-pager _UID=970 | tail -n 60
+  journalctl -b --no-pager | grep -i 'avc.*denied' | tail -n 20
+fi
+exit "$failed"

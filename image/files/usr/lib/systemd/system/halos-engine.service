@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the engine that was running before the restart
+Wants=user@970.service network-online.target
+After=halos-storage.service user@970.service network-online.target firewalld.service
+
+[Service]
+# Not oneshot: a large model takes minutes to load, and the rest of the start shouldn't wait.
+Type=exec
+ExecStart=/usr/bin/halos engine autostart
+
+[Install]
+WantedBy=multi-user.target

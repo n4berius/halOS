@@ -1,0 +1,68 @@
+# The halOS system image. Built by scripts/build.sh, which passes the versions in versions.env.
+ARG FEDORA_BOOTC_IMAGE
+ARG RUST_IMAGE
+
+FROM ${RUST_IMAGE} AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates crates
+COPY engines engines
+RUN cargo build --release --locked --workspace && \
+    mkdir /out && for p in halos halosd; do if [ -e target/release/$p ]; then cp target/release/$p /out/; fi; done && \
+    for e in engines/*.json; do /out/halos engine check "$e"; done
+
+FROM ${FEDORA_BOOTC_IMAGE} AS os
+# Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
+RUN dnf -y --setopt=install_weak_deps=False install \
+      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils && \
+    dnf -y remove \
+      nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \
+      cirrus-audio-firmware brcmfmac-firmware tiwilink-firmware nxpwireless-firmware qcom-wwan-firmware \
+      'qemu-user-static*' toolbox sos 'sssd*' && \
+    dnf clean all && rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf && \
+    for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd; do \
+      command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
+    ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
+
+ARG CRUN_PIN_URL
+ARG CRUN_PIN_SHA256
+RUN set -eu; \
+    if [ "$(rpm -q --qf '%{VERSION}' crun)" = 1.31 ]; then \
+      curl -fsSL --retry 3 -o /tmp/crun.rpm "$CRUN_PIN_URL"; \
+      echo "$CRUN_PIN_SHA256  /tmp/crun.rpm" | sha256sum -c -; \
+      dnf -y --setopt=install_weak_deps=False --no-gpgchecks downgrade /tmp/crun.rpm; \
+      rm -rf /tmp/crun.rpm /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf; \
+    fi; rpm -q crun
+
+COPY image/files/ /
+COPY --from=build /out/ /usr/bin/
+COPY engines/*.json /usr/share/halos/engines/
+COPY LICENSE /usr/share/licenses/halos/
+# The web service brings its own unit file, in crates/halosd/dist/.
+COPY crates/ /tmp/crates/
+RUN set -eu; \
+    systemd-sysusers /usr/lib/sysusers.d/halos.conf; \
+    echo 'halos-engine:524288:65536' >> /etc/subuid; echo 'halos-engine:524288:65536' >> /etc/subgid; \
+    systemctl enable firewalld.service sshd.service halos-storage.service halos-engine.service halos-menu.service; \
+    systemctl mask getty@tty1.service autovt@tty1.service kmsconvt@tty1.service bootc-fetch-apply-updates.timer; \
+    if [ -e /usr/bin/halosd ]; then \
+      cp /tmp/crates/halosd/dist/*.service /usr/lib/systemd/system/; \
+      systemctl enable halosd.service; \
+      firewall-offline-cmd --add-service=http --add-service=https; \
+    fi; \
+    rm -rf /tmp/crates; \
+    halos version; halos engine list > /dev/null
+
+RUN set -eu; \
+    mkdir -p "$(realpath /root)"; \
+    kver="$(ls /usr/lib/modules)"; \
+    DRACUT_NO_XATTR=1 dracut --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
+    rm -rf /sysroot/ostree /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
+    bootc container lint
+
+# One layer: files removed above take no space.
+FROM scratch
+COPY --from=os / /
+LABEL containers.bootc=1 ostree.bootable=true
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

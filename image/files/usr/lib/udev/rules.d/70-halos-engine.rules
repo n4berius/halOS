@@ -1,0 +1,4 @@
+# The engine account may use the GPU and the NPU. The label lets containers open the NPU.
+SUBSYSTEM=="kfd", KERNEL=="kfd", GROUP="halos-engine", MODE="0660"
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="halos-engine", MODE="0660"
+SUBSYSTEM=="accel", KERNEL=="accel[0-9]*", GROUP="halos-engine", MODE="0660", SECLABEL{selinux}="system_u:object_r:dri_device_t:s0"

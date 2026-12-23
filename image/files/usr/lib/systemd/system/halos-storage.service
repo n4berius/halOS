@@ -1,0 +1,12 @@
+[Unit]
+Description=Unlock the halOS settings and mount the models
+After=local-fs.target systemd-udev-settle.service tpm2.target
+Before=user@970.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/halos boot
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,72 @@
+name: Image
+# Checks the code, builds the system and its USB installer, and installs it in a virtual machine.
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Runners keep nothing, so storing every build step only costs time.
+  BUILDAH_LAYERS: "false"
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh tests/vm/*.sh
+      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - name: Install the test tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf genisoimage swtpm swtpm-tools sshpass
+          # Ubuntu's profile for the TPM emulator allows only libvirt's folders.
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      - name: Build the system
+        run: sudo -E scripts/build.sh image
+      - name: Build the installer
+        run: sudo -E scripts/build.sh installer
+      - name: Build the USB image
+        run: |
+          sudo -E scripts/build.sh iso
+          sudo chown -R "$USER" output
+          sudo podman system prune -af > /dev/null
+          ls -lh output; df -h /
+      - name: Install, restart and reinstall in a virtual machine
+        run: tests/vm/install.sh output/halos.iso test-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: vm-test
+          path: |
+            test-output/*.log
+            test-output/*.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: halos-usb-image
+          path: output/halos.iso
+          compression-level: 0
+          retention-days: 14
