@@ -34,6 +34,10 @@ pub fn variables(
             env.insert(name, v);
         }
     }
+    for (name, value) in &choice.extra {
+        engine.check_extra(name, value)?;
+        env.insert(name.clone(), value.clone());
+    }
     if let Some(m) = model {
         for (k, v) in &m.env {
             env.insert(k.clone(), v.replace("{dir}", &format!("/models/{}", m.id)));
@@ -173,6 +177,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
+            extra: BTreeMap::new(),
         }
     }
 
@@ -197,6 +202,20 @@ mod tests {
         let e = halogen();
         let c = choice("qwen3.8-27b", &[("LD_PRELOAD", "/x")]);
         assert!(variables(&e, chosen_model(&e, &c).unwrap(), &c, "k", 128).is_err());
+    }
+
+    #[test]
+    fn other_variables_are_the_engines_own_and_not_fixed_ones() {
+        let e = halogen();
+        let with = |k: &str| {
+            let mut c = choice("qwen3.8-27b", &[]);
+            c.extra.insert(k.into(), "1".into());
+            variables(&e, chosen_model(&e, &c).unwrap(), &c, "k", 128)
+        };
+        assert_eq!(with("HALOGEN_NEW_THING").unwrap()["HALOGEN_NEW_THING"], "1");
+        for bad in ["LD_PRELOAD", "HALOGEN_PORT", "HALOGEN_API_KEY", "HALOGEN_CHECKPOINT"] {
+            assert!(with(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

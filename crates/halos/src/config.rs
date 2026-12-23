@@ -33,6 +33,9 @@ pub struct Choice {
     pub npu_models: Vec<String>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
+    /// Other variables of the engine, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, String>,
 }
 
 fn path() -> PathBuf {
@@ -47,7 +50,7 @@ pub fn load() -> Result<Config> {
     read(&path())
 }
 
-fn read(path: &Path) -> Result<Config> {
+pub fn read(path: &Path) -> Result<Config> {
     match fs::read_to_string(path) {
         // A damaged file is an error, never an empty start: that would lose the user's settings.
         Ok(t) => serde_json::from_str(&t).with_context(|| format!("{} is damaged", path.display())),

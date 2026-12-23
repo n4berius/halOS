@@ -20,7 +20,34 @@ pub fn find(id: &str) -> Result<Engine> {
     engine::load_all(&system::engine_dirs())
         .into_iter()
         .find(|e| e.id == id)
+        .map(|e| {
+            let added = added_models(Path::new(system::SECURE), id);
+            e.with_models(added)
+        })
         .with_context(|| format!("there is no engine {id}. See: halos engine list"))
+}
+
+fn added_models_file(secure: &Path, engine: &str) -> std::path::PathBuf {
+    secure.join("models").join(format!("{engine}.json"))
+}
+
+/// Models the user added to an engine, such as one from Hugging Face.
+pub fn added_models(secure: &Path, engine: &str) -> Vec<engine::Model> {
+    let Ok(text) = fs::read_to_string(added_models_file(secure, engine)) else {
+        return vec![];
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        eprintln!("halos: the list of added models is damaged: {e}");
+        vec![]
+    })
+}
+
+pub fn save_added_models(secure: &Path, engine: &str, models: &[engine::Model]) -> Result<()> {
+    system::write_file(
+        &added_models_file(secure, engine),
+        &serde_json::to_vec_pretty(models)?,
+        0o600,
+    )
 }
 
 /// Keeps an engine file the user brought, in place of the one halOS came with.
@@ -110,7 +137,7 @@ pub fn start(id: &str) -> Result<()> {
     wait_until_healthy(&e)
 }
 
-fn healthy(e: &Engine) -> bool {
+pub fn healthy(e: &Engine) -> bool {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
@@ -121,7 +148,7 @@ fn healthy(e: &Engine) -> bool {
         .is_ok()
 }
 
-fn is_running() -> bool {
+pub fn is_running() -> bool {
     let state = as_engine_user("systemctl")
         .args(["--user", "is-active", &service()])
         .output();
