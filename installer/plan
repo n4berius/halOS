@@ -133,7 +133,7 @@ elif [ "${answer[keep]:-}" = yes ]; then
   stop "The answers say to keep the data, but $disk has no halOS on it."
 fi
 
-if [ "$keep" != yes ] && lsblk -nro MOUNTPOINTS "/dev/$disk" | grep . > /dev/null; then
+if [ "$keep" != yes ] && lsblk -nro MOUNTPOINTS "/dev/$disk" | grep -v '^\[SWAP\]$' | grep . > /dev/null; then
   stop "The disk $disk is in use, so it can't be erased."
 fi
 
@@ -164,12 +164,41 @@ if [ -z "$unattended" ] && [ "$keep" != yes ]; then
 fi
 hash="$(printf '%s' "$password" | openssl passwd -6 -stdin)" || stop "The password can't be used."
 
+# Linux switches on what an earlier system left on a disk, such as LVM, RAID or swap. That keeps
+# the disk busy. Switches it off, from the top down.
+let_go() {
+  local d
+  for d in $(lsblk -nrpo KNAME "/dev/$disk" | tac); do
+    swapoff "$d" 2> /dev/null
+    case "$d" in
+      /dev/dm-*) dmsetup remove --retry "$d" ;;
+      /dev/md*) echo clear > "/sys/block/${d#/dev/}/md/array_state" ;;
+    esac
+  done
+  udevadm settle
+}
+# Erases nothing until all of the disk is free.
+empty_disk() {
+  local try p parts left said
+  parts="$(lsblk -nrpo KNAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1 }')"
+  for try in 1 2 3 4 5; do
+    said="$(let_go 2>&1)"
+    left=""
+    for p in $parts "/dev/$disk"; do left+="$(wipefs --no-act -aq "$p" 2>&1)"; done
+    [ -n "$left" ] || break
+    sleep "$try"
+  done
+  [ -z "$left" ] || stop "Something still uses the disk $disk, so it can't be erased:" "$said" "$left" \
+    "$(lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS "/dev/$disk")"
+  changed="The disk $disk is partly erased. Start the install again to finish it."
+  for p in $parts "/dev/$disk"; do wipefs -aq "$p" || stop "The disk couldn't be erased."; done
+  udevadm settle
+}
+
 if [ "$keep" != yes ]; then
-  changed="The disk $disk was already erased. Start the install again to finish it."
   if [ "${size[$disk]}" -ge 900000000000 ]; then root=100 secure=100; else root=50 secure=16; fi
-  for p in $(lsblk -nrpo PATH "/dev/$disk" | tail -n +2); do wipefs -aq "$p"; done
-  wipefs -aq "/dev/$disk"
-  sfdisk -q "/dev/$disk" <<S || stop "The disk couldn't be prepared."
+  empty_disk
+  sfdisk -q --wipe always --wipe-partitions always "/dev/$disk" <<S || stop "The disk couldn't be prepared."
 label: gpt
 name=halos-efi, size=1GiB, type=uefi
 name=halos-boot, size=2GiB, type=linux
