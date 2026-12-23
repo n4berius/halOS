@@ -72,7 +72,7 @@ for _ in $(seq 40); do
   sleep 3
 done
 ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
-[ "$stage" = installed ] || ok "the web UI answers" "curl -sf http://127.0.0.1/ | grep -i '<html'"
+ok "the web UI answers" "curl -sf http://127.0.0.1/ | grep -i '<html'"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 if [ "$failed" = 1 ]; then
   echo "--- users"

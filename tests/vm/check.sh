@@ -20,7 +20,7 @@ ok "the system follows the halOS image" "bootc status | grep ghcr.io/n4berius/ha
 ok "updates can be downloaded without starting them" "bootc upgrade --help | grep -e --download-only && bootc upgrade --help | grep -e --from-downloaded"
 ok "a restart can wait for a time" "halos engine restart '2099-01-01 03:00' && systemctl is-active halos-engine-later.timer && systemctl disable --now halos-engine-later.timer"
 ok "a time in the past is refused" "! halos engine restart '2020-01-01 03:00'"
-# shellcheck disable=SC2329  # the checks call it, through "bash -c"
+# shellcheck disable=SC2317,SC2329  # the checks call it, through "bash -c"
 web() { # path, more arguments for curl
   curl -sf -m 20 -b /tmp/cookies -c /tmp/cookies -H 'content-type: application/json' "http://127.0.0.1$1" "${@:2}"
 }
@@ -76,6 +76,11 @@ ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name:
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
 if [ "$failed" = 1 ]; then
+  echo "--- disk"
+  lsblk -o NAME,PARTLABEL,FSTYPE,UUID,MOUNTPOINTS
+  find /var/lib/halos/secure /var/lib/halos/models -ls | head -n 60
+  halos model list 2>&1 | grep -A3 whoami
+  cryptsetup luksDump /dev/disk/by-partlabel/halos-secure | head -n 60
   echo "--- journal"
   journalctl -b --no-pager -p warning | grep -v CPUID | tail -n 60
   journalctl -b --no-pager -u 'halos*' | tail -n 40

@@ -11,6 +11,8 @@ source="docker://$image"
 work="$(mktemp -d /run/halos/disk.XXXXXX)"
 root="$work/root"
 cleanup() {
+  # bootc keeps the new system mounted here too.
+  if mountpoint -q /run/bootc/storage; then umount /run/bootc/storage || true; fi
   if mountpoint -q "$root"; then umount -R "$root" || umount -Rl "$root"; fi
   rm -rf --one-file-system "$work"
 }
@@ -24,17 +26,18 @@ if [ $# -gt 1 ]; then
 fi
 "$here/plan" "$work/plan"
 { read -r disk; read -r keep; read -r hash; read -r kargs; } < "$work/plan"
-part() { lsblk -nrpo PATH,PARTLABEL "/dev/$disk" | awk -v l="$1" '$2 == l { print $1; exit }'; }
+# By number, as in plan: 1 EFI, 2 boot, 3 root, 4 halos-secure, 5 halos-models.
+part() { lsblk -nrpo PARTN,PATH "/dev/$disk" | awk -v n="$1" '$1 == n { print $2 }'; }
 
 if [ "$what" = install ]; then
   echo "Installing on $disk. This takes a few minutes."
-  mkfs.vfat -F 32 "$(part halos-efi)" > /dev/null
-  mkfs.xfs -q -f "$(part halos-boot)"
-  mkfs.xfs -q -f "$(part halos-root)"
+  mkfs.vfat -F 32 "$(part 1)" > /dev/null
+  mkfs.xfs -q -f "$(part 2)"
+  mkfs.xfs -q -f "$(part 3)"
   mkdir "$root"
-  mount "$(part halos-root)" "$root"
-  mkdir "$root/boot"; mount "$(part halos-boot)" "$root/boot"
-  mkdir "$root/boot/efi"; mount "$(part halos-efi)" "$root/boot/efi"
+  mount "$(part 3)" "$root"
+  mkdir "$root/boot"; mount "$(part 2)" "$root/boot"
+  mkdir "$root/boot/efi"; mount "$(part 1)" "$root/boot/efi"
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
   bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
@@ -51,6 +54,6 @@ if [ "$what" = install ]; then
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"
   umount "$system/var"
 fi
-"$here/setup-data" "$(part halos-secure)" "$(part halos-models)" "$keep"
+"$here/setup-data" "$(part 4)" "$(part 5)" "$keep"
 sync
 printf '%s\n' "$disk" "$keep" > /run/halos/disk-ready

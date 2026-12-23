@@ -33,7 +33,7 @@ vm() { # name of the logs, firmware, its settings, more arguments...
     -global driver=cfi.pflash01,property=secure,value=on \
     -drive "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/$code" \
     -drive "if=pflash,format=raw,unit=1,file=$out/$vars" \
-    -drive "file=$out/disk.img,format=raw,if=none,id=disk,discard=unmap" -device virtio-blk-pci,drive=disk,serial=test \
+    -drive "file=$out/${disk:-disk.img},format=raw,if=none,id=disk,discard=unmap" -device virtio-blk-pci,drive=disk,serial=test \
     -chardev "socket,id=tpm,path=$out/tpm/sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
     -device virtio-rng-pci -vga virtio -display none \
     -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
@@ -96,7 +96,9 @@ set halos_pick run
 set halos_args $args
 chain http://10.0.2.2:8000/custom.ipxe
 S
-vm secure OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd -boot n \
+# With an empty disk, or it would start the halOS that was just installed.
+truncate -s 200G "$out/empty.img"
+disk=empty.img vm secure OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd -boot n \
   -nic "user,model=virtio-net-pci,tftp=$(dirname "$shim"),bootfile=$(basename "$shim"),$ports"
 check secure secure; off secure
 [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }

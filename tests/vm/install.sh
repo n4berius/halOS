@@ -47,6 +47,7 @@ install() { # name, keep
     -drive "file=$out/$1.iso,format=raw,if=virtio,readonly=on"
   python3 "$here/grub-pick.py" "$out/$1.monitor" "$out/$1.log" || { shot "$1"; tail -n 60 "$out/$1.log"; exit 1; }
   wait_off 1500 "$1"
+  grep -a 'Keeping\|Installing on\|halOS: ' "$out/$1.log" || true
 }
 check() { # stage
   echo "=== $1"
