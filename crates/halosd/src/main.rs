@@ -3,9 +3,11 @@
 mod app;
 mod auth;
 mod backup;
+mod dns;
 mod engines;
 mod estimate;
 mod gateway;
+mod https;
 mod hub;
 mod jobs;
 mod live;
@@ -82,6 +84,7 @@ fn routes(app: Shared) -> Router {
             "/backup/restore",
             post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
         )
+        .route("/https", get(https::get).put(https::set).delete(https::off))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
         .route("/live/begin", post(live::begin))
@@ -124,6 +127,7 @@ fn routes(app: Shared) -> Router {
     Router::new()
         .nest("/api", api)
         .route("/metrics", get(machine::prometheus))
+        .route("/.well-known/acme-challenge/{token}", get(https::answer))
         .route(
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),
@@ -162,17 +166,19 @@ fn every(app: &Shared, time: Duration, work: fn(&Shared)) {
     });
 }
 
-async fn listen() -> Result<TcpListener> {
-    if let Ok(a) = std::env::var("HALOS_LISTEN") {
-        let a: SocketAddr = a.parse().context("HALOS_LISTEN must be address:port")?;
+async fn listen(variable: &str, port: u16) -> Result<TcpListener> {
+    if let Ok(a) = std::env::var(variable) {
+        let a: SocketAddr = a
+            .parse()
+            .with_context(|| format!("{variable} must be address:port"))?;
         return Ok(TcpListener::bind(a).await?);
     }
     // Every address, or only IPv4 where the kernel has no IPv6.
-    match TcpListener::bind("[::]:80").await {
+    match TcpListener::bind(("::", port)).await {
         Ok(l) => Ok(l),
-        Err(_) => TcpListener::bind("0.0.0.0:80")
+        Err(_) => TcpListener::bind(("0.0.0.0", port))
             .await
-            .context("port 80 is in use"),
+            .with_context(|| format!("port {port} is in use")),
     }
 }
 
@@ -187,6 +193,7 @@ async fn stopped() {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    https::prepare();
     let app: Shared = Arc::new(App::new(Env::read())?);
     let start = app.clone();
     tokio::task::spawn_blocking(move || {
@@ -195,6 +202,9 @@ async fn main() -> Result<()> {
         }
         engines::first_look(&start);
         jobs::load(&start);
+        if let Err(e) = https::load(&start) {
+            eprintln!("halosd: {e:#}");
+        }
     })
     .await?;
     every(&app, Duration::from_secs(2), |a| {
@@ -205,6 +215,7 @@ async fn main() -> Result<()> {
         let open = a.env.open();
         if !OPEN.swap(open, Ordering::Relaxed) && open {
             jobs::load(a);
+            let _ = https::load(a);
         }
     });
     every(&app, Duration::from_secs(5), |a| {
@@ -221,12 +232,31 @@ async fn main() -> Result<()> {
             }
         }
     });
+    every(&app, Duration::from_secs(6 * 3600), |a| {
+        std::thread::sleep(Duration::from_secs(60));
+        https::keep_fresh(a);
+    });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(30), |a| a.tidy());
 
-    let l = listen().await?;
+    let l = listen("HALOS_LISTEN", 80).await?;
     println!("halosd: listening on {}", l.local_addr()?);
-    let server = axum::serve(l, routes(app.clone()));
+    let pages = routes(app.clone());
+    // While developing only when asked for. Pages without HTTPS matter more than HTTPS.
+    if !app.env.dev() || std::env::var("HALOS_LISTEN_TLS").is_ok() {
+        match listen("HALOS_LISTEN_TLS", 443).await {
+            Ok(l) => {
+                let (app, pages) = (app.clone(), pages.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = https::serve(app, l, pages).await {
+                        eprintln!("halosd: HTTPS stopped: {e:#}");
+                    }
+                });
+            }
+            Err(e) => eprintln!("halosd: no HTTPS: {e:#}"),
+        }
+    }
+    let server = axum::serve(l, pages);
     tokio::select! {
         r = server => r?,
         _ = stopped() => {}

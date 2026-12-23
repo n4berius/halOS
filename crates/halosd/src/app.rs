@@ -15,7 +15,7 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, jobs, live, loom, machine, models, recovery, updates};
+use crate::{auth, engines, https, jobs, live, loom, machine, models, recovery, updates};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -140,6 +140,7 @@ pub struct App {
     pub programs: loom::Programs,
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
+    pub https: https::Https,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -159,6 +160,7 @@ impl App {
             programs: Default::default(),
             recovery: Default::default(),
             live: Default::default(),
+            https: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),

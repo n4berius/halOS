@@ -152,6 +152,22 @@ export type Live = { live: false } | {
 }
 export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' }
 
+// ---- HTTPS (admin) ----
+// GET    /api/https -> Https
+// PUT    /api/https {name, provider: id | null, credentials} -> {}   gets a certificate; null proves the name on port 80.
+//        A credential left out keeps the saved one.
+// DELETE /api/https -> {}
+export interface Https {
+  name: string // empty: never set up
+  provider: string | null
+  providers: { id: string; name: string; help: string; link: string; fields: { id: string; label: string; secret: boolean }[] }[]
+  busy: boolean
+  step: string // what it does now
+  error: string // why the last try failed
+  url: string | null // where HTTPS answers
+  expires: number | null
+}
+
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
 // POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}

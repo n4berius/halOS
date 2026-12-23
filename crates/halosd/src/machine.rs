@@ -379,6 +379,15 @@ fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    if let Some(why) = crate::https::problem(app) {
+        add(
+            format!("https-{}", short_hash(&why)),
+            "warning",
+            "HTTPS needs your attention".into(),
+            why,
+            "/system",
+        );
+    }
     if crate::recovery::made(app) == Some(false) {
         add(
             "recovery-key".into(),

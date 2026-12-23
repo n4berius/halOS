@@ -558,6 +558,7 @@ pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<
             halos::vault::open_with_key(&b.key).map_err(bad)?;
         }
         crate::jobs::load(&app);
+        crate::https::load(&app)?;
         Ok(Json(session_json(&app, None)))
     })
     .await

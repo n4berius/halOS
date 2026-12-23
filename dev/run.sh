@@ -8,6 +8,7 @@
 #   HALOS_LISTEN=127.0.0.1:8080   where halosd listens
 #   HALOS_FAKE_HARDWARE=128       pretend to be a Strix Halo with this much memory: 64, 128 or 192
 #   HALOS_FAKE_LIVE=1             pretend to run from the network, with nothing installed
+#   HALOS_LISTEN_TLS=ADDRESS      serve HTTPS there too, once it has a certificate. See dev/https_test.py
 #   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
 #   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd
 #   FAKE_HF_PORT=18090  FAKE_HF_RATE=8000000 (bytes/s for each download, 0 = no limit)  FAKE_HF_FAIL_EVERY=0

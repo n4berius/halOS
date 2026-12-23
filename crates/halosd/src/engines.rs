@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -61,6 +61,8 @@ pub struct Runtime {
     /// Why the last start failed, by engine.
     failed: Mutex<Option<(String, String)>>,
     pub live: Mutex<Live>,
+    /// Goes up with each start, so that a look at the container before it isn't taken for its own.
+    round: AtomicU64,
     /// (engine, version) of the container that is there now.
     version: Mutex<Option<(String, String)>>,
     /// Held by whoever starts or stops the container.
@@ -176,6 +178,7 @@ fn served_name(app: &App, e: &Engine) -> Option<String> {
 
 /// Looks at the container again. Called every two seconds, and after each change.
 pub fn watch(app: &App) {
+    let round = app.engine.round.load(Ordering::SeqCst);
     let Ok(conf) = app.config() else {
         *lock(&app.engine.live) = Live::default();
         return;
@@ -211,6 +214,12 @@ pub fn watch(app: &App) {
         },
         seen,
     };
+    let mut kept = lock(&app.engine.live);
+    if app.engine.round.load(Ordering::SeqCst) != round {
+        return;
+    }
+    *kept = live.clone();
+    drop(kept);
     if live.seen == Seen::Running {
         *lock(&app.engine.failed) = None;
         if !same {
@@ -219,7 +228,6 @@ pub fn watch(app: &App) {
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
     }
-    *lock(&app.engine.live) = live;
 }
 
 /// Tells by the image which version runs: the newest file, or the one it came with.
@@ -330,7 +338,11 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
         "Loading the model. A large one takes a few minutes.".into(),
     );
     stop_container(app)?;
-    lock(&app.engine.live).seen = Seen::Loading;
+    {
+        let mut live = lock(&app.engine.live);
+        app.engine.round.fetch_add(1, Ordering::SeqCst);
+        live.seen = Seen::Loading;
+    }
     op.own.store(true, Ordering::Relaxed);
     if app.env.dev() {
         return start_here(app, &e, op);

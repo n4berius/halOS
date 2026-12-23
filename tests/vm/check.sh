@@ -27,6 +27,7 @@ web() { # path, more arguments for curl
 export -f web
 ok "the web service runs" "systemctl is-active halosd"
 ok "the web pages are there" "web / | grep '<title>halOS'"
+ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
 ok "the network can reach them" "firewall-cmd --query-service=http"
 ok "a wrong password is refused on the web" "! web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"not the password\"}'"
 ok "halos_admin signs in on the web" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"

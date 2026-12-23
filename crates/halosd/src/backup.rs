@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::{Admin, Kept};
-use crate::{Body, Shared, engines, models, updates};
+use crate::{Body, Shared, engines, https, models, updates};
 
 /// Goes up when an older halOS couldn't read the file any more.
 const FORMAT: u32 = 1;
@@ -43,6 +43,8 @@ struct Content {
     models: BTreeMap<String, Vec<Model>>,
     /// Engine files that are newer than halOS's own, or that the user brought.
     engines: BTreeMap<String, String>,
+    #[serde(default)]
+    https: Option<https::Saved>,
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
@@ -123,6 +125,7 @@ fn collect(app: &App) -> Answer<Content> {
         web: app.web(|w| w.to_keep())?,
         models,
         engines,
+        https: https::read(app)?,
     })
 }
 
@@ -191,6 +194,10 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         w.put_back(c.web);
         Ok(())
     })?;
+    if let Some(h) = c.https {
+        https::write(app, &h)?;
+        https::load(app)?;
+    }
     if !app.env.dev()
         && let Err(e) = halos::power::set(mode)
     {
@@ -263,6 +270,7 @@ mod tests {
             web: Default::default(),
             models: BTreeMap::new(),
             engines: BTreeMap::new(),
+            https: None,
         };
         let mut s = seal(&content, "a password").unwrap();
         assert!(!serde_json::to_string(&s).unwrap().contains("secret"));
