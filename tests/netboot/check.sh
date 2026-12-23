@@ -78,6 +78,9 @@ case "$stage" in
   # An update as people do it, on the web page.
   fresh)
     registry
+    # The installer before 0.0.4 let mount guess the file system, and at times it didn't find XFS.
+    # This test is about what comes after the install.
+    modprobe xfs
     web_install false true
     ;;
   before)
@@ -164,7 +167,7 @@ case "$stage" in
     ;;
   replaced) its_own ;;
 esac
-case "$stage" in replace*) ;; *)
+case "$stage" in replace* | fresh) ;; *)
 for _ in $(seq 40); do
   if halos engine status 2> /dev/null | grep 'is running' > /dev/null; then break; fi
   sleep 3
