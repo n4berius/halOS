@@ -1,9 +1,9 @@
 #!/bin/bash
-# Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure
+# Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure|replace|replaced [web]
 # Functions that only run inside ok look unused. The number depends on the version.
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
-stage="$1"
+stage="$1" how="${2:-}"
 failed=0
 ok() { # description, shell command
   local out
@@ -20,7 +20,7 @@ web() { # path, JSON to send
 }
 web_job_done() {
   local said=""
-  for _ in $(seq 60); do
+  for _ in $(seq 240); do
     said="$(web live)"
     case "$(jq -r .job.state <<< "$said" 2> /dev/null)" in done) return 0 ;; failed) break ;; esac
     sleep 2
@@ -33,7 +33,7 @@ answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
 ok "the display shows the menu" "systemctl is-active halos-menu"
-if [ "$stage" != installed ]; then
+if [[ "$stage" != installed && "$stage" != replaced ]]; then
   ok "it knows it isn't installed" "halos live | jq -e .live"
   ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
   echo "Memory before anything is downloaded or picked:"; free -m
@@ -41,6 +41,22 @@ if [ "$stage" != installed ]; then
   ok "updates explain themselves" "halos update && ! halos update download 2> /tmp/why && grep network /tmp/why"
 fi
 
+# The test's registry in place of ghcr.io.
+registry() {
+  printf '[[registry]]\nprefix = "ghcr.io/n4berius"\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
+}
+web_install() { # keep, erase
+  ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
+  ok "the web UI starts an install" "web live/begin '{\"what\":\"install\",\"disk\":\"vda\",\"keep\":$1,\"erase\":$2,\"password\":\"vm-test-password\"}'"
+  ok "halOS installs itself" "web_job_done"
+}
+its_own() {
+  ok "it runs from its own disk" "halos live | jq -e '.live | not'"
+  ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
+  ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
+  ok "it is called halos" "hostname | grep -x halos"
+  ok "the settings opened by themselves" "halos vault status | grep -x open"
+}
 case "$stage" in
   memory)
     ok "everything is in memory" "halos live | jq -e '.in_memory and .disk == null'"
@@ -73,27 +89,34 @@ case "$stage" in
     ok "the settings opened by themselves" "halos vault status | grep -x open"
     ;;
   install)
-    # The test's registry in place of ghcr.io.
-    printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
-    answers disk=vda keep=yes password=vm-test-password source=docker://10.0.2.2:5000/halos:edge
-    ok "halOS installs itself" "halos live install /run/halos/answers"
+    registry
+    if [ "$how" = web ]; then web_install true false; else
+      # In a service, as the display's menu is. That gets other rights from SELinux than a sign-in.
+      answers disk=vda keep=yes password=vm-test-password
+      ok "halOS installs itself" "systemd-run -q --wait --pipe halos live install /run/halos/answers"
+    fi
     ok "no file system of it stays mounted" "! lsblk -nro MOUNTPOINTS /dev/vda3 | grep ."
     ;;
   installed)
-    ok "it runs from its own disk" "halos live | jq -e '.live | not'"
-    ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
-    ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
-    ok "it is called halos" "hostname | grep -x halos"
+    its_own
     ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
     ok "the network start's leftovers are gone" "[ ! -e /var/lib/halos/models/.halos-live ]"
-    ok "the settings opened by themselves" "halos vault status | grep -x open"
     ;;
+  # A disk with another system on it, as most have: straight from a network start to an install.
+  replace)
+    ok "the disk's data is seen" "halos live disks | jq -e '.[0].has == \"data\"'"
+    registry
+    web_install false true
+    ;;
+  replaced) its_own ;;
 esac
+case "$stage" in replace*) ;; *)
 for _ in $(seq 40); do
   if halos engine status 2> /dev/null | grep 'is running' > /dev/null; then break; fi
   sleep 3
 done
-ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
+ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'" ;;
+esac
 ok "the web UI answers" "curl -sf http://127.0.0.1/ | grep -i '<html'"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 if [ "$failed" = 1 ]; then
