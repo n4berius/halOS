@@ -1,0 +1,61 @@
+name: Update
+# Installs an older version in a virtual machine, updates it to the build of an Image run, and goes
+# back. For the builds of a release, before it is published.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the Image run to update to, from its address
+        required: true
+      from:
+        description: The tag of the version to start from
+        default: edge
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # GitHub's own mirror is at times too slow to use.
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
+          sudo apt-get update -q
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass squashfs-tools
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      # The USB image carries the system image as a release publishes it.
+      - name: Get the new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: |
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n halos-usb-image -D usb
+          start="$(sfdisk -J usb/halos.img | jq '.partitiontable.partitions[] | select(.name == "halos-image") | .start')"
+          unsquashfs -q -n -no-xattrs -o "$((start * 512))" -d image usb/halos.img
+          rm -r usb; ls -l image
+      - name: Start a registry for the test
+        run: docker run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+      - name: Install, update and go back
+        env:
+          FROM: ${{ inputs.from }}
+        run: tests/netboot/run.sh image test-output update
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: update-test
+          path: |
+            test-output/*.log
+            test-output/*.png
+          if-no-files-found: ignore
+          retention-days: 14
