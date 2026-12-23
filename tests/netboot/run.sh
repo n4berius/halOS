@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 password=vm-test-password
 ipxe=https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz
 mkdir "$out/tpm" "$out/tftp" "$out/sb"
-qemu-img create -q -f raw "$out/disk.img" 200G
+truncate -s 200G "$out/disk.img"
 python3 "$here/../vm/engine.py" "$out/whoami.json"
 
 curl -fsSL --retry 3 -o "$out/tftp/netboot.xyz.efi" https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz.efi
@@ -77,8 +77,8 @@ off() { # name of the logs
 
 from_net memory; check memory memory; off memory
 # 200 GB of nothing: a file without a single written block.
-[ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ] || { echo "FAIL  the disk was written to" >&2; exit 1; }
-echo "ok    the disk is untouched"
+[ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ] && echo "ok    the disk is untouched" \
+  || { echo "FAIL  the disk was written to: $(du -k "$out/disk.img")"; filefrag -v "$out/disk.img" | head; failed=1; }
 
 from_net keep; check keep keep; off keep
 from_net kept; check kept kept; off kept
