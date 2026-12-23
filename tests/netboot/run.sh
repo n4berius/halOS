@@ -103,7 +103,7 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"device_del s
   if [ "$(du -k "$out/usb-disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
   else echo "FAIL  the disk was written to"; failed=1; fi
   from_usb usb-keep; check usb-keep keep; off usb-keep
-  from_usb usb-install; check usb-install install; off usb-install
+  from_usb usb-install; check usb-install 'install web'; off usb-install
   disk=usb-disk.img vm usb-installed OVMF_CODE_4M.secboot.fd vars-2023.fd -nic "user,model=virtio-net-pci,$ports"
   check usb-installed installed; off usb-installed
 }
@@ -129,6 +129,13 @@ if [ $# -lt 3 ]; then
   from_net install; check install install; off install
   vm installed OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check installed installed; off installed
+
+  printf 'label: gpt\nsize=1GiB, type=uefi\ntype=linux\n' > "$out/table"
+  truncate -s 200G "$out/used.img"; sfdisk -q "$out/used.img" < "$out/table"
+  mkfs.ext4 -q -F -E offset=$((1025 * 1048576)) "$out/used.img" 100G
+  disk=used.img from_net replace; check replace replace; off replace
+  disk=used.img vm replaced OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
+  check replaced replaced; off replaced
 fi
 
 # The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.

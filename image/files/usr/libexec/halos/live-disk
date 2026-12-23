@@ -1,5 +1,5 @@
 #!/bin/bash
-# When halOS runs from the network: installs it on a disk, or prepares a disk for models and
+# When halOS runs from the network or a USB drive: installs it on a disk, or prepares a disk for models and
 # settings only. Usage: live-disk install|data [file with the answers]
 # Without answers it asks on the terminal. It changes no disk before the user agreed to it.
 set -euo pipefail
@@ -19,18 +19,27 @@ cleanup() {
   # bootc keeps the new system mounted here too.
   if mountpoint -q /run/bootc/storage; then umount /run/bootc/storage || true; fi
   if mountpoint -q "$root"; then umount -R "$root" || umount -Rl "$root"; fi
+  if mountpoint -q "$work/image"; then umount "$work/image" || umount -l "$work/image"; fi
   rm -rf --one-file-system "$work"
 }
 trap cleanup EXIT
 
-export HALOS_LIVE="$what"
+# The USB drive carries the image, so an install needs no internet. If it was unplugged, the image
+# comes from the network.
+carried=/dev/disk/by-partlabel/halos-image
+if [ "$what" = install ] && [ -e "$carried" ]; then
+  mkdir "$work/image"
+  mount -o ro "$carried" "$work/image"
+  source="oci:$work/image:edge"
+fi
+
 if [ $# -gt 1 ]; then
   # Another source can only be named by root, which writes this file. The tests use it.
   other="$(sed -n 's/^source=//p' "$2")"; source="${other:-$source}"
   export HALOS_ANSWERS="$2"
 fi
-"$here/plan" "$work/plan"
-{ read -r disk; read -r keep; read -r hash; read -r kargs; } < "$work/plan"
+"$here/plan" "$what" "$work/plan"
+{ read -r disk; read -r keep; read -r kargs; } < "$work/plan"
 # By number, as in plan: 1 EFI, 2 boot, 3 root, 4 halos-secure, 5 halos-models.
 part() { lsblk -nrpo PARTN,PATH "/dev/$disk" | awk -v n="$1" '$1 == n { print $2 }'; }
 
@@ -45,7 +54,10 @@ if [ "$what" = install ]; then
   mkdir "$root/boot/efi"; mount "$(part 1)" "$root/boot/efi"
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
-  bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
+  # Started by systemd itself: from a script in a service, as here, SELinux doesn't give bootc the
+  # rights it needs to label the new system.
+  systemd-run --quiet --collect --wait --pipe \
+    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
 
   # The admin account. What the image says about accounts stays as it is.
   system="$(find "$root/ostree/deploy/default/deploy" -mindepth 1 -maxdepth 1 -type d)"
@@ -54,7 +66,10 @@ if [ "$what" = install ]; then
   mount -o remount,rw "$root"
   mkdir -p "$data/home"
   mount --bind "$data" "$system/var"
-  chroot "$system" useradd --create-home --groups wheel --password "$hash" halos_admin
+  # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it,
+  # or the first start brings it back from settings that were kept.
+  hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
+  chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   echo halos > "$system/etc/hostname"
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"
   umount "$system/var"
