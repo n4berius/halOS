@@ -29,7 +29,7 @@ const CATALOG: Base[] = [
   { id: 'qwen38-flash-next', name: 'Qwen3.8-Flash-Next', text: "Halogen's main model, and the strongest choice for coding agents and long conversations.", repo: 'peonist-ai/halogen-qwen3.8-flash-next', gib: 62.1, download: 113 * GB, speed: '100 tokens a second', tags: [], format: 'native' },
   { id: 'qwen4-35b-ht4', name: 'Qwen4-35B-A3B (4-bit)', text: 'Fast and light. Serves many people or agents at once, and can read images.', repo: 'peonist-ai/halogen-qwen4-35b-a3b-ht4', gib: 17, download: 37.5 * GB, speed: '161 tokens a second', tags: ['Reads images'], format: 'native' },
   { id: 'qwen38-27b', name: 'Qwen3.8-27B', text: 'The smallest download. Can read images.', repo: 'peonist-ai/halogen-qwen3.8-27b-ht4', gib: 12.8, download: 13.7 * GB, speed: '38 tokens a second', tags: ['Reads images'], format: 'native' },
-  { id: 'loom-gpt-oss-20b', name: 'gpt-oss 20B', text: 'A ready-made Loom package. A good all-round helper.', repo: 'peonist-ai/loom-gpt-oss-20b', gib: 14, download: 13.2 * GB, speed: '', tags: ['Loom'], format: 'loom' },
+  { id: 'loom-gpt-oss-20b', name: 'gpt-oss 20B', text: 'A ready-made Loom package. A good all-round helper.', repo: 'peonist-ai/loom-gpt-oss-20b', gib: 14, download: 13.2 * GB, speed: '', tags: [], format: 'loom' },
 ]
 
 const world = () => ({
@@ -39,6 +39,7 @@ const world = () => ({
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now() }] as User[],
   keys: [] as Key[],
+  chats: [] as any[],
 })
 let w = world()
 
@@ -119,7 +120,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '' }
+  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -164,11 +165,13 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^POST \/alerts\/(.+)\/dismiss$/))) { w.dismissed.push(m[1]); return {} }
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
-  if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), addresses: ['http://192.168.1.40', 'http://halos.local'] }
+  if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), drives: [{ id: 'nvme0', name: 'Samsung SSD 990 PRO 2TB', temp_c: 41, worn: 2, hours: 612, lost: 0, problem: '' }], addresses: ['http://halos.local', 'http://192.168.1.40'] }
   if (r === 'POST /system/power') return {}
   if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null }
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
+  if (r === 'GET /backup/auto') return { share: 'a1', share_name: 'backups on nas.local', folder: 'halos', weekly: false, keep: 14, last: now() - 30000, error: '' }
+  if (/^\w+ \/backup\/auto/.test(r)) return {}
   if (r === 'POST /backup') return { halos_backup: 1 }
   if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model' }] }
   if (r === 'GET /recovery-key') return { made: false }
@@ -186,6 +189,17 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /users') return w.users
   if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now() }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else if (b.role) w.users.find((u) => u.name === m![2])!.role = b.role; return {} }
+  if (r === 'GET /chats') return w.chats.map(({ messages: _, ...c }: any) => c)
+  if (r === 'DELETE /chats') { w.chats = []; return {} }
+  if ((m = r.match(/^(GET|PUT|DELETE) \/chats\/(.+)$/))) {
+    const old = w.chats.find((c: any) => c.id === m![2])
+    if (m[1] === 'GET') { if (!old) throw new Fail(404, 'There is no such chat.'); return { messages: old.messages } }
+    w.chats = w.chats.filter((c: any) => c !== old)
+    if (m[1] === 'PUT') w.chats.unshift({ id: m[2], updated: now(), ...b })
+    return {}
+  }
+  if (r === 'GET /speed') return { step: null, error: '', results: [['performance', false, 1968, 74], ['balanced', false, 1720, 71], ['balanced', true, 1702, 70]].map(([power, npu, read_tps, write_tps], i) => ({ at: now() - 900 * (i + 1), engine: 'Halogen', version: '0.24.1', model: 'Qwen3.8-Flash-Next', npu, power, iommu: true, read_tps, read_tokens: 8012, write_tps, write_tokens: 400 })) }
+  if (r === 'POST /speed' || r === 'DELETE /speed') return {}
   if (r === 'GET /metrics') {
     if (w.scene === 'first' || w.scene === 'empty') return { points: [] }
     const span = { '1h': 3600, '24h': 86400, '7d': 604800 }[q.get('range')!]!

@@ -2,12 +2,15 @@
 
 mod app;
 mod auth;
+mod autosave;
 mod backup;
+mod chats;
 mod copies;
 mod dns;
 mod engines;
 mod estimate;
 mod gateway;
+mod health;
 mod https;
 mod hub;
 mod iommu;
@@ -21,6 +24,7 @@ mod network;
 mod newer;
 mod recovery;
 mod shares;
+mod speed;
 mod updates;
 
 use std::net::SocketAddr;
@@ -83,9 +87,22 @@ fn routes(app: Shared) -> Router {
         )
         .route("/keys", get(auth::keys).post(auth::add_key))
         .route("/keys/{id}", delete(auth::remove_key))
+        .route("/chats", get(chats::all).delete(chats::remove_all))
+        .route(
+            "/chats/{id}",
+            get(chats::get)
+                .put(chats::put)
+                .delete(chats::remove)
+                .layer(DefaultBodyLimit::max(chats::LARGEST)),
+        )
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))
+        .route(
+            "/backup/auto",
+            get(autosave::get).put(autosave::set).delete(autosave::off),
+        )
+        .route("/backup/auto/run", post(autosave::run_now))
         .route(
             "/backup/restore",
             post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
@@ -113,6 +130,10 @@ fn routes(app: Shared) -> Router {
         .route("/updates/{id}/cancel", post(updates::cancel))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route(
+            "/speed",
+            get(speed::get).post(speed::start).delete(speed::clear),
+        )
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
@@ -283,6 +304,12 @@ async fn main() -> Result<()> {
     every(&app, Duration::from_secs(5), |a| {
         machine::sample(a);
         updates::note_power(a);
+    });
+    every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
+    every(&app, Duration::from_secs(5 * 60), |a| {
+        // First, so that the network has time to come up.
+        std::thread::sleep(Duration::from_secs(60));
+        autosave::look(a);
     });
     every(&app, Duration::from_secs(12 * 3600), |a| {
         // Not at once: the network may not be up yet.

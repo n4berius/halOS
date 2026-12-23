@@ -14,7 +14,7 @@ An operating system that turns an AMD Strix Halo machine into an LLM server, man
 - Downloads only the models you pick, and checks every file.
 - Reinstalls without losing models or settings.
 - Runs [straight from the network](netboot/README.md) through netboot.xyz, or from a USB drive, without being installed.
-- Sends an email when something needs you.
+- Warns about a drive that is failing, full or worn out, and about heat. By email too, if you like.
 - Gets a free certificate from Let's Encrypt for HTTPS and renews it, through your DNS provider or over port 80.
 - Saves all settings in one file, locked with a password.
 - Shows a small menu on the display: address, network, password reset, restart.
@@ -25,7 +25,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 [INSTALL.md](INSTALL.md) has the steps, from a USB drive or from the network. With Secure Boot on, use the USB drive. **The drive you choose is erased.**
 
-The display shows the machine's address. Open it in a browser and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
+Open `http://halos.local` in a browser on the same network, or the address that the display shows, and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
 Everything also works over SSH: see `sudo halos help`.
 

@@ -40,7 +40,7 @@ function Recommended({ data }: { data: Models }) {
   return (
     <>
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
-      {data.recommended.map((m) => {
+      <div class="cols">{data.recommended.map((m) => {
         const here = installedOf(m, data.installed)
         const room = m.download < data.disk.free
         const fits = m.estimate.verdict !== 'too_big'
@@ -64,7 +64,7 @@ function Recommended({ data }: { data: Models }) {
             {m.state === 'available' && !room && <p class="note wa">There is not enough room on the drive. {bytes(data.disk.free)} is free. Delete a model you no longer use first.</p>}
           </section>
         )
-      })}
+      })}</div>
       {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
       <WantToken />
       <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>

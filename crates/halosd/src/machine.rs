@@ -12,14 +12,14 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::system::run;
-use halos::{menu, power};
+use halos::{menu, network, power};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::{self, Admin, Role, Someone};
 use crate::estimate::installed_gib;
-use crate::{Body, Shared, engines, models, updates};
+use crate::{Body, Shared, engines, health, models, updates};
 
 /// One reading. A value the machine doesn't give is null.
 #[derive(Debug, Default, Clone, Serialize)]
@@ -340,6 +340,26 @@ pub fn sample(app: &App) {
     }
 }
 
+/// The temperature over the last five minutes, once there are that many readings.
+pub fn heat(app: &App) -> Option<f64> {
+    let fine = lock(&app.machine.fine);
+    let last: Vec<f64> = fine
+        .iter()
+        .rev()
+        .take(60)
+        .filter_map(|m| m.temp_c)
+        .collect();
+    (last.len() == 60).then(|| last.iter().sum::<f64>() / 60.0)
+}
+
+/// Whether the engine answers someone, as of the last reading.
+pub fn busy(app: &App) -> bool {
+    let fine = lock(&app.machine.fine);
+    fine.back()
+        .and_then(|m| m.requests)
+        .is_some_and(|n| n > 0.0)
+}
+
 pub fn hostname() -> String {
     read("/proc/sys/kernel/hostname").trim().to_owned()
 }
@@ -409,7 +429,9 @@ fn system_json(app: &App) -> Value {
                  "supported": version == Some(110501) },
         "npu": { "present": npu },
         "disk": models::disk(app),
-        "addresses": menu::addresses().iter().map(|a| format!("http://{a}")).collect::<Vec<_>>(),
+        "drives": health::json(app),
+        "addresses": network::local_name().iter().chain(&menu::addresses())
+            .map(|a| format!("http://{a}")).collect::<Vec<_>>(),
     })
 }
 
@@ -436,7 +458,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "info",
             format!("{name} {version} is out"),
             "See what's new and choose when to restart.".into(),
-            "/system",
+            "/system/updates",
         );
     }
     for (id, name) in app.newer.news() {
@@ -454,7 +476,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "warning",
             "HTTPS needs your attention".into(),
             why,
-            "/system",
+            "/system/network",
         );
     }
     if let Some(why) = crate::mail::problem(app) {
@@ -463,7 +485,16 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "warning",
             "Alerts can't be sent by email".into(),
             why,
-            "/system",
+            "/system/alerts",
+        );
+    }
+    if let Some(why) = crate::autosave::problem(app) {
+        add(
+            format!("backup-{}", short_hash(&why)),
+            "warning",
+            "The settings backup failed".into(),
+            format!("{why} halOS tries again every hour."),
+            "/system/backup",
         );
     }
     if crate::recovery::made(app) == Some(false) {
@@ -473,7 +504,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "Save a recovery key".into(),
             "Without it, your settings and keys are lost if this machine breaks and you move its drive."
                 .into(),
-            "/system",
+            "/system/backup",
         );
     }
     let (total, free) = models::space(&app.env.models);
@@ -488,6 +519,9 @@ pub fn alerts(app: &App) -> Vec<Value> {
             ),
             "/models/installed",
         );
+    }
+    for (id, level, title, text) in health::problems(app) {
+        add(id, level, title, text, "/storage");
     }
     if app.env.fake_memory.is_none() && gpu_version() != Some(110501) {
         add(

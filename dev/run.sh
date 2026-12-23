@@ -9,6 +9,7 @@
 #   HALOS_FAKE_HARDWARE=128       pretend to be a Strix Halo with this much memory: 64, 128 or 192
 #   HALOS_FAKE_LIVE=1             pretend to run from the network, with nothing installed
 #   HALOS_FAKE_LIVE=install       the same, started to install halOS
+#   HALOS_FAKE_WORN=95            pretend to have a drive that has used this many percent of its life
 #   HALOS_LISTEN_TLS=ADDRESS      serve HTTPS there too, once it has a certificate. See dev/https_test.py
 #   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
 #   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd

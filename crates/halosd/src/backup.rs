@@ -1,4 +1,4 @@
-//! One file with every setting, locked with a password the user picks. Models aren't in it, since
+//! One file with every setting, locked with a password the user picks. Chats aren't in it, nor models, since
 //! they can be downloaded again, and neither is halos_admin's password, which is the machine's.
 
 use std::collections::BTreeMap;
@@ -221,6 +221,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
 #[derive(Deserialize)]
 pub struct Make {
     password: String,
+}
+
+/// The file as it is saved.
+pub fn sealed(app: &App, password: &str) -> Answer<Vec<u8>> {
+    let s = seal(&collect(app)?, password)?;
+    Ok(serde_json::to_vec(&s).map_err(anyhow::Error::from)?)
 }
 
 pub async fn make(

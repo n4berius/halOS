@@ -39,7 +39,7 @@ const at = {
   signOut: (p) => button(p, 'Sign out'),
   // Frame
   nav: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }),
-  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).getByRole('link'),
+  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).locator('a[href^="#/"]'), // the pages, without the link to GitHub
   title: (p, name) => p.getByRole('heading', { level: 1, name, exact: true }),
   tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
   // Models: a card is a section with the model's name as its heading
@@ -208,6 +208,39 @@ async function main() {
     await step('Chat, and see the answer stream in', async () => {
       const reply = await chat('Hello there')
       check(reply.length > 40, 'The reply is too short: ' + reply)
+    })
+
+    await step('Reload: the chat is among the past ones, and goes on', async () => {
+      await page.reload()
+      await visible(at.message(page))
+      check(await at.replies(page).count() === 0, 'A reload starts a new chat')
+      await button(page, 'Past chats').click()
+      await button(page, 'Open Hello there').click()
+      await visible(at.reply(page))
+      await chat('And again')
+      await button(page, 'Past chats').click()
+      await visible(button(page, 'Open Hello there').first())
+      check(await button(page, 'Open Hello there').count() === 1, 'The chat that went on is there once')
+      await button(page, 'Delete Hello there').click()
+      await at.dialogOk(page, 'Delete').click()
+      await visible(page.getByText('None yet.'))
+      await button(page, 'Back to chat').click()
+    })
+
+    await step('Send a picture', async () => {
+      await button(page, 'Picture').click()
+      await visible(dialog(page).getByText(/more memory/))
+      await at.dialogOk(page, 'Open the settings').click()
+      const row = at.setting(page, 'HALOGEN_VISION_TOWER')
+      await row.getByRole('switch').click()
+      await at.apply(page).click()
+      await visible(at.engineState(page, /^(Installing|Starting)$/))
+      await visible(at.engineState(page, 'Running'), 90)
+      await at.nav(page, 'Chat').click()
+      await page.getByLabel('Pictures').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await visible(button(page, 'Remove picture 1'))
+      await chat('What is this?')
+      await visible(page.getByRole('img', { name: 'Picture 1' }))
     })
 
     let value
@@ -395,6 +428,7 @@ async function main() {
         await at.account(page).click()
         await at.signOut(page).click()
         await system()
+        await at.tab(page, 'Email alerts').click()
         await panel('Alerts by email').getByRole('button', { name: 'Set up' }).click()
         await dialog(page).getByLabel('Your mail service').selectOption('gmail')
         await visible(dialog(page).getByLabel('App password'))
@@ -408,13 +442,15 @@ async function main() {
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
       })
       await step('Change the address: the page moves there by itself', async () => {
+        await at.tab(page, 'Network').click()
         await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()
         await dialog(page).getByLabel('How this machine gets its address').selectOption('fixed')
         await dialog(page).getByLabel('Address', { exact: true }).fill('127.0.0.2/8')
         await at.dialogOk(page, 'Change').click()
-        await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system$/)
+        await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system\/network$/)
         await visible(at.signInTitle(page))
         await system()
+        await at.tab(page, 'Network').click()
         await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
       })
     }

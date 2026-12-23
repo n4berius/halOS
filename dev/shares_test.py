@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Copies models from pretend SMB and NFS shares (dev/bin/mount): whole ones, ones that lack a file,
 changed ones, and ones made to do harm. Needs no engine, so it can run beside the other tests."""
+import json
 import os
 import sys
 import tempfile
@@ -43,7 +44,7 @@ def fill(root):
     os.symlink(f"{root}/outside/secret.hgn", f"{root}/llm/Links/qwen38-27b-ht4.hgn")
 
 
-def test(a, models):
+def test(a, models, root):
     refused = lambda says, **body: check(says in (e := a.api("PUT", "/shares", {"kind": "smb", "server": "nas", "folder": "llm", **SIGN_IN, **body}, expect=400)["error"]), f"expected {says!r}: {e}")
     step("A share that can't be opened isn't saved, and says why")
     refused("doesn't accept this name and password", password="wrong")
@@ -99,6 +100,30 @@ def test(a, models):
     check("trust" in e, f"a package that writes elsewhere: {e}")
     check(not os.path.exists(os.path.join(models, "..", "escaped")), "it wrote outside its folder")
     check(os.listdir(os.path.join(models, ".new")) == [], "what didn't work should be gone")
+    step("Save the settings there by themselves")
+    nas = os.path.join(root, "llm/Backups")
+    plan = {"share": s["id"], "folder": "Backups", "weekly": False, "keep": 2, "password": "a backup password"}
+    e = a.api("PUT", "/backup/auto", plan, expect=400)["error"]
+    check("folder exists" in e and a.api("GET", "/backup/auto") == {"share": ""}, f"without the folder: {e}")
+    os.mkdir(nas)
+    a.api("PUT", "/backup/auto", {**plan, "password": "short"}, expect=400)
+    b = a.api("PUT", "/backup/auto", plan)
+    check(b["last"] and not b["error"] and "password" not in b, f"plan: {b}")
+    (first,) = os.listdir(nas)
+    text = open(f"{nas}/{first}").read()
+    check("tester" not in text and a.api("POST", "/backup/restore", {"password": plan["password"], "file": json.loads(text)})["missing"] is not None, "the file has to open")
+    a.api("PUT", "/backup/auto", {**plan, "password": ""})
+    start = first[: -len("2026-12-31.json")]
+    for name in (start + "2020-01-01.json", start + "2020-01-02.json", "holiday.json"):
+        open(f"{nas}/{name}", "w").close()
+    a.api("POST", "/backup/auto/run", {})
+    check(sorted(os.listdir(nas)) == sorted([first, start + "2020-01-02.json", "holiday.json"]), f"two of ours and the other file stay: {os.listdir(nas)}")
+    check("backups go there" in a.api("DELETE", f"/shares/{s['id']}", expect=409)["error"], "a share in use can't go")
+    os.rename(nas, nas + " gone")
+    a.api("POST", "/backup/auto/run", {}, expect=400)
+    check(any(x["id"].startswith("backup-") for x in a.api("GET", "/overview")["alerts"]), "a failed backup must show")
+    a.api("DELETE", "/backup/auto")
+    check(not any(x["id"].startswith("backup-") for x in a.api("GET", "/overview")["alerts"]), "it is off")
     step("The same over NFS, then remove both shares")
     n = a.api("PUT", "/shares", {"kind": "nfs", "server": "nas:/llm", "folder": "", "user": "", "password": ""})
     check("Embedder" in a.api("GET", f"/shares/{n['id']}/files?path=")["folders"], "the top over NFS")
@@ -117,7 +142,7 @@ def main():
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
-            test(a, os.path.join(d, "halos/models"))
+            test(a, os.path.join(d, "halos/models"), os.path.join(d, "shares/nas"))
             left = [f for f in os.listdir(os.path.join(d, "halos/mounted"))]
             check(left == [], f"still connected, or a password was left: {left}")
             print("Every step passed.")

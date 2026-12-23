@@ -266,6 +266,14 @@ class Test:
         step("Metrics move")
         n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
         check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+        step("Speed test")
+        # The last reading may still count the chat before.
+        wait("the test to start", lambda: self.admin.raw("POST", "/api/speed", {}).status == 200, 20)
+        self.admin.api("POST", "/speed", {}, expect=409)
+        s = wait("its result", lambda: (lambda s: s["step"] is None and s)(self.admin.api("GET", "/speed")), 90)
+        check(not s["error"] and len(s["results"]) == 1, f"speed: {s}")
+        r = s["results"][0]
+        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {r}")
 
     def change(self):
         a = self.admin
@@ -359,9 +367,19 @@ class Test:
         sam.api("POST", "/me/password", {"current": "sams long password", "password": "a new long password"})
         Client(self.base).api("POST", "/login", {"name": "sam", "password": "a new long password"})
         a.api("DELETE", "/users/halos_admin", expect=(400, 403, 409, 422))
+        chat = "/chats/" + "0a" * 16
+        sam.api("PUT", chat, {"title": "Mine", "messages": [{"role": "user", "text": "secret"}]})
+        check([c["title"] for c in sam.api("GET", "/chats")] == ["Mine"] and sam.api("GET", chat)["messages"][0]["text"] == "secret", "a chat is kept")
+        check(a.api("GET", "/chats") == [], "nobody sees another person's chats")
+        a.api("GET", chat, expect=404)
+        sam.api("GET", "/chats/list", expect=404)
         a.api("DELETE", "/users/sam")
         sam.api("GET", "/overview", expect=401)
         check(Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + secret}).status == 401, "a removed user's key still works")
+        a.api("POST", "/users", {"name": "sam", "password": "another sams password", "role": "user"})
+        sam.api("POST", "/login", {"name": "sam", "password": "another sams password"})
+        check(sam.api("GET", "/chats") == [], "a new user gets the chats of an old one with that name")
+        a.api("DELETE", "/users/sam")
 
     def stop(self):
         a = self.admin

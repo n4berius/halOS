@@ -52,6 +52,14 @@ fn value(model: &Model, choice: &Choice, memory: u64, env: &str) -> Option<Strin
     set.or_else(|| model.defaults_for(memory).remove(env))
 }
 
+/// Whether the model reads pictures with these settings.
+pub fn reads_images(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> bool {
+    let Some(s) = &engine.memory else {
+        return false;
+    };
+    value(model, choice, memory, &s.images).as_deref() == Some("on")
+}
+
 /// None when nobody knows what this model takes.
 pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
     let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);

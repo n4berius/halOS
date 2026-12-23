@@ -348,7 +348,6 @@ impl Mounted {
     }
 
     /// Writes a whole file, in place of one with that name. Needs a share mounted for writing.
-    #[allow(dead_code)] // For the backups.
     pub fn write(&self, path: &str, data: &[u8]) -> Result<()> {
         let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC;
         let mut f = self.at(path, flags, 0o600)?;
@@ -358,7 +357,6 @@ impl Mounted {
     }
 
     /// Deletes one file. Needs a share mounted for writing.
-    #[allow(dead_code)] // For the backups.
     pub fn remove(&self, path: &str) -> Result<()> {
         let path = path.trim_matches('/');
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
@@ -526,6 +524,12 @@ pub async fn remove(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<St
             return refuse(
                 StatusCode::CONFLICT,
                 "A model is being copied from it. Wait or cancel that first.",
+            );
+        }
+        if crate::autosave::uses(&app, &id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "The automatic settings backups go there. Turn them off under System first.",
             );
         }
         app.change_web(|w| {

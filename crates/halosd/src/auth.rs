@@ -52,10 +52,13 @@ pub struct Web {
     pub mailed: BTreeMap<String, u64>,
     /// The most each performance mode was seen to use.
     pub peak_watts: BTreeMap<String, f64>,
+    /// Results of the speed test.
+    pub speed: Vec<crate::speed::Score>,
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
     pub copies: Vec<crate::jobs::Saved>,
     pub shares: Vec<crate::shares::Share>,
+    pub autosave: Option<crate::autosave::Plan>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -158,6 +161,7 @@ pub struct Kept {
     hf_account: Option<crate::hub::Account>,
     mail: Option<crate::mail::Account>,
     shares: Vec<crate::shares::Share>,
+    autosave: Option<crate::autosave::Plan>,
 }
 
 impl Web {
@@ -170,6 +174,7 @@ impl Web {
             hf_account: self.hf_account.clone(),
             mail: self.mail.clone(),
             shares: self.shares.clone(),
+            autosave: self.autosave.clone(),
         }
     }
 
@@ -181,6 +186,7 @@ impl Web {
         self.hf_account = k.hf_account;
         self.mail = k.mail;
         self.shares = k.shares;
+        self.autosave = k.autosave;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
     }
@@ -751,6 +757,7 @@ pub async fn add_user(
         }
         check_password_rules(&b.password)?;
         let password = Hash::new(&b.password)?;
+        let name = b.name.clone();
         app.change_web(|w| {
             if b.name == ADMIN || b.name == "root" || w.users.contains_key(&b.name) {
                 return refuse(
@@ -766,8 +773,11 @@ pub async fn add_user(
                     created: now(),
                 },
             );
-            Ok(Json(json!({})))
-        })
+            Ok(())
+        })?;
+        // Someone else may have had this name before.
+        crate::chats::forget(&app, &name);
+        Ok(Json(json!({})))
     })
     .await
 }
@@ -833,8 +843,10 @@ pub async fn remove_user(
         w.forget_logins(&name);
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
-        Ok(Json(json!({})))
-    })
+        Ok(())
+    })?;
+    crate::chats::forget(&app, &name);
+    Ok(Json(json!({})))
 }
 
 // ---- Keys ---------------------------------------------------------------------------------------

@@ -2,6 +2,13 @@
 
 ## 0.0.5
 
+- Uses the whole width of a large screen, with a chat beside every page that you can hide.
+- Answers at http://halos.local, so you don't need to look up its address.
+- Warns when an NVMe drive wears out or fails, or when the machine stays too hot.
+- Measures how fast your model reads and writes, under Reporting.
+- Keeps your chats, encrypted and only for you, and lets models that can see read pictures.
+- Saves a settings backup to your SMB or NFS share every day or every week, locked with a password you choose. It warns if one fails.
+- Sorts the System page into tabs, and has a button to report an issue.
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
 - Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
 - Copies models you already have from an SMB or NFS share, under Models. It checks them like a download and only reads from the share.

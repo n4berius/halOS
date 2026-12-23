@@ -43,6 +43,7 @@ export interface EngineSummary {
   message: string // progress or the reason it failed, in plain words; may be empty
   model: { id: string; name: string } | null
   model_name: string // the id apps send as "model"
+  images: boolean // the model reads pictures sent along
   since: number | null
 }
 export interface Job {
@@ -81,7 +82,17 @@ export interface System {
   gpu: { present: boolean; name: string; supported: boolean }
   npu: { present: boolean }
   disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
-  addresses: string[] // "http://192.168.1.40"
+  drives: Drive[] // the NVMe drives that tell their health
+  addresses: string[] // "http://halos.local", "http://192.168.1.40"
+}
+export interface Drive {
+  id: string
+  name: string
+  temp_c: number
+  worn: number // percent of the writes the maker planned for, can pass 100
+  hours: number // switched on
+  lost: number // times that data couldn't be read back
+  problem: string // plain sentence, or empty
 }
 // POST /api/system/power {action: "restart" | "shutdown"} -> {}
 
@@ -287,6 +298,10 @@ export interface InstalledModel {
 // GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
 export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
 export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
+// GET /api/backup/auto -> AutoBackup, or {share: ""} while they are off   PUT /api/backup/auto AutoBackupForm -> AutoBackup (kept once a first backup worked)
+// POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
+export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
+export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
 // GET /api/shares/{id}/files?path= -> ShareFolder
 export interface ShareFolder {
   folders: string[]
@@ -371,6 +386,33 @@ export interface Metrics {
   pool_used: number | null // percent of conversation memory
   cache_hit: number | null // percent of prompt text reused
 }
+// ---- Chats: each person's own, kept in the encrypted area ----
+// GET /api/chats          -> SavedChat[], newest first. DELETE removes them all.
+// GET /api/chats/{id}     -> {messages}
+// PUT /api/chats/{id} {title, messages} -> {}   the browser picks the id: 32 hex digits
+// DELETE /api/chats/{id}  -> {}
+export interface SavedChat { id: string; title: string; updated: number }
+
+// GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
+export interface SpeedTest {
+  step: string | null // what the running test does; null: none runs
+  error: string // why the last one failed
+  results: Score[] // newest first
+}
+export interface Score {
+  at: number
+  engine: string
+  version: string
+  model: string
+  npu: boolean // helper models ran on the NPU beside it
+  power: string | null // PowerModes.modes[].id
+  iommu: boolean
+  read_tps: number
+  read_tokens: number
+  write_tps: number
+  write_tokens: number
+}
+
 // GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 
