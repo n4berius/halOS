@@ -13,7 +13,7 @@ const path = require('path')
 
 const ROOT = path.dirname(__dirname)
 const OUT = path.join(ROOT, 'docs/images/ui')
-const HOME = 'http://halos.local' // what the pages show as the machine's address
+const HOME = 'http://192.168.1.40' // the sample address in ui/dev/mock.ts
 const VERSION = fs.readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8').match(/^version = "(.+)"/m)[1]
 const WIDE = { width: 1680, height: 1000 }
 const PHONE = { width: 390, height: 844 }
@@ -81,7 +81,9 @@ async function take(browser, base, blank, { name, page: to, dark = false, size =
       }
       const response = await route.fetch({ url: base + pathname + search })
       if (!pathname.startsWith('/api/')) return route.fulfill({ response })
-      return route.fulfill({ response, body: (await response.text()).replaceAll('"version":"0.1.0"', `"version":"${VERSION}"`) })
+      // The sample data has a made-up version, and a name that halOS doesn't answer to yet.
+      const body = (await response.text()).replaceAll('"version":"0.1.0"', `"version":"${VERSION}"`).replace(',"http://halos.local"', '')
+      return route.fulfill({ response, body })
     })
     // The conversation lives in the tab, so it stays when the page changes.
     await page.goto(HOME + '/#/chat')
