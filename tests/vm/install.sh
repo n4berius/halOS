@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installs halOS from its USB image in a virtual machine with Secure Boot, a TPM and no internet:
-# by answering the questions on its display, then from the web UI. Sets it up on the first visit,
+# by answering the questions on its display, on a disk that an old system keeps busy, then from the web UI. Sets it up on the first visit,
 # restarts it, then reinstalls it from the web UI, keeping the data. Usage: tests/vm/install.sh <USB image> <new folder for the logs>
 set -euo pipefail
 usb="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
@@ -56,9 +56,23 @@ from_usb() { # name of the serial log, more arguments...
     -device usb-storage,drive=usb,bootindex=0 "$@"
 }
 # Reading the display needs a sign-in. The machine's firmware, which QEMU plays, sets a password.
-on_display() {
+with_password() {
   from_usb "$1" -smbios "type=11,value=io.systemd.credential:halos.admin-password=$password"
   signed_in "$1"
+}
+send() { sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$@" halos_admin@127.0.0.1:/tmp/; }
+# What another system leaves on a disk, which the next start then switches on by itself.
+old_system() {
+  with_password "$1"
+  send "$here/old-system.sh"
+  root bash /tmp/old-system.sh make
+  root systemctl poweroff || true
+  wait_off 180 "$1"
+}
+on_display() {
+  with_password "$1"
+  send "$here/old-system.sh"
+  root bash /tmp/old-system.sh use
   PASSWORD="$password" python3 "$here/display.py" "$out/$1.monitor" || { shot "$1"; exit 1; }
   root systemctl poweroff || true
   wait_off 180 "$1"
@@ -118,7 +132,7 @@ check() { # stage
   vm "$1"
   signed_in "$1"
   shot "$1"
-  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
+  send "$here/check.sh" "$out/whoami.json" \
     || { echo "halos_admin couldn't sign in" >&2; tail -n 60 "$out/$1.log"; exit 1; }
   root bash /tmp/check.sh "$1"
   # GRUB draws its menu on the serial port too.
@@ -136,6 +150,7 @@ check() { # stage
   wait_off 180 "$1"
 }
 
+old_system old-system
 on_display install-display
 in_browser install false true
 first_visit setup
