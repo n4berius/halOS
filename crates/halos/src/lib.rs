@@ -4,6 +4,7 @@ pub mod config;
 pub mod engine;
 pub mod menu;
 pub mod model;
+pub mod power;
 pub mod run;
 pub mod system;
 pub mod unit;

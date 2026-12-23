@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push waits, so steady work on main can't keep the test from ever finishing.
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -41,6 +42,8 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
+          # GitHub's own mirror is at times too slow to use.
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
           sudo apt-get update -q
           sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage swtpm swtpm-tools sshpass
           # Ubuntu's profile for the TPM emulator allows only libvirt's folders.

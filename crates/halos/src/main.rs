@@ -2,7 +2,7 @@
 //!
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
-use halos::{config, engine, menu, model, run, system, update, vault};
+use halos::{config, engine, menu, model, power, run, system, update, vault};
 
 use std::process::ExitCode;
 
@@ -23,6 +23,8 @@ halos runs AI engines on this machine. Most commands need sudo.
   halos update                           the version, and whether there is a newer one
   halos update download                  download it, and change nothing yet
   halos update apply ['2026-12-24 03:00']   restart into it, now or at a time
+  halos power                            the performance mode, and the watts in use
+  halos power <mode>                     low-power, balanced or performance
   halos key                              show the API key apps use
   halos vault status                     whether the encrypted settings are open
   halos vault recovery-key               make a recovery key, and show it once
@@ -144,6 +146,15 @@ fn command(args: &[&str]) -> Result<()> {
                 .status()?
                 .success();
             ensure!(ok, "the download didn't finish. Run it again to continue");
+        }
+        ["power"] => println!("{}", serde_json::to_string_pretty(&power::status())?),
+        ["power", mode] => {
+            let mode = power::Mode::parse(mode)?;
+            let mut c = config::load()?;
+            power::set(mode)?;
+            c.power_mode = mode;
+            config::save(&c)?;
+            println!("The machine runs in {} mode", mode.name());
         }
         ["key"] => {
             let key = config::load()?.api_key;

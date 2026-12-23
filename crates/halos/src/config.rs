@@ -19,6 +19,8 @@ pub struct Config {
     #[serde(default)]
     pub active: Option<String>,
     #[serde(default)]
+    pub power_mode: crate::power::Mode,
+    #[serde(default)]
     pub engines: BTreeMap<String, Choice>,
 }
 

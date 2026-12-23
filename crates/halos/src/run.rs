@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, model, unit, vault};
+use crate::{config, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -268,6 +268,11 @@ pub fn boot() -> Result<()> {
     fs::create_dir_all(RUN)?;
     let models = mount_models();
     let vault = vault::open_with_tpm();
+    // Balanced until the settings can be read. Not having modes is no reason to fail a start.
+    let mode = config::load().map(|c| c.power_mode).unwrap_or_default();
+    if power::status().modes.contains(&mode) {
+        power::set(mode)?;
+    }
     models.and(vault)
 }
 
