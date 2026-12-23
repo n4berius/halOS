@@ -48,6 +48,7 @@ RUN set -eu; \
     echo 'halos-engine:524288:65536' >> /etc/subuid; echo 'halos-engine:524288:65536' >> /etc/subgid; \
     systemctl enable firewalld.service sshd.service halos-storage.service halos-engine.service halos-menu.service; \
     systemctl mask getty@tty1.service autovt@tty1.service kmsconvt@tty1.service bootc-fetch-apply-updates.timer; \
+    firewall-offline-cmd --set-default-zone=public; \
     if [ -e /usr/bin/halosd ]; then \
       cp /tmp/crates/halosd/dist/*.service /usr/lib/systemd/system/; \
       systemctl enable halosd.service; \

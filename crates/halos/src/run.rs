@@ -129,9 +129,6 @@ pub fn start(id: &str) -> Result<()> {
             e.name
         )
     })?;
-    if e.api_key_env.is_some() {
-        run(Command::new("firewall-cmd").arg(format!("--add-port={}/tcp", e.port)))?;
-    }
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e)
@@ -259,9 +256,7 @@ pub fn stop_running() -> Result<()> {
 pub fn stop() -> Result<()> {
     let mut conf = config::load()?;
     stop_running()?;
-    if let Some(e) = conf.active.take().and_then(|id| find(&id).ok()) {
-        let _ = run(Command::new("firewall-cmd").arg(format!("--remove-port={}/tcp", e.port)));
-    }
+    conf.active = None;
     config::save(&conf)
 }
 

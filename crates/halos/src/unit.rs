@@ -68,13 +68,8 @@ pub fn quadlet(
     choice: &Choice,
     env_path: &str,
 ) -> Result<String> {
-    // Without an API key anybody on the network could use the engine, so it stays on this machine.
-    let bind = if engine.api_key_env.is_some() {
-        ""
-    } else {
-        "127.0.0.1:"
-    };
     let mut u = String::new();
+    // Only this machine reaches the engine. The web service checks who asks and passes it on.
     write!(
         u,
         "# Written by halos each time the engine starts. Changes here are lost.\n\
@@ -87,7 +82,7 @@ pub fn quadlet(
          Image={image}\n\
          Pull=never\n\
          ContainerName={NAME}\n\
-         PublishPort={bind}{port}:{port}\n\
+         PublishPort=127.0.0.1:{port}:{port}\n\
          Network={NETWORK}\n\
          EnvironmentFile={env_path}\n\
          DropCapability=all\n\
@@ -243,21 +238,13 @@ mod tests {
             "DropCapability=all",
             "NoNewPrivileges=true",
             "Network=halos-engine.network",
-            "PublishPort=8731:8731",
+            "PublishPort=127.0.0.1:8731:8731",
             "Volume=/var/lib/halos/models/qwen3.8-flash-next:/models/qwen3.8-flash-next:ro,z",
             "AddDevice=/dev/kfd",
             "Pull=never",
         ] {
             assert!(u.lines().any(|l| l == want), "{want} is not in:\n{u}");
         }
-    }
-
-    #[test]
-    fn an_engine_without_a_key_stays_on_this_machine() {
-        let mut e = halogen();
-        e.api_key_env = None;
-        let u = quadlet(&e, None, &Choice::default(), "/e").unwrap();
-        assert!(u.contains("PublishPort=127.0.0.1:8731:8731\n"));
     }
 
     #[test]

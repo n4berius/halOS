@@ -19,7 +19,7 @@ vm() { # name of the serial log, more arguments...
     -drive "if=pflash,format=raw,unit=1,file=$out/vars.fd" \
     -drive "file=$out/disk.qcow2,if=virtio,discard=unmap" \
     -chardev "socket,id=tpm,path=$out/tpm/sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
-    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:8080 \
+    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080 \
     -vga virtio -display none -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
   qemu=$!
 }
@@ -61,9 +61,12 @@ check() { # stage
     || { echo "halos_admin couldn't sign in" >&2; tail -n 60 "$out/$1.log"; exit 1; }
   remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $1"
   # From outside, through the firewall.
-  curl -sf -m 10 http://127.0.0.1:18080/ | grep -x 'Name: two' > /dev/null \
-    || { echo "FAIL  the engine can't be reached over the network" >&2; exit 1; }
-  echo "ok    the engine answers over the network"
+  curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
+    || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }
+  # Only the web service may talk to the engine: it checks who asks.
+  ! curl -s -m 10 http://127.0.0.1:18081/ > /dev/null \
+    || { echo "FAIL  the engine can be reached over the network" >&2; exit 1; }
+  echo "ok    the network reaches the web UI, and not the engine"
   remote "echo '$password' | sudo -S -p '' systemctl poweroff" || true
   wait_off 180 "$1"
 }

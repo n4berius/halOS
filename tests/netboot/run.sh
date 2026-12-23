@@ -41,7 +41,7 @@ vm() { # name of the logs, firmware, its settings, more arguments...
     -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
   qemu=$!
 }
-ports=hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:8080
+ports=hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080
 from_net() { # name of the logs
   vm "$1" OVMF_CODE_4M.fd OVMF_VARS_4M.fd -boot n \
     -nic "user,model=virtio-net-pci,tftp=$out/tftp,bootfile=netboot.xyz.efi,$ports"
@@ -69,8 +69,11 @@ check() { # name of the logs, stage
   # Later stages say more about a failure, so they still run.
   remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
   shot "$1"
-  curl -sf -m 10 http://127.0.0.1:18080/ | grep -x 'Name: two' > /dev/null \
-    || { echo "FAIL  the engine can't be reached over the network" >&2; exit 1; }
+  curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
+    || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }
+  # Only the web service may talk to the engine: it checks who asks.
+  ! curl -s -m 10 http://127.0.0.1:18081/ > /dev/null \
+    || { echo "FAIL  the engine can be reached over the network" >&2; exit 1; }
 }
 off() { # name of the logs
   remote "echo '$password' | sudo -S -p '' systemctl poweroff" || true

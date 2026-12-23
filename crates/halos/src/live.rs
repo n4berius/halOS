@@ -138,7 +138,13 @@ fn disk_is_allowed() -> bool {
 
 fn use_disk() -> Result<()> {
     engines::mount_models()?;
-    let engine_home = Path::new(MODELS).join(ALLOWED).join("engine");
+    let allowed = Path::new(MODELS).join(ALLOWED);
+    let engine_home = allowed.join("engine");
+    // The engine account can write here, so a link could lead root to any other folder.
+    ensure!(
+        !allowed.is_symlink() && !engine_home.is_symlink(),
+        "the models disk has a link where the engines should be"
+    );
     fs::create_dir_all(&engine_home)?;
     fs::create_dir_all(ENGINE_HOME)?;
     // The models can't hold programs, but the engines' containers have to.
