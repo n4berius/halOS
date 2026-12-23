@@ -26,4 +26,5 @@ Commits from before 23 December 2026 don't follow this. They stay as they are.
 1. Give what is new its lines in `CHANGELOG.md`, under the version in `Cargo.toml`.
 2. Run the **Update** workflow with the number of an Image run on `main` that passed. It updates the last release to that build in a virtual machine, and goes back.
 3. Run the **Release** workflow with the same number. Installed machines are then offered that build. Other builds on `main` never reach them.
+   To release a single fix without the rest of `main`, make a branch `claude/release-<version>` from the last tag and start the **Image** workflow on it. The other steps stay the same. Then merge the branch into `main`.
 4. Raise the version in `Cargo.toml` with the next change, so that two builds with different content don't share a number.

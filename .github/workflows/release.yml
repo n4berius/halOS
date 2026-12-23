@@ -26,8 +26,8 @@ jobs:
         id: built
         run: |
           gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
-          jq -e '.conclusion == "success" and .head_branch == "main" and .path == ".github/workflows/image.yml"' run.json \
-            || { echo "That isn't an Image run on main that passed."; exit 1; }
+          jq -e '.conclusion == "success" and (.head_branch | . == "main" or startswith("claude/release-")) and .path == ".github/workflows/image.yml"' run.json \
+            || { echo "That isn't an Image run on main or a release branch that passed."; exit 1; }
           jq -r '"commit=" + .head_sha' run.json >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
