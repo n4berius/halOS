@@ -13,6 +13,22 @@ engine() { # the tiny engine, from its container to a running one
   ok "it is set up" "halos engine model whoami tiny && halos engine set whoami WHOAMI_NAME=two"
   ok "it starts" "halos engine start whoami"
 }
+# shellcheck disable=SC2329 # Both run inside ok.
+web() { # path, JSON to send
+  curl -sf -b /tmp/cookies -c /tmp/cookies "http://127.0.0.1/api/$1" ${2:+-H 'Content-Type: application/json' -d "$2"}
+}
+# shellcheck disable=SC2329
+web_job_done() {
+  local said=""
+  for _ in $(seq 60); do
+    said="$(web live)"
+    case "$(jq -r .job.state <<< "$said" 2> /dev/null)" in done) return 0 ;; failed) break ;; esac
+    sleep 2
+  done
+  echo "$said"
+  return 1
+}
+export -f web web_job_done
 answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
@@ -39,8 +55,10 @@ case "$stage" in
   secure) ok "Secure Boot is on" "bootctl status 2> /dev/null | grep -i 'secure boot: enabled'"; engine ;;
   keep)
     engine
-    answers disk=vda keep=no erase=yes
-    ok "models and settings move to a disk" "halos live keep /run/halos/answers"
+    # As the web UI does it. halosd restarts on the way, and must still know who is signed in.
+    ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
+    ok "the web UI starts to keep a disk" "web live/begin '{\"what\":\"keep\",\"disk\":\"vda\",\"keep\":false,\"erase\":true}'"
+    ok "models and settings move to a disk" "web_job_done"
     ok "they are on the disk" "halos live | jq -e '.disk == \"vda\" and (.in_memory | not)'"
     ok "the settings are encrypted" "cryptsetup status halos-secure | grep LUKS2 && halos vault status | grep -x open"
     ok "the model moved along" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
