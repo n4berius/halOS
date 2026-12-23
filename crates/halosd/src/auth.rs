@@ -585,10 +585,7 @@ pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<
 fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
     check_password_rules(password)?;
     if name == ADMIN && linux_admin() {
-        let line = format!("{ADMIN}:{password}\n");
-        run_with_input(&mut Command::new("chpasswd"), Some(line.as_bytes()))
-            .context("the password couldn't be changed")?;
-        halos::live::forget_first_password();
+        halos::admin::set_password(password)?;
         return Ok(());
     }
     let hash = Hash::new(password)?;

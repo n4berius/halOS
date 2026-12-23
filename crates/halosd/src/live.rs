@@ -135,12 +135,6 @@ pub async fn begin(
                 );
             }
         };
-        if install && b.request.password.chars().count() < 8 {
-            return refuse(
-                StatusCode::BAD_REQUEST,
-                "Use at least 8 characters for the password.",
-            );
-        }
         if b.request.keep == b.request.erase {
             return refuse(
                 StatusCode::BAD_REQUEST,

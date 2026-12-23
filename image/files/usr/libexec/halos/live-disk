@@ -39,7 +39,7 @@ if [ $# -gt 1 ]; then
   export HALOS_ANSWERS="$2"
 fi
 "$here/plan" "$what" "$work/plan"
-{ read -r disk; read -r keep; read -r hash; read -r kargs; } < "$work/plan"
+{ read -r disk; read -r keep; read -r kargs; } < "$work/plan"
 # By number, as in plan: 1 EFI, 2 boot, 3 root, 4 halos-secure, 5 halos-models.
 part() { lsblk -nrpo PARTN,PATH "/dev/$disk" | awk -v n="$1" '$1 == n { print $2 }'; }
 
@@ -63,7 +63,10 @@ if [ "$what" = install ]; then
   mount -o remount,rw "$root"
   mkdir -p "$data/home"
   mount --bind "$data" "$system/var"
-  chroot "$system" useradd --create-home --groups wheel --password "$hash" halos_admin
+  # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it,
+  # or the first start brings it back from settings that were kept.
+  hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
+  chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   echo halos > "$system/etc/hostname"
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"
   umount "$system/var"

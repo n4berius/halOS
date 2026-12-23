@@ -6,7 +6,7 @@ An operating system that turns an AMD Strix Halo machine into an LLM server, man
 
 ## What it does today
 
-- Installs from a USB drive, set up in a browser or on the machine's display. It asks for a disk and a password for `halos_admin`.
+- Installs from a USB drive, set up in a browser or on the machine's display. You choose the password for `halos_admin` on the first visit to its page.
 - Encrypts settings and keys. The machine's TPM unlocks them at every start. A recovery key does if the TPM can't.
 - Is managed from a browser: pick a recommended model, download it, start it, chat with it and change its settings.
 - Gives apps one address and their own API keys, for each user or for a proxy.
@@ -25,7 +25,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 Download the `.img` file of the [latest release](https://github.com/n4berius/halOS/releases/latest), write it to a USB drive with a tool such as [balenaEtcher](https://etcher.balena.io) and start the machine from it. Choose there whether to set it up in a browser or on the display. **The disk you choose is erased.**
 
-The display shows the machine's address. Open it in a browser and sign in as `halos_admin`. Apps use `http://<address>/v1` with a key from Credentials.
+The display shows the machine's address. Open it in a browser and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
 Everything also works over SSH: see `sudo halos help`.
 

@@ -41,19 +41,8 @@ def answer(question, reply):
 
 
 answer("q to stop:", "1")
-answer("Password:", "short")
-see("at least 8")
-answer("Password:", "long enough")
-answer("again:", "but different")
-see("didn't match")
-answer("Password:", "long enough")
-answer("again:", "long enough")
-assert b"long" not in shown
 answer("Type erase to go on:", "erase")
 assert installer.wait(10) == 0
-disk, keep, password, _ = (tmp / "plan").read_text().splitlines()
+disk, keep, _ = (tmp / "plan").read_text().splitlines()
 assert (disk, keep) == ("vda", "no")
-salt = password.split("$")[2]
-assert password == subprocess.run(["openssl", "passwd", "-6", "-salt", salt, "long enough"],
-                                  capture_output=True, text=True, check=True).stdout.strip()
 print("The installer shows every question.")

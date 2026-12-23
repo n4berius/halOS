@@ -71,7 +71,7 @@ in_browser() {
   from_usb "$1"
   web login "{\"name\": \"halos_admin\", \"password\": \"$password\"}" > /dev/null
   web live/disks; echo
-  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": true, \"erase\": false, \"password\": \"$password\"}"
+  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": true, \"erase\": false}"
   local said state=running
   for _ in $(seq 120); do
     said="$(web live || true)"; state="$(jq -r .job.state <<< "$said" || true)"

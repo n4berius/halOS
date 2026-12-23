@@ -13,7 +13,7 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 3. Go back to the main menu and choose **Custom URL Menu**, then **Run halOS without installing it**.
 
-The display then shows the machine's address and a password for `halos_admin`, new at every start.
+The display then shows the machine's address. Open it in a browser: no password is needed until you choose one, so anyone on your network can use it too.
 
 ### From your own netboot.xyz server
 

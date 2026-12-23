@@ -5,9 +5,10 @@ use std::process::Command;
 
 use anyhow::{Result, bail, ensure};
 
+use crate::admin;
 use crate::live::{self, JobState};
 use crate::network::{self, Settings};
-use crate::system::{ADMIN, run, run_with_input};
+use crate::system::{ADMIN, run};
 use crate::vault::{self, State};
 
 /// One line from the keyboard. None when the terminal went away.
@@ -118,15 +119,17 @@ pub fn show() -> Result<()> {
                 None => println!("  Models and settings are in memory. A restart loses them."),
                 Some(d) => println!("  Models and settings are on the disk {d}."),
             }
-            if let Some(p) = live::first_password() {
-                println!("  Sign in as {ADMIN} with the password {p}");
-            }
+        }
+        let new = admin::needs_setup().unwrap_or(false);
+        if new && !shown.is_empty() {
+            println!("  Open it in a browser on another computer or a phone to set up halOS.");
         }
         if locked {
             println!("  The encrypted settings are locked. Choose 4 to unlock them.");
         }
         println!("\n  1  Network");
-        println!("  2  Reset the {ADMIN} password");
+        let verb = if new { "Choose" } else { "Reset" };
+        println!("  2  {verb} the {ADMIN} password");
         println!("  3  Restart or shut down");
         if locked {
             println!("  4  Unlock with the recovery key");
@@ -138,7 +141,7 @@ pub fn show() -> Result<()> {
         if net.is_some() {
             println!("  6  Install halOS on this machine");
         }
-        let changed = || addresses() != shown;
+        let changed = || addresses() != shown || admin::needs_setup().unwrap_or(false) != new;
         let Some(typed) = ask_unless("\n  Type a number and press Enter: ", changed)? else {
             continue;
         };
@@ -199,13 +202,12 @@ fn welcome() -> Result<Option<()>> {
     }
 }
 
-/// Says how to reach the web UI, and follows an install that was started there. The password is
-/// only on this display, so whoever signs in has been at the machine.
+/// Says how to reach the web UI, and follows an install that was started there.
 fn in_browser() -> Result<Option<()>> {
     loop {
-        let look = || (addresses(), live::first_password(), live::job().state);
+        let look = || (addresses(), live::job().state);
         let shown = look();
-        let (at, password, state) = &shown;
+        let (at, state) = &shown;
         print!("\x1b[2J\x1b[H");
         println!("\n  Set up halOS in a browser\n");
         match (state, at.as_slice()) {
@@ -223,11 +225,6 @@ fn in_browser() -> Result<Option<()>> {
                 println!("  On a computer or phone in the same network, open:\n");
                 for a in at {
                     println!("      http://{a}");
-                }
-                println!("\n  Sign in as    {ADMIN}");
-                match password {
-                    Some(p) => println!("  Password      {p}"),
-                    None => println!("  with the password you chose"),
                 }
                 println!("\n  Nothing is erased until you confirm it there.");
             }
@@ -276,15 +273,10 @@ fn password() -> Result<String> {
     if new.is_empty() {
         return Ok(NOTHING.into());
     }
-    ensure!(new.chars().count() >= 8, "use at least 8 characters");
     if ask_hidden("  Again: ")?.as_deref() != Some(new.as_str()) {
         bail!("the two didn't match");
     }
-    run_with_input(
-        &mut Command::new("chpasswd"),
-        Some(format!("{ADMIN}:{new}\n").as_bytes()),
-    )?;
-    live::forget_first_password();
+    admin::set_password(&new)?;
     Ok(format!("The {ADMIN} password is changed."))
 }
 

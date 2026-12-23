@@ -12,7 +12,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::system::{self, ADMIN, ENGINE_ID, ENGINE_USER, MODELS, RUN, SECURE, run};
-use crate::{config, run as engines, vault};
+use crate::{admin, config, run as engines, vault};
 
 const ENGINE_HOME: &str = "/var/lib/halos-engine";
 const MODELS_DEVICE: &str = "/dev/disk/by-partlabel/halos-models";
@@ -167,8 +167,8 @@ pub fn tidy() {
     let _ = fs::remove_dir_all(Path::new(MODELS).join(ALLOWED));
 }
 
-/// An installed system gets this account from the installer. Here it gets a password of its own at
-/// every start, which only someone at the display can read.
+/// An installed system gets this account from the installer. Here it is made at every start, without
+/// a password unless the start came with one.
 fn make_admin() -> Result<()> {
     if run(Command::new("id").arg(ADMIN)).is_ok() {
         return Ok(());
@@ -177,53 +177,17 @@ fn make_admin() -> Result<()> {
     let given = std::env::var("CREDENTIALS_DIRECTORY")
         .ok()
         .and_then(|d| fs::read_to_string(Path::new(&d).join("halos.admin-password")).ok());
-    let password = match &given {
-        Some(p) => p.trim_end().to_owned(),
-        None => easy_password()?,
-    };
-    system::run_with_input(
-        &mut Command::new("chpasswd"),
-        Some(format!("{ADMIN}:{password}\n").as_bytes()),
-    )?;
-    if given.is_none() {
-        system::write_file(&password_file(), password.as_bytes(), 0o600)?;
+    match given {
+        Some(p) => admin::set_password(p.trim_end()),
+        None => Ok(()),
     }
-    Ok(())
-}
-
-fn password_file() -> std::path::PathBuf {
-    Path::new(RUN).join("first-password")
-}
-
-/// For the display. None once the user chose another one.
-pub fn first_password() -> Option<String> {
-    fs::read_to_string(password_file()).ok()
-}
-
-pub fn forget_first_password() {
-    let _ = fs::remove_file(password_file());
-}
-
-/// 60 random bits, in letters and digits that can't be mistaken for each other.
-fn easy_password() -> Result<String> {
-    const LETTERS: &[u8; 32] = b"abcdefghjkmnpqrstuvwxyz023456789";
-    let hex = system::random_hex(12)?;
-    let letters: Vec<char> = (0..12)
-        .map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap_or(0))
-        .map(|b| LETTERS[usize::from(b) % 32] as char)
-        .collect();
-    Ok(letters
-        .chunks(4)
-        .map(|c| c.iter().collect::<String>())
-        .collect::<Vec<_>>()
-        .join("-"))
 }
 
 fn run_script(what: &str, answers: Option<&str>) -> Result<()> {
     ensure!(is_live(), "halOS is installed here already");
     let done = Command::new(SCRIPT).arg(what).args(answers).status()?;
     if let Some(file) = answers {
-        fs::remove_file(file)?; // it can hold a password
+        fs::remove_file(file)?;
     }
     ensure!(done.success(), "nothing more was done");
     Ok(())
@@ -301,9 +265,6 @@ pub struct Request {
     pub keep: bool,
     #[serde(default)]
     pub erase: bool,
-    /// For halos_admin on the installed system.
-    #[serde(default)]
-    pub password: String,
 }
 
 fn answers(r: &Request) -> Result<String> {
@@ -312,20 +273,15 @@ fn answers(r: &Request) -> Result<String> {
         "that isn't a disk's name"
     );
     ensure!(
-        !r.password.chars().any(char::is_control),
-        "the password can't have control characters"
-    );
-    ensure!(
         r.keep != r.erase,
         "say either that the disk is kept or that it is erased"
     );
     let word = |b| if b { "yes" } else { "no" };
     Ok(format!(
-        "disk={}\nkeep={}\nerase={}\npassword={}\n",
+        "disk={}\nkeep={}\nerase={}\n",
         r.disk,
         word(r.keep),
-        word(r.erase),
-        r.password
+        word(r.erase)
     ))
 }
 
@@ -404,29 +360,17 @@ mod tests {
     }
 
     #[test]
-    fn a_first_password_is_easy_to_type() {
-        let p = easy_password().unwrap();
-        assert_eq!(p.len(), 14);
-        assert!(!p.contains(['l', 'i', 'o', '1']), "{p}");
-        assert_ne!(p, easy_password().unwrap());
-    }
-
-    #[test]
     fn a_disk_is_erased_only_when_that_is_said() {
         let r = |keep, erase| Request {
             disk: "nvme0n1".into(),
             keep,
             erase,
-            password: "a password".into(),
         };
         assert!(answers(&r(false, true)).unwrap().contains("erase=yes\n"));
         assert!(answers(&r(true, false)).unwrap().contains("erase=no\n"));
         assert!(answers(&r(false, false)).is_err());
         assert!(answers(&r(true, true)).is_err());
         let mut bad = r(false, true);
-        bad.password = "x\nerase=yes".into();
-        assert!(answers(&bad).is_err());
-        bad.password.clear();
         bad.disk = "../sda".into();
         assert!(answers(&bad).is_err());
     }

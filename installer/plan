@@ -1,7 +1,7 @@
 #!/bin/bash
-# Asks which disk to use and for the admin password, prepares the disk, and writes plain values for
-# live-disk, which does the rest: the disk, whether its data is kept, the password's hash, and the
-# kernel's arguments, a line each. Usage: plan install|data|list <file to write>
+# Asks which disk to use, prepares the disk, and writes plain values for
+# live-disk, which does the rest: the disk, whether its data is kept, and the kernel's
+# arguments, a line each. Usage: plan install|data|list <file to write>
 #
 # install: the whole system. data: only the user's two parts matter. list: writes the disks as JSON
 # and stops. HALOS_ANSWERS names a file with the answers; without it, plan asks on the terminal.
@@ -24,13 +24,6 @@ stop() {
 ask() {
   printf '%s ' "$1"
   IFS= read -r REPLY || stop "No more input."
-}
-
-# Not "read -p": it writes to standard error, which the display may not show.
-ask_hidden() {
-  printf '%s ' "$1"
-  IFS= read -rs REPLY || stop "No more input."
-  echo
 }
 
 declare -A answer=()
@@ -122,23 +115,6 @@ if [ "$keep" != yes ] && lsblk -nro MOUNTPOINTS "/dev/$disk" | grep . > /dev/nul
   stop "The disk $disk is in use, so it can't be erased."
 fi
 
-password=""
-if [ "$what" = data ]; then
-  :
-elif [ -n "${HALOS_ANSWERS:-}" ]; then
-  password="${answer[password]:-}"
-  [ "${#password}" -ge 8 ] || stop "The answers have no password of 8 characters or more."
-else
-  say "" "  Choose the password for halos_admin, the account that manages halOS." \
-    "  Nothing shows while you type." ""
-  while :; do
-    ask_hidden "  Password:"; password="$REPLY"
-    if [ "${#password}" -lt 8 ]; then say "  Use at least 8 characters."; continue; fi
-    ask_hidden "  The same password again:"
-    [ "$password" != "$REPLY" ] || break
-    say "  The two didn't match. Start again."
-  done
-fi
 if [ -n "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ] && [ "${answer[erase]:-}" != yes ]; then
   stop "Everything on $disk would be erased, and the answers don't agree to that."
 fi
@@ -147,7 +123,6 @@ if [ -z "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ]; then
   ask "  Type erase to go on:"
   [ "$REPLY" = erase ] || stop "Stopped."
 fi
-hash="$(printf '%s' "$password" | openssl passwd -6 -stdin)" || stop "The password can't be used."
 
 if [ "$keep" != yes ]; then
   changed="The disk $disk was already erased. Start the install again to finish it."
@@ -178,4 +153,4 @@ if lspci -n -d 1002:1586 | grep . > /dev/null; then
 fi
 
 umask 077
-printf '%s\n' "$disk" "${keep:-no}" "$hash" "$kargs" > "$out" || stop "The plan couldn't be written."
+printf '%s\n' "$disk" "${keep:-no}" "$kargs" > "$out" || stop "The plan couldn't be written."
