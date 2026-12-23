@@ -1,0 +1,206 @@
+// The small parts every page is made of.
+import type { ComponentChildren } from 'preact'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import type { EngineSummary, Estimate, Job } from './api'
+import { duration, gib } from './format'
+import { dismiss, explain, say, set, useStore } from './store'
+
+type Kids = { children?: ComponentChildren }
+
+// A button that shows it is working until its action is done, then shows the error if there is one.
+export function Btn(p: Kids & {
+  run: () => unknown
+  kind?: 'p' | 'd' | 'link' | ''
+  busy?: string
+  done?: string
+  disabled?: boolean
+  label?: string
+}) {
+  const [busy, setBusy] = useState(false)
+  const click = async () => {
+    const r = p.run()
+    if (!(r instanceof Promise)) return
+    setBusy(true)
+    try {
+      await r
+      if (p.done) say(p.done)
+    } catch (e) {
+      say(explain(e), true)
+    }
+    setBusy(false)
+  }
+  return (
+    <button type="button" class={'b ' + (p.kind ?? '')} disabled={busy || p.disabled} onClick={click} aria-label={p.label}>
+      {busy && <span class="spin" />}{busy ? p.busy ?? 'Working' : p.children}
+    </button>
+  )
+}
+
+// A form that keeps its error next to the button. `run` throws to show one.
+export function Form(p: Kids & { run: () => Promise<unknown>; ok: string; busy?: string; disabled?: boolean; danger?: boolean; onCancel?: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const live = useRef(true)
+  useEffect(() => { live.current = true; return () => { live.current = false } }, [])
+  const submit = async (e: Event) => {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try { await p.run() } catch (x) { if (live.current) setError(explain(x)) }
+    if (live.current) setBusy(false)
+  }
+  return (
+    <form class="c" onSubmit={submit}>
+      {p.children}
+      {error && <p class="err" role="alert">{error}</p>}
+      <div class={'r' + (p.onCancel ? ' end' : '')}>
+        {p.onCancel && <button type="button" class="b" disabled={busy} onClick={p.onCancel}>Cancel</button>}
+        <button class={'b ' + (p.danger ? 'd' : 'p')} disabled={busy || p.disabled}>{busy && <span class="spin" />}{busy ? p.busy ?? 'Working' : p.ok}</button>
+      </div>
+    </form>
+  )
+}
+
+export function Field(p: { label: string; value: string; set: (v: string) => void; type?: 'text' | 'password'; placeholder?: string; help?: string; auto?: string; focus?: boolean; required?: boolean; min?: number }) {
+  const id = useId()
+  return (
+    <div class="f">
+      <label for={id}>{p.label}</label>
+      <input id={id} class="in" type={(p.type ?? 'text') as 'text'} value={p.value} placeholder={p.placeholder} autocomplete={(p.auto ?? 'off') as 'off'} autofocus={p.focus} aria-describedby={p.help ? id + '-help' : undefined}
+        required={p.required ?? true} minLength={p.min} spellcheck={false} autocapitalize="off" onInput={(e) => p.set(e.currentTarget.value)} />
+      {p.help && <span id={id + '-help'} class="mut sm">{p.help}</span>}
+    </div>
+  )
+}
+
+export function Dialog(p: Kids & { title: string; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  return (
+    <dialog ref={ref} class="pn" aria-label={p.title} onCancel={(e) => { e.preventDefault(); p.close() }}>
+      <div class="c"><h2>{p.title}</h2>{p.children}</div>
+    </dialog>
+  )
+}
+
+export function AskHost() {
+  const { ask } = useStore()
+  if (!ask) return null
+  const close = () => set({ ask: null })
+  return (
+    <Dialog key={ask.title} title={ask.title} close={close}>
+      <p class="mut">{ask.text}</p>
+      <Form ok={ask.ok} danger={ask.danger} onCancel={close} run={async () => { await ask.run(); close() }} />
+    </Dialog>
+  )
+}
+
+export function Toasts() {
+  const { toasts } = useStore()
+  return (
+    <div class="toasts" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} role={t.error ? 'alert' : undefined}>
+          <span class="fill">{t.text}</span>
+          {t.error && <button type="button" class="b" onClick={() => dismiss(t.id)}>Close</button>}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export const Chip = (p: Kids & { kind?: 'ok' | 'wa' | 'er' | 'in2' | '' }) => <span class={'ch ' + (p.kind ?? '')}>{p.children}</span>
+
+export const Toggle = (p: { on: boolean; set: (v: boolean) => void; label: string; disabled?: boolean }) => (
+  <button type="button" class="tg" role="switch" aria-checked={p.on} aria-label={p.label} disabled={p.disabled} onClick={() => p.set(!p.on)}><span><i /></span></button>
+)
+
+export function Tabs(p: { base: string; now: string; items: [string, ComponentChildren][]; label: string }) {
+  const ref = useRef<HTMLElement>(null)
+  // On a phone the row scrolls, so bring the current tab into view.
+  useEffect(() => {
+    const row = ref.current, tab = row?.querySelector<HTMLElement>('[aria-current]')
+    if (row && tab) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.clientWidth) / 2
+  }, [p.now])
+  return <nav ref={ref} class="tabs" aria-label={p.label}>
+    {p.items.map(([id, name]) => <a key={id} href={'#' + p.base + '/' + id} aria-current={p.now === id ? 'page' : undefined}>{name}</a>)}
+  </nav>
+}
+
+export const Bar = (p: { part: number | null; label: string }) => (
+  <div class={'bar' + (p.part === null ? ' any' : '')} role="progressbar" aria-label={p.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.part === null ? undefined : Math.round(p.part * 100)}>
+    <div style={{ width: (p.part ?? 0) * 100 + '%' }} />
+  </div>
+)
+
+// Shown while a page has no data yet, or when it could not be loaded.
+export function Wait(p: { error?: string; retry?: () => void }) {
+  if (p.error) return <section class="pn c"><p class="err" role="alert">{p.error}</p>{p.retry && <Btn run={p.retry}>Try again</Btn>}</section>
+  return <section class="pn r" role="status"><span class="spin" /><span class="mut">Loading</span></section>
+}
+
+// navigator.clipboard is missing on plain http, so fall back to a selected text field.
+export async function copyText(text: string) {
+  try {
+    if (navigator.clipboard && isSecureContext) return await navigator.clipboard.writeText(text)
+  } catch { /* use the fallback */ }
+  const t = document.createElement('textarea')
+  t.value = text
+  t.readOnly = true
+  t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+  // Inside an open dialog everything outside it is inert, so the field has to be in there.
+  const host = document.querySelector('dialog[open]') ?? document.body
+  const had = document.activeElement as HTMLElement | null
+  host.append(t)
+  t.select()
+  const ok = document.execCommand('copy')
+  t.remove()
+  had?.focus()
+  if (!ok) throw new Error('Your browser blocked copying. Select the text and copy it by hand.')
+}
+export function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button type="button" class="b" onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2000) }, (e) => say(explain(e), true))}>
+      <span aria-live="polite">{done ? 'Copied' : label}</span>
+    </button>
+  )
+}
+export const CopyLine = ({ text }: { text: string }) => <div class="r nw"><code class="mono box fill">{text}</code><Copy text={text} /></div>
+
+// ---- Memory and disk maps ----
+const COLORS: Record<string, string> = {
+  'Model': 'var(--s1)', 'Conversations': 'var(--s2)', 'Working memory': 'var(--s3)', 'NPU models': 'var(--s4)', 'System reserve': 'var(--s5)', 'Free': 'var(--fr)',
+}
+export function Segments(p: { parts: { name: string; size: number; text: string; color?: string }[]; height: number; legend?: 'big' | 'small' }) {
+  const parts = p.parts.filter((x) => x.size > 0)
+  const total = parts.reduce((a, x) => a + x.size, 0) || 1
+  const color = (x: { name: string; color?: string }) => x.color ?? COLORS[x.name] ?? 'var(--s5)'
+  return (
+    <>
+      <div class="map" style={{ height: p.height + 'px' }} role="img" aria-label={parts.map((x) => x.name + ': ' + x.text).join(', ')}>
+        {parts.map((x) => <div key={x.name} title={x.name + ': ' + x.text} style={{ width: (x.size / total) * 100 + '%', background: color(x) }} />)}
+      </div>
+      {p.legend === 'big' && <div class="r" style={{ gap: '14px 30px', alignItems: 'flex-start' }}>
+        {parts.map((x) => <div key={x.name} class="r nw" style={{ gap: '9px', alignItems: 'flex-start' }}><span class="key" style={{ background: color(x), marginTop: '7px' }} /><div><div style={{ fontWeight: 700, fontSize: '18px' }}>{x.text}</div><div class="mut sm">{x.name}</div></div></div>)}
+      </div>}
+      {p.legend === 'small' && <div class="r sm" style={{ gap: '6px 22px' }}>
+        {parts.map((x) => <span key={x.name} class="r nw" style={{ gap: '7px' }}><span class="key" style={{ background: color(x) }} /><span class="mut">{x.name}</span><b>{x.text}</b></span>)}
+      </div>}
+    </>
+  )
+}
+export const MemoryMap = (p: { est: Estimate; height: number; legend?: 'big' | 'small' }) => (
+  <Segments height={p.height} legend={p.legend} parts={p.est.segments.map((s) => ({ name: s.name, size: s.gib, text: gib(s.gib) }))} />
+)
+export const Fit = ({ est }: { est: Estimate }) => est.verdict === 'fits' ? <Chip kind="ok">Fits</Chip> : est.verdict === 'tight' ? <Chip kind="wa">Tight</Chip> : <Chip kind="er">Too big</Chip>
+
+// ---- Words for states ----
+const STATES: Record<EngineSummary['state'], [string, 'ok' | 'wa' | 'er' | 'in2' | '']> = {
+  not_set_up: ['No model yet', ''], stopped: ['Stopped', ''], installing: ['Installing', 'in2'], starting: ['Starting', 'in2'], running: ['Running', 'ok'], failed: ['Did not start', 'er'],
+}
+export const EngineChip = ({ e }: { e: EngineSummary }) => <Chip kind={STATES[e.state][1]}>{STATES[e.state][0]}</Chip>
+
+export const part = (j: Job) => (j.total ? Math.min(1, j.done / j.total) : null)
+export const left = (j: Job) => (j.state === 'running' && j.rate > 0 && j.total > j.done ? duration((j.total - j.done) / j.rate) + ' left' : '')

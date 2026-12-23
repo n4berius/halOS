@@ -1,0 +1,627 @@
+//! Downloads: each in its own thread, to follow, pause, resume and cancel. Unfinished ones go on
+//! after a restart.
+
+use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::fs;
+use std::os::unix::fs::chown;
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail, ensure};
+use axum::Json;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::StatusCode;
+use halos::engine::{Engine, Model};
+use halos::model::{self, Watch, fetch, folder_in, free_bytes, is_complete, marker};
+use halos::run;
+use halos::system::{ENGINE_ID, random_hex};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::Shared;
+use crate::app::{Answer, blocking, lock, now, refuse, sentence};
+use crate::auth::Admin;
+use crate::models::hub;
+
+/// What was asked for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum What {
+    /// A model of an engine file.
+    Known { engine: String, model: String },
+    /// Something else from Hugging Face. No files: the first version that runs.
+    Repo { repo: String, files: Vec<String> },
+}
+
+/// An unfinished download, as kept over a restart.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Saved {
+    id: String,
+    title: String,
+    what: What,
+    paused: bool,
+    /// Worked out once, so a repository that changes meanwhile doesn't mix two versions.
+    plan: Option<Plan>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Plan {
+    engine: String,
+    models: Vec<Model>,
+    /// The last one isn't in the engine's file.
+    added: bool,
+    total: u64,
+}
+
+const GO: u8 = 0;
+const PAUSE: u8 = 1;
+const CANCEL: u8 = 2;
+
+struct Job {
+    id: String,
+    kind: &'static str,
+    what: Option<What>,
+    info: Mutex<Info>,
+    done: AtomicI64,
+    total: AtomicU64,
+    order: AtomicU8,
+    /// The last few (time, bytes), to tell the speed.
+    speed: Mutex<VecDeque<(Instant, i64)>>,
+}
+
+struct Info {
+    title: String,
+    state: &'static str,
+    message: String,
+    model: Option<String>,
+    updated: u64,
+    plan: Option<Plan>,
+}
+
+impl Watch for Job {
+    fn moved(&self, bytes: i64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+    }
+    fn stop(&self) -> bool {
+        self.order.load(Ordering::Relaxed) != GO
+    }
+}
+
+impl Job {
+    fn new(id: String, kind: &'static str, what: Option<What>, title: String) -> Job {
+        Job {
+            id,
+            kind,
+            what,
+            info: Mutex::new(Info {
+                title,
+                state: "running",
+                message: String::new(),
+                model: None,
+                updated: now(),
+                plan: None,
+            }),
+            done: AtomicI64::new(0),
+            total: AtomicU64::new(0),
+            order: AtomicU8::new(GO),
+            speed: Default::default(),
+        }
+    }
+
+    fn set(&self, state: &'static str, message: impl Into<String>) {
+        let mut i = lock(&self.info);
+        i.state = state;
+        i.message = message.into();
+        i.updated = now();
+    }
+
+    fn state(&self) -> &'static str {
+        lock(&self.info).state
+    }
+
+    fn json(&self) -> Value {
+        let i = lock(&self.info);
+        let total = self.total.load(Ordering::Relaxed);
+        let done = (self.done.load(Ordering::Relaxed).max(0) as u64).min(total);
+        let rate = if i.state == "running" { self.rate() } else { 0 };
+        json!({ "id": self.id, "kind": self.kind, "title": i.title, "state": i.state, "done": done,
+                "total": total, "rate": rate, "message": i.message, "model": i.model, "updated": i.updated })
+    }
+
+    /// Bytes per second over the last ten seconds.
+    fn rate(&self) -> u64 {
+        let s = lock(&self.speed);
+        let (Some(a), Some(b)) = (s.front(), s.back()) else {
+            return 0;
+        };
+        let t = b.0.duration_since(a.0).as_secs_f64();
+        if t < 0.5 {
+            return 0;
+        }
+        ((b.1 - a.1).max(0) as f64 / t) as u64
+    }
+}
+
+#[derive(Default)]
+pub struct Jobs {
+    all: Mutex<Vec<Arc<Job>>>,
+}
+
+impl Jobs {
+    /// Everything that isn't over first, then the newest.
+    pub fn json(&self) -> Vec<Value> {
+        let mut all: Vec<Value> = lock(&self.all).iter().rev().map(|j| j.json()).collect();
+        all.sort_by_key(|j| !matches!(j["state"].as_str(), Some("running" | "paused")));
+        all.truncate(50);
+        all
+    }
+
+    pub fn downloading(&self, model: &str) -> bool {
+        lock(&self.all).iter().any(|j| {
+            let i = lock(&j.info);
+            matches!(i.state, "running" | "paused") && i.model.as_deref() == Some(model)
+        })
+    }
+
+    /// Notes how far each one is. Called every second.
+    pub fn measure(&self) {
+        for j in lock(&self.all).iter() {
+            let mut s = lock(&j.speed);
+            if j.state() == "running" {
+                s.push_back((Instant::now(), j.done.load(Ordering::Relaxed)));
+                if s.len() > 10 {
+                    s.pop_front();
+                }
+            } else {
+                s.clear();
+            }
+        }
+    }
+
+    fn find(&self, id: &str) -> Option<Arc<Job>> {
+        lock(&self.all).iter().find(|j| j.id == id).cloned()
+    }
+
+    pub fn image(&self, title: &str) -> String {
+        let j = Job::new(
+            random_hex(6).unwrap_or_default(),
+            "image",
+            None,
+            title.into(),
+        );
+        j.set(
+            "running",
+            "Downloading the engine. This is several gigabytes, once for each version.",
+        );
+        let id = j.id.clone();
+        lock(&self.all).push(Arc::new(j));
+        id
+    }
+
+    pub fn image_done(&self, id: &str, result: &Result<()>, cancelled: bool) {
+        let Some(j) = self.find(id) else { return };
+        match result {
+            Ok(()) => j.set("done", ""),
+            Err(_) if cancelled => j.set("cancelled", ""),
+            Err(e) => j.set("failed", sentence(e)),
+        }
+    }
+
+    pub fn add(&self, app: &Shared, what: What, title: String) -> Answer<String> {
+        // Asking twice for the same is asking once.
+        let same = lock(&self.all)
+            .iter()
+            .find(|j| {
+                matches!(j.state(), "running" | "paused" | "failed")
+                    && j.what.as_ref() == Some(&what)
+            })
+            .cloned();
+        if let Some(j) = same {
+            if j.state() != "running" {
+                go_on(app, &j);
+            }
+            return Ok(j.id.clone());
+        }
+        let j = Arc::new(Job::new(random_hex(6)?, "model", Some(what.clone()), title));
+        if let What::Known { model, .. } = what {
+            lock(&j.info).model = Some(model);
+        }
+        lock(&self.all).push(j.clone());
+        save(app)?;
+        go_on(app, &j);
+        Ok(j.id.clone())
+    }
+}
+
+fn save(app: &Shared) -> Answer<()> {
+    let list: Vec<Saved> = lock(&app.jobs.all)
+        .iter()
+        .filter_map(|j| {
+            let i = lock(&j.info);
+            matches!(i.state, "running" | "paused" | "failed").then_some(())?;
+            Some(Saved {
+                id: j.id.clone(),
+                title: i.title.clone(),
+                what: j.what.clone()?,
+                paused: i.state != "running",
+                plan: i.plan.clone(),
+            })
+        })
+        .collect();
+    app.change_web(|w| {
+        w.downloads = list;
+        Ok(())
+    })
+}
+
+/// Goes on with what wasn't finished before a restart or while the settings were locked.
+pub fn load(app: &Shared) {
+    let Ok(saved) = app.web(|w| w.downloads.clone()) else {
+        return;
+    };
+    for s in saved {
+        if app.jobs.find(&s.id).is_some() {
+            continue;
+        }
+        let j = Arc::new(Job::new(s.id, "model", Some(s.what.clone()), s.title));
+        {
+            let mut i = lock(&j.info);
+            i.model = match (&s.plan, s.what) {
+                (Some(p), _) => p.models.last().map(|m| m.id.clone()),
+                (None, What::Known { model, .. }) => Some(model),
+                _ => None,
+            };
+            i.plan = s.plan;
+            if s.paused {
+                i.state = "paused";
+            }
+        }
+        if let Some(p) = &lock(&j.info).plan {
+            j.total.store(p.total, Ordering::Relaxed);
+            if s.paused
+                && let Ok(e) = app.engine(&p.engine)
+            {
+                let have: u64 = p
+                    .models
+                    .iter()
+                    .map(|m| model::bytes_in(&folder_in(&app.env.models, &e, m)))
+                    .sum();
+                j.done.store(have as i64, Ordering::Relaxed);
+            }
+        }
+        lock(&app.jobs.all).push(j.clone());
+        if !s.paused {
+            go_on(app, &j);
+        }
+    }
+}
+
+fn go_on(app: &Shared, j: &Arc<Job>) {
+    j.order.store(GO, Ordering::Relaxed);
+    j.set("running", "Getting ready");
+    let (app, j) = (app.clone(), j.clone());
+    std::thread::spawn(move || {
+        let result = work(&app, &j);
+        let order = j.order.load(Ordering::Relaxed);
+        match result {
+            Ok(()) => {
+                let total = j.total.load(Ordering::Relaxed);
+                j.done.store(total as i64, Ordering::Relaxed);
+                j.set("done", "");
+            }
+            Err(_) if order == CANCEL => {
+                clean(&app, &j);
+                j.set("cancelled", "");
+            }
+            Err(_) if order == PAUSE => j.set("paused", ""),
+            Err(e) => {
+                eprintln!("halosd: {}: {e:#}", lock(&j.info).title);
+                j.set("failed", sentence(&e));
+            }
+        }
+        if let Err(f) = save(&app) {
+            eprintln!("halosd: can't save the list of downloads: {}", f.1);
+        }
+    });
+}
+
+/// Deletes what a cancelled download left, except models that were whole before.
+fn clean(app: &Shared, j: &Job) {
+    let Some(p) = lock(&j.info).plan.clone() else {
+        return;
+    };
+    let Ok(e) = app.engine(&p.engine) else { return };
+    for m in &p.models {
+        let dir = folder_in(&app.env.models, &e, m);
+        if !is_complete(&dir, m) {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// A name for the model's folder that nothing else has.
+fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
+    let short = repo.split('/').next_back().unwrap_or(repo);
+    let text = if variant == "model" || variant.contains(' ') {
+        short.to_owned()
+    } else {
+        format!("{short}-{variant}")
+    };
+    let id: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(56)
+        .collect();
+    let id = id.trim_matches(['-', '.']).to_owned();
+    (1..)
+        .map(|n| {
+            if n == 1 {
+                id.clone()
+            } else {
+                format!("{id}-{n}")
+            }
+        })
+        .find(|i| e.any_model(i).is_err())
+        .unwrap_or(id)
+}
+
+fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
+    let hub = hub(app);
+    let (engine, models, added) = match what {
+        What::Known { engine, model } => {
+            let e = app.engine(engine)?;
+            let m = e.any_model(model)?;
+            let mut all: Vec<Model> = m
+                .needs
+                .iter()
+                .map(|n| e.npu_model(n).cloned())
+                .collect::<Result<_>>()?;
+            all.push(m.clone());
+            (e.id.clone(), all, false)
+        }
+        What::Repo { repo, files } => {
+            let t = hub.tree(repo, None)?;
+            let mut found = None;
+            for e in app.engines() {
+                // A model for the NPU is always one of the engine file's.
+                if let Some(m) = e
+                    .npu
+                    .iter()
+                    .flat_map(|n| &n.models)
+                    .find(|m| m.repo == *repo)
+                {
+                    let known = What::Known {
+                        engine: e.id.clone(),
+                        model: m.id.clone(),
+                    };
+                    return make_plan(app, &known);
+                }
+                let mut all = hub.variants(&e, &t)?;
+                let at = all
+                    .iter()
+                    .position(|v| {
+                        !files.is_empty() && v.files().iter().all(|f| files.iter().any(|x| x == f))
+                    })
+                    .or_else(|| all.iter().position(|v| hub.known(&e, &t, v).is_some()))
+                    .unwrap_or(0);
+                if !all.is_empty() {
+                    found = Some((e.clone(), all.swap_remove(at)));
+                    break;
+                }
+            }
+            let (e, v) =
+                found.with_context(|| format!("no engine on this halOS can run {repo}"))?;
+            match hub.known(&e, &t, &v) {
+                Some(m) => {
+                    let added = run::added_models(&app.env.secure, &e.id);
+                    (
+                        e.id.clone(),
+                        vec![m.clone()],
+                        added.iter().any(|a| a.id == m.id),
+                    )
+                }
+                None => {
+                    let id = new_id(&e, repo, &v.name);
+                    (e.id.clone(), vec![hub.model(&e, &t, &v, &id)?], true)
+                }
+            }
+        }
+    };
+    // Sizes come from the site: engine files only have the hashes.
+    let mut trees = BTreeMap::new();
+    let mut total = 0;
+    for m in &models {
+        for f in &m.files {
+            let (repo, revision, path) = match &f.from {
+                Some(s) => (&s.repo, &s.revision, &s.path),
+                None => (&m.repo, &m.revision, &f.path),
+            };
+            let key = (repo.clone(), revision.clone());
+            if !trees.contains_key(&key) {
+                trees.insert(key.clone(), hub.tree(repo, Some(revision))?);
+            }
+            let size = trees[&key].files.get(path).map(|x| x.size);
+            total += size.with_context(|| format!("{repo} has no {path} any more"))?;
+        }
+    }
+    Ok(Plan {
+        engine,
+        models,
+        added,
+        total,
+    })
+}
+
+fn work(app: &Shared, j: &Job) -> Result<()> {
+    let what = j.what.as_ref().context("nothing to download")?;
+    let ready = lock(&j.info).plan.clone();
+    let plan = match ready {
+        Some(p) => p,
+        None => {
+            j.set("running", "Reading the list of files");
+            let p = make_plan(app, what)?;
+            let mut i = lock(&j.info);
+            i.model = p.models.last().map(|m| m.id.clone());
+            i.plan = Some(p.clone());
+            p
+        }
+    };
+    if let Err(f) = save(app) {
+        bail!(f.1);
+    }
+    ensure!(!j.stop(), "stopped");
+    j.total.store(plan.total, Ordering::Relaxed);
+    j.done.store(0, Ordering::Relaxed);
+    let e = app.engine(&plan.engine)?;
+    let hub = hub(app);
+    let token = crate::auth::token(app);
+    let models = &app.env.models;
+
+    fs::create_dir_all(models)?;
+    ensure!(
+        app.env.dev() || halos::system::is_mounted(halos::system::MODELS),
+        "the disk for models isn't ready. Restart the machine"
+    );
+    let have: u64 = plan
+        .models
+        .iter()
+        .map(|m| model::bytes_in(&folder_in(models, &e, m)))
+        .sum();
+    let (need, free) = (plan.total.saturating_sub(have), free_bytes(models)?);
+    ensure!(
+        free > need + (2 << 30),
+        "there isn't enough space. This needs {} GB more and {} GB is free. Delete a model you don't use",
+        (need + (2 << 30)) / 1_000_000_000,
+        free / 1_000_000_000
+    );
+
+    let agent = model::agent();
+    for m in &plan.models {
+        let dir = folder_in(models, &e, m);
+        if is_complete(&dir, m) {
+            j.moved(
+                m.files
+                    .iter()
+                    .filter_map(|f| fs::metadata(dir.join(&f.path)).ok())
+                    .map(|x| x.len() as i64)
+                    .sum(),
+            );
+            continue;
+        }
+        fs::create_dir_all(&dir)?;
+        let _ = fs::remove_file(marker(&dir));
+        for (n, f) in m.files.iter().enumerate() {
+            j.set("running", format!("File {} of {}", n + 1, m.files.len()));
+            let url = model::url(&app.env.hugging_face, m, f);
+            let to = dir.join(&f.path);
+            if let Err(err) = fetch(&agent, &url, token.as_deref(), f, &to, j) {
+                return Err(match err.downcast::<ureq::Error>() {
+                    Ok(u) => hub.explain(u, &m.repo),
+                    Err(other) => other.context(f.path.clone()),
+                });
+            }
+        }
+        give_to_engine(app, &dir)?;
+        // Known to the engine before it counts as whole.
+        if plan.added && Some(&m.id) == plan.models.last().map(|l| &l.id) {
+            let mut added = run::added_models(&app.env.secure, &e.id);
+            added.retain(|a| a.id != m.id);
+            added.push(m.clone());
+            run::save_added_models(&app.env.secure, &e.id, &added)?;
+        }
+        fs::write(marker(&dir), &m.revision)?;
+        give_to_engine(app, &marker(&dir))?;
+    }
+    Ok(())
+}
+
+/// The engine's account owns the models, so that its container may read them.
+fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
+    if app.env.dev() {
+        return Ok(());
+    }
+    chown(path, Some(ENGINE_ID), Some(ENGINE_ID))?;
+    if let Some(parent) = path.parent().filter(|p| *p != app.env.models) {
+        chown(parent, Some(ENGINE_ID), Some(ENGINE_ID))?;
+    }
+    if path.is_dir() {
+        for f in fs::read_dir(path)? {
+            give_to_engine(app, &f?.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn act(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath((id, action)): UrlPath<(String, String)>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        let Some(j) = app.jobs.find(&id).filter(|j| j.kind == "model") else {
+            return refuse(StatusCode::NOT_FOUND, "That download is gone.");
+        };
+        let state = j.state();
+        match (action.as_str(), state) {
+            ("pause", "running") => j.order.store(PAUSE, Ordering::Relaxed),
+            ("resume", "paused" | "failed") => go_on(&app, &j),
+            ("cancel", "running") => j.order.store(CANCEL, Ordering::Relaxed),
+            ("cancel", "paused" | "failed") => {
+                clean(&app, &j);
+                j.set("cancelled", "");
+                save(&app)?;
+            }
+            ("pause" | "resume" | "cancel", _) => {
+                return refuse(StatusCode::CONFLICT, "The download is past that already.");
+            }
+            _ => return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that action."),
+        }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+pub async fn clear(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        if let Some(j) = app.jobs.find(&id) {
+            match j.state() {
+                "running" | "paused" => {
+                    return refuse(StatusCode::CONFLICT, "It isn't finished. Cancel it first.");
+                }
+                "failed" => clean(&app, &j),
+                _ => {}
+            }
+            lock(&app.jobs.all).retain(|x| x.id != id);
+            save(&app)?;
+        }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_names_are_plain_and_free() {
+        let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        assert_eq!(new_id(&e, "Some_One/My Model_HGN", "model"), "my-model-hgn");
+        assert_eq!(new_id(&e, "a/B", "x-ht4"), "b-x-ht4");
+        assert_eq!(new_id(&e, "a/qwen3.8-27b", "model"), "qwen3.8-27b-2");
+    }
+}

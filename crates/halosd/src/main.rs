@@ -1,0 +1,214 @@
+//! The service behind the halOS web UI: its pages, their API, and the model API for apps.
+
+mod app;
+mod auth;
+mod engines;
+mod estimate;
+mod gateway;
+mod hub;
+mod jobs;
+mod machine;
+mod models;
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, FromRequest, Request};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, delete, get, post, put};
+use serde::de::DeserializeOwned;
+use tokio::net::TcpListener;
+use tower_http::services::{ServeDir, ServeFile};
+
+use app::{App, Env, Fail};
+
+pub type Shared = Arc<App>;
+
+/// A JSON body, whose errors are sentences like every other.
+pub struct Body<T>(pub T);
+
+impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
+    type Rejection = Fail;
+    async fn from_request(req: Request, app: &Shared) -> Result<Body<T>, Fail> {
+        let fail = |t: String| Fail(StatusCode::BAD_REQUEST, t);
+        // A page of another site can't send this type without asking first.
+        let json = req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
+        if !json {
+            return Err(fail("Send JSON.".into()));
+        }
+        let bytes = bytes::Bytes::from_request(req, app)
+            .await
+            .map_err(|_| fail("That is too much to send at once.".into()))?;
+        serde_json::from_slice(&bytes)
+            .map(Body)
+            .map_err(|e| fail(format!("halOS can't read that request: {e}.")))
+    }
+}
+
+fn routes(app: Shared) -> Router {
+    let api = Router::new()
+        .route("/session", get(auth::session))
+        .route("/setup", post(auth::setup))
+        .route("/login", post(auth::login))
+        .route("/logout", post(auth::logout))
+        .route("/unlock", post(auth::unlock))
+        .route("/me/password", post(auth::my_password))
+        .route("/usage/me", get(auth::my_usage))
+        .route("/users", get(auth::users).post(auth::add_user))
+        .route(
+            "/users/{name}",
+            put(auth::change_user).delete(auth::remove_user),
+        )
+        .route("/keys", get(auth::keys).post(auth::add_key))
+        .route("/keys/{id}", delete(auth::remove_key))
+        .route("/settings", get(auth::settings).put(auth::change_settings))
+        .route("/overview", get(machine::overview))
+        .route("/system", get(machine::system))
+        .route("/system/power", post(machine::power))
+        .route("/alerts/{id}/dismiss", post(machine::dismiss))
+        .route("/metrics", get(machine::metrics))
+        .route("/jobs/{id}/{action}", post(jobs::act))
+        .route("/jobs/{id}", delete(jobs::clear))
+        .route("/models", get(models::get))
+        .route("/models/search", get(models::search))
+        .route("/models/repo", get(models::repo))
+        .route("/models/download", post(models::download))
+        .route("/models/{id}", delete(models::remove))
+        .route("/engines/{id}", get(engines::get))
+        .route("/engines/{id}/estimate", post(engines::estimate_route))
+        .route("/engines/{id}/config", put(engines::set_config))
+        .route("/engines/{id}/use", post(engines::use_model))
+        .route("/engines/{id}/logs", get(engines::logs))
+        .route("/engines/{id}/command", get(engines::command))
+        .route("/engines/{id}/versions", get(engines::versions))
+        .route("/engines/{id}/{action}", post(engines::act))
+        .fallback(|| async {
+            Fail(
+                StatusCode::NOT_FOUND,
+                "halOS doesn't know that address.".into(),
+            )
+        });
+    let index = app.env.ui.join("index.html");
+    let pages = ServeDir::new(&app.env.ui).fallback(ServeFile::new(index));
+    Router::new()
+        .nest("/api", api)
+        .route("/metrics", get(machine::prometheus))
+        .route(
+            "/v1/{*path}",
+            any(gateway::pass).layer(DefaultBodyLimit::disable()),
+        )
+        .fallback_service(pages)
+        .layer(middleware::from_fn(safe_headers))
+        .with_state(app)
+}
+
+async fn safe_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let fresh = !path.starts_with("/assets/");
+    let mut r = next.run(req).await.into_response();
+    let h = r.headers_mut();
+    let mut set = |k, v| h.insert(k, HeaderValue::from_static(v));
+    set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    set(header::X_FRAME_OPTIONS, "DENY");
+    set(header::REFERRER_POLICY, "no-referrer");
+    if fresh {
+        // The page itself changes with an update; its assets have their hash in the name.
+        set(header::CACHE_CONTROL, "no-cache");
+    } else {
+        set(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+    }
+    r
+}
+
+fn every(app: &Shared, time: Duration, work: fn(&Shared)) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            // One bad reading isn't a reason to stop looking.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&app)));
+            std::thread::sleep(time);
+        }
+    });
+}
+
+async fn listen() -> Result<TcpListener> {
+    if let Ok(a) = std::env::var("HALOS_LISTEN") {
+        let a: SocketAddr = a.parse().context("HALOS_LISTEN must be address:port")?;
+        return Ok(TcpListener::bind(a).await?);
+    }
+    // Every address, or only IPv4 where the kernel has no IPv6.
+    match TcpListener::bind("[::]:80").await {
+        Ok(l) => Ok(l),
+        Err(_) => TcpListener::bind("0.0.0.0:80")
+            .await
+            .context("port 80 is in use"),
+    }
+}
+
+async fn stopped() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("signals work");
+    tokio::select! {
+        _ = term.recv() => {}
+        _ = tokio::signal::ctrl_c() => {}
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let app: Shared = Arc::new(App::new(Env::read())?);
+    let start = app.clone();
+    tokio::task::spawn_blocking(move || {
+        if start.env.fake_files {
+            wait_for_stand_in(&start);
+        }
+        engines::first_look(&start);
+        jobs::load(&start);
+    })
+    .await?;
+    every(&app, Duration::from_secs(2), |a| {
+        engines::watch(a);
+        // Unlocked at the display since the last look: go on with the downloads.
+        static OPEN: AtomicBool = AtomicBool::new(true);
+        let open = a.env.open();
+        if !OPEN.swap(open, Ordering::Relaxed) && open {
+            jobs::load(a);
+        }
+    });
+    every(&app, Duration::from_secs(5), |a| machine::sample(a));
+    every(&app, Duration::from_secs(1), |a| a.jobs.measure());
+    every(&app, Duration::from_secs(30), |a| a.tidy());
+
+    let l = listen().await?;
+    println!("halosd: listening on {}", l.local_addr()?);
+    let server = axum::serve(l, routes(app.clone()));
+    tokio::select! {
+        r = server => r?,
+        _ = stopped() => {}
+    }
+    app.tidy();
+    // Downloads stop where they are and go on from there at the next start.
+    std::process::exit(0)
+}
+
+fn wait_for_stand_in(app: &Shared) {
+    for _ in 0..50 {
+        let host = app.env.hugging_face.trim_start_matches("http://");
+        if std::net::TcpStream::connect(host).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Err(e) = app.learn_fake_files() {
+        eprintln!("halosd: {e:#}");
+    }
+}

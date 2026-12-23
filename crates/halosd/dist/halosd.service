@@ -1,0 +1,16 @@
+[Unit]
+Description=halOS web UI
+# It also runs while the settings are locked, to ask for the recovery key.
+After=halos-storage.service network.target dbus.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/halosd
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

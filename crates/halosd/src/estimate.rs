@@ -1,0 +1,322 @@
+//! How much memory a model takes with these settings, before anybody starts it.
+
+use std::collections::BTreeMap;
+
+use halos::config::Choice;
+use halos::engine::{Engine, Format, Model};
+use serde_json::{Value, json};
+
+const GIB: f64 = (1u64 << 30) as f64;
+/// What each request that can run at once takes by itself.
+const SLOT_GIB: f64 = 0.12;
+const IMAGES_GIB: f64 = 2.0;
+const SMALL_BATCH: u64 = 16384;
+const NATIVE_CONTEXT: u64 = 262144;
+const MAX_POOL: u64 = 1048576;
+const SIZES: [u64; 9] = [
+    1048576, 786432, 524288, 393216, 262144, 196608, 131072, 65536, 32768,
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Need {
+    context: u64,
+    pub pool: u64,
+    slots: u64,
+    small_batch: bool,
+    model: f64,
+    talk: f64,
+    work: f64,
+    npu: f64,
+    reserve: f64,
+}
+
+impl Need {
+    fn used(&self) -> f64 {
+        self.model + self.talk + self.work + self.npu
+    }
+    fn verdict(&self, total: f64) -> &'static str {
+        let free = total - self.used();
+        if free >= self.reserve - 0.5 {
+            "fits"
+        } else if free >= self.reserve * 0.8 {
+            "tight"
+        } else {
+            "too_big"
+        }
+    }
+}
+
+/// The value in effect: the user's, or else the starting one for this machine.
+fn value(model: &Model, choice: &Choice, memory: u64, env: &str) -> Option<String> {
+    let set = choice.settings.get(env).cloned();
+    set.or_else(|| model.defaults_for(memory).remove(env))
+}
+
+/// None when nobody knows what this model takes.
+pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
+    let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);
+    let get = |env: &str| value(model, choice, memory, env);
+    let num = |env: &str| get(env).and_then(|v| v.parse::<u64>().ok());
+    let on = |env: &str| get(env).as_deref() == Some("on");
+    let context = num(&s.context).unwrap_or(NATIVE_CONTEXT);
+    let slots = num(&s.slots).unwrap_or(m.slots.into());
+    let small_batch = num(&s.batch).is_some_and(|b| b <= SMALL_BATCH);
+    let position = if on(&s.compact) {
+        m.position_bytes_compact
+    } else {
+        m.position_bytes
+    };
+    let npu = engine.npu_files_for(&choice.npu_models).unwrap_or_default();
+    let mut n = Need {
+        context,
+        pool: 0,
+        slots,
+        small_batch,
+        model: m.weights_gib + if on(&s.images) { IMAGES_GIB } else { 0.0 },
+        talk: 0.0,
+        work: if small_batch {
+            m.work_small_gib
+        } else {
+            m.work_gib
+        },
+        npu: npu.iter().map(|m| m.download_gib as f64).sum(),
+        reserve: num(&s.reserve).map_or(m.reserve_gib, |r| r as f64),
+    };
+    let talk = |pool: u64| pool as f64 * position / GIB + slots as f64 * SLOT_GIB;
+    n.pool = num(&s.pool).unwrap_or_else(|| {
+        // Left alone, the engine takes twice the context, or as much of it as fits.
+        let most = (context * 2).min(MAX_POOL).max(context);
+        let room = memory as f64 - n.reserve - n.used() - slots as f64 * SLOT_GIB;
+        let fits = if position > 0.0 && room > 0.0 {
+            (room * GIB / position) as u64 / 1024 * 1024
+        } else {
+            0
+        };
+        most.min(fits).max(context)
+    });
+    n.talk = talk(n.pool);
+    Some(n)
+}
+
+/// The smallest change that makes it fit: less kept ready first, then shorter conversations, then
+/// a smaller prompt batch.
+fn fix(
+    engine: &Engine,
+    model: &Model,
+    choice: &Choice,
+    memory: u64,
+    now: &Need,
+) -> Option<BTreeMap<String, String>> {
+    let s = engine.memory.as_ref()?;
+    let batches: &[bool] = if now.small_batch {
+        &[true]
+    } else {
+        &[false, true]
+    };
+    for &small in batches {
+        for context in std::iter::once(now.context).chain(
+            SIZES
+                .into_iter()
+                .filter(|c| *c < now.context && *c >= 32768),
+        ) {
+            for pool in std::iter::once(now.pool).chain(SIZES) {
+                if pool > now.pool || pool < context {
+                    continue;
+                }
+                let mut change = BTreeMap::new();
+                if pool != now.pool {
+                    change.insert(s.pool.clone(), pool.to_string());
+                }
+                if context != now.context {
+                    change.insert(s.context.clone(), context.to_string());
+                }
+                if small && !now.small_batch {
+                    change.insert(s.batch.clone(), SMALL_BATCH.to_string());
+                }
+                let mut c = choice.clone();
+                c.settings.extend(change.clone());
+                if need(engine, model, &c, memory)?.verdict(memory as f64) == "fits" {
+                    return Some(change);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 125 GiB that the system sees is a machine with 128 GB.
+pub fn installed_gib(usable: u64) -> u64 {
+    [16, 32, 48, 64, 96, 128, 192, 256]
+        .into_iter()
+        .find(|m| *m >= usable)
+        .unwrap_or(usable)
+}
+
+pub fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64) -> Value {
+    let total = memory as f64;
+    let answer = |segments: Vec<(&str, f64)>, used: f64, verdict: &str, text: String, fix| {
+        let segments: Vec<Value> = segments
+            .into_iter()
+            .map(|(name, gib)| json!({ "name": name, "gib": (gib * 10.0).round() / 10.0 }))
+            .collect();
+        json!({ "total_gib": memory, "segments": segments, "used_gib": (used * 10.0).round() / 10.0,
+                "verdict": verdict, "text": text, "fix": fix })
+    };
+    let nothing: Option<BTreeMap<String, String>> = None;
+    let Some(model) = model else {
+        return answer(
+            vec![("Free", total)],
+            0.0,
+            "fits",
+            "Choose a model to see how much memory it takes.".into(),
+            nothing,
+        );
+    };
+    let Some(n) = need(engine, model, choice, memory) else {
+        return answer(
+            vec![("Free", total)],
+            0.0,
+            "fits",
+            "halOS doesn't know how much memory this model takes.".into(),
+            nothing,
+        );
+    };
+    let used = n.used();
+    let left = (total - used).max(0.0);
+    let reserve = n.reserve.min(left);
+    let mut segments = vec![("Model", n.model)];
+    if n.talk > 0.05 {
+        segments.push(("Conversations", n.talk));
+    }
+    segments.push(("Working memory", n.work));
+    if n.npu > 0.0 {
+        segments.push(("NPU models", n.npu));
+    }
+    segments.push(("System reserve", reserve));
+    segments.push(("Free", left - reserve));
+
+    if memory < model.min_memory_gib {
+        let text = format!(
+            "This model needs a machine with at least {} GB of memory.",
+            installed_gib(model.min_memory_gib)
+        );
+        return answer(segments, used, "too_big", text, nothing);
+    }
+    let verdict = n.verdict(total);
+    let fix = if verdict == "fits" {
+        None
+    } else {
+        fix(engine, model, choice, memory, &n)
+    };
+    let text = match verdict {
+        "fits" => format!(
+            "Fits. It takes about {used:.0} of {memory} GiB and keeps {:.0} GiB free for the system.",
+            left
+        ),
+        "tight" => format!(
+            "Tight. It leaves {left:.0} GiB for the system, and {:.0} GiB is better.",
+            n.reserve
+        ),
+        _ if used > total => {
+            format!("Too big. It takes about {used:.0} GiB and this machine has {memory} GiB.")
+        }
+        _ => format!(
+            "Too big. It leaves only {left:.0} GiB for the system, which needs about {:.0} GiB.",
+            n.reserve
+        ),
+    };
+    answer(segments, used, verdict, text, fix)
+}
+
+/// What the engine does with a setting nobody touched, as the value the form shows. Empty: the
+/// engine decides.
+pub fn default_value(engine: &Engine, model: Option<&Model>, env: &str, memory: u64) -> String {
+    let plain = Choice::default();
+    if let Some(m) = model.filter(|m| m.format == Format::Native) {
+        if let Some(v) = m.defaults_for(memory).remove(env) {
+            return v;
+        }
+        if let (Some(s), Some(n)) = (&engine.memory, need(engine, m, &plain, memory)) {
+            if env == s.context {
+                return n.context.to_string();
+            } else if env == s.pool {
+                return n.pool.to_string();
+            } else if env == s.slots {
+                return n.slots.to_string();
+            } else if env == s.reserve {
+                return format!("{:.0}", n.reserve);
+            }
+        }
+    }
+    // The engine file says it in words where it isn't a value.
+    engine
+        .setting(env)
+        .ok()
+        .and_then(|s| Some((s, s.default.clone()?)))
+        .filter(|(s, d)| s.check_value(d).is_ok())
+        .map_or(String::new(), |(_, d)| d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn halogen() -> Engine {
+        Engine::parse(include_str!("../../../engines/halogen.json")).unwrap()
+    }
+    fn verdict(model: &str, settings: &[(&str, &str)], memory: u64) -> Value {
+        let e = halogen();
+        let c = Choice {
+            settings: settings
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Default::default()
+        };
+        estimate(&e, Some(e.model(model).unwrap()), &c, memory)
+    }
+
+    #[test]
+    fn the_right_models_fit() {
+        let v = |m, gib| verdict(m, &[], gib)["verdict"].as_str().unwrap().to_owned();
+        assert_eq!(v("qwen3.8-flash-next", 125), "fits");
+        assert_eq!(v("qwen4-35b-a3b", 125), "fits");
+        assert_eq!(v("qwen3.8-27b", 125), "fits");
+        assert_eq!(v("qwen3.8-27b", 62), "fits");
+        assert_eq!(v("qwen3.8-flash-next", 62), "too_big");
+    }
+
+    #[test]
+    fn the_parts_add_up_and_a_fix_fits() {
+        let m = "qwen3.8-flash-next";
+        let sum = |e: &Value| -> f64 {
+            let all = e["segments"].as_array().unwrap();
+            all.iter().map(|s| s["gib"].as_f64().unwrap()).sum()
+        };
+        let e = verdict(m, &[("HALOGEN_CTX", "65536")], 125);
+        assert!((sum(&e) - 125.0).abs() < 1.0, "{e}");
+        let mut set = vec![
+            ("HALOGEN_KV_POOL_POSITIONS", "1048576"),
+            ("HALOGEN_KV_SLOTS", "64"),
+            ("HALOGEN_VISION_TOWER", "on"),
+        ];
+        let e = verdict(m, &set, 125);
+        assert_eq!(e["verdict"], "too_big", "{e}");
+        set[0].1 = e["fix"]["HALOGEN_KV_POOL_POSITIONS"].as_str().unwrap();
+        assert_eq!(verdict(m, &set, 125)["verdict"], "fits");
+    }
+
+    #[test]
+    fn defaults_follow_the_model() {
+        let e = halogen();
+        let d = |m: &str, env, gib| default_value(&e, e.model(m).ok(), env, gib);
+        assert_eq!(d("qwen4-35b-a3b", "HALOGEN_KV_SLOTS", 125), "8");
+        assert_eq!(d("qwen3.8-27b", "HALOGEN_CTX", 62), "65536");
+        assert_eq!(
+            d("qwen3.8-flash-next", "HALOGEN_KV_POOL_POSITIONS", 125),
+            "524288"
+        );
+        assert_eq!(d("qwen3.8-27b", "HALOGEN_TEMPERATURE", 62), "");
+        assert_eq!(d("qwen3.8-27b", "HALOGEN_ENABLE_THINKING", 62), "on");
+    }
+}

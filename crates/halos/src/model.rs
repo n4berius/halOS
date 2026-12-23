@@ -194,11 +194,11 @@ pub fn fetch(
                     return Err(e);
                 }
                 eprintln!("  stopped ({e:#}), trying again");
-                std::thread::sleep(Duration::from_secs(if cfg!(test) {
-                    0
-                } else {
-                    1 << failures
-                }));
+                let wait = Duration::from_secs(if cfg!(test) { 0 } else { 1 << failures });
+                let end = Instant::now() + wait;
+                while Instant::now() < end && !watch.stop() {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
             }
         }
     }

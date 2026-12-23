@@ -1,0 +1,74 @@
+#!/bin/bash
+# Runs halOS on a machine without an AMD GPU, podman or huggingface.co: starts the stand-ins and
+# halosd, prints the address, and stops everything it started when you press Ctrl+C.
+#
+#   dev/run.sh
+#
+# Settings (environment):
+#   HALOS_LISTEN=127.0.0.1:8080   where halosd listens
+#   HALOS_FAKE_HARDWARE=128       pretend to be a Strix Halo with this much memory: 64, 128 or 192
+#   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
+#   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd
+#   FAKE_HF_PORT=18090  FAKE_HF_RATE=8000000 (bytes/s for each download, 0 = no limit)  FAKE_HF_FAIL_EVERY=0
+#   FAKE_LOAD_S=6  FAKE_PULL_S=4  and the other FAKE_* settings in dev/podman and dev/fake_halogen.py
+set -eu
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); root=$(dirname "$here")
+export PYTHONDONTWRITEBYTECODE=1
+export HALOS_LISTEN=${HALOS_LISTEN:-127.0.0.1:8080} HALOS_FAKE_HARDWARE=${HALOS_FAKE_HARDWARE:-128}
+port=${FAKE_HF_PORT:-18090}
+say() { echo "run.sh: $*"; }
+
+# Build first, so a failed build starts nothing.
+bin=${HALOSD_BIN:-}
+if [ -z "$bin" ]; then
+  manifest=$root/crates/halosd/Cargo.toml
+  [ -f "$manifest" ] || { say "there is no $manifest yet; set HALOSD_BIN to a halosd to run" >&2; exit 1; }
+  cargo build --manifest-path "$manifest" >&2
+  bin=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/halosd
+fi
+[ -x "$bin" ] || { say "$bin is not a program" >&2; exit 1; }
+
+dir=${HALOS_DEV_DIR:-} temporary=
+if [ -z "$dir" ]; then dir=$(mktemp -d "${TMPDIR:-/tmp}/halos-dev.XXXXXX"); temporary=1; fi
+mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
+export FAKE_PODMAN_DIR=$dir/podman
+export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=$root/engines
+export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
+mkdir -p "$HALOS_STATE_DIR" "$HALOS_MODELS_DIR"
+
+hf='' halosd=''
+cleanup() {
+  code=$?
+  trap - EXIT; trap '' INT TERM HUP
+  for p in $halosd $hf; do kill "$p" 2>/dev/null || true; done
+  # halosd gets a moment to finish; then it has to go.
+  for _ in $(seq 50); do [ -n "$halosd" ] && kill -0 "$halosd" 2>/dev/null || break; sleep 0.1; done
+  [ -z "$halosd" ] || kill -9 "$halosd" 2>/dev/null || true
+  "$here/podman" rm -f -a -t 2 > /dev/null 2>&1 || true
+  if [ -n "$temporary" ]; then rm -rf "$dir"; else say "the state is kept in $dir"; fi
+  exit "$code"
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM HUP
+
+python3 "$here/fake_hf.py" --port "$port" --rate "${FAKE_HF_RATE:-8000000}" --fail-every "${FAKE_HF_FAIL_EVERY:-0}" & hf=$!
+"$bin" & halosd=$!
+
+ready=
+for _ in $(seq 150); do
+  kill -0 "$hf" 2>/dev/null || { say "the Hugging Face stand-in stopped (is port $port in use?)" >&2; exit 1; }
+  kill -0 "$halosd" 2>/dev/null || { say "halosd stopped before it answered" >&2; exit 1; }
+  if python3 - "http://$HALOS_LISTEN/api/session" <<'P' 2>/dev/null
+import sys, urllib.request
+urllib.request.build_opener(urllib.request.ProxyHandler({})).open(sys.argv[1], timeout=1).read()
+P
+  then ready=1; break; fi
+  sleep 0.2
+done
+[ -n "$ready" ] || { say "halosd did not answer on $HALOS_LISTEN within 30 seconds" >&2; exit 1; }
+say "state in $dir"
+say "ready at http://$HALOS_LISTEN"  # the tests wait for this line
+
+wait -n "$halosd" "$hf" && code=0 || code=$?
+kill -0 "$halosd" 2>/dev/null || { say "halosd stopped (exit code $code)" >&2; exit 1; }
+say "the Hugging Face stand-in stopped (exit code $code)" >&2; exit 1

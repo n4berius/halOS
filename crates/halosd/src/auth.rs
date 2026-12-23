@@ -1,0 +1,878 @@
+//! Accounts, sign-in, API keys and how much each has used.
+//!
+//! halos_admin is the machine's own account: the same password works here, at the display menu and
+//! over SSH. Everybody else exists only in web.json, in the encrypted area.
+
+use std::collections::BTreeMap;
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use anyhow::{Context, Result, ensure};
+use argon2::Argon2;
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::{HeaderMap, StatusCode, header, request::Parts};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, http::HeaderValue};
+use halos::system::{self, ADMIN, hex, random_hex, run_with_input};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
+use crate::{Body, Shared};
+
+const COOKIE: &str = "halos_session";
+const SESSION_S: u64 = 30 * 86400;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Admin,
+    User,
+}
+
+/// What only the web service needs to keep.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Web {
+    /// Only where the machine has no halos_admin account, such as while developing.
+    pub admin: Option<Hash>,
+    pub users: BTreeMap<String, User>,
+    pub keys: Vec<Key>,
+    /// By the hash of the cookie.
+    pub sessions: BTreeMap<String, Login>,
+    pub usage: BTreeMap<String, Usage>,
+    pub hf_token: String,
+    pub dismissed: Vec<String>,
+    /// Downloads that aren't finished.
+    pub downloads: Vec<crate::jobs::Saved>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Hash {
+    salt: String,
+    hash: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct User {
+    pub role: Role,
+    pub password: Hash,
+    pub created: u64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Key {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub owner: String,
+    pub scope: String,
+    pub hint: String,
+    pub hash: String,
+    pub created: u64,
+    pub last_used: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Login {
+    user: String,
+    until: u64,
+}
+
+/// By "user:name" or "key:id".
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Usage {
+    month: u32,
+    pub tokens: u64,
+    pub requests: u64,
+}
+
+impl Hash {
+    fn new(password: &str) -> Result<Hash> {
+        let salt = random_hex(16)?;
+        Ok(Hash {
+            hash: Hash::of(password, &salt)?,
+            salt,
+        })
+    }
+
+    fn of(password: &str, salt: &str) -> Result<String> {
+        let mut out = [0u8; 32];
+        Argon2::default()
+            .hash_password_into(password.as_bytes(), salt.as_bytes(), &mut out)
+            .map_err(|e| anyhow::anyhow!("the password can't be hashed: {e}"))?;
+        Ok(hex(&out))
+    }
+
+    fn matches(&self, password: &str) -> bool {
+        Hash::of(password, &self.salt).is_ok_and(|h| same(&h, &self.hash))
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn sha(s: &str) -> String {
+    hex(&Sha256::digest(s.as_bytes()))
+}
+
+/// Months since year 0, in UTC, to count use by the month.
+fn month() -> u32 {
+    // Days to year and month, after Howard Hinnant's civil_from_days.
+    let z = (now() / 86400) as i64 + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (m, y) = (
+        if mp < 10 { mp + 3 } else { mp - 9 },
+        yoe + era * 400 + i64::from(mp >= 10),
+    );
+    (y * 12 + m - 1) as u32
+}
+
+impl Web {
+    fn usage(&self, id: &str) -> Usage {
+        let u = self.usage.get(id).cloned().unwrap_or_default();
+        if u.month == month() {
+            u
+        } else {
+            Usage::default()
+        }
+    }
+    fn role(&self, name: &str) -> Option<Role> {
+        if name == ADMIN {
+            return Some(Role::Admin);
+        }
+        self.users.get(name).map(|u| u.role)
+    }
+    fn forget_logins(&mut self, user: &str) {
+        self.sessions.retain(|_, s| s.user != user);
+    }
+}
+
+/// The machine's own account exists everywhere but on a developer's computer.
+fn linux_admin() -> bool {
+    std::fs::read_to_string("/etc/passwd").is_ok_and(|p| {
+        p.lines()
+            .any(|l| l.split(':').next().is_some_and(|n| n == ADMIN))
+    })
+}
+
+fn linux_password(password: &str) -> bool {
+    let input = format!("{password}\0");
+    run_with_input(
+        Command::new("unix_chkpwd").args([ADMIN, "nonull"]),
+        Some(input.as_bytes()),
+    )
+    .is_ok()
+}
+
+fn check_password_rules(password: &str) -> Answer<()> {
+    if password.chars().count() < 8 {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "Use at least 8 characters for the password.",
+        );
+    }
+    if password.len() > 200 || password.chars().any(char::is_control) {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "The password is too long, or has characters that can't be typed.",
+        );
+    }
+    Ok(())
+}
+
+impl App {
+    fn web_file(&self) -> std::path::PathBuf {
+        self.env.secure.join("web.json")
+    }
+
+    /// Reads what is kept. While the encrypted area is locked, nothing is.
+    pub fn web<T>(&self, read: impl FnOnce(&Web) -> T) -> Answer<T> {
+        self.with_web(|w| Ok((read(w), false)))
+    }
+
+    pub fn change_web<T>(&self, change: impl FnOnce(&mut Web) -> Answer<T>) -> Answer<T> {
+        self.with_web(|w| Ok((change(w)?, true)))
+    }
+
+    fn with_web<T>(&self, f: impl FnOnce(&mut Web) -> Answer<(T, bool)>) -> Answer<T> {
+        let mut kept = lock(&self.web);
+        if !self.env.open() {
+            *kept = None;
+            return refuse(
+                StatusCode::LOCKED,
+                "The settings are locked. Unlock them with the recovery key first.",
+            );
+        }
+        if kept.is_none() {
+            let file = self.web_file();
+            *kept = Some(match std::fs::read(&file) {
+                Ok(t) => serde_json::from_slice(&t)
+                    .with_context(|| format!("{} is damaged", file.display()))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Web::default(),
+                Err(e) => return Err(anyhow::Error::from(e).into()),
+            });
+        }
+        let web = kept.as_mut().unwrap();
+        let (out, changed) = f(web)?;
+        if changed {
+            self.save(web)?;
+        }
+        Ok(out)
+    }
+
+    fn save(&self, web: &Web) -> Result<()> {
+        self.usage_changed.store(false, Ordering::Relaxed);
+        system::write_file(&self.web_file(), &serde_json::to_vec(web)?, 0o600)
+    }
+
+    /// Counts one request. Kept in memory, and written now and then.
+    pub fn count(&self, who: &Caller, tokens: u64) {
+        let mut kept = lock(&self.web);
+        let Some(web) = kept.as_mut() else { return };
+        let mut ids = vec![format!("user:{}", who.name)];
+        if let Some(k) = &who.key {
+            ids = vec![format!("key:{k}")];
+            if who.kind != "service" {
+                ids.push(format!("user:{}", who.name));
+            }
+            if let Some(k) = web.keys.iter_mut().find(|x| x.id == *k) {
+                k.last_used = Some(now());
+            }
+        }
+        for id in ids {
+            let u = web.usage.entry(id).or_default();
+            if u.month != month() {
+                *u = Usage {
+                    month: month(),
+                    ..Default::default()
+                };
+            }
+            u.tokens += tokens;
+            u.requests += 1;
+        }
+        self.usage_changed.store(true, Ordering::Relaxed);
+    }
+
+    /// Writes the counts, and forgets everything while the encrypted area is locked.
+    pub fn tidy(&self) {
+        let mut kept = lock(&self.web);
+        if !self.env.open() {
+            *kept = None;
+        } else if self.usage_changed.load(Ordering::Relaxed)
+            && let Some(w) = kept.as_ref()
+            && let Err(e) = self.save(w)
+        {
+            eprintln!("halosd: can't save the usage: {e:#}");
+        }
+    }
+}
+
+/// Who a request is from.
+#[derive(Clone)]
+pub struct Caller {
+    pub name: String,
+    pub role: Role,
+    pub key: Option<String>,
+    pub kind: String,
+    pub scope: String,
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|c| c.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+}
+
+const SIGN_IN: Fail = Fail(StatusCode::UNAUTHORIZED, String::new());
+
+fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
+    let Some(c) = cookie(headers) else {
+        return Err(SIGN_IN);
+    };
+    let id = sha(c);
+    app.web(|w| {
+        let s = w.sessions.get(&id).filter(|s| s.until > now())?;
+        Some(Caller {
+            name: s.user.clone(),
+            role: w.role(&s.user)?,
+            key: None,
+            kind: "user".into(),
+            scope: "all".into(),
+        })
+    })?
+    .ok_or(SIGN_IN)
+}
+
+/// An API key, or else the browser's sign-in.
+pub fn api_caller(app: &App, headers: &HeaderMap) -> Answer<Caller> {
+    let text = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());
+    let key = text("authorization")
+        .and_then(|a| a.split_once(' '))
+        .filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer"))
+        .map(|(_, k)| k.trim())
+        .or(text("x-api-key"));
+    let Some(key) = key else {
+        return from_cookie(app, headers).map_err(|f| match f.0 {
+            StatusCode::UNAUTHORIZED => Fail(f.0, "Send an API key from halOS.".into()),
+            _ => f,
+        });
+    };
+    let hash = sha(key);
+    app.web(|w| {
+        let k = w.keys.iter().find(|k| same(&k.hash, &hash))?;
+        Some(Caller {
+            name: k.owner.clone(),
+            role: w.role(&k.owner)?,
+            key: Some(k.id.clone()),
+            kind: k.kind.clone(),
+            scope: k.scope.clone(),
+        })
+    })?
+    .ok_or(Fail(
+        StatusCode::UNAUTHORIZED,
+        "This API key isn't one of halOS's, or it was removed.".into(),
+    ))
+}
+
+/// Anybody who signed in.
+pub struct Someone(pub Caller);
+/// An admin who signed in.
+pub struct Admin;
+
+impl FromRequestParts<Shared> for Someone {
+    type Rejection = Fail;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<Someone> {
+        from_cookie(app, &parts.headers)
+            .map(Someone)
+            .map_err(|f| match f.0 {
+                StatusCode::UNAUTHORIZED => Fail(f.0, "Sign in first.".into()),
+                _ => f,
+            })
+    }
+}
+
+impl FromRequestParts<Shared> for Admin {
+    type Rejection = Fail;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<Admin> {
+        let Someone(c) = Someone::from_request_parts(parts, app).await?;
+        match c.role {
+            Role::Admin => Ok(Admin),
+            Role::User => refuse(StatusCode::FORBIDDEN, "Only an admin can do this."),
+        }
+    }
+}
+
+// ---- Signing in ---------------------------------------------------------------------------------
+
+fn session_json(app: &App, user: Option<Caller>) -> Value {
+    let state = if !app.env.open() {
+        "locked"
+    } else if user.is_some() {
+        "ready"
+    } else if !linux_admin() && app.web(|w| w.admin.is_none()).unwrap_or(false) {
+        "setup"
+    } else {
+        "signed_out"
+    };
+    json!({
+        "state": state,
+        "version": env!("CARGO_PKG_VERSION"),
+        "hostname": crate::machine::hostname(),
+        "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
+    })
+}
+
+pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    Json(session_json(&app, from_cookie(&app, &headers).ok()))
+}
+
+fn with_cookie(value: &str, age: u64, body: Value) -> Response {
+    let mut r = Json(body).into_response();
+    let c = format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}");
+    if let Ok(v) = HeaderValue::from_str(&c) {
+        r.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    r
+}
+
+fn sign_in(app: &App, name: &str) -> Answer<Response> {
+    let secret = random_hex(32)?;
+    let role = app.change_web(|w| {
+        w.sessions.retain(|_, s| s.until > now());
+        w.sessions.insert(
+            sha(&secret),
+            Login {
+                user: name.into(),
+                until: now() + SESSION_S,
+            },
+        );
+        Ok(w.role(name).unwrap_or(Role::User))
+    })?;
+    let caller = Caller {
+        name: name.into(),
+        role,
+        key: None,
+        kind: "user".into(),
+        scope: "all".into(),
+    };
+    Ok(with_cookie(
+        &secret,
+        SESSION_S,
+        session_json(app, Some(caller)),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct Setup {
+    password: String,
+}
+
+pub async fn setup(State(app): State<Shared>, Body(b): Body<Setup>) -> Answer<Response> {
+    blocking(move || {
+        if linux_admin() || app.web(|w| w.admin.is_some())? {
+            return refuse(StatusCode::CONFLICT, "halOS is set up already. Sign in.");
+        }
+        check_password_rules(&b.password)?;
+        let hash = Hash::new(&b.password)?;
+        app.change_web(|w| {
+            if w.admin.is_some() {
+                return refuse(StatusCode::CONFLICT, "halOS is set up already. Sign in.");
+            }
+            w.admin = Some(hash);
+            Ok(())
+        })?;
+        sign_in(&app, ADMIN)
+    })
+    .await
+}
+
+fn password_is(app: &App, name: &str, password: &str) -> Answer<bool> {
+    if password.is_empty() || password.contains('\0') {
+        return Ok(false);
+    }
+    if name == ADMIN && linux_admin() {
+        return Ok(linux_password(password));
+    }
+    let hash = app.web(|w| {
+        if name == ADMIN {
+            w.admin.clone()
+        } else {
+            w.users.get(name).map(|u| u.password.clone())
+        }
+    })?;
+    // The same work for a name that isn't there, so its answer takes as long.
+    let known = hash.is_some();
+    let hash = match hash {
+        Some(h) => h,
+        None => Hash {
+            salt: "0".repeat(32),
+            hash: String::new(),
+        },
+    };
+    Ok(hash.matches(password) && known)
+}
+
+#[derive(Deserialize)]
+pub struct LoginForm {
+    name: String,
+    password: String,
+}
+
+pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
+    // One at a time, and a wrong one takes a second: guessing gets nowhere.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let a = app.clone();
+    let (name, password) = (b.name, b.password);
+    let n = name.clone();
+    if blocking(move || password_is(&a, &n, &password)).await? {
+        return blocking(move || sign_in(&app, &name)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    refuse(
+        StatusCode::UNAUTHORIZED,
+        "That name and password don't match.",
+    )
+}
+
+pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
+    if let Some(c) = cookie(&headers) {
+        let id = sha(c);
+        app.change_web(|w| {
+            w.sessions.remove(&id);
+            Ok(())
+        })?;
+    }
+    Ok(with_cookie("", 0, json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct Unlock {
+    key: String,
+}
+
+pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
+    blocking(move || {
+        if !app.env.open() {
+            halos::vault::open_with_key(&b.key).map_err(bad)?;
+        }
+        crate::jobs::load(&app);
+        Ok(Json(session_json(&app, None)))
+    })
+    .await
+}
+
+fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
+    check_password_rules(password)?;
+    if name == ADMIN && linux_admin() {
+        let line = format!("{ADMIN}:{password}\n");
+        run_with_input(&mut Command::new("chpasswd"), Some(line.as_bytes()))
+            .context("the password couldn't be changed")?;
+        return Ok(());
+    }
+    let hash = Hash::new(password)?;
+    app.change_web(|w| {
+        if name == ADMIN {
+            w.admin = Some(hash);
+        } else if let Some(u) = w.users.get_mut(name) {
+            u.password = hash;
+        } else {
+            return refuse(StatusCode::NOT_FOUND, format!("There is no user {name}."));
+        }
+        Ok(())
+    })
+}
+
+#[derive(Deserialize)]
+pub struct NewPassword {
+    current: String,
+    password: String,
+}
+
+pub async fn my_password(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    headers: HeaderMap,
+    Body(b): Body<NewPassword>,
+) -> Answer<Json<Value>> {
+    let this = cookie(&headers).map(sha);
+    blocking(move || {
+        if !password_is(&app, &me.name, &b.current)? {
+            return refuse(StatusCode::FORBIDDEN, "The current password isn't right.");
+        }
+        set_password(&app, &me.name, &b.password)?;
+        app.change_web(|w| {
+            w.sessions
+                .retain(|id, s| s.user != me.name || Some(id) == this.as_ref());
+            Ok(Json(json!({})))
+        })
+    })
+    .await
+}
+
+// ---- Users --------------------------------------------------------------------------------------
+
+pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+    app.web(|w| {
+        let row = |name: &str, role: Role, created: u64| {
+            json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
+                    "tokens_month": w.usage(&format!("user:{name}")).tokens })
+        };
+        let mut all = vec![row(ADMIN, Role::Admin, 0)];
+        all.extend(w.users.iter().map(|(n, u)| row(n, u.role, u.created)));
+        Json(json!(all))
+    })
+}
+
+#[derive(Deserialize)]
+pub struct NewUser {
+    name: String,
+    password: String,
+    role: Role,
+}
+
+pub async fn add_user(
+    State(app): State<Shared>,
+    _: Admin,
+    Body(b): Body<NewUser>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        let ok = (1..=32).contains(&b.name.len())
+            && b.name.starts_with(|c: char| c.is_ascii_lowercase())
+            && b.name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
+        if !ok {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "Use small letters, digits, dots and dashes for the name, and start with a letter.",
+            );
+        }
+        check_password_rules(&b.password)?;
+        let password = Hash::new(&b.password)?;
+        app.change_web(|w| {
+            if b.name == ADMIN || b.name == "root" || w.users.contains_key(&b.name) {
+                return refuse(
+                    StatusCode::CONFLICT,
+                    format!("The name {} is taken.", b.name),
+                );
+            }
+            w.users.insert(
+                b.name,
+                User {
+                    role: b.role,
+                    password,
+                    created: now(),
+                },
+            );
+            Ok(Json(json!({})))
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct ChangeUser {
+    password: Option<String>,
+    role: Option<Role>,
+}
+
+pub async fn change_user(
+    State(app): State<Shared>,
+    _: Admin,
+    Path(name): Path<String>,
+    Body(b): Body<ChangeUser>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        if name == ADMIN && b.role.is_some_and(|r| r != Role::Admin) {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "The main admin always stays an admin.",
+            );
+        }
+        if let Some(p) = &b.password {
+            set_password(&app, &name, p)?;
+        }
+        app.change_web(|w| {
+            if b.password.is_some() {
+                w.forget_logins(&name);
+            }
+            match (w.users.get_mut(&name), b.role) {
+                (Some(u), Some(r)) => u.role = r,
+                (None, _) if name != ADMIN => {
+                    return refuse(StatusCode::NOT_FOUND, format!("There is no user {name}."));
+                }
+                _ => {}
+            }
+            // Service keys work for the whole machine, so they go when their owner stops being an admin.
+            if b.role == Some(Role::User) {
+                w.keys.retain(|k| k.owner != name || k.kind != "service");
+            }
+            Ok(Json(json!({})))
+        })
+    })
+    .await
+}
+
+pub async fn remove_user(
+    State(app): State<Shared>,
+    _: Admin,
+    Path(name): Path<String>,
+) -> Answer<Json<Value>> {
+    if name == ADMIN {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "The main admin can't be removed: it is how you always get back in.",
+        );
+    }
+    app.change_web(|w| {
+        if w.users.remove(&name).is_none() {
+            return refuse(StatusCode::NOT_FOUND, format!("There is no user {name}."));
+        }
+        w.forget_logins(&name);
+        w.keys.retain(|k| k.owner != name);
+        w.usage.remove(&format!("user:{name}"));
+        Ok(Json(json!({})))
+    })
+}
+
+// ---- Keys ---------------------------------------------------------------------------------------
+
+fn key_json(w: &Web, k: &Key) -> Value {
+    json!({
+        "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
+        "created": k.created, "last_used": k.last_used,
+        "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
+    })
+}
+
+pub async fn keys(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
+    app.web(|w| {
+        let all: Vec<Value> = w
+            .keys
+            .iter()
+            .filter(|k| me.role == Role::Admin || k.owner == me.name)
+            .map(|k| key_json(w, k))
+            .collect();
+        Json(json!(all))
+    })
+}
+
+#[derive(Deserialize)]
+pub struct NewKey {
+    name: String,
+    kind: String,
+    owner: Option<String>,
+    scope: Option<String>,
+}
+
+pub async fn add_key(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Body(b): Body<NewKey>,
+) -> Answer<Json<Value>> {
+    let name = b.name.trim().to_owned();
+    if name.is_empty() || name.len() > 60 || name.chars().any(char::is_control) {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "Give the key a short name, such as the app that will use it.",
+        );
+    }
+    let service = b.kind == "service";
+    let owner = b.owner.unwrap_or_else(|| me.name.clone());
+    if me.role != Role::Admin && (service || owner != me.name) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only an admin can make this kind of key.",
+        );
+    }
+    let scope = match b.scope.as_deref() {
+        _ if !service => "models",
+        None | Some("all") => "all",
+        Some("models") => "models",
+        Some("metrics") => "metrics",
+        Some(_) => {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "Choose what the key is for: models, metrics or both.",
+            );
+        }
+    };
+    let secret = format!("hal_{}", random_hex(24)?);
+    let key = Key {
+        id: random_hex(6)?,
+        name,
+        kind: if service { "service" } else { "user" }.into(),
+        owner,
+        scope: scope.into(),
+        hint: format!("{}…{}", &secret[..8], &secret[secret.len() - 4..]),
+        hash: sha(&secret),
+        created: now(),
+        last_used: None,
+    };
+    app.change_web(|w| {
+        if w.role(&key.owner).is_none() {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                format!("There is no user {}.", key.owner),
+            );
+        }
+        w.keys.push(key.clone());
+        Ok(Json(json!({ "secret": secret, "key": key_json(w, &key) })))
+    })
+}
+
+pub async fn remove_key(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Path(id): Path<String>,
+) -> Answer<Json<Value>> {
+    app.change_web(|w| {
+        let before = w.keys.len();
+        w.keys
+            .retain(|k| k.id != id || (me.role != Role::Admin && k.owner != me.name));
+        if w.keys.len() == before {
+            return refuse(StatusCode::NOT_FOUND, "That key is gone already.");
+        }
+        w.usage.remove(&format!("key:{id}"));
+        Ok(Json(json!({})))
+    })
+}
+
+pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
+    app.web(|w| {
+        let u = w.usage(&format!("user:{}", me.name));
+        Json(json!({ "tokens_month": u.tokens, "requests_month": u.requests }))
+    })
+}
+
+// ---- Settings -----------------------------------------------------------------------------------
+
+pub async fn settings(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+    app.web(|w| Json(json!({ "hf_token_set": !w.hf_token.is_empty() })))
+}
+
+#[derive(Deserialize)]
+pub struct Settings {
+    hf_token: Option<String>,
+}
+
+pub async fn change_settings(
+    State(app): State<Shared>,
+    _: Admin,
+    Body(b): Body<Settings>,
+) -> Answer<Json<Value>> {
+    if let Some(t) = b.hf_token {
+        let t = t.trim().to_owned();
+        let plain = |t: &str| -> Result<()> {
+            ensure!(
+                t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "a Hugging Face token has only letters, digits and _"
+            );
+            Ok(())
+        };
+        plain(&t).map_err(bad)?;
+        app.change_web(|w| {
+            w.hf_token = t;
+            Ok(())
+        })?;
+    }
+    Ok(Json(json!({})))
+}
+
+pub fn token(app: &Arc<App>) -> Option<String> {
+    app.web(|w| w.hf_token.clone())
+        .ok()
+        .filter(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passwords_and_cookies() {
+        let h = Hash::new("a long password").unwrap();
+        assert!(h.matches("a long password") && !h.matches("another password"));
+        let mut m = HeaderMap::new();
+        m.insert(
+            header::COOKIE,
+            "a=b; halos_session=xyz; c=d".parse().unwrap(),
+        );
+        assert_eq!(cookie(&m), Some("xyz"));
+        m.insert(header::COOKIE, "halos_session_old=xyz".parse().unwrap());
+        assert_eq!(cookie(&m), None);
+        assert!(month() > 2026 * 12);
+    }
+}

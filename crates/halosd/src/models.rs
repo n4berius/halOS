@@ -1,0 +1,314 @@
+//! Models: what halOS recommends, what is on this machine, and what Hugging Face has.
+
+use std::collections::HashMap;
+use std::fs;
+
+use anyhow::Result;
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use halos::config::Choice;
+use halos::engine::{Engine, Model};
+use halos::model::{bytes_in, folder_in, free_bytes, is_complete};
+use halos::run;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, bad, blocking, refuse};
+use crate::auth::{self, Admin};
+use crate::estimate::estimate;
+pub use crate::hub::Tree;
+use crate::hub::{Hub, is_repo};
+use crate::jobs::What;
+use crate::{Body, Shared};
+
+type Json_ = Answer<Json<Value>>;
+
+pub fn hub(app: &Shared) -> Hub {
+    Hub::new(&app.env.hugging_face, auth::token(app))
+}
+
+pub fn installed(app: &App, e: &Engine, m: &Model) -> bool {
+    is_complete(&folder_in(&app.env.models, e, m), m)
+}
+
+pub fn disk(app: &App) -> Value {
+    let (mut total, mut free) = space(&app.env.models);
+    let models = bytes_in(&app.env.models);
+    if app.env.fake_files {
+        // The pretend machine has a 2 TB drive too, or its small downloads would seem not to fit.
+        total = 2_000_000_000_000;
+        free = total - models;
+    }
+    json!({ "total": total, "free": free, "models": models })
+}
+
+pub fn space(path: &std::path::Path) -> (u64, u64) {
+    let total = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .ok()
+        .and_then(|c| {
+            // SAFETY: c is a valid C string and st is large enough for the call to fill.
+            unsafe {
+                let mut st: libc::statvfs = std::mem::zeroed();
+                (libc::statvfs(c.as_ptr(), &mut st) == 0).then_some(st.f_blocks * st.f_frsize)
+            }
+        });
+    (total.unwrap_or(0), free_bytes(path).unwrap_or(0))
+}
+
+fn list(app: &Shared) -> Answer<Value> {
+    let memory = app.memory_gib();
+    let conf = app.config()?;
+    let mut recommended = Vec::new();
+    let mut here = Vec::new();
+    for e in app.engines() {
+        let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
+        let in_use = |m: &Model| {
+            choice.model.as_deref() == Some(&m.id)
+                || e.npu_files_for(&choice.npu_models)
+                    .is_ok_and(|n| n.iter().any(|x| x.id == m.id))
+        };
+        for m in e.all_models() {
+            let ready = installed(app, &e, m);
+            let npu = e.is_npu_model(&m.id);
+            let from_user = run::added_models(&app.env.secure, &e.id)
+                .iter()
+                .any(|a| a.id == m.id);
+            if ready {
+                here.push(json!({
+                    "id": m.id, "name": m.name, "source": "huggingface", "repo": m.repo, "engine": e.id,
+                    "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
+                    "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
+                }));
+            }
+            if npu || from_user {
+                continue;
+            }
+            let plain = Choice {
+                model: Some(m.id.clone()),
+                ..Default::default()
+            };
+            let state = if in_use(m) && ready {
+                "in_use"
+            } else if ready {
+                "installed"
+            } else if app.jobs.downloading(&m.id) {
+                "downloading"
+            } else {
+                "available"
+            };
+            recommended.push(json!({
+                "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
+                "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
+                "best": false, "estimate": estimate(&e, Some(m), &plain, memory), "state": state,
+            }));
+        }
+    }
+    // The engine file has them best first; those that don't fit this machine go last.
+    recommended.sort_by_key(|m| match m["estimate"]["verdict"].as_str() {
+        Some("fits") => 0,
+        Some("tight") => 1,
+        _ => 2,
+    });
+    if let Some(m) = recommended.first_mut()
+        && m["estimate"]["verdict"] != "too_big"
+    {
+        m["best"] = json!(true);
+    }
+    Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
+}
+
+pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || list(&app).map(Json)).await
+}
+
+#[derive(Deserialize)]
+pub struct Search {
+    source: Option<String>,
+    q: Option<String>,
+    repo: Option<String>,
+}
+
+fn only_hugging_face(source: Option<&str>) -> Answer<()> {
+    match source {
+        None | Some("huggingface") => Ok(()),
+        _ => refuse(
+            StatusCode::NOT_IMPLEMENTED,
+            "halOS can't download from there yet. Hugging Face works.",
+        ),
+    }
+}
+
+pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) -> Json_ {
+    blocking(move || {
+        only_hugging_face(q.source.as_deref())?;
+        let found = hub(&app).search(&app.engines(), &q.q.unwrap_or_default());
+        found.map(Json).map_err(bad)
+    })
+    .await
+}
+
+pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) -> Json_ {
+    blocking(move || {
+        only_hugging_face(q.source.as_deref())?;
+        let hub = hub(&app);
+        let t = hub.tree(&q.repo.unwrap_or_default(), None).map_err(bad)?;
+        let files: Vec<Value> = t
+            .files
+            .iter()
+            .map(|(p, f)| json!({ "path": p, "size": f.size }))
+            .collect();
+        let size: u64 = t.files.values().map(|f| f.size).sum();
+        let mut note = String::new();
+        let mut found = Vec::new();
+        for e in app.engines() {
+            match hub.variants(&e, &t) {
+                Ok(v) if !v.is_empty() => {
+                    found = v
+                        .iter()
+                        .map(|v| json!({ "name": v.name, "files": v.files(), "size": v.size }))
+                        .collect();
+                    return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
+                        "size": size, "engine": e.id, "note": "" })));
+                }
+                Ok(_) => {}
+                Err(e) => note = crate::app::sentence(&e),
+            }
+        }
+        if note.is_empty() {
+            note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages."
+                .into();
+        }
+        Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found, "size": size,
+            "engine": null, "note": note })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Download {
+    catalog: Option<String>,
+    source: Option<String>,
+    repo: Option<String>,
+    files: Option<Vec<String>>,
+}
+
+pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Download>) -> Json_ {
+    blocking(move || {
+        let (what, title) = if let Some(id) = b.catalog {
+            let found = app
+                .engines()
+                .into_iter()
+                .find_map(|e| Some((e.id.clone(), e.any_model(&id).ok()?.name.clone())));
+            let Some((engine, name)) = found else {
+                return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that model.");
+            };
+            (What::Known { engine, model: id }, name)
+        } else {
+            only_hugging_face(b.source.as_deref())?;
+            let repo = b.repo.unwrap_or_default().trim().to_owned();
+            if !is_repo(&repo) {
+                return refuse(StatusCode::BAD_REQUEST, "Write the model as owner/name.");
+            }
+            let title = repo.split('/').next_back().unwrap_or_default().to_owned();
+            (
+                What::Repo {
+                    repo,
+                    files: b.files.unwrap_or_default(),
+                },
+                title,
+            )
+        };
+        let job = app.jobs.add(&app, what, title)?;
+        Ok(Json(json!({ "job": job })))
+    })
+    .await
+}
+
+pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>) -> Json_ {
+    blocking(move || {
+        let Some(e) = app.engines().into_iter().find(|e| e.any_model(&id).is_ok()) else {
+            return refuse(StatusCode::NOT_FOUND, "That model is gone already.");
+        };
+        let m = e.any_model(&id).map_err(bad)?;
+        if app.jobs.downloading(&id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "It is still downloading. Cancel the download instead.",
+            );
+        }
+        let conf = app.config()?;
+        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
+        let used = c.model.as_deref() == Some(&id)
+            || e.npu_files_for(&c.npu_models)
+                .is_ok_and(|n| n.iter().any(|x| x.id == id));
+        if used {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} is set to use {}. Choose another model first.",
+                    e.name, m.name
+                ),
+            );
+        }
+        if let Some(other) = e
+            .all_models()
+            .find(|o| o.needs.contains(&id) && installed(&app, &e, o))
+        {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("{} uses its files. Delete that one first.", other.name),
+            );
+        }
+        let dir = folder_in(&app.env.models, &e, m);
+        // First, so a delete that stops halfway doesn't leave a model that looks whole.
+        let _ = fs::remove_file(halos::model::marker(&dir));
+        fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        let mut added = run::added_models(&app.env.secure, &e.id);
+        if added.iter().any(|a| a.id == id) {
+            added.retain(|a| a.id != id);
+            run::save_added_models(&app.env.secure, &e.id, &added)?;
+        }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+// ---- The stand-in for Hugging Face -----------------------------------------------------------------
+
+/// The stand-in has files of a few megabytes, so their hashes aren't those of the engine file.
+pub fn fake_trees(app: &App) -> Result<HashMap<String, Tree>> {
+    let hub = Hub::new(&app.env.hugging_face, None);
+    let mut out = HashMap::new();
+    for e in app.engines() {
+        for m in e.all_models() {
+            let Ok(mut t) = hub.tree(&m.repo, None) else {
+                continue;
+            };
+            for f in &m.files {
+                if let Ok(sha) = hub.sha256(&t, &f.path)
+                    && let Some(x) = t.files.get_mut(&f.path)
+                {
+                    x.sha256 = Some(sha);
+                }
+            }
+            out.insert(m.repo.clone(), t);
+        }
+    }
+    Ok(out)
+}
+
+pub fn use_files_of(e: &mut Engine, trees: &HashMap<String, Tree>) {
+    let npu = e.npu.iter_mut().flat_map(|n| &mut n.models);
+    for m in e.models.iter_mut().chain(npu) {
+        let Some(t) = trees.get(&m.repo) else {
+            continue;
+        };
+        m.revision = t.commit.clone();
+        m.files.retain_mut(|f| {
+            let sha = t.files.get(&f.path).and_then(|x| x.sha256.clone());
+            f.sha256 = sha.clone().unwrap_or_default();
+            sha.is_some()
+        });
+    }
+}

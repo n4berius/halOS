@@ -1,0 +1,95 @@
+import type { EngineDetail, EngineSummary, InstalledModel, Metrics, Models } from '../api'
+import { Alerts } from '../app'
+import { CHARTS, LineChart } from '../charts'
+import { Progress, StartStop, use } from '../engine'
+import { bytes, duration } from '../format'
+import { activeJobs, go, theEngine, useGet, useStore } from '../store'
+import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, Wait, left, part } from '../ui'
+
+export function Dashboard() {
+  const { overview } = useStore()
+  const metrics = useGet<{ points: Metrics[] }>('/metrics?range=1h', '', 10000)
+  const e = theEngine(overview)
+  if (!overview) return <Wait />
+  const points = metrics.data?.points ?? []
+  return (
+    <>
+      {e && (e.model ? <Status e={e} /> : <NextStep e={e} />)}
+      <div class="g2 even">
+        <section class="pn c">
+          <h2>Connect an app</h2>
+          <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and an API key.</p>
+          <CopyLine text={location.origin + '/v1'} />
+          {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
+          <a class="b" href="#/credentials/keys">Create an API key</a>
+        </section>
+        <section class="pn c"><h2>Needs your attention</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
+      </div>
+      <div class="g2">
+        <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
+        <LineChart def={CHARTS.system[0]} points={points} range="1h" />
+      </div>
+    </>
+  )
+}
+
+function Status({ e }: { e: EngineSummary }) {
+  const { data } = useGet<EngineDetail>('/engines/' + e.id, e.state + e.model?.id)
+  return (
+    <section class="pn c">
+      <div class="r"><h2>{e.name}</h2><span class="mut">Version {e.version}</span><EngineChip e={e} /></div>
+      <div>
+        <div class="big">{e.model?.name}</div>
+        <p class="mut" style={{ marginTop: '6px' }}>{e.state === 'running' ? 'Ready to answer.' + (e.since ? ' Running for ' + duration(Date.now() / 1000 - e.since) + '.' : '') : e.state === 'stopped' ? 'Start it to chat or connect apps.' : ''}</p>
+      </div>
+      <Progress e={e} />
+      <div class="r">
+        {e.state === 'running' && <a class="b p" href="#/chat">Open chat</a>}
+        <StartStop e={e} primary />
+        <a class="b" href={'#/engines/' + e.id}>Settings</a>
+        {e.state === 'failed' && <a class="b" href={'#/engines/' + e.id + '/log'}>See the log</a>}
+      </div>
+      {data && data.estimate.segments.length > 0 && <>
+        <div class="r"><h3>Memory for this model</h3><Fit est={data.estimate} /></div>
+        <MemoryMap est={data.estimate} height={64} legend="big" />
+      </>}
+    </section>
+  )
+}
+
+// Nothing is set up yet: say what to do next, and follow the first download here.
+function NextStep({ e }: { e: EngineSummary }) {
+  const { overview } = useStore()
+  const job = activeJobs(overview).find((j) => j.kind === 'model')
+  const models = useGet<Models>('/models', job?.id)
+  const ready = models.data?.installed.find((m) => m.kind === 'main' && m.engine)
+  const best = models.data?.recommended.find((m) => m.best) ?? models.data?.recommended[0]
+  if (job) return (
+    <section class="pn c">
+      <h2>Your model is on its way</h2>
+      <div class="big">{job.title}</div>
+      <Bar part={part(job)} label={job.title} />
+      <p class="mut">{job.state === 'paused' ? 'Paused. ' : ''}{bytes(job.done)}{job.total ? ' of ' + bytes(job.total) : ''}. {left(job) || job.message}</p>
+      <p class="mut">You can close this page. The download goes on, and you start the model when it is finished.</p>
+      <a class="b" href="#/models/downloads">See downloads</a>
+    </section>
+  )
+  if (ready) return <Ready m={ready} e={e} />
+  return (
+    <section class="pn c">
+      <h2>Next step</h2>
+      <div class="big">Choose a model</div>
+      <p class="mut lead">A model is what answers you. halOS has picked the ones that suit this machine. Nothing downloads until you choose it.</p>
+      {best && <p><b>Best match here: {best.name}.</b> <span class="mut">{best.text} The download is {bytes(best.download)}.</span></p>}
+      <a class="b p" href="#/models">Choose a model</a>
+    </section>
+  )
+}
+const Ready = ({ m, e }: { m: InstalledModel; e: EngineSummary }) => (
+  <section class="pn c">
+    <h2>Next step</h2>
+    <div class="big">Start {m.name}</div>
+    <p class="mut lead">It is on this machine and ready to use. halOS sets up {e.name} with the recommended settings. The first start can take several minutes.</p>
+    <div class="r"><Btn kind="p" busy="Starting" run={() => use(m, e)}>Use this model</Btn><Btn run={() => go('/models')}>Look at other models</Btn></div>
+  </section>
+)

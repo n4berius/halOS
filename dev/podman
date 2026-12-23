@@ -1,0 +1,786 @@
+#!/usr/bin/env python3
+"""A stand-in for podman: the commands halosd uses, with podman's output, messages and exit codes.
+
+Every container is a detached process running dev/fake_halogen.py with the container's environment,
+listening on the published host port, with its mounts mapped to the host paths. State lives in
+$FAKE_PODMAN_DIR (default /tmp/fake-podman): images.json, containers/<name>.json, containers/<name>.log.
+
+  FAKE_PULL_S=4       seconds a pull takes
+  FAKE_PULL_FAIL=1    pulls fail as they do without a network
+  FAKE_PODMAN_TAGS    comma-separated tags the registry has, for "search --list-tags" and pull
+                      (otherwise any version below 9 can be pulled)
+Every other FAKE_* variable, and HALOS_FAKE_HARDWARE, is passed on to the container.
+"""
+import contextlib
+import datetime
+import fcntl
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+VERSION = "5.7.1"
+HERE = os.path.dirname(os.path.realpath(__file__))
+DIR = os.environ.get("FAKE_PODMAN_DIR") or "/tmp/fake-podman"
+BOX = os.path.join(DIR, "containers")
+TAGS = ["0.22.4", "0.23.6", "0.23.12", "0.23.13", "0.24.0", "0.24.1", "latest"]
+ZERO = "0001-01-01T00:00:00Z"
+
+
+def die(code, msg):
+    sys.stdout.flush()
+    print("Error: " + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def stamp(t=None):
+    t = time.time() if t is None else t
+    d = datetime.datetime.fromtimestamp(t).astimezone().isoformat(timespec="microseconds")
+    return re.sub(r"(\.\d{6})", r"\g<1>000", d).replace("+00:00", "Z")
+
+
+def unix(s):
+    return -62135596800 if s == ZERO else int(datetime.datetime.fromisoformat(re.sub(r"(\.\d{6})\d*", r"\1", s).replace("Z", "+00:00")).timestamp())
+
+
+def sha(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+@contextlib.contextmanager
+def lock():
+    os.makedirs(BOX, exist_ok=True)
+    with open(os.path.join(DIR, "lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def read(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return default
+
+
+def write(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+# ---- Containers on disk ------------------------------------------------------------------------
+
+def cpath(name, ext="json"):
+    return os.path.join(BOX, f"{name}.{ext}")
+
+
+def supervised(c):
+    """Whether the process that looks after this container is still there."""
+    try:
+        with open(f"/proc/{c['Supervisor']}/cmdline", "rb") as f:
+            return b"--supervise" in f.read()
+    except OSError:
+        return False
+
+
+def refresh(c):
+    """A container whose supervisor is gone (killed, or the machine restarted) isn't running."""
+    if c and c["State"]["Running"] and c["Supervisor"] and not supervised(c):
+        c["State"].update(Status="exited", Running=False, Pid=0, ExitCode=137 if c["State"]["ExitCode"] == 0 else c["State"]["ExitCode"], FinishedAt=stamp())
+        write(cpath(c["Name"]), c)
+    return c
+
+
+def containers():
+    names = sorted(f[:-5] for f in os.listdir(BOX) if f.endswith(".json")) if os.path.isdir(BOX) else []
+    return sorted((c for c in (refresh(read(cpath(n))) for n in names) if c), key=lambda c: c["Created"])
+
+
+def find(ref):
+    if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", ref):
+        c = refresh(read(cpath(ref)))
+        if c:
+            return c
+    if re.fullmatch(r"[0-9a-f]{4,64}", ref):
+        return next((c for c in containers() if c["Id"].startswith(ref)), None)
+
+
+def need(ref):
+    return find(ref) or die(125, f'no container with name or ID "{ref}" found: no such container')
+
+
+def update(name, cid, **state):
+    """Changes a container's state, unless it was removed or replaced meanwhile."""
+    with lock():
+        c = read(cpath(name))
+        if not c or c["Id"] != cid:
+            return None
+        for k in ("RestartCount", "Supervisor"):
+            if k in state:
+                c[k] = state.pop(k)
+        c["State"].update(state)
+        write(cpath(name), c)
+        return c
+
+
+# ---- Images ------------------------------------------------------------------------------------
+
+def images():
+    return read(os.path.join(DIR, "images.json"), {})
+
+
+def norm(ref):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*", ref):
+        die(125, f"invalid reference format: {ref}")
+    ref, _, digest = ref.partition("@")
+    if ":" not in ref.rsplit("/", 1)[-1] and not digest:
+        ref += ":latest"
+    if "/" not in ref:
+        ref = "docker.io/library/" + ref
+    return ref + ("@" + digest if digest else "")
+
+
+def image(ref):
+    imgs = images()
+    try:
+        return imgs.get(norm(ref)) or next((i for i in imgs.values() if len(ref) >= 6 and i["Id"].startswith(ref.removeprefix("sha256:"))), None)
+    except SystemExit:
+        raise
+
+
+def pull(ref, quiet=False):
+    full = norm(ref)
+    seconds = float(os.environ.get("FAKE_PULL_S") or 4)
+    log = (lambda *_: None) if quiet else (lambda s: print(s, file=sys.stderr, flush=True))
+    log(f"Trying to pull {full}...")
+    name = full.partition("@")[0]
+    repo, _, tag = name.rpartition(":")
+    if os.environ.get("FAKE_PULL_FAIL"):
+        time.sleep(min(1, seconds))
+        die(125, f'unable to copy from source docker://{full}: initializing source docker://{full}: pinging container registry {full.split("/")[0]}: Get "https://{full.split("/")[0]}/v2/": dial tcp: lookup {full.split("/")[0]}: no such host')
+    known = os.environ.get("FAKE_PODMAN_TAGS")
+    if not (tag in known.split(",") if known else tag == "latest" or re.match(r"[0-8]\.\d+\.\d+", tag) or "@" in full):
+        time.sleep(min(1, seconds))
+        die(125, f"unable to copy from source docker://{full}: initializing source docker://{full}: reading manifest {tag} in {repo}: manifest unknown")
+    log("Getting image source signatures")
+    layers = [sha(f"{full}{i}") for i in range(6)]
+    for i, layer in enumerate(layers):
+        log(f"Copying blob sha256:{layer}")
+        time.sleep(seconds / (len(layers) + 1))
+    iid = sha("config" + full)
+    log(f"Copying config sha256:{iid}")
+    time.sleep(seconds / (len(layers) + 1))
+    log("Writing manifest to image destination")
+    digest = full.partition("@")[2] or "sha256:" + sha("manifest" + full)
+    with lock():
+        imgs = images()
+        imgs[full] = {"Id": iid, "Tag": name, "Repo": repo, "Digest": digest, "Created": int(time.time()) - 86400 * 3, "Size": 6_812_345_678 + int(iid[:6], 16)}
+        write(os.path.join(DIR, "images.json"), imgs)
+    return imgs[full]
+
+
+def image_json(i):
+    users = sum(c["ImageID"] == i["Id"] for c in containers())
+    return {"Id": i["Id"], "ParentId": "", "RepoTags": [i["Tag"]], "RepoDigests": [f"{i['Repo']}@{i['Digest']}"], "Size": i["Size"], "SharedSize": 0, "VirtualSize": i["Size"], "Labels": {"org.opencontainers.image.version": i["Tag"].rpartition(":")[2]},
+            "Containers": users, "Names": [i["Tag"]], "Digest": i["Digest"], "History": [i["Tag"]], "Created": i["Created"], "CreatedAt": datetime.datetime.fromtimestamp(i["Created"], datetime.timezone.utc).isoformat().replace("+00:00", "Z")}
+
+
+# ---- Arguments ---------------------------------------------------------------------------------
+
+def parse(args, values, flags, short, stop_at_word=False, loose=False):
+    """Options into a dict of lists. values take one, flags don't; an unknown --x=y is taken as it is."""
+    opts, words, i = {}, [], 0
+    put = lambda k, v: opts.setdefault(k, []).append(v)
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if a == "--":
+            words += args[i:]
+            break
+        if a.startswith("--"):
+            k, eq, v = a[2:].partition("=")
+            if eq:
+                put(k, v)
+            elif k in flags:
+                put(k, "true")
+            elif k in values:
+                if i >= len(args):
+                    die(125, f"flag needs an argument: --{k}")
+                put(k, args[i])
+                i += 1
+            else:
+                die(125, f"unknown flag: --{k}\nSee 'podman --help'")
+        elif a.startswith("-") and len(a) > 1:
+            rest = a[1:]
+            while rest:
+                k = short.get(rest[0])
+                if k is None:
+                    die(125, f"unknown shorthand flag: '{rest[0]}' in {a}\nSee 'podman --help'")
+                rest = rest[1:]
+                if k in flags:
+                    put(k, "true")
+                    continue
+                if rest:
+                    put(k, rest.removeprefix("="))
+                elif i < len(args):
+                    put(k, args[i])
+                    i += 1
+                else:
+                    die(125, f"flag needs an argument: '{a[-1]}' in {a}")
+                rest = ""
+        elif stop_at_word:
+            words = args[i - 1:]
+            break
+        else:
+            words.append(a)
+    return opts, words
+
+
+def on(opts, k):
+    return opts.get(k, ["false"])[-1].lower() in ("true", "1")
+
+
+def template(fmt, o):
+    """The Go templates people use for one value: {{json .State}}, {{.State.Status}}, with text around."""
+    def value(m):
+        v = o
+        for part in m.group(2).strip(".").split("."):
+            if part:
+                if not isinstance(v, dict) or part not in v:
+                    die(125, f'template: inspect:1:{m.start()}: executing "inspect" at <{m.group(2)}>: can\'t evaluate field {part}')
+                v = v[part]
+        return json.dumps(v) if m.group(1) or isinstance(v, (dict, list)) else {True: "true", False: "false"}.get(v, str(v)) if isinstance(v, bool) else str(v)
+    return re.sub(r"\{\{\s*(json\s+)?(\.[\w.]*)\s*\}\}", value, fmt).replace("\\n", "\n").replace("\\t", "\t")
+
+
+# ---- run ---------------------------------------------------------------------------------------
+
+RUN_VALUES = set("""name restart publish volume mount env env-file device network net ipc ulimit group-add security-opt stop-timeout stop-signal label label-file user userns
+    memory memory-swap memory-reservation cpus cpu-shares cpuset-cpus pids-limit shm-size hostname entrypoint workdir pull cap-add cap-drop log-driver log-opt secret tmpfs annotation
+    cgroups cgroup-parent sdnotify health-cmd health-interval health-retries health-start-period health-timeout health-on-failure add-host dns tz umask oom-score-adj pod platform arch os
+    cidfile pidfile conmon-pidfile authfile device-cgroup-rule gpus timeout expose sysctl uidmap gidmap subuidname subgidname requires runtime mac-address ip""".split())
+RUN_FLAGS = set("detach replace rm interactive tty init privileged read-only read-only-tmpfs tls-verify no-healthcheck no-hosts no-hostname quiet publish-all env-host rmi sig-proxy".split())
+RUN_SHORT = {"d": "detach", "i": "interactive", "t": "tty", "p": "publish", "v": "volume", "e": "env", "l": "label", "u": "user", "w": "workdir", "m": "memory", "h": "hostname", "P": "publish-all", "q": "quiet", "c": "cpu-shares"}
+
+
+def container_env(opts):
+    env = {}
+
+    def put(line):
+        k, eq, v = line.partition("=")
+        if eq:
+            env[k] = v
+        elif k in os.environ:  # a name alone passes the caller's value on
+            env[k] = os.environ[k]
+    for path in opts.get("env-file", []):
+        try:
+            with open(path) as f:
+                for line in f:
+                    line = line.rstrip("\n").lstrip()
+                    if line and not line.startswith("#"):
+                        put(line)
+        except OSError as e:
+            die(125, f"open {path}: {e.strerror.lower()}")
+    for e in opts.get("env", []):
+        put(e)
+    return env
+
+
+def container_mounts(opts):
+    out = []
+    specs = []
+    for v in opts.get("volume", []):
+        parts = v.split(":")
+        if len(parts) == 1:
+            parts = ["anon" + sha(v + str(time.time()))[:12], v]
+        specs.append((parts[0], parts[1], parts[2].split(",") if len(parts) > 2 else []))
+    for m in opts.get("mount", []):
+        kv = dict((x.partition("=")[0], x.partition("=")[2]) for x in m.split(","))
+        if kv.get("type", "bind") == "tmpfs":
+            continue
+        src, dst = (kv.get(a) or kv.get(b) or kv.get(c) for a, b, c in (("source", "src", "src"), ("target", "destination", "dst")))
+        specs.append((src or "", dst or "", ["ro"] if kv.get("ro", kv.get("readonly", "false")) in ("", "true") else []))
+    for src, dst, o in specs:
+        if not dst.startswith("/"):
+            die(125, f'invalid container path "{dst}", must be an absolute path')
+        kind = "bind"
+        if not src.startswith(("/", ".")):
+            kind, name = "volume", src
+            src = os.path.join(DIR, "volumes", name, "_data")
+            os.makedirs(src, exist_ok=True)
+        src = os.path.abspath(src)
+        if not os.path.exists(src):
+            die(125, f"statfs {src}: no such file or directory")
+        if any(m["Destination"] == dst for m in out):
+            die(125, f"{dst}: duplicate mount destination")
+        out.append({"Type": kind, "Source": src, "Destination": dst, "Driver": "", "Mode": "", "Options": ["rbind"], "RW": "ro" not in o, "Propagation": "rprivate"})
+    return out
+
+
+def container_ports(opts):
+    out = []
+    for p in opts.get("publish", []):
+        spec, _, proto = p.partition("/")
+        m = re.fullmatch(r"(?:(\[[0-9a-fA-F:]+\]|[0-9.]*):)?(?:(\d*):)?(\d+)", spec)
+        if not m:
+            die(125, f"parsing port mapping {p}: invalid port format")
+        ip, hp, cp = m.groups()
+        if hp is None and ip is not None and re.fullmatch(r"\d+", ip):  # "8080:80" can match as an address
+            ip, hp = None, ip
+        if not hp:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                hp = s.getsockname()[1]
+        if not (0 < int(hp) < 65536 and 0 < int(cp) < 65536):
+            die(125, f"parsing port mapping {p}: port numbers must be between 1 and 65535 (inclusive), got {hp}")
+        out.append({"host_ip": (ip or "").strip("[]"), "host_port": int(hp), "container_port": int(cp), "range": 1, "protocol": proto or "tcp"})
+    return out
+
+
+def port_problem(ports):
+    for p in ports:
+        ip = p["host_ip"] or "0.0.0.0"
+        with socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind((ip, p["host_port"]))
+                s.listen(1)
+            except OSError as e:
+                return f"rootlessport listen tcp {ip}:{p['host_port']}: bind: {e.strerror.lower()}"
+
+
+def cmd_run(args):
+    opts, words = parse(args, RUN_VALUES, RUN_FLAGS, RUN_SHORT, stop_at_word=True)
+    if not words:
+        die(125, "requires at least 1 arg(s), only received 0")
+    last = lambda k, d="": opts.get(k, [d])[-1]
+    name = last("name") or random.choice(["brave", "calm", "eager", "happy"]) + "_" + random.choice(["bell", "curie", "hopper", "turing"]) + str(random.randrange(100))
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+        die(125, f"running container create option: names must match [a-zA-Z0-9][a-zA-Z0-9_.-]*: invalid argument")
+    policy, _, retries = (last("restart") or "no").partition(":")
+    if policy not in ("no", "never", "on-failure", "always", "unless-stopped") or (retries and (policy != "on-failure" or not retries.isdigit())):
+        die(125, f'"{last("restart")}" is not a valid restart policy')
+    if on(opts, "rm") and policy not in ("no", "never"):
+        die(125, "the --rm option conflicts with --restart, when the restartPolicy is not \"\" and \"no\"")
+    stop_timeout = last("stop-timeout", "10")
+    if not stop_timeout.isdigit():
+        die(125, f'invalid argument "{stop_timeout}" for "--stop-timeout" flag: strconv.ParseUint: parsing "{stop_timeout}": invalid syntax')
+    env, ports = container_env(opts), container_ports(opts)
+    img = image(words[0])
+    if not img:
+        if last("pull") == "never":
+            die(125, f"{words[0]}: image not known")
+        img = pull(words[0])
+    mounts = container_mounts(opts)
+    old = find(name)
+    if old:
+        if not on(opts, "replace"):
+            die(125, f'creating container storage: the container name "{name}" is already in use by {old["Id"]}. You have to remove that container to be able to reuse that name: that name is already in use, or use --replace to instruct Podman to do so.')
+        remove(old, force=True)
+    cid = sha(name + str(time.time_ns()))
+    nets = [n for k in ("network", "net") for n in opts.get(k, [])] or ["bridge"]
+    c = {"Id": cid, "Name": name, "Created": stamp(), "Image": img["Tag"], "ImageID": img["Id"], "ImageDigest": img["Digest"], "Supervisor": 0, "RestartCount": 0,
+         "Args": words[1:], "Env": env, "Mounts": mounts, "Ports": ports, "Networks": nets, "AutoRemove": on(opts, "rm"), "StopTimeout": int(stop_timeout),
+         "Labels": dict((l.partition("=")[0], l.partition("=")[2]) for l in opts.get("label", [])), "RestartPolicy": {"Name": policy.replace("never", "no"), "MaximumRetryCount": int(retries or 0)},
+         "Devices": [{"PathOnHost": d.split(":")[0], "PathInContainer": (d.split(":") + d.split(":"))[1] if ":" in d else d, "CgroupPermissions": ""} for d in opts.get("device", [])],
+         "Options": {k: v for k, v in opts.items() if k in ("ipc", "ulimit", "group-add", "security-opt", "privileged", "read-only", "user", "userns", "memory")},
+         "CreateCommand": ["podman", "run", *args],
+         "Passed": {k: v for k, v in os.environ.items() if k.startswith("FAKE_") or k == "HALOS_FAKE_HARDWARE"},
+         "State": {"OciVersion": "1.2.1", "Status": "created", "Running": False, "Paused": False, "Restarting": False, "OOMKilled": False, "Dead": False, "Pid": 0, "ConmonPid": 0, "ExitCode": 0, "Error": "",
+                   "StartedAt": ZERO, "FinishedAt": ZERO, "CheckpointedAt": ZERO, "RestoredAt": ZERO}}
+    open(cpath(name, "log"), "w").close()
+    write(cpath(name), c)
+    start(c)
+    if on(opts, "detach"):
+        return print(cid)
+    follow(name, cid, 0, False)
+    c = find(name)
+    sys.exit(c["State"]["ExitCode"] if c else (read(cpath(cid, "exit")) or 0))
+
+
+def start(c):
+    name, problem = c["Name"], port_problem(c["Ports"])
+    if problem:
+        c["State"]["Error"] = problem
+        write(cpath(name), c)
+        if c["AutoRemove"]:
+            delete(c)
+        die(126, problem)
+    for ext in ("stop",):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(cpath(name, ext))
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "--supervise", name, c["Id"]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
+    for _ in range(500):
+        now = read(cpath(name))
+        if not now or now["Id"] != c["Id"] or now["State"]["StartedAt"] != c["State"]["StartedAt"]:
+            return
+        time.sleep(0.01)
+    die(127, "the stand-in's container process did not start")
+
+
+def supervise(name, cid):
+    """Looks after one container: starts it, writes its log, records its exit, starts it again as asked."""
+    c = read(cpath(name))
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/root", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", **c["Passed"], **c["Env"]}
+    api = int(c["Env"].get("HALOGEN_API_PORT") or 8731) if (c["Env"].get("HALOGEN_API_PORT") or "8731").isdigit() else 8731
+    listen = [f"{p['host_ip'] or '0.0.0.0'}:{p['host_port']}" for p in c["Ports"] if p["container_port"] == api]
+    if "host" in c["Networks"]:
+        listen = [f"0.0.0.0:{api}"]
+    env.update(FAKE_MOUNTS=json.dumps({m["Destination"]: m["Source"] for m in c["Mounts"]}), FAKE_LISTEN=",".join(listen), FAKE_IMAGE_TAG=c["Image"].rpartition(":")[2])
+    if not c["Mounts"]:
+        env["FAKE_MOUNTS"] = json.dumps({"/none": "/nonexistent"})
+    count = c["RestartCount"]
+    while True:
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "fake_halogen.py")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/")
+        if not update(name, cid, Supervisor=os.getpid(), RestartCount=count, Status="running", Running=True, Restarting=False, Pid=p.pid, ConmonPid=os.getpid(), ExitCode=0, OOMKilled=False, Error="", StartedAt=stamp(), FinishedAt=ZERO):
+            p.kill()
+            return
+        with open(cpath(name, "log"), "a") as log:
+            wlock = threading.Lock()
+
+            def copy(pipe, stream):  # podman's k8s-file format: time, stream, F, line
+                for line in pipe:
+                    with wlock:
+                        log.write(f"{stamp()} {stream} F {line.decode(errors='replace').rstrip(chr(10))}\n")
+                        log.flush()
+            ts = [threading.Thread(target=copy, args=a) for a in ((p.stdout, "stdout"), (p.stderr, "stderr"))]
+            for t in ts:
+                t.start()
+            rc = p.wait()
+            for t in ts:
+                t.join(5)
+        rc = 128 - rc if rc < 0 else rc
+        asked = os.path.exists(cpath(name, "stop"))
+        oom = rc == 137 and not asked and str(env.get("FAKE_CRASH_S", "")).endswith("oom")
+        pol = c["RestartPolicy"]
+        again = not asked and (pol["Name"] in ("always", "unless-stopped") or (pol["Name"] == "on-failure" and rc != 0 and (not pol["MaximumRetryCount"] or count < pol["MaximumRetryCount"])))
+        if again:
+            count += 1
+            time.sleep(0.2)
+            continue
+        if c["AutoRemove"]:
+            write(cpath(cid, "exit"), rc)
+        update(name, cid, Status="exited", Running=False, Pid=0, ConmonPid=0, ExitCode=rc, OOMKilled=oom, FinishedAt=stamp())
+        if c["AutoRemove"]:
+            with lock():
+                if (read(cpath(name)) or {}).get("Id") == cid:
+                    delete(c)
+            time.sleep(2)  # a foreground run reads the code
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(cpath(cid, "exit"))
+        return
+
+
+# ---- The other commands ------------------------------------------------------------------------
+
+def signal_pid(pid, sig):
+    if pid:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, sig)
+
+
+def stop(c, timeout=None):
+    """SIGTERM, then SIGKILL after the timeout. True when it was running."""
+    if not c["State"]["Running"]:
+        return False
+    timeout = c["StopTimeout"] if timeout is None else timeout
+    name, cid = c["Name"], c["Id"]
+    open(cpath(name, "stop"), "w").close()
+    end, killed, last = time.monotonic() + timeout, False, 0
+    while True:
+        now = refresh(read(cpath(name)))
+        if not now or now["Id"] != cid or not now["State"]["Running"]:
+            break
+        pid = now["State"]["Pid"]
+        if time.monotonic() >= end:
+            if not killed and timeout:
+                print(f'time="{stamp()}" level=warning msg="StopSignal SIGTERM failed to stop container {name} in {timeout} seconds, resorting to SIGKILL"', file=sys.stderr)
+            killed = True
+            signal_pid(pid, signal.SIGKILL)
+        elif pid != last:
+            last = pid
+            signal_pid(pid, signal.SIGTERM)
+        time.sleep(0.03)
+    return True
+
+
+def delete(c):
+    for ext in ("json", "log", "stop"):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(cpath(c["Name"], ext))
+
+
+def remove(c, force=False, timeout=None):
+    if c["State"]["Running"]:
+        if not force:
+            die(2, f"cannot remove container {c['Id']} as it is running - running or paused containers cannot be removed without force: container state improper")
+        stop(c, timeout)
+    with lock():
+        if (read(cpath(c["Name"])) or {}).get("Id") == c["Id"]:
+            delete(c)
+
+
+def several(args, names, act):
+    """Runs act on each container named; every missing one is an error at the end."""
+    opts, words = parse(args, {"time", "timeout", "filter", "signal", "cidfile", "depend"}, {"all", "force", "ignore", "latest", "volumes"}, {"t": "time", "a": "all", "f": "force", "i": "ignore", "v": "volumes", "l": "latest", "s": "signal"})
+    ignore = on(opts, "ignore") or (names == "rm" and on(opts, "force"))
+    if on(opts, "all"):
+        words = [c["Name"] for c in containers()]
+    elif not words:
+        die(125, "you must provide at least one name or id")
+    t = (opts.get("time") or opts.get("timeout") or [None])[-1]
+    if t is not None and not re.fullmatch(r"-?\d+", t):
+        die(125, f'invalid argument "{t}" for "-t, --time" flag')
+    bad = False
+    for w in words:
+        c = find(w)
+        if not c:
+            if not ignore:
+                print(f'Error: no container with name or ID "{w}" found: no such container', file=sys.stderr)
+                bad = True
+            continue
+        act(c, opts, None if t is None else (1 << 30 if int(t) < 0 else int(t)))
+        print(w)
+    if bad:
+        sys.exit(1 if names == "rm" else 125)
+
+
+def inspect_container(c):
+    return {"Id": c["Id"], "Created": c["Created"], "Path": "/entrypoint.sh", "Args": c["Args"] or ["all"], "State": {**c["State"], "CgroupPath": "", "Health": {"Status": "", "FailingStreak": 0, "Log": None}},
+            "Image": c["ImageID"], "ImageDigest": c["ImageDigest"], "ImageName": c["Image"], "Rootfs": "", "Pod": "", "Name": c["Name"], "RestartCount": c["RestartCount"], "Driver": "overlay", "MountLabel": "", "ProcessLabel": "",
+            "EffectiveCaps": None, "BoundingCaps": [], "ExecIDs": [], "Mounts": c["Mounts"], "Dependencies": [], "IsInfra": False, "IsService": False,
+            "NetworkSettings": {"Ports": {f"{p['container_port']}/{p['protocol']}": [{"HostIp": p["host_ip"] or "0.0.0.0", "HostPort": str(p["host_port"])}] for p in c["Ports"]}, "Networks": {n: {} for n in c["Networks"]}},
+            "Namespace": "", "LogPath": cpath(c["Name"], "log"),
+            "Config": {"Hostname": c["Id"][:12], "User": "", "Env": ["PATH=/usr/local/bin:/usr/bin:/bin", "container=podman", *(f"{k}={v}" for k, v in c["Env"].items())], "Cmd": c["Args"] or None, "Image": c["Image"], "WorkingDir": "/", "Entrypoint": ["/entrypoint.sh"],
+                       "Labels": c["Labels"] or None, "StopSignal": "SIGTERM", "StopTimeout": c["StopTimeout"], "CreateCommand": c["CreateCommand"]},
+            "HostConfig": {"Binds": [f"{m['Source']}:{m['Destination']}:{'rw' if m['RW'] else 'ro'},rprivate,rbind" for m in c["Mounts"]], "NetworkMode": c["Networks"][0], "IpcMode": (c["Options"].get("ipc") or ["shareable"])[-1],
+                           "PortBindings": {f"{p['container_port']}/{p['protocol']}": [{"HostIp": p["host_ip"] or "0.0.0.0", "HostPort": str(p["host_port"])}] for p in c["Ports"]},
+                           "RestartPolicy": c["RestartPolicy"], "AutoRemove": c["AutoRemove"], "Devices": c["Devices"], "GroupAdd": c["Options"].get("group-add", []), "SecurityOpt": c["Options"].get("security-opt", []),
+                           "Ulimits": [{"Name": u.partition("=")[0], "Limits": u.partition("=")[2]} for u in c["Options"].get("ulimit", [])], "Privileged": "privileged" in c["Options"]}}
+
+
+def cmd_inspect(args, kind=None):
+    opts, words = parse(args, {"format", "type"}, {"latest", "size"}, {"f": "format", "t": "type", "s": "size", "l": "latest"})
+    kind = kind or opts.get("type", ["all"])[-1]
+    found, missing = [], []
+    for w in words or die(125, "no names or ids specified"):
+        c = find(w) if kind in ("all", "container") else None
+        i = image(w) if not c and kind in ("all", "image") else None
+        if c:
+            found.append(inspect_container(c))
+        elif i:
+            j = image_json(i)
+            found.append({**{k: j[k] for k in ("Id", "Digest", "RepoTags", "RepoDigests", "Size", "VirtualSize", "Labels")}, "Created": j["CreatedAt"], "Architecture": "amd64", "Os": "linux", "Config": {"ExposedPorts": {"8731/tcp": {}}, "Labels": j["Labels"], "Entrypoint": ["/entrypoint.sh"]}})
+        else:
+            missing.append(w)
+    fmt = opts.get("format", ["json"])[-1]
+    if fmt == "json":
+        print(json.dumps(found, indent=5))
+    else:
+        for o in found:
+            print(template(fmt, o))
+    if missing:
+        die(125, {"container": f'no such container "{missing[0]}"', "image": f"{missing[0]}: image not known"}.get(kind, f'no such object: "{missing[0]}"'))
+
+
+def ago(s):
+    n = max(0, int(time.time()) - s)
+    for size, word in ((86400, "day"), (3600, "hour"), (60, "minute"), (1, "second")):
+        if n >= size:
+            return f"{n // size} {word}{'s' if n // size != 1 else ''}"
+    return "Less than a second"
+
+
+def cmd_ps(args):
+    opts, _ = parse(args, {"format", "filter", "last", "sort"}, {"all", "no-trunc", "noheading", "quiet", "size", "latest", "external", "namespace", "sync"}, {"a": "all", "q": "quiet", "f": "filter", "n": "last", "s": "size", "l": "latest"})
+    cs = containers()
+    filters = [f.partition("=")[::2] for f in opts.get("filter", [])]
+    if not on(opts, "all") and not any(k == "status" for k, _ in filters):
+        cs = [c for c in cs if c["State"]["Running"]]
+    for k, v in filters:
+        test = {"name": lambda c: re.search(v, c["Name"]), "status": lambda c: c["State"]["Status"] == v, "id": lambda c: c["Id"].startswith(v), "ancestor": lambda c: v in c["Image"],
+                "label": lambda c: (lambda a, eq, b: a in c["Labels"] and (not eq or c["Labels"][a] == b))(*v.partition("="))}.get(k) or die(125, f"invalid filter: {k}")
+        cs = [c for c in cs if test(c)]
+    if on(opts, "quiet"):
+        return [print(c["Id"][:12]) for c in cs] and None
+    rows = []
+    for c in cs:
+        s = c["State"]
+        began, ended = unix(s["StartedAt"]), unix(s["FinishedAt"])
+        status = "Up " + ago(began) if s["Running"] else "Created" if s["Status"] == "created" else f"Exited ({s['ExitCode']}) {ago(ended)} ago"
+        rows.append({"AutoRemove": c["AutoRemove"], "Command": c["Args"] or ["all"], "CreatedAt": ago(unix(c["Created"])) + " ago", "CIDFile": "", "Exited": s["Status"] == "exited", "ExitedAt": ended, "ExitCode": s["ExitCode"], "ExposedPorts": None,
+                     "Id": c["Id"], "Image": c["Image"], "ImageID": c["ImageID"], "IsInfra": False, "Labels": c["Labels"] or None, "Mounts": [m["Destination"] for m in c["Mounts"]], "Names": [c["Name"]], "Namespaces": {}, "Networks": c["Networks"],
+                     "Pid": s["Pid"], "Pod": "", "PodName": "", "Ports": c["Ports"] or None, "Restarts": c["RestartCount"], "Size": None, "StartedAt": began, "State": s["Status"], "Status": status, "Created": unix(c["Created"])})
+    fmt = opts.get("format", [""])[-1]
+    if fmt == "json":
+        return print(json.dumps(rows, indent=2))
+    if "{{" in fmt:
+        return [print(template(fmt, {**r, "ID": r["Id"][:12], "Names": r["Names"][0]})) for r in rows] and None
+    print(f"{'CONTAINER ID':14}{'IMAGE':52}{'STATUS':28}{'PORTS':28}NAMES")
+    for r in rows:
+        ports = ", ".join(f"{p['host_ip'] or '0.0.0.0'}:{p['host_port']}->{p['container_port']}/tcp" for p in r["Ports"] or [])
+        print(f"{r['Id'][:12]:14}{r['Image']:52}{r['Status']:28}{ports:28}{r['Names'][0]}")
+
+
+def follow(name, cid, skip, stamps, keep=True):
+    """Prints a log from line `skip` on, and what is added to it until the container stops."""
+    with open(cpath(name, "log")) as f:
+        n = 0
+        while True:
+            line = f.readline()
+            if line.endswith("\n"):
+                n += 1
+                if n > skip:
+                    t, stream, _, text = line.rstrip("\n").split(" ", 3)
+                    print(f"{t} {text}" if stamps else text, file=sys.stderr if stream == "stderr" else sys.stdout, flush=keep)
+                continue
+            if line:
+                f.seek(f.tell() - len(line.encode()))
+            if not keep:
+                return
+            c = read(cpath(name))
+            if (not c or c["Id"] != cid or not c["State"]["Running"]) and not f.readline():
+                return
+            time.sleep(0.1)
+
+
+def cmd_logs(args):
+    opts, words = parse(args, {"tail", "since", "until"}, {"follow", "timestamps", "names", "color", "latest"}, {"f": "follow", "t": "timestamps", "n": "names", "l": "latest"})
+    if not words:
+        die(125, "no container name or ID specified")
+    c = need(words[-1])
+    path = cpath(c["Name"], "log")
+    tail, total = opts.get("tail", ["-1"])[-1], sum(1 for _ in open(path))
+    if not re.fullmatch(r"-?\d+", tail):
+        die(125, f'invalid argument "{tail}" for "--tail" flag: strconv.ParseInt: parsing "{tail}": invalid syntax')
+    follow(c["Name"], c["Id"], 0 if int(tail) < 0 else max(0, total - int(tail)), on(opts, "timestamps"), on(opts, "follow"))
+
+
+def cmd_images(args):
+    opts, words = parse(args, {"format", "filter", "sort"}, {"all", "quiet", "no-trunc", "digests", "noheading", "history"}, {"a": "all", "q": "quiet", "f": "filter", "n": "noheading"})
+    rows = [image_json(i) for i in images().values() if not words or any(w in (i["Repo"], i["Tag"]) for w in words)]
+    if on(opts, "quiet"):
+        return [print(r["Id"][:12]) for r in rows] and None
+    if opts.get("format", [""])[-1] == "json":
+        return print(json.dumps(rows, indent=4))
+    print(f"{'REPOSITORY':50}{'TAG':12}{'IMAGE ID':14}SIZE")
+    for r in rows:
+        repo, _, tag = r["RepoTags"][0].rpartition(":")
+        print(f"{repo:50}{tag:12}{r['Id'][:12]:14}{r['Size'] / 1e9:.2f} GB")
+
+
+def cmd_rmi(args):
+    opts, words = parse(args, set(), {"force", "all", "ignore", "no-prune"}, {"f": "force", "a": "all", "i": "ignore"})
+    words = list(images()) if on(opts, "all") else words or die(125, "image name or ID must be specified")
+    for w in words:
+        i = image(w)
+        if not i:
+            if on(opts, "ignore") or on(opts, "force"):
+                continue
+            die(1, f"{w}: image not known")
+        users = [c for c in containers() if c["ImageID"] == i["Id"]]
+        if users and not on(opts, "force"):
+            die(2, f"image used by {users[0]['Id']}: image is in use by a container: consider listing external containers and force-removing image")
+        for c in users:
+            remove(c, force=True)
+        with lock():
+            imgs = {k: v for k, v in images().items() if v["Id"] != i["Id"]}
+            write(os.path.join(DIR, "images.json"), imgs)
+        print(f"Untagged: {i['Tag']}\nDeleted: {i['Id']}")
+
+
+def cmd_pull(args):
+    opts, words = parse(args, {"authfile", "creds", "arch", "os", "platform", "policy", "retry", "retry-delay", "cert-dir", "variant"}, {"quiet", "tls-verify", "all-tags", "disable-content-trust"}, {"q": "quiet", "a": "all-tags"})
+    for w in words or die(125, "requires at least 1 arg(s), only received 0"):
+        print(pull(w, on(opts, "quiet"))["Id"])
+
+
+def cmd_version(args):
+    opts, _ = parse(args, {"format"}, set(), {"f": "format"})
+    client = {"APIVersion": VERSION, "Version": VERSION, "GoVersion": "go1.25.4", "GitCommit": "", "BuiltTime": "Tue Dec  1 00:00:00 2026", "Built": 1796083200, "BuildOrigin": "stand-in", "OsArch": "linux/amd64", "Os": "linux"}
+    fmt = opts.get("format", [""])[-1]
+    if fmt == "json":
+        return print(json.dumps({"Client": client}, indent=2))
+    if fmt:
+        return print(template(fmt, {"Client": client, **client}))
+    print(f"Client:       Podman Engine\nVersion:      {VERSION}\nAPI Version:  {VERSION}\nGo Version:   go1.25.4\nBuilt:        Tue Dec  1 00:00:00 2026\nBuild Origin: stand-in\nOS/Arch:      linux/amd64")
+
+
+def cmd_search(args):
+    opts, words = parse(args, {"format", "limit", "filter", "authfile"}, {"list-tags", "no-trunc", "tls-verify"}, {"f": "filter"})
+    if not on(opts, "list-tags") or not words:
+        die(125, "the stand-in only searches with --list-tags IMAGE")
+    if os.environ.get("FAKE_PULL_FAIL"):
+        die(125, f'listing repository tags: pinging container registry {words[0].split("/")[0]}: dial tcp: lookup {words[0].split("/")[0]}: no such host')
+    tags = (os.environ.get("FAKE_PODMAN_TAGS") or ",".join(TAGS)).split(",")[:int(opts.get("limit", ["25"])[-1])]
+    if opts.get("format", [""])[-1] == "json":
+        return print(json.dumps([{"Name": words[0], "Tags": tags}], indent=4))
+    print("\n".join([f"{'NAME':50}TAG"] + [f"{words[0]:50}{t}" for t in tags]))
+
+
+def do_start(c, opts, t):
+    if not c["State"]["Running"]:
+        start(c)
+
+
+def do_restart(c, opts, t):
+    stop(c, t)
+    start(read(cpath(c["Name"])))
+
+
+def exists(args, look):
+    sys.exit(0 if look(args[-1]) else 1)
+
+
+def main():
+    args = sys.argv[1:]
+    if args[:1] == ["--supervise"]:
+        return supervise(*args[1:])
+    while args and args[0].startswith("-"):  # options before the command
+        a = args.pop(0)
+        if a in ("--version", "-v"):
+            return print(f"podman version {VERSION}")
+        if a in ("--help", "-h"):
+            return print(__doc__)
+        if "=" not in a and a in ("--root", "--runroot", "--log-level", "--storage-driver", "--cgroup-manager", "--url", "--connection", "-c", "--events-backend", "--tmpdir"):
+            args.pop(0)
+    if not args:
+        die(125, "missing command 'podman COMMAND'\nTry 'podman --help' for more information.")
+    cmd, rest = args[0], args[1:]
+    if cmd in ("container", "image"):
+        sub = rest[0] if rest else die(125, f"missing command 'podman {cmd} COMMAND'")
+        rest = rest[1:]
+        if sub == "exists":
+            return exists(rest, find if cmd == "container" else image)
+        if sub == "inspect":
+            return cmd_inspect(rest, cmd)
+        cmd = {"container": {"ls": "ps", "list": "ps"}, "image": {"ls": "images", "list": "images", "rm": "rmi"}}[cmd].get(sub, sub)
+    commands = {
+        "version": cmd_version, "pull": cmd_pull, "images": cmd_images, "rmi": cmd_rmi, "run": cmd_run, "inspect": cmd_inspect, "ps": cmd_ps, "logs": cmd_logs, "search": cmd_search,
+        "stop": lambda a: several(a, "stop", lambda c, o, t: stop(c, t)), "rm": lambda a: several(a, "rm", lambda c, o, t: remove(c, on(o, "force"), t)),
+        "start": lambda a: several(a, "start", do_start), "restart": lambda a: several(a, "restart", do_restart),
+        "kill": lambda a: several(a, "kill", lambda c, o, t: signal_pid(c["State"]["Pid"], getattr(signal, "SIG" + o.get("signal", ["KILL"])[-1].removeprefix("SIG")))),
+    }
+    if cmd not in commands:
+        die(125, f"unrecognized command `podman {cmd}` (the stand-in in halOS's dev folder doesn't have it)\nTry 'podman --help' for more information.")
+    try:
+        commands[cmd](rest)
+    except BrokenPipeError:
+        os._exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

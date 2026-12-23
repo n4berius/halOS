@@ -1,0 +1,307 @@
+// The engine page. Changes stay in a draft until "Restart and apply", also while you visit another page.
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { post, put, type Config, type EngineDetail, type Estimate, type InstalledModel, type Models, type NpuModel, type Setting } from '../api'
+import { Progress, StartStop, restart, use } from '../engine'
+import { gib, num } from '../format'
+import { activeJobs, ask, explain, go, refresh, say, useGet, useStore } from '../store'
+import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, Tabs, Toggle, Wait, part } from '../ui'
+import { download, modelsWatch } from './models'
+
+let kept: { id: string; config: Config } | null = null // the draft, while another page is open
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+function changes(a: Config, b: Config): string[] {
+  const keys = (x: 'values' | 'extra') => [...new Set([...Object.keys(a[x]), ...Object.keys(b[x])])].filter((k) => a[x][k] !== b[x][k])
+  return [...keys('values'), ...keys('extra'), ...(a.mode !== b.mode ? ['mode'] : []), ...(same([...a.npu_models].sort(), [...b.npu_models].sort()) ? [] : ['npu'])]
+}
+const invalid = (s: Setting, v: string): string => {
+  if (s.kind !== 'number' || v === '') return ''
+  const n = Number(v)
+  if (!isFinite(n)) return 'Type a number.'
+  if (s.min !== undefined && n < s.min) return 'The lowest value is ' + num(s.min) + '.'
+  if (s.max !== undefined && n > s.max) return 'The highest value is ' + num(s.max) + '.'
+  return ''
+}
+
+export function Halogen({ sub }: { sub: string[] }) {
+  const { overview } = useStore()
+  const id = sub[0]
+  const tab = ['settings', 'hardware', 'loom', 'version', 'log'].includes(sub[1]) ? sub[1] : 'settings'
+  const now = overview?.engines.find((e) => e.id === id)
+  const { data, error, reload } = useGet<EngineDetail>('/engines/' + encodeURIComponent(id), modelsWatch(overview) + now?.version)
+  const models = useGet<Models>('/models', modelsWatch(overview))
+  const [draft, setDraft] = useState<Config | null>(kept?.id === id ? kept.config : null)
+  const [est, setEst] = useState<Estimate | null>(null)
+
+  const saved = data?.config
+  // A draft belongs to the model it was made for.
+  const config = draft && saved && draft.model === saved.model ? draft : saved
+  const list = saved && config ? changes(saved, config) : []
+  const edit = (patch: Partial<Config>) => { if (config) { const next = { ...config, ...patch }; kept = { id, config: next }; setDraft(next) } }
+  const reset = () => { kept = null; setDraft(null) }
+
+  const dirty = list.length > 0
+  const body = JSON.stringify(config)
+  useEffect(() => {
+    if (!dirty || !config) { setEst(null); return }
+    let live = true
+    const t = setTimeout(() => post<Estimate>(`/engines/${id}/estimate`, config).then((e) => { if (live) setEst(e) }, (e) => { if (live) say(explain(e), true) }), 200)
+    return () => { live = false; clearTimeout(t) }
+  }, [body, dirty])
+  useEffect(() => {
+    document.documentElement.classList.toggle('lifted', dirty)
+    return () => document.documentElement.classList.remove('lifted')
+  }, [dirty])
+
+  if (!data || !config || !saved || !now) return <Wait error={error || (overview && !now ? 'There is no engine with this name.' : '')} retry={reload} />
+
+  const estimate = est ?? data.estimate
+  const loom = isLoom(data.model, models.data)
+  const visible = data.settings.filter((s) => !s.only || s.only === (loom ? 'loom' : 'native'))
+  const wrong = visible.filter((s) => invalid(s, config.values[s.key] ?? ''))
+  const live = ['running', 'starting', 'installing'].includes(now.state)
+  const save = async () => {
+    const r = await put<{ restarted: boolean }>(`/engines/${id}/config`, config)
+    reset()
+    reload()
+    await refresh()
+    say(r.restarted ? 'Saved. ' + now.name + ' is restarting' : 'Saved')
+  }
+  const apply = async () => {
+    if (estimate.verdict !== 'too_big') return save()
+    ask({ title: 'Apply settings that may not fit?', text: estimate.text + ' The engine may not start.', ok: 'Apply anyway', danger: true, run: save })
+  }
+  const setValue = (s: Setting, v: string) => {
+    const values = { ...config.values }
+    if (v === s.default || v === '') delete values[s.key]
+    else values[s.key] = v
+    edit({ values })
+  }
+  const rows = (settings: Setting[]) => settings.map((s) => <Row key={s.key} s={s} value={config.values[s.key]} changed={config.values[s.key] !== saved.values[s.key]} set={(v) => setValue(s, v)} />)
+
+  return (
+    <>
+      <div class="r">
+        <EngineChip e={now} /><span class="mut">{now.model ? now.model.name + ', version ' : 'Version '}{now.version}</span><span class="sp" />
+        {now.state === 'running' && <><a class="b" href="#/chat">Open chat</a><Btn run={() => restart(now)}>Restart</Btn></>}
+        <StartStop e={now} primary />
+      </div>
+      <Progress e={now} />
+      {data.model ? (
+        <section class="pn c">
+          <div class="r"><h2>Memory with these settings</h2><Fit est={estimate} /><span class="sp" /><span class="mut sm">Estimate, {gib(estimate.used_gib)} of {gib(estimate.total_gib)}</span></div>
+          <MemoryMap est={estimate} height={48} legend="small" />
+          {(estimate.verdict !== 'fits' || estimate.fix) && <div class="r"><p class="grow">{estimate.text}</p>{estimate.fix && <Btn run={() => edit({ values: { ...config.values, ...estimate.fix } })}>Make it fit</Btn>}</div>}
+        </section>
+      ) : (
+        <section class="pn c"><h2>Choose a model first</h2><p class="mut lead">These settings depend on the model. halOS fills in the recommended ones when you choose it, and you can change them here afterward.</p><a class="b p" href="#/models">Choose a model</a></section>
+      )}
+      <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', 'GPU and NPU'], ['loom', 'Loom'], ['version', 'Version'], ['log', 'Log and container']]} />
+
+      {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
+        model={<ModelRow detail={data} installed={models.data?.installed ?? []} />} />}
+      {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} />}
+      {tab === 'loom' && <Loom loom={loom} rows={rows(visible.filter((s) => s.only === 'loom'))} models={models.data} detail={data} />}
+      {tab === 'version' && <Version detail={data} />}
+      {tab === 'log' && <Log id={id} body={now.state + now.version} />}
+
+      {dirty && (
+        <div class="stick r" role="region" aria-label="Unsaved changes">
+          <div class="grow" style={{ flexBasis: '200px' }}><b>{list.length === 1 ? '1 change is' : list.length + ' changes are'} not saved</b><div class="sm" style={{ color: '#c4c8d0' }}>{wrong.length ? 'Check "' + wrong[0].label + '" first.' : live ? 'Replies being written now stop, and the model loads again.' : 'They are used the next time the engine starts.'}</div></div>
+          <Btn run={reset}>Discard</Btn>
+          <Btn kind="p" busy="Applying" disabled={wrong.length > 0} run={apply}>{live ? 'Restart and apply' : 'Save'}</Btn>
+        </div>
+      )}
+    </>
+  )
+}
+
+const loomEntry = (m: { id: string; repo?: string }, models: Models | null) => models?.recommended.find((c) => c.id === m.id || (!!m.repo && c.repo === m.repo))
+function isLoom(m: { id: string } | null, models: Models | null): boolean {
+  if (!m) return false
+  const known = models?.installed.find((i) => i.id === m.id) ?? loomEntry(m, models)
+  return known?.format === 'loom'
+}
+
+function ModelRow({ detail, installed }: { detail: EngineDetail; installed: InstalledModel[] }) {
+  const mine = installed.filter((m) => m.kind === 'main' && m.engine === detail.id)
+  const select = useRef<HTMLSelectElement>(null)
+  if (!detail.model) return null
+  return (
+    <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Model in use</h2>
+      <div class="set">
+        <div><b>Main model</b><p class="mut sm">Switching starts the engine again with the recommended settings for that model. <a href="#/models">Get more models</a></p></div>
+        <select ref={select} class="in" aria-label="Main model" value={detail.model.id} onChange={(e) => {
+          const m = mine.find((x) => x.id === e.currentTarget.value)
+          e.currentTarget.value = detail.model!.id
+          if (m) use(m, detail)
+        }}>
+          {!mine.some((m) => m.id === detail.model!.id) && <option value={detail.model.id}>{detail.model.name}</option>}
+          {mine.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+      </div>
+    </section>
+  )
+}
+
+const label = (s: Setting, v: string) => v === '' ? 'the engine decides' : s.kind === 'toggle' ? (v === '1' ? 'on' : 'off') : s.choices.find((c) => c.value === v)?.label ?? v
+
+function Row({ s, value, changed, set }: { s: Setting; value: string | undefined; changed: boolean; set: (v: string) => void }) {
+  const v = value ?? s.default
+  const bad = invalid(s, value ?? '')
+  // A switch with no known default needs a third position.
+  const choices = s.kind === 'choice' ? s.choices : s.kind === 'toggle' && s.default === '' ? [{ value: '1', label: 'On' }, { value: '0', label: 'Off' }] : null
+  return (
+    <div class="set">
+      <div>
+        <div class="r" style={{ gap: '4px 10px' }}><b>{s.label}</b>{changed ? <Chip kind="in2">Changed</Chip> : value !== undefined && value !== s.default && <Chip>Not the default</Chip>}</div>
+        <p class="mut sm">{s.help}</p>
+        <div class="r" style={{ gap: '0 14px' }}><span class="mono mut">{s.key}</span>{value !== undefined && value !== s.default && <button type="button" class="b link" onClick={() => set(s.default)}>Use the default ({label(s, s.default)})</button>}</div>
+      </div>
+      <div class="c tight">
+        {choices ? (
+          <select class="in" aria-label={s.label} value={v} onChange={(e) => set(e.currentTarget.value)}>
+            {!choices.some((c) => c.value === '') && s.default === '' && <option value="">Engine decides</option>}
+            {v !== '' && !choices.some((c) => c.value === v) && <option value={v}>{v}</option>}
+            {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+        ) : s.kind === 'toggle' ? <Toggle on={v === '1'} label={s.label} set={(on) => set(on ? '1' : '0')} />
+          : <input class="in" aria-label={s.label} aria-invalid={!!bad} inputMode={s.kind === 'number' ? 'decimal' : undefined} spellcheck={false} autocomplete="off" placeholder={s.default || 'Engine decides'} value={value ?? ''} onInput={(e) => set(e.currentTarget.value.trim())} />}
+        {bad && <span class="err sm">{bad}</span>}
+      </div>
+    </div>
+  )
+}
+
+function Settings(p: { settings: Setting[]; known: Setting[]; rows: (s: Setting[]) => preact.ComponentChildren; config: Config; saved: Config; edit: (c: Partial<Config>) => void; model: preact.ComponentChildren }) {
+  const [q, setQ] = useState('')
+  const [all, setAll] = useState(false)
+  const find = q.trim().toLowerCase()
+  const inUse = (s: Setting) => p.config.values[s.key] !== undefined
+  const hits = p.settings.filter((s) => find ? (s.label + ' ' + s.help + ' ' + s.key).toLowerCase().includes(find) : all || !s.advanced || inUse(s))
+  const groups = [...new Set(hits.map((s) => s.group))]
+  return (
+    <>
+      <div class="r"><input class="in grow" type="search" style={{ width: 'auto' }} aria-label="Search settings" placeholder="Search settings or variable names" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+        <button type="button" class="b" aria-pressed={all} onClick={() => setAll(!all)}>{all ? 'Show everyday settings' : 'Show all settings'}</button></div>
+      {!find && p.model}
+      {groups.map((g) => <section key={g} class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>{g}</h2>{p.rows(hits.filter((s) => s.group === g))}</section>)}
+      {!hits.length && <p class="mut">No setting matches that. You can still add any variable by its name below.</p>}
+      <Extra {...p} />
+    </>
+  )
+}
+
+function Extra({ config, saved, edit, known }: { config: Config; saved: Config; edit: (c: Partial<Config>) => void; known: Setting[] }) {
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const [error, setError] = useState('')
+  const add = (e: Event) => {
+    e.preventDefault()
+    const k = name.trim().toUpperCase()
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(k)) return setError('A name has only letters, numbers and underscores, such as HALOGEN_KEEPALIVE_TIMEOUT.')
+    const listed = known.find((s) => s.key === k)
+    if (listed) return setError('This one is on the page already, as "' + listed.label + '". Search for it above.')
+    setError(''); setName(''); setValue('')
+    edit({ extra: { ...config.extra, [k]: value.trim() } })
+  }
+  const remove = (k: string) => { const extra = { ...config.extra }; delete extra[k]; edit({ extra }) }
+  return (
+    <section class="pn c">
+      <div><h2>Any other variable</h2><p class="mut" style={{ marginTop: '4px' }}>For settings this page does not show. Add one by name and halOS passes it to the engine.</p></div>
+      {Object.entries(config.extra).map(([k, v]) => <div key={k} class="r"><code class="mono fill">{k}={v}</code>{saved.extra[k] !== v && <Chip kind="in2">Changed</Chip>}<button type="button" class="b d" aria-label={'Remove ' + k} onClick={() => remove(k)}>Remove</button></div>)}
+      <form class="r" onSubmit={add}>
+        <input class="in" style={{ flex: '2 1 220px', width: 'auto' }} aria-label="Variable name" placeholder="HALOGEN_KEEPALIVE_TIMEOUT" spellcheck={false} autocomplete="off" value={name} onInput={(e) => setName(e.currentTarget.value)} />
+        <input class="in" style={{ flex: '1 1 120px', width: 'auto' }} aria-label="Value" placeholder="Value" spellcheck={false} autocomplete="off" value={value} onInput={(e) => setValue(e.currentTarget.value)} />
+        <button class="b" disabled={!name.trim()}>Add variable</button>
+      </form>
+      {error && <p class="err" role="alert">{error}</p>}
+    </section>
+  )
+}
+
+function Hardware({ data, config, edit }: { data: EngineDetail; config: Config; edit: (c: Partial<Config>) => void }) {
+  const { overview } = useStore()
+  const mode = data.modes.find((m) => m.id === config.mode)
+  const jobFor = (n: NpuModel) => activeJobs(overview).find((j) => j.model === n.id || j.title.includes(n.name))
+  const flip = (n: NpuModel, on: boolean) => edit({ npu_models: on ? [...config.npu_models, n.id] : config.npu_models.filter((x) => x !== n.id) })
+  return (
+    <>
+      <p class="mut lead">The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing this restarts the engine.</p>
+      <div class="g3" role="group" aria-label="What the engine runs on">{data.modes.map((m) => <button key={m.id} type="button" class="pick" aria-pressed={m.id === config.mode} onClick={() => edit({ mode: m.id })}><h2>{m.name}</h2><span class="mut sm">{m.text}</span></button>)}</div>
+      {mode?.npu && (
+        <section class="pn"><h2>Models on the NPU</h2><p class="mut" style={{ margin: '4px 0 14px' }}>Each one keeps some memory for itself. Turn on only what you use.</p>
+          <div class="rows">{data.npu_models.map((n) => {
+            const j = jobFor(n)
+            return (
+              <div key={n.id} class="r">
+                <div class="grow" style={{ flexBasis: '180px' }}><b>{n.name}</b><div class="mono mut">{n.id}</div>{j && <div style={{ marginTop: '8px' }}><Bar part={part(j)} label={'Downloading ' + n.name} /></div>}</div>
+                <span class="mut sm">{gib(n.memory_gib)} of memory</span>
+                {n.installed ? <Toggle on={config.npu_models.includes(n.id)} label={n.name} set={(on) => flip(n, on)} />
+                  : j ? <a class="b" href="#/models/downloads">See the download</a> : <Btn label={'Download ' + n.name} busy="Starting" run={async () => { await download({ catalog: n.id }, false); say('The download has started') }}>Download</Btn>}
+              </div>
+            )
+          })}</div>
+        </section>
+      )}
+    </>
+  )
+}
+
+function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.ComponentChildren[]; models: Models | null; detail: EngineDetail }) {
+  const installed = (models?.installed ?? []).filter((m) => m.kind === 'main' && isLoom(m, models))
+  const more = (models?.recommended ?? []).filter((c) => c.format === 'loom' && c.state === 'available')
+  return (
+    <>
+      <p class="mut lead">Loom runs models that come as ready-made packages, inside the same engine and with the same address. A package takes the place of the main model while it is in use.</p>
+      <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models on this machine</h2>
+        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow">{m.name}</b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
+          : <p class="mut">None yet.</p>}
+      </section>
+      {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b><p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
+      {loom ? rows.length > 0 && <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Loom settings</h2>{rows}</section>
+        : <p class="mut">Loom settings show here while a Loom model is in use.</p>}
+    </>
+  )
+}
+
+function Version({ detail }: { detail: EngineDetail }) {
+  const { data, error, reload } = useGet<{ current: string; recommended: string; available: string[] }>(`/engines/${detail.id}/versions`, detail.version)
+  const [pick, setPick] = useState('')
+  if (!data) return <Wait error={error} retry={reload} />
+  const change = (v: string) => ask({ title: `Change to version ${v}?`, text: `halOS downloads it and restarts ${detail.name}. Your settings and models stay, and you can come back to version ${data.current} here.`, ok: 'Change version', run: async () => { await put(`/engines/${detail.id}/version`, { version: v }); setPick(''); await refresh(); reload() } })
+  const latest = data.current === data.recommended
+  return (
+    <>
+      <section class="pn r">
+        <div class="grow"><div class="r"><h2>Version {data.current}</h2>{latest && <Chip kind="ok">Recommended</Chip>}</div><p class="mut" style={{ marginTop: '4px' }}>{latest ? 'You have the version that works best with this halOS.' : `Version ${data.recommended} works best with this halOS.`}</p></div>
+        {!latest && <button type="button" class="b p" onClick={() => change(data.recommended)}>Change to {data.recommended}</button>}
+      </section>
+      <section class="pn c">
+        <div><h2>Use another version</h2><p class="mut" style={{ marginTop: '4px' }}>Useful when an update causes trouble. Versions other than the recommended one may not know every setting on this page.</p></div>
+        <div class="r"><select class="in" style={{ width: 'auto', flex: '0 1 280px' }} aria-label="Version" value={pick} onChange={(e) => setPick(e.currentTarget.value)}><option value="">Choose a version</option>{data.available.filter((v) => v !== data.current).map((v) => <option key={v} value={v}>{v}{v === data.recommended ? ' (recommended)' : ''}</option>)}</select>
+          <button type="button" class="b" disabled={!pick} onClick={() => change(pick)}>Change version</button></div>
+      </section>
+    </>
+  )
+}
+
+function Log({ id, body }: { id: string; body: string }) {
+  const log = useGet<{ text: string }>(`/engines/${id}/logs?lines=300`, body, 3000)
+  const command = useGet<{ text: string }>(`/engines/${id}/command`, body)
+  const box = useRef<HTMLPreElement>(null)
+  const follow = useRef(true)
+  useEffect(() => { const b = box.current; if (b && follow.current) b.scrollTop = b.scrollHeight }, [log.data?.text])
+  return (
+    <>
+      <section class="pn c">
+        <div class="r"><div class="grow"><h2>Engine log</h2><p class="mut sm">What the engine reports, newest at the bottom. It updates by itself.</p></div>{log.data?.text && <Copy text={log.data.text} />}</div>
+        {log.data ? log.data.text ? <pre ref={box} class="log" tabIndex={0} onScroll={(e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40 }}>{log.data.text}</pre> : <p class="mut">The log is empty. It fills when the engine starts.</p> : <p class={log.error ? 'err' : 'mut'}>{log.error || 'Loading'}</p>}
+      </section>
+      <section class="pn c">
+        <div class="r"><div class="grow"><h2>The container halOS runs</h2><p class="mut sm">halOS builds this command from your saved settings. It is here to read, and you never need to type it.</p></div>{command.data && <Copy text={command.data.text} />}</div>
+        {command.data ? <pre style={{ whiteSpace: 'pre-wrap' }} tabIndex={0}>{command.data.text}</pre> : <p class={command.error ? 'err' : 'mut'}>{command.error || 'Loading'}</p>}
+      </section>
+    </>
+  )
+}

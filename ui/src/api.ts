@@ -1,0 +1,271 @@
+// The contract between the web UI and halosd. Every route is under /api, takes and returns JSON, and
+// uses the session cookie set by /api/login. An error is a non-2xx status with { error: "plain sentence
+// that can be shown to the user as it is" }. A 401 means: go back to the sign-in page.
+// Sizes are bytes unless the name ends in _gib. Times are Unix seconds.
+
+export type Role = 'admin' | 'user'
+
+// GET /api/session (never 401)
+export interface Session {
+  // setup: halos_admin has no password yet. locked: the encrypted settings need the recovery key first
+  state: 'setup' | 'locked' | 'signed_out' | 'ready'
+  version: string
+  hostname: string
+  user?: { name: string; role: Role }
+}
+// POST /api/setup {password}            -> Session   first run only, signs halos_admin in
+// POST /api/login {name, password}      -> Session
+// POST /api/unlock {key}                -> Session   only while locked
+// POST /api/logout                      -> {}
+// POST /api/me/password {current, password} -> {}
+
+// GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
+export interface Overview {
+  engines: EngineSummary[]
+  jobs: Job[] // running and paused first, then the most recent finished ones
+  alerts: Alert[]
+  now: Metrics | null
+}
+export type EngineState =
+  | 'not_set_up' // no model chosen yet
+  | 'stopped'
+  | 'installing' // the container image is downloading
+  | 'starting' // container runs, model is loading
+  | 'running' // answers requests
+  | 'failed' // see message
+export interface EngineSummary {
+  id: string // "halogen"
+  name: string
+  description: string
+  version: string // image tag, "0.24.1"
+  state: EngineState
+  message: string // progress or the reason it failed, in plain words; may be empty
+  model: { id: string; name: string } | null
+  model_name: string // the id apps send as "model"
+  since: number | null
+}
+export interface Job {
+  id: string
+  kind: 'model' | 'image'
+  title: string
+  state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
+  done: number
+  total: number // 0 when unknown
+  rate: number // bytes per second
+  message: string // e.g. "Checking files", or the error
+  model?: string // InstalledModel.id it will become
+  updated: number
+}
+// POST /api/jobs/{id}/pause | resume | cancel   (kind "model" only) -> {}
+// DELETE /api/jobs/{id}                          clears a finished one -> {}
+export interface Alert {
+  id: string
+  level: 'info' | 'warning' | 'error'
+  title: string
+  text: string
+  link?: string // a UI route such as "/models"
+}
+// POST /api/alerts/{id}/dismiss -> {}
+
+// GET /api/system (admin)
+export interface System {
+  version: string
+  hostname: string
+  uptime_s: number
+  name: string // "Ryzen AI Halo"
+  chip: string // "AMD Ryzen AI Max+ 395"
+  memory_gib: number // installed, rounded to a real module size: 64, 128, 192
+  usable_gib: number // what the system sees
+  gpu: { present: boolean; name: string; supported: boolean }
+  npu: { present: boolean }
+  disk: { total: number; free: number; models: number }
+  addresses: string[] // "http://192.168.1.40"
+}
+// POST /api/system/power {action: "restart" | "shutdown"} -> {}
+
+// ---- Engines (admin) ----
+// GET  /api/engines/{id}                  -> EngineDetail
+// POST /api/engines/{id}/estimate  Config -> Estimate      call as the form changes (debounce 200 ms)
+// PUT  /api/engines/{id}/config    Config -> {restarted}   saves; restarts the engine if it was running
+// POST /api/engines/{id}/use {model}      -> {}            picks an installed model with recommended settings and starts it
+// POST /api/engines/{id}/start | stop | restart -> {}
+// GET  /api/engines/{id}/logs?lines=300   -> {text}
+// GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
+// GET  /api/engines/{id}/versions         -> {current, recommended, available: string[]}
+// PUT  /api/engines/{id}/version {version} -> {}           downloads that version and restarts on it
+export interface Config {
+  model: string | null // InstalledModel.id
+  values: Record<string, string> // by Setting.key; a key left out means "default"
+  extra: Record<string, string> // any other environment variable
+  mode: string // Mode.id
+  npu_models: string[] // NpuModel.id
+}
+export interface EngineDetail extends EngineSummary {
+  config: Config
+  settings: Setting[]
+  modes: Mode[]
+  npu_models: NpuModel[]
+  estimate: Estimate
+}
+export interface Setting {
+  key: string // the environment variable, "HALOGEN_CTX"
+  group: string
+  label: string
+  help: string
+  kind: 'choice' | 'toggle' | 'number' | 'text' // toggle values are "1" and "0"
+  default: string // in effect when not set; "" = the engine decides. Already resolved for the chosen model
+  choices: { value: string; label: string }[] // for "choice"
+  min?: number
+  max?: number
+  advanced: boolean // hidden until "Show all settings"
+  only: 'loom' | 'native' | null // show only when the chosen model has that format
+}
+export interface Mode {
+  id: string // "gpu", "both"
+  name: string
+  text: string
+  npu: boolean // NPU models are used
+}
+export interface NpuModel {
+  id: string
+  name: string // what it does, "Search your documents"
+  memory_gib: number
+  installed: boolean // when false, POST /api/models/download {catalog: id} fetches it
+}
+export interface Estimate {
+  total_gib: number // usable memory
+  segments: { name: string; gib: number }[] // Model, Conversations, Working memory, NPU models, System reserve, Free
+  used_gib: number
+  verdict: 'fits' | 'tight' | 'too_big'
+  text: string // one sentence
+  fix: Record<string, string> | null // values to merge into Config.values so that it fits
+}
+
+// ---- Models (admin) ----
+// GET /api/models -> Models
+export interface Models {
+  recommended: CatalogModel[] // best first
+  installed: InstalledModel[]
+  disk: { total: number; free: number; models: number }
+}
+export interface CatalogModel {
+  id: string
+  name: string
+  text: string
+  engine: string
+  format: 'native' | 'loom'
+  repo: string
+  download: number
+  speed: string // "100 tokens a second", may be empty
+  tags: string[] // "Reads images"
+  best: boolean // the one to highlight
+  estimate: Estimate // with the recommended settings
+  state: 'available' | 'downloading' | 'installed' | 'in_use'
+}
+export interface InstalledModel {
+  id: string
+  name: string
+  source: 'huggingface' | 'openface' | 'local'
+  repo: string
+  size: number
+  engine: string | null // the engine that can run it, or null when none can
+  in_use: boolean
+  kind: 'main' | 'npu'
+  format: 'native' | 'loom'
+  tags: string[]
+}
+// POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
+// DELETE /api/models/{id} -> {}
+// GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
+export interface SearchHit {
+  repo: string
+  downloads: number
+  updated: string
+  runs: boolean // looks like something an installed engine can run
+  gated: boolean
+}
+// GET /api/models/repo?source=huggingface&repo=owner/name -> RepoInfo
+export interface RepoInfo {
+  repo: string
+  files: { path: string; size: number }[]
+  variants: { name: string; files: string[]; size: number }[] // choose one; empty when nothing can run it
+  size: number
+  engine: string | null
+  note: string
+}
+
+// ---- Accounts ----
+// GET  /api/users -> User[]            POST /api/users {name, password, role} -> {}
+// PUT  /api/users/{name} {password?, role?} -> {}     DELETE /api/users/{name} -> {}     (admin)
+export interface User {
+  name: string
+  role: Role
+  main: boolean // halos_admin: cannot be removed or lowered
+  tokens_month: number
+  created: number
+}
+// GET /api/keys -> Key[]   (a user sees only their own)
+// POST /api/keys {name, kind, owner?, scope?} -> {secret, key: Key}   the secret is shown once
+// DELETE /api/keys/{id} -> {}
+export interface Key {
+  id: string
+  name: string
+  kind: 'user' | 'service' // service: for an LLM proxy or Prometheus, admin only
+  owner: string
+  scope: 'all' | 'models' | 'metrics'
+  hint: string // "hal_ab12…9f"
+  created: number
+  last_used: number | null
+  tokens_month: number
+}
+// GET /api/usage/me -> {tokens_month, requests_month}
+
+// ---- Settings (admin) ----
+// GET /api/settings -> Settings    PUT /api/settings Partial<{hf_token: string}> -> {}    ("" clears it)
+export interface Settings {
+  hf_token_set: boolean
+}
+
+// ---- Metrics ----
+export interface Metrics {
+  t: number
+  gpu_busy: number | null // percent
+  npu_busy: number | null
+  cpu_busy: number | null
+  memory_used: number | null // bytes
+  power_w: number | null
+  temp_c: number | null
+  disk_read: number | null // bytes per second
+  net_rx: number | null
+  net_tx: number | null
+  decode_tps: number | null // tokens per second while writing
+  prefill_tps: number | null
+  requests: number | null // being answered
+  queued: number | null
+  pool_used: number | null // percent of conversation memory
+  cache_hit: number | null // percent of prompt text reused
+}
+// GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
+// GET /metrics                     Prometheus text, for a service key with scope metrics or all
+
+// ---- The model API, for apps and for the chat page ----
+// /v1/* goes to the running engine: "Authorization: Bearer hal_…" or "x-api-key", or the session cookie.
+// The chat page uses POST /v1/chat/completions with stream: true.
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
+}
+export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch('/api' + path, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => { throw new ApiError(0, 'This page can’t reach halOS right now. Check that the machine is on.') })
+  const data = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(r.status, data.error || 'Something went wrong (' + r.status + ').')
+  return data as T
+}
+export const get = <T>(p: string) => api<T>('GET', p)
+export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
+export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
+export const del = (p: string) => api('DELETE', p)

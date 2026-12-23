@@ -1,0 +1,944 @@
+//! Starts and stops engines, watches them, and keeps their settings.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use axum::Json;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::StatusCode;
+use halos::config::Choice;
+use halos::engine::{Engine, Format, Kind, Model};
+use halos::system::{self, as_engine_user, random_hex, run};
+use halos::{model, run as engine_run, unit};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
+use crate::auth::Admin;
+use crate::estimate::{default_value, estimate};
+use crate::models;
+use crate::{Body, Shared};
+
+/// What the watcher last saw of the container.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub enum Seen {
+    #[default]
+    Nothing,
+    Loading,
+    Running,
+    /// It ended by itself.
+    Ended,
+}
+
+#[derive(Default, Clone)]
+pub struct Live {
+    pub seen: Seen,
+    /// What apps send as "model".
+    pub model_name: String,
+    pub since: Option<u64>,
+    pub why: String,
+}
+
+/// A start that is going on.
+pub struct Op {
+    engine: String,
+    cancelled: AtomicBool,
+    /// The container from before is gone, so what the watcher sees is this start's.
+    own: AtomicBool,
+    /// "installing" or "starting"
+    phase: Mutex<(&'static str, String)>,
+}
+
+#[derive(Default)]
+pub struct Runtime {
+    op: Mutex<Option<Arc<Op>>>,
+    /// Why the last start failed, by engine.
+    failed: Mutex<Option<(String, String)>>,
+    pub live: Mutex<Live>,
+    /// Held by whoever starts or stops the container.
+    turn: Mutex<()>,
+}
+
+// ---- The container --------------------------------------------------------------------------------
+
+/// The engine's program, on this machine as the engine account or while developing as it is.
+fn podman(app: &App) -> Command {
+    match &app.env.podman {
+        Some(p) => Command::new(p),
+        None => as_engine_user("podman"),
+    }
+}
+
+fn is_up(app: &App) -> Seen {
+    if app.env.dev() {
+        let state = run(podman(app).args(["inspect", "--format", "{{.State.Status}}", unit::NAME]));
+        return match state.as_deref().map(str::trim) {
+            Ok("running" | "created" | "restarting") => Seen::Loading,
+            Ok(_) => Seen::Ended,
+            Err(_) => Seen::Nothing,
+        };
+    }
+    let service = format!("{}.service", unit::NAME);
+    let shown = run(as_engine_user("systemctl").args([
+        "--user",
+        "show",
+        &service,
+        "-p",
+        "ActiveState,SubState",
+    ]))
+    .unwrap_or_default();
+    // Between a crash and the next try it is "activating" too.
+    if shown.contains("SubState=auto-restart") || shown.contains("ActiveState=failed") {
+        Seen::Ended
+    } else if shown.contains("ActiveState=active") || shown.contains("ActiveState=activating") {
+        Seen::Loading
+    } else {
+        Seen::Nothing
+    }
+}
+
+/// halOS's own starts: at power-on, and at the time picked for an update.
+fn starting_elsewhere(app: &App) -> bool {
+    !app.env.dev()
+        && ["halos-engine.service", "halos-engine-later.service"]
+            .iter()
+            .any(|s| run(Command::new("systemctl").args(["is-active", "--quiet", s])).is_ok())
+}
+
+pub fn log_text(app: &App, lines: usize) -> String {
+    let n = lines.to_string();
+    if app.env.dev() {
+        let out = podman(app)
+            .args(["logs", "--tail", &n, unit::NAME])
+            .stdin(Stdio::null())
+            .output();
+        return out.map_or(String::new(), |o| {
+            String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+        });
+    }
+    let service = format!("_SYSTEMD_USER_UNIT={}.service", unit::NAME);
+    run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &n, &service]))
+        .unwrap_or_default()
+}
+
+/// The line of the log that says why it stopped: the last one that isn't a detail of another or
+/// only says that it ended.
+fn reason(log: &str) -> Option<String> {
+    let dull = |l: &str| {
+        l.is_empty()
+            || l.starts_with(char::is_whitespace)
+            || l.contains("exited after")
+            || l.contains("not starting")
+            || l.starts_with("Error: ")
+    };
+    let line = log.lines().rev().find(|l| !dull(l))?;
+    Some(line.chars().take(300).collect())
+}
+
+fn why(app: &App, e: &Engine) -> String {
+    match reason(&log_text(app, 40)) {
+        Some(r) => format!("{} stopped. Its last words: {r}", e.name),
+        None => format!("{} stopped without saying why.", e.name),
+    }
+}
+
+/// The model's name as the engine gives it to apps.
+fn served_name(app: &App, e: &Engine) -> Option<String> {
+    let key = app.config().ok()?.api_key;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .proxy(None)
+        .build()
+        .into();
+    let text = agent
+        .get(format!("http://127.0.0.1:{}/v1/models", e.port))
+        .header("Authorization", format!("Bearer {key}"))
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    v["data"][0]["id"].as_str().map(str::to_owned)
+}
+
+/// Looks at the container again. Called every two seconds, and after each change.
+pub fn watch(app: &App) {
+    let Ok(conf) = app.config() else {
+        *lock(&app.engine.live) = Live::default();
+        return;
+    };
+    let engine = conf.active.as_deref().and_then(|id| app.engine(id).ok());
+    let Some(e) = engine else {
+        *lock(&app.engine.live) = Live::default();
+        return;
+    };
+    let before = lock(&app.engine.live).clone();
+    let mut seen = is_up(app);
+    if seen == Seen::Loading && engine_run::healthy(&e) {
+        seen = Seen::Running;
+    } else if seen == Seen::Nothing && starting_elsewhere(app) {
+        seen = Seen::Loading;
+    }
+    let same = before.seen == seen;
+    let live = Live {
+        model_name: match seen {
+            Seen::Running if same && !before.model_name.is_empty() => before.model_name,
+            Seen::Running => served_name(app, &e).unwrap_or_default(),
+            _ => String::new(),
+        },
+        since: match seen {
+            Seen::Running if same => before.since,
+            Seen::Running => Some(now()),
+            _ => None,
+        },
+        why: match seen {
+            Seen::Ended if same => before.why,
+            Seen::Ended => why(app, &e),
+            _ => String::new(),
+        },
+        seen,
+    };
+    if live.seen == Seen::Running {
+        *lock(&app.engine.failed) = None;
+    }
+    *lock(&app.engine.live) = live;
+}
+
+// ---- Starting and stopping -------------------------------------------------------------------------
+
+fn stop_container(app: &App) -> Result<()> {
+    if app.env.dev() {
+        run(podman(app).args(["rm", "-f", "-t", "10", unit::NAME])).map(|_| ())
+    } else {
+        engine_run::stop_running()
+    }
+}
+
+/// Waits until whoever starts or stops the container is done. While that one loads a model, stopping
+/// the container is what makes it let go. None: a newer request took over meanwhile.
+fn take_turn<'a>(app: &'a App, op: Option<&Op>) -> Option<std::sync::MutexGuard<'a, ()>> {
+    loop {
+        if op.is_some_and(|o| o.cancelled.load(Ordering::Relaxed)) {
+            return None;
+        }
+        match app.engine.turn.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+            Err(_) => {}
+        }
+        let _ = stop_container(app);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Starts the engine, or starts it again with its newest settings. Returns at once.
+pub fn launch(app: &Shared, id: &str) -> Answer<()> {
+    let e = app.engine(id).map_err(bad)?;
+    let conf = app.config()?;
+    let choice = conf.engines.get(id).cloned().unwrap_or_default();
+    if choice.model.is_none() && e.model_required {
+        return refuse(StatusCode::BAD_REQUEST, "Choose a model first.");
+    }
+    let op = Arc::new(Op {
+        engine: id.into(),
+        cancelled: AtomicBool::new(false),
+        own: AtomicBool::new(false),
+        phase: Mutex::new(("starting", String::new())),
+    });
+    let old = lock(&app.engine.op).replace(op.clone());
+    *lock(&app.engine.failed) = None;
+    let app = app.clone();
+    let id = id.to_owned();
+    std::thread::spawn(move || {
+        if let Some(o) = old {
+            o.cancelled.store(true, Ordering::Relaxed);
+        }
+        let done = (|| {
+            let Some(_turn) = take_turn(&app, Some(&op)) else {
+                return Ok(());
+            };
+            let r = start(&app, &id, &op);
+            if op.cancelled.load(Ordering::Relaxed) {
+                let _ = stop_container(&app);
+            }
+            r
+        })();
+        watch(&app);
+        let mut current = lock(&app.engine.op);
+        if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &op)) {
+            if let Err(e) = done {
+                eprintln!("halosd: {id}: {e:#}");
+                *lock(&app.engine.failed) = Some((id, sentence(&e)));
+            }
+            *current = None;
+        }
+    });
+    Ok(())
+}
+
+fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
+    let e = app.engine(id)?;
+    let say = |state, text: String| *lock(&op.phase) = (state, text);
+    if run(podman(app).args(["image", "exists", &e.image])).is_err() {
+        say(
+            "installing",
+            format!("Downloading {} {}", e.name, e.version),
+        );
+        pull(app, &e, op)?;
+    }
+    if op.cancelled.load(Ordering::Relaxed) {
+        bail!("cancelled");
+    }
+    say(
+        "starting",
+        "Loading the model. A large one takes a few minutes.".into(),
+    );
+    stop_container(app)?;
+    lock(&app.engine.live).seen = Seen::Loading;
+    op.own.store(true, Ordering::Relaxed);
+    if app.env.dev() {
+        return start_here(app, &e, op);
+    }
+    let started = engine_run::start(id);
+    if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
+        let ran = app.config().is_ok_and(|c| c.active.as_deref() == Some(id));
+        if ran && let Some(r) = reason(&log_text(app, 40)) {
+            bail!("{} stopped. Its last words: {r}", e.name);
+        }
+    }
+    started
+}
+
+/// Downloads the container image, shown among the downloads.
+fn pull(app: &Shared, e: &Engine, op: &Op) -> Result<()> {
+    let job = app.jobs.image(&format!("{} {}", e.name, e.version));
+    let result = (|| {
+        let mut child = podman(app)
+            .args(["pull", &e.image])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let err = child.stderr.take().context("no output")?;
+        let last = Arc::new(Mutex::new(String::new()));
+        let keep = last.clone();
+        let reader = std::thread::spawn(move || {
+            for l in BufReader::new(err).lines().map_while(Result::ok) {
+                *lock(&keep) = l;
+            }
+        });
+        let status = loop {
+            if let Some(s) = child.try_wait()? {
+                break s;
+            }
+            if op.cancelled.load(Ordering::Relaxed) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("cancelled");
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let _ = reader.join();
+        ensure!(
+            status.success(),
+            "{} couldn't be downloaded. Check the internet connection. ({})",
+            e.name,
+            lock(&last).trim_start_matches("Error: ")
+        );
+        Ok(())
+    })();
+    app.jobs
+        .image_done(&job, &result, op.cancelled.load(Ordering::Relaxed));
+    result
+}
+
+/// The same container as unit::quadlet describes, for a machine without systemd user services.
+fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
+    let conf = app.change_config(|c| {
+        if c.api_key.is_empty() {
+            c.api_key = format!("halos-{}", random_hex(24).unwrap_or_default());
+        }
+        c.active = Some(e.id.clone());
+        c.clone()
+    })?;
+    let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
+    let m = unit::chosen_model(e, &choice)?;
+    for m in m.into_iter().chain(e.npu_files_for(&choice.npu_models)?) {
+        ensure!(
+            model::is_complete(&model::folder_in(&app.env.models, e, m), m),
+            "{} isn't on this machine yet. Download it first",
+            m.name
+        );
+    }
+    let env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    let file = app.env.secure.join("engine.env");
+    system::write_file(&file, unit::env_file(&env).as_bytes(), 0o600)?;
+    let args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
+    run(podman(app).args(args))?;
+    let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
+    while std::time::Instant::now() < end {
+        if engine_run::healthy(e) {
+            return Ok(());
+        }
+        if is_up(app) != Seen::Loading {
+            bail!("{}", why(app, e));
+        }
+        if op.cancelled.load(Ordering::Relaxed) {
+            bail!("cancelled");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    bail!("{} is still not answering", e.name)
+}
+
+fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String> {
+    let mut a: Vec<String> = ["run", "--detach", "--replace", "--name", unit::NAME]
+        .map(String::from)
+        .into();
+    a.push(format!("--publish={0}:{0}", e.port));
+    a.extend(
+        [
+            "--cap-drop=all",
+            "--security-opt=no-new-privileges",
+            "--read-only",
+        ]
+        .map(String::from),
+    );
+    a.extend(
+        unit::devices(e, choice)
+            .iter()
+            .map(|d| format!("--device={d}")),
+    );
+    if e.host_ipc {
+        a.push("--ipc=host".into());
+    }
+    if e.unlimited_memlock {
+        a.push("--ulimit=memlock=-1:-1".into());
+    }
+    a.extend(e.writable.iter().map(|w| format!("--volume={w}")));
+    let models = app.env.models.display();
+    if let Some(id) = &choice.model {
+        a.push(format!("--volume={models}/{id}:/models/{id}:ro"));
+    }
+    if !choice.npu_models.is_empty() {
+        a.push(format!("--volume={models}/npu:/models/npu:ro"));
+    }
+    a.extend(env.split('\n').map(String::from));
+    a.push(e.image.clone());
+    a.extend(e.command.clone());
+    a
+}
+
+fn stop_now(app: &App, id: &str) -> Answer<()> {
+    if let Some(op) = lock(&app.engine.op).take() {
+        op.cancelled.store(true, Ordering::Relaxed);
+    }
+    *lock(&app.engine.failed) = None;
+    let _turn = take_turn(app, None);
+    if app.env.dev() {
+        stop_container(app)?;
+        app.change_config(|c| c.active = None)?;
+    } else {
+        engine_run::stop().with_context(|| format!("{id} couldn't be stopped"))?;
+    }
+    watch(app);
+    Ok(())
+}
+
+// ---- What the pages show ----------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct Summary {
+    pub id: String,
+    name: String,
+    description: String,
+    version: String,
+    pub state: &'static str,
+    pub message: String,
+    model: Option<Value>,
+    pub model_name: String,
+    since: Option<u64>,
+}
+
+pub fn summary(app: &App, e: &Engine) -> Summary {
+    let conf = app.config().unwrap_or_default();
+    let choice = conf.engines.get(&e.id);
+    let model = choice
+        .and_then(|c| c.model.as_deref())
+        .and_then(|id| e.model(id).ok());
+    let live = lock(&app.engine.live).clone();
+    let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
+    let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
+    let active = conf.active.as_deref() == Some(e.id.as_str());
+    let (state, message) = if let Some(op) = op {
+        match &*lock(&op.phase) {
+            // It crashed, and systemd will try again.
+            ("starting", _) if op.own.load(Ordering::Relaxed) && live.seen == Seen::Ended => {
+                ("failed", live.why.clone())
+            }
+            (state, text) => (*state, text.clone()),
+        }
+    } else if let Some((_, text)) = failed {
+        ("failed", text)
+    } else if model.is_none() && e.model_required {
+        ("not_set_up", String::new())
+    } else if !active {
+        ("stopped", String::new())
+    } else {
+        match live.seen {
+            Seen::Running => ("running", String::new()),
+            Seen::Loading => (
+                "starting",
+                "Loading the model. A large one takes a few minutes.".into(),
+            ),
+            Seen::Ended => ("failed", live.why.clone()),
+            Seen::Nothing => ("stopped", String::new()),
+        }
+    };
+    let running = state == "running";
+    Summary {
+        id: e.id.clone(),
+        name: e.name.clone(),
+        description: e.about.clone(),
+        version: e.version.clone(),
+        state,
+        message,
+        model: model.map(|m| json!({ "id": m.id, "name": m.name })),
+        model_name: if running {
+            live.model_name
+        } else {
+            String::new()
+        },
+        since: live.since.filter(|_| running),
+    }
+}
+
+/// The engine that answers requests, if one does.
+pub fn running(app: &App) -> Option<(Arc<Engine>, String)> {
+    if lock(&app.engine.live).seen != Seen::Running {
+        return None;
+    }
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    Some((e, conf.api_key))
+}
+
+/// What the browser sends and gets: switches are "1" and "0".
+#[derive(Serialize, Deserialize)]
+pub struct WebConfig {
+    model: Option<String>,
+    #[serde(default)]
+    values: BTreeMap<String, String>,
+    #[serde(default)]
+    extra: BTreeMap<String, String>,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    npu_models: Vec<String>,
+}
+
+fn is_switch(e: &Engine, env: &str) -> bool {
+    e.setting(env).is_ok_and(|s| s.kind == Kind::Bool)
+}
+
+fn to_web(e: &Engine, env: &str, v: &str) -> String {
+    match v {
+        "on" if is_switch(e, env) => "1".into(),
+        "off" if is_switch(e, env) => "0".into(),
+        _ => v.into(),
+    }
+}
+
+fn web_config(e: &Engine, c: &Choice) -> WebConfig {
+    let values = c
+        .settings
+        .iter()
+        .map(|(k, v)| (k.clone(), to_web(e, k, v)))
+        .collect();
+    WebConfig {
+        model: c.model.clone(),
+        values,
+        extra: c.extra.clone(),
+        mode: if c.npu_models.is_empty() {
+            "gpu"
+        } else {
+            "both"
+        }
+        .into(),
+        npu_models: c.npu_models.clone(),
+    }
+}
+
+/// Checks everything the browser sent.
+fn choice(e: &Engine, w: WebConfig) -> Result<Choice> {
+    if let Some(m) = &w.model {
+        e.model(m)?;
+    }
+    let mut settings = BTreeMap::new();
+    for (k, v) in w.values {
+        if v.is_empty() {
+            continue;
+        }
+        let v = match v.as_str() {
+            "1" if is_switch(e, &k) => "on".into(),
+            "0" if is_switch(e, &k) => "off".into(),
+            _ => v,
+        };
+        e.setting(&k)?.check_value(&v)?;
+        settings.insert(k, v);
+    }
+    let mut extra = BTreeMap::new();
+    for (k, v) in w.extra {
+        ensure!(
+            e.setting(&k).is_err(),
+            "{k} has its own field on this page. Change it there"
+        );
+        e.check_extra(&k, &v)?;
+        extra.insert(k, v);
+    }
+    let npu_models = if w.mode == "both" {
+        w.npu_models
+    } else {
+        vec![]
+    };
+    e.npu_files_for(&npu_models)?;
+    Ok(Choice {
+        model: w.model,
+        npu_models,
+        settings,
+        extra,
+    })
+}
+
+fn saved(app: &App, id: &str) -> Result<Choice> {
+    Ok(app.config()?.engines.remove(id).unwrap_or_default())
+}
+
+fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memory: u64) -> Value {
+    let default = default_value(e, m, &s.env, memory);
+    let mut choices: Vec<(String, String)> = match s.kind {
+        Kind::Choice => s
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.clone(), s.labels.get(i).unwrap_or(c).clone()))
+            .collect(),
+        _ => s
+            .presets
+            .iter()
+            .map(|p| (p.value.clone(), p.label.clone()))
+            .collect(),
+    };
+    if !choices.is_empty() && !default.is_empty() && !choices.iter().any(|c| c.0 == default) {
+        // A number between the common ones, such as what just fits in memory.
+        let at = choices
+            .iter()
+            .position(|c| c.0.parse::<u64>().ok() > default.parse().ok())
+            .unwrap_or(choices.len());
+        let label = if default.len() > 3 {
+            format!("{} tokens", with_commas(&default))
+        } else {
+            default.clone()
+        };
+        choices.insert(at, (default.clone(), label));
+    }
+    let kind = match s.kind {
+        Kind::Bool => "toggle",
+        Kind::Text => "text",
+        _ if !choices.is_empty() => "choice",
+        _ => "number",
+    };
+    let choices: Vec<Value> = choices
+        .into_iter()
+        .map(|(value, label)| json!({ "value": value, "label": label }))
+        .collect();
+    json!({
+        "key": s.env, "group": s.group, "label": s.label, "help": s.help, "kind": kind,
+        "default": to_web(e, &s.env, &default), "choices": choices, "min": s.min, "max": s.max,
+        "advanced": s.advanced, "only": s.only,
+    })
+}
+
+fn with_commas(n: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in n.chars().enumerate() {
+        if i > 0 && (n.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn detail(app: &App, id: &str) -> Answer<Value> {
+    let e = app.engine(id).map_err(bad)?;
+    let c = saved(app, id)?;
+    let memory = app.memory_gib();
+    let m = c.model.as_deref().and_then(|m| e.model(m).ok());
+    let settings: Vec<Value> = e
+        .settings
+        .iter()
+        .map(|s| setting_json(&e, m, s, memory))
+        .collect();
+    let mut modes = vec![
+        json!({ "id": "gpu", "name": "Graphics chip only", "npu": false,
+        "text": "The whole engine runs on the GPU. This is the fastest for the main model." }),
+    ];
+    let npu: Vec<Value> = e
+        .npu
+        .iter()
+        .flat_map(|n| &n.models)
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "name": format!("{} ({})", m.about.trim_end_matches('.'), m.name),
+                "memory_gib": m.download_gib,
+                "installed": models::installed(app, &e, m),
+            })
+        })
+        .collect();
+    if let Some(n) = &e.npu {
+        modes.push(
+            json!({ "id": "both", "name": "Graphics chip and NPU", "text": n.about, "npu": true }),
+        );
+    }
+    let mut out = serde_json::to_value(summary(app, &e)).map_err(anyhow::Error::from)?;
+    out["config"] = json!(web_config(&e, &c));
+    out["settings"] = json!(settings);
+    out["modes"] = json!(modes);
+    out["npu_models"] = json!(npu);
+    out["estimate"] = estimate(&e, m, &c, memory);
+    Ok(out)
+}
+
+// ---- Routes --------------------------------------------------------------------------------------------
+
+type Json_ = Answer<Json<Value>>;
+
+pub async fn get(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || detail(&app, &id).map(Json)).await
+}
+
+pub async fn estimate_route(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+    Body(w): Body<WebConfig>,
+) -> Json_ {
+    blocking(move || {
+        let e = app.engine(&id).map_err(bad)?;
+        let c = choice(&e, w).map_err(bad)?;
+        let m = c.model.as_deref().and_then(|m| e.model(m).ok());
+        Ok(Json(estimate(&e, m, &c, app.memory_gib())))
+    })
+    .await
+}
+
+fn must_be_here(app: &App, e: &Engine, c: &Choice) -> Answer<()> {
+    let main = c.model.as_deref().and_then(|m| e.model(m).ok());
+    let npu = e.npu_files_for(&c.npu_models).map_err(bad)?;
+    for m in main.into_iter().chain(npu) {
+        if !models::installed(app, e, m) {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                format!("{} isn't on this machine yet. Download it first.", m.name),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub async fn set_config(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+    Body(w): Body<WebConfig>,
+) -> Json_ {
+    blocking(move || {
+        let e = app.engine(&id).map_err(bad)?;
+        let c = choice(&e, w).map_err(bad)?;
+        must_be_here(&app, &e, &c)?;
+        let active = app.change_config(|conf| {
+            conf.engines.insert(id.clone(), c);
+            conf.active.as_deref() == Some(id.as_str())
+        })?;
+        let busy = lock(&app.engine.op)
+            .as_ref()
+            .is_some_and(|o| o.engine == id);
+        let restarted = active || busy;
+        if restarted {
+            launch(&app, &id)?;
+        }
+        Ok(Json(json!({ "restarted": restarted })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Use {
+    model: String,
+}
+
+pub async fn use_model(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+    Body(b): Body<Use>,
+) -> Json_ {
+    blocking(move || {
+        let e = app.engine(&id).map_err(bad)?;
+        let m = e.model(&b.model).map_err(bad)?;
+        let mut c = Choice {
+            model: Some(m.id.clone()),
+            npu_models: saved(&app, &id)?.npu_models,
+            ..Default::default()
+        };
+        must_be_here(&app, &e, &c)?;
+        let est = estimate(&e, Some(m), &c, app.memory_gib());
+        if m.format == Format::Native
+            && let Some(fix) = est["fix"].as_object()
+        {
+            c.settings = fix
+                .iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect();
+        }
+        app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
+        launch(&app, &id)?;
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+pub async fn act(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath((id, action)): UrlPath<(String, String)>,
+) -> Json_ {
+    blocking(move || {
+        app.engine(&id).map_err(bad)?;
+        match action.as_str() {
+            "start" | "restart" => launch(&app, &id)?,
+            "stop" => stop_now(&app, &id)?,
+            _ => return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that action."),
+        }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Lines {
+    lines: Option<usize>,
+}
+
+pub async fn logs(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(_id): UrlPath<String>,
+    Query(q): Query<Lines>,
+) -> Json_ {
+    blocking(move || {
+        let text = log_text(&app, q.lines.unwrap_or(300).min(5000));
+        Ok(Json(json!({ "text": text })))
+    })
+    .await
+}
+
+/// The command that would start the same container, to read. The API key isn't in it.
+pub async fn command(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        let e = app.engine(&id).map_err(bad)?;
+        let c = saved(&app, &id)?;
+        let m = c.model.as_deref().and_then(|m| e.model(m).ok());
+        let env = unit::variables(&e, m, &c, "(kept secret)", app.memory_gib()).map_err(bad)?;
+        let env: Vec<String> = env
+            .iter()
+            .map(|(k, v)| format!("--env={k}={}", quoted(v)))
+            .collect();
+        let args = podman_args(&app, &e, &c, &env.join("\n"));
+        Ok(Json(
+            json!({ "text": format!("podman {}", args.join(" \\\n  ")) }),
+        ))
+    })
+    .await
+}
+
+fn quoted(v: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._:,@+-".contains(c);
+    if !v.is_empty() && v.chars().all(plain) {
+        v.into()
+    } else {
+        format!("'{}'", v.replace('\'', "'\\''"))
+    }
+}
+
+pub async fn versions(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    let e = app.engine(&id).map_err(bad)?;
+    Ok(Json(
+        json!({ "current": e.version, "recommended": e.version, "available": [e.version],
+                    "notes_url": e.notes_url }),
+    ))
+}
+
+/// At the start of the service: nothing is known yet, so look before the first page asks.
+pub fn first_look(app: &App) {
+    if app.env.dev() && !Path::new(&app.env.secure).exists() {
+        let _ = std::fs::create_dir_all(&app.env.secure);
+    }
+    watch(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_line_that_matters() {
+        let log = "halogen: starting\nhalogen: HALOGEN_X=1 is not a mode: use off\n  a detail\nhalogen: the engine exited after 0s without listening.\n";
+        assert_eq!(
+            reason(log).unwrap(),
+            "halogen: HALOGEN_X=1 is not a mode: use off"
+        );
+        assert_eq!(reason(""), None);
+    }
+
+    #[test]
+    fn switches_and_unknown_names() {
+        let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let web = |values: &[(&str, &str)], extra: &[(&str, &str)]| WebConfig {
+            model: Some("qwen3.8-27b".into()),
+            values: values
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            extra: extra
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            mode: "gpu".into(),
+            npu_models: vec!["decider-0.8b".into()],
+        };
+        let c = choice(&e, web(&[("HALOGEN_KV8", "1"), ("HALOGEN_CTX", "")], &[])).unwrap();
+        assert_eq!(c.settings["HALOGEN_KV8"], "on");
+        assert!(c.settings.len() == 1 && c.npu_models.is_empty());
+        assert_eq!(web_config(&e, &c).values["HALOGEN_KV8"], "1");
+        assert!(choice(&e, web(&[], &[("HALOGEN_ROPE_YARN", "2")])).is_ok());
+        for bad in [
+            "PATH",
+            "HALOGEN_CTX",
+            "HALOGEN_API_KEY",
+            "HALOGEN_CHECKPOINT",
+        ] {
+            assert!(choice(&e, web(&[], &[(bad, "1")])).is_err(), "{bad}");
+        }
+        assert_eq!(with_commas("1048576"), "1,048,576");
+    }
+}

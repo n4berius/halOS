@@ -1,0 +1,570 @@
+//! The machine: what it is, how busy it is, and what the user should know about it.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Instant;
+
+use axum::Json;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use halos::system::run;
+use halos::{menu, power};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
+use crate::auth::{self, Admin, Role, Someone};
+use crate::estimate::installed_gib;
+use crate::{Body, Shared, engines, models};
+
+/// One reading. A value the machine doesn't give is null.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct Metrics {
+    t: u64,
+    gpu_busy: Option<f64>,
+    npu_busy: Option<f64>,
+    cpu_busy: Option<f64>,
+    memory_used: Option<f64>,
+    power_w: Option<f64>,
+    temp_c: Option<f64>,
+    disk_read: Option<f64>,
+    net_rx: Option<f64>,
+    net_tx: Option<f64>,
+    decode_tps: Option<f64>,
+    prefill_tps: Option<f64>,
+    requests: Option<f64>,
+    queued: Option<f64>,
+    pool_used: Option<f64>,
+    cache_hit: Option<f64>,
+}
+
+impl Metrics {
+    fn fields(&mut self) -> [&mut Option<f64>; 15] {
+        [
+            &mut self.gpu_busy,
+            &mut self.npu_busy,
+            &mut self.cpu_busy,
+            &mut self.memory_used,
+            &mut self.power_w,
+            &mut self.temp_c,
+            &mut self.disk_read,
+            &mut self.net_rx,
+            &mut self.net_tx,
+            &mut self.decode_tps,
+            &mut self.prefill_tps,
+            &mut self.requests,
+            &mut self.queued,
+            &mut self.pool_used,
+            &mut self.cache_hit,
+        ]
+    }
+
+    fn average(points: &[Metrics]) -> Metrics {
+        let mut out = Metrics {
+            t: points.last().map_or(0, |p| p.t),
+            ..Default::default()
+        };
+        let mut all: Vec<Metrics> = points.to_vec();
+        for (i, slot) in out.fields().into_iter().enumerate() {
+            let v: Vec<f64> = all.iter_mut().filter_map(|p| *p.fields()[i]).collect();
+            if !v.is_empty() {
+                *slot = Some(v.iter().sum::<f64>() / v.len() as f64);
+            }
+        }
+        out
+    }
+}
+
+/// Counters that only grow, from the reading before.
+#[derive(Default)]
+struct Counters {
+    at: Option<Instant>,
+    cpu: (f64, f64),
+    disk: f64,
+    net: (f64, f64),
+    prompt: (f64, f64),
+}
+
+#[derive(Default)]
+pub struct Machine {
+    before: Mutex<Counters>,
+    /// Every 5 seconds for an hour, and every minute for a week.
+    fine: Mutex<VecDeque<Metrics>>,
+    coarse: Mutex<VecDeque<Metrics>>,
+    /// The engine's own metrics as it gave them. It counts some since the last time it was asked,
+    /// so halOS asks and everybody else reads this.
+    engine_text: Mutex<String>,
+}
+
+const FINE: usize = 720;
+const COARSE: usize = 7 * 24 * 60;
+
+fn read(p: impl AsRef<Path>) -> String {
+    fs::read_to_string(p).unwrap_or_default()
+}
+
+fn number(p: impl AsRef<Path>) -> Option<f64> {
+    read(p).trim().parse().ok()
+}
+
+fn cpu() -> (f64, f64) {
+    let v: Vec<f64> = read("/proc/stat")
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split_whitespace()
+        .skip(1)
+        .take(8)
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    if v.len() < 5 {
+        return (0.0, 0.0);
+    }
+    let total: f64 = v.iter().sum();
+    (total - v[3] - v[4], total)
+}
+
+fn memory_used() -> Option<f64> {
+    let text = read("/proc/meminfo");
+    let get = |k: &str| {
+        let l = text.lines().find_map(|l| l.strip_prefix(k))?;
+        l.trim().trim_end_matches(" kB").parse::<f64>().ok()
+    };
+    Some((get("MemTotal:")? - get("MemAvailable:")?) * 1024.0)
+}
+
+/// Bytes read from the real disks since the start.
+fn disk_read() -> f64 {
+    let whole = |n: &str| {
+        let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+        n.strip_prefix("nvme")
+            .and_then(|r| r.split_once('n'))
+            .is_some_and(|(a, b)| digits(a) && digits(b))
+            || ((n.starts_with("sd") || n.starts_with("vd"))
+                && n[2..].chars().all(|c| c.is_ascii_lowercase()))
+    };
+    read("/proc/diskstats")
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|f| f.len() > 5 && whole(f[2]))
+        .filter_map(|f| f[5].parse::<f64>().ok())
+        .sum::<f64>()
+        * 512.0
+}
+
+fn net() -> (f64, f64) {
+    let mut sum = (0.0, 0.0);
+    for l in read("/proc/net/dev").lines() {
+        let Some((name, rest)) = l.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if !(name.starts_with("en") || name.starts_with("eth") || name.starts_with("wl")) {
+            continue;
+        }
+        let v: Vec<f64> = rest
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        if v.len() > 8 {
+            sum.0 += v[0];
+            sum.1 += v[8];
+        }
+    }
+    sum
+}
+
+fn gpu_busy() -> Option<f64> {
+    (0..4).find_map(|n| number(format!("/sys/class/drm/card{n}/device/gpu_busy_percent")))
+}
+
+fn temperature() -> Option<f64> {
+    fs::read_dir("/sys/class/hwmon")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| read(p.join("name")).trim() == "amdgpu")
+        .and_then(|p| number(p.join("temp1_input")))
+        .map(|t| t / 1000.0)
+}
+
+/// Prometheus text to values. Labels are left out: halOS reads only single values.
+fn parse(text: &str) -> BTreeMap<&str, f64> {
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| {
+            let (name, v) = l.trim().rsplit_once(' ')?;
+            Some((name.split('{').next()?, v.parse().ok()?))
+        })
+        .collect()
+}
+
+fn ask_engine(app: &App) -> Option<String> {
+    let (e, key) = engines::running(app)?;
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .proxy(None)
+        .build()
+        .into();
+    agent
+        .get(format!("http://127.0.0.1:{}/metrics", e.port))
+        .header("Authorization", format!("Bearer {key}"))
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()
+}
+
+/// Takes one reading. Called every five seconds.
+pub fn sample(app: &App) {
+    let m = &app.machine;
+    let text = ask_engine(app).unwrap_or_default();
+    let engine = parse(&text);
+    let mut before = lock(&m.before);
+    let at = Instant::now();
+    let s = before.at.map(|b| at.duration_since(b).as_secs_f64());
+    let rate = |now: f64, then: f64| s.filter(|s| *s > 0.0).map(|s| (now - then).max(0.0) / s);
+    let (cpu, disk, net) = (cpu(), disk_read(), net());
+    let get = |k: &str| engine.get(k).copied();
+    let prompt = (
+        get("halogen:prompt_tokens_cached_total").unwrap_or(0.0),
+        get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
+    );
+    let (cached, asked) = (prompt.0 - before.prompt.0, prompt.1 - before.prompt.1);
+    let now_ = Metrics {
+        t: now(),
+        gpu_busy: gpu_busy(),
+        npu_busy: None,
+        cpu_busy: (s.is_some() && cpu.1 > before.cpu.1)
+            .then(|| (cpu.0 - before.cpu.0) / (cpu.1 - before.cpu.1) * 100.0),
+        memory_used: memory_used(),
+        power_w: power::status().watts,
+        temp_c: temperature(),
+        disk_read: rate(disk, before.disk),
+        net_rx: rate(net.0, before.net.0),
+        net_tx: rate(net.1, before.net.1),
+        decode_tps: get("llamacpp:predicted_tokens_seconds"),
+        prefill_tps: get("llamacpp:prompt_tokens_seconds"),
+        requests: get("llamacpp:requests_processing"),
+        queued: get("llamacpp:requests_deferred"),
+        pool_used: get("llamacpp:kv_cache_usage_ratio").map(|r| r * 100.0),
+        cache_hit: (asked > 0.0 && cached >= 0.0).then(|| (cached / asked * 100.0).min(100.0)),
+    };
+    *before = Counters {
+        at: Some(at),
+        cpu,
+        disk,
+        net,
+        prompt,
+    };
+    drop(before);
+    *lock(&m.engine_text) = text;
+    let mut fine = lock(&m.fine);
+    fine.push_back(now_);
+    if fine.len() > FINE {
+        fine.pop_front();
+    }
+    let mut coarse = lock(&m.coarse);
+    let last = coarse.back().map_or(0, |p| p.t);
+    let minute: Vec<Metrics> = fine.iter().filter(|p| p.t > last).cloned().collect();
+    if minute.len() >= 12 {
+        coarse.push_back(Metrics::average(&minute));
+        if coarse.len() > COARSE {
+            coarse.pop_front();
+        }
+    }
+}
+
+pub fn hostname() -> String {
+    read("/proc/sys/kernel/hostname").trim().to_owned()
+}
+
+/// The version of the GPU's instruction set, such as 110501 for Strix Halo.
+fn gpu_version() -> Option<u64> {
+    fs::read_dir("/sys/class/kfd/kfd/topology/nodes")
+        .ok()?
+        .flatten()
+        .filter_map(|n| {
+            read(n.path().join("properties")).lines().find_map(|l| {
+                l.strip_prefix("gfx_target_version ")?
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .max()
+        .filter(|v| *v > 0)
+}
+
+fn chip() -> String {
+    read("/proc/cpuinfo")
+        .lines()
+        .find_map(|l| l.strip_prefix("model name")?.split_once(':'))
+        .map_or(String::new(), |(_, n)| n.trim().to_owned())
+}
+
+fn system_json(app: &App) -> Value {
+    let dmi = |f: &str| {
+        let t = read(format!("/sys/class/dmi/id/{f}")).trim().to_owned();
+        let useless = [
+            "",
+            "Default string",
+            "System Product Name",
+            "To be filled by O.E.M.",
+        ];
+        (!useless.contains(&t.as_str())).then_some(t)
+    };
+    let mut name = dmi("product_name").unwrap_or_else(|| "This machine".into());
+    let mut chip = chip();
+    let mut version = gpu_version();
+    let mut npu = Path::new("/dev/accel/accel0").exists();
+    let usable = app.memory_gib();
+    let mut installed = installed_gib(usable);
+    if let Some(m) = app.env.fake_memory {
+        (name, chip) = (
+            "Pretend Strix Halo".into(),
+            "AMD Ryzen AI Max+ 395 w/ Radeon 8060S".into(),
+        );
+        (version, npu, installed) = (Some(110501), true, m);
+    }
+    let gpu_name = chip
+        .split_once("w/ ")
+        .map_or("AMD graphics", |(_, g)| g)
+        .to_owned();
+    let chip = chip.split(" w/ ").next().unwrap_or_default().to_owned();
+    let uptime: f64 = read("/proc/uptime")
+        .split(' ')
+        .next()
+        .and_then(|u| u.parse().ok())
+        .unwrap_or(0.0);
+    json!({
+        "version": env!("CARGO_PKG_VERSION"), "hostname": hostname(), "uptime_s": uptime as u64,
+        "name": name, "chip": chip, "memory_gib": installed, "usable_gib": usable,
+        "gpu": { "present": version.is_some(), "name": if version.is_some() { gpu_name } else { String::new() },
+                 "supported": version == Some(110501) },
+        "npu": { "present": npu },
+        "disk": models::disk(app),
+        "addresses": menu::addresses().iter().map(|a| format!("http://{a}")).collect::<Vec<_>>(),
+    })
+}
+
+fn alerts(app: &App) -> Vec<Value> {
+    let mut all = Vec::new();
+    let mut add = |id: String, level: &str, title: String, text: String, link: &str| {
+        all.push(json!({ "id": id, "level": level, "title": title, "text": text, "link": link }));
+    };
+    for e in app.engines() {
+        let s = engines::summary(app, &e);
+        if s.state == "failed" {
+            add(
+                format!("engine-{}-{}", e.id, short_hash(&s.message)),
+                "error",
+                format!("{} isn't running", e.name),
+                s.message,
+                &format!("/engines/{}/log", e.id),
+            );
+        }
+    }
+    let (total, free) = models::space(&app.env.models);
+    if total > 0 && free < 20 << 30 && !app.env.dev() {
+        add(
+            "disk-low".into(),
+            "warning",
+            "The disk is almost full".into(),
+            format!(
+                "{} GB is free. Delete a model you don't use to make room.",
+                free / 1_000_000_000
+            ),
+            "/models/installed",
+        );
+    }
+    if app.env.fake_memory.is_none() && gpu_version() != Some(110501) {
+        add(
+            "no-gpu".into(),
+            "warning",
+            "This isn't a supported machine".into(),
+            "halOS found no AMD Strix Halo graphics here, which the engines need. Models can't run."
+                .into(),
+            "/system",
+        );
+    }
+    let dismissed = app.web(|w| w.dismissed.clone()).unwrap_or_default();
+    all.retain(|a| !dismissed.iter().any(|d| a["id"] == d.as_str()));
+    all
+}
+
+fn short_hash(s: &str) -> String {
+    use sha2::Digest;
+    halos::system::hex(&sha2::Sha256::digest(s.as_bytes())[..4])
+}
+
+// ---- Routes ------------------------------------------------------------------------------------------
+
+pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
+    blocking(move || {
+        let admin = me.role == Role::Admin;
+        let engines: Vec<_> = app
+            .engines()
+            .iter()
+            .map(|e| engines::summary(&app, e))
+            .collect();
+        let now = lock(&app.machine.fine).back().cloned();
+        Ok(Json(json!({
+            "engines": engines,
+            "jobs": if admin { app.jobs.json() } else { vec![] },
+            "alerts": if admin { alerts(&app) } else { vec![] },
+            "now": now,
+        })))
+    })
+    .await
+}
+
+pub async fn system(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+    blocking(move || Ok(Json(system_json(&app)))).await
+}
+
+pub async fn dismiss(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+) -> Answer<Json<Value>> {
+    app.change_web(|w| {
+        w.dismissed.retain(|d| *d != id);
+        w.dismissed.push(id);
+        let extra = w.dismissed.len().saturating_sub(100);
+        w.dismissed.drain(..extra);
+        Ok(Json(json!({})))
+    })
+}
+
+#[derive(Deserialize)]
+pub struct Power {
+    action: String,
+}
+
+pub async fn power(
+    State(app): State<Shared>,
+    _: Admin,
+    Body(b): Body<Power>,
+) -> Answer<Json<Value>> {
+    let what = match b.action.as_str() {
+        "restart" => "reboot",
+        "shutdown" => "poweroff",
+        _ => return refuse(StatusCode::BAD_REQUEST, "Choose restart or shut down."),
+    };
+    if app.env.dev() {
+        println!("halosd: would run systemctl {what}");
+        return Ok(Json(json!({})));
+    }
+    blocking(move || {
+        run(Command::new("systemctl").arg(what))?;
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Range {
+    range: Option<String>,
+}
+
+pub async fn metrics(
+    State(app): State<Shared>,
+    _: Admin,
+    Query(q): Query<Range>,
+) -> Answer<Json<Value>> {
+    let (from, seconds) = match q.range.as_deref() {
+        Some("7d") => (&app.machine.coarse, 7 * 86400),
+        Some("24h") => (&app.machine.coarse, 86400),
+        _ => (&app.machine.fine, 3600),
+    };
+    let first = now().saturating_sub(seconds);
+    let points: Vec<Metrics> = lock(from)
+        .iter()
+        .filter(|p| p.t >= first)
+        .cloned()
+        .collect();
+    let step = points.len().div_ceil(360).max(1);
+    let points: Vec<Metrics> = points.chunks(step).map(Metrics::average).collect();
+    Ok(Json(json!({ "points": points })))
+}
+
+/// For Prometheus: the machine's readings, then everything the engine tells.
+pub async fn prometheus(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
+    let who = auth::api_caller(&app, &headers)?;
+    let allowed = who.kind == "service" && who.scope != "models";
+    if !allowed {
+        return Err(Fail(
+            StatusCode::FORBIDDEN,
+            "This needs a service key for metrics.".into(),
+        ));
+    }
+    let mut out = String::new();
+    let mut put = |name: &str, help: &str, v: Option<f64>| {
+        if let Some(v) = v {
+            out += &format!(
+                "# HELP halos_{name} {help}\n# TYPE halos_{name} gauge\nhalos_{name} {v}\n"
+            );
+        }
+    };
+    let m = lock(&app.machine.fine).back().cloned().unwrap_or_default();
+    put("gpu_busy_percent", "How busy the GPU is.", m.gpu_busy);
+    put("cpu_busy_percent", "How busy the processor is.", m.cpu_busy);
+    put("memory_used_bytes", "Memory in use.", m.memory_used);
+    put(
+        "memory_total_bytes",
+        "Memory the system sees.",
+        Some((app.memory_gib() << 30) as f64),
+    );
+    put(
+        "power_watts",
+        "What the processor, GPU and NPU use together.",
+        m.power_w,
+    );
+    put("temperature_celsius", "The GPU's temperature.", m.temp_c);
+    put("disk_read_bytes_per_second", "Read from disk.", m.disk_read);
+    put("network_receive_bytes_per_second", "Received.", m.net_rx);
+    put("network_transmit_bytes_per_second", "Sent.", m.net_tx);
+    let (total, free) = models::space(&app.env.models);
+    put(
+        "models_disk_size_bytes",
+        "The disk for models.",
+        Some(total as f64),
+    );
+    put("models_disk_free_bytes", "Free on it.", Some(free as f64));
+    put(
+        "engine_up",
+        "1 while an engine answers requests.",
+        Some(f64::from(u8::from(engines::running(&app).is_some()))),
+    );
+    out += &lock(&app.machine.engine_text);
+    Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prometheus_text_is_read() {
+        let v = parse("# HELP a b\nllamacpp:x 1.5\nhalogen:info{version=\"1 2\"} 1\nbad\n");
+        assert_eq!((v["llamacpp:x"], v["halogen:info"]), (1.5, 1.0));
+        assert_eq!(v.len(), 2);
+    }
+
+    #[test]
+    fn averages_skip_what_is_missing() {
+        let p = |t, g| Metrics {
+            t,
+            gpu_busy: g,
+            ..Default::default()
+        };
+        let a = Metrics::average(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
+        assert_eq!((a.t, a.gpu_busy, a.cpu_busy), (3, Some(15.0), None));
+    }
+}

@@ -1,0 +1,186 @@
+//! The model API: passes requests on to the running engine, so apps need only halOS's address and
+//! one of its keys. Answers go through as they come, and their use is counted.
+
+use std::sync::Arc;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use futures_util::StreamExt;
+
+use crate::Shared;
+use crate::app::{Answer, App, Fail, refuse};
+use crate::auth::{Caller, api_caller};
+use crate::engines;
+
+/// Enough of the start and the end of an answer to find how many tokens it took.
+const HEAD: usize = 8 << 10;
+const TAIL: usize = 32 << 10;
+
+/// Headers that belong to one connection, or that the engine shouldn't see.
+fn is_private(name: &HeaderName) -> bool {
+    [
+        "host",
+        "authorization",
+        "x-api-key",
+        "cookie",
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "te",
+        "trailer",
+        "upgrade",
+        "expect",
+        "proxy-authorization",
+        "proxy-connection",
+        "origin",
+        "referer",
+        "accept-encoding",
+    ]
+    .contains(&name.as_str())
+}
+
+fn passed_on(from: &HeaderMap) -> HeaderMap {
+    from.iter()
+        .filter(|(k, _)| !is_private(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+struct Count {
+    app: Arc<App>,
+    who: Caller,
+    head: Vec<u8>,
+    tail: Vec<u8>,
+    events: u64,
+}
+
+impl Count {
+    fn see(&mut self, b: &Bytes) {
+        let room = HEAD.saturating_sub(self.head.len()).min(b.len());
+        self.head.extend_from_slice(&b[..room]);
+        self.tail.extend_from_slice(b);
+        if self.tail.len() > 2 * TAIL {
+            self.tail.drain(..self.tail.len() - TAIL);
+        }
+        self.events += b.windows(6).filter(|w| w == b"data: ").count() as u64;
+    }
+}
+
+/// Also when the client leaves halfway: what was written until then counts.
+impl Drop for Count {
+    fn drop(&mut self) {
+        let tokens = tokens(&self.head, &self.tail).unwrap_or(self.events);
+        self.app.count(&self.who, tokens);
+    }
+}
+
+/// The last number after `"name":`. Quotes inside an answer's own text are escaped, so they don't match.
+fn last(text: &[u8], name: &str) -> Option<u64> {
+    let want = format!("\"{name}\":");
+    let at = text
+        .windows(want.len())
+        .rposition(|w| w == want.as_bytes())?;
+    let n: String = text[at + want.len()..]
+        .iter()
+        .skip_while(|c| **c == b' ')
+        .take_while(|c| c.is_ascii_digit())
+        .map(|c| *c as char)
+        .collect();
+    n.parse().ok()
+}
+
+/// Tokens read and written, as OpenAI's API, Anthropic's or the engine itself reports them.
+fn tokens(head: &[u8], tail: &[u8]) -> Option<u64> {
+    let get = |n: &str| last(tail, n).or_else(|| last(head, n));
+    if let Some(p) = get("prompt_tokens") {
+        return Some(p + get("completion_tokens").unwrap_or(0));
+    }
+    if let Some(o) = get("output_tokens") {
+        return Some(o + get("input_tokens").unwrap_or(0));
+    }
+    get("predicted_n").map(|p| p + get("prompt_n").unwrap_or(0))
+}
+
+pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
+    let who = api_caller(&app, req.headers())?;
+    if who.scope == "metrics" {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "This key is only for metrics. Make one for models.",
+        );
+    }
+    let Some((e, key)) = engines::running(&app) else {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "No engine is running. Start one in halOS first.",
+        );
+    };
+    let (parts, body) = req.into_parts();
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let mut headers = passed_on(&parts.headers);
+    let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
+        .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
+    headers.insert(header::AUTHORIZATION, bearer);
+    let sent = app
+        .http
+        .request(parts.method, format!("http://127.0.0.1:{}{path}", e.port))
+        .headers(headers)
+        .body(reqwest::Body::wrap_stream(body.into_data_stream()))
+        .send()
+        .await;
+    let answer = match sent {
+        Ok(a) => a,
+        Err(err) => {
+            eprintln!("halosd: {}: {err}", e.id);
+            return refuse(
+                StatusCode::BAD_GATEWAY,
+                format!("{} didn't answer. It may be restarting.", e.name),
+            );
+        }
+    };
+    let status = answer.status();
+    let headers = passed_on(answer.headers());
+    let mut count = status.is_success().then(|| Count {
+        app: app.clone(),
+        who,
+        head: vec![],
+        tail: vec![],
+        events: 0,
+    });
+    let stream = answer.bytes_stream().map(move |b| {
+        if let (Some(c), Ok(b)) = (&mut count, &b) {
+            c.see(b);
+        }
+        b
+    });
+    let mut r = Response::new(Body::from_stream(stream));
+    *r.status_mut() = status;
+    *r.headers_mut() = headers;
+    // For a proxy in front of halOS: don't hold the stream back.
+    r.headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    Ok(r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_found_in_each_kind_of_answer() {
+        let openai = br#"{"choices":[{"message":{"content":"say \"prompt_tokens\": 9"}}],"usage":{"prompt_tokens": 7,"completion_tokens":5}}"#;
+        assert_eq!(tokens(openai, openai), Some(12));
+        let (head, tail) = (
+            br#"data: {"message":{"usage":{"input_tokens":11}}}"#,
+            br#"data: {"usage":{"output_tokens":4}}"#,
+        );
+        assert_eq!(tokens(head, tail), Some(15));
+        assert_eq!(
+            tokens(b"", br#"{"timings":{"prompt_n":3,"predicted_n":2}}"#),
+            Some(5)
+        );
+        assert_eq!(tokens(b"", b"data: [DONE]"), None);
+    }
+}

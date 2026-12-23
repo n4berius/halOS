@@ -1,0 +1,184 @@
+// Decides what to show: loading, first run, sign-in, or the pages with their frame.
+import type { ComponentType } from 'preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { get, post, type Session } from './api'
+import { bytes } from './format'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useRoute, useStore } from './store'
+import { useTheme } from './theme'
+import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
+import { Account } from './pages/account'
+import { Chat } from './pages/chat'
+import { Credentials } from './pages/credentials'
+import { Dashboard } from './pages/dashboard'
+import { Engines } from './pages/engines'
+import { Gate } from './pages/gate'
+import { Halogen } from './pages/halogen'
+import { ModelsPage } from './pages/models'
+import { MyAccess } from './pages/access'
+import { Reporting } from './pages/reporting'
+import { Storage } from './pages/storage'
+import { SystemPage } from './pages/system'
+
+interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
+const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Chat }
+const ADMIN: Page[] = [
+  { id: 'dashboard', name: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z', page: Dashboard },
+  CHAT,
+  { id: 'engines', name: 'Engines', icon: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', page: Engines },
+  { id: 'models', name: 'Models', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', page: ModelsPage },
+  { id: 'storage', name: 'Storage', icon: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', page: Storage },
+  { id: 'credentials', name: 'Credentials', icon: 'M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v4', page: Credentials },
+  { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
+  { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
+]
+const USER: Page[] = [CHAT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
+
+const Logo = () => <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true"><circle cx="14" cy="14" r="10.5" stroke="currentColor" stroke-width="4" stroke-dasharray="54 12" transform="rotate(-62 14 14)" /><circle cx="14" cy="14" r="3" fill="#7d9bff" /></svg>
+export const Brand = () => <div class="brand"><Logo />halOS</div>
+
+export function App() {
+  const s = useStore()
+  const [error, setError] = useState('')
+  const load = async () => {
+    try { setSession(await get<Session>('/session')); setError('') } catch (e) { setError(explain(e)) }
+  }
+  useEffect(() => { load() }, [])
+  useEffect(() => {
+    if (!error || s.session) return
+    const t = setInterval(load, 3000)
+    return () => clearInterval(t)
+  }, [error, s.session])
+
+  if (s.power) return <PowerScreen />
+  if (!s.session) return <main class="gate"><section class="pn c"><Brand />{error ? <><p role="alert">{error}</p><p class="mut">This page keeps trying by itself.</p></> : <p class="mut" role="status">Loading</p>}</section></main>
+  return <>{s.session.state === 'ready' ? <Frame /> : <Gate />}<AskHost /><Toasts /></>
+}
+
+function Frame() {
+  const s = useStore()
+  const [first, ...sub] = useRoute()
+  const [menu, setMenu] = useState(false)
+  const pages = isAdmin() ? ADMIN : USER
+  const page = pages.find((p) => p.id === first) ?? pages[0]
+  const inEngine = page.id === 'engines' && sub[0]
+  const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
+  const h1 = useRef<HTMLHeadingElement>(null)
+  const shown = useRef('')
+  useEffect(() => {
+    document.title = title + ' | ' + s.session!.hostname
+    setMenu(false)
+    // Move the reader to the top of a new page, but not on the first load.
+    if (shown.current && shown.current !== title) {
+      scrollTo(0, 0)
+      if (!document.activeElement?.closest('.main .ask')) h1.current?.focus({ preventScroll: true })
+    }
+    shown.current = title
+  }, [title])
+  const Body = inEngine ? Halogen : page.page
+  return (
+    <div class="app">
+      <nav class="nav" aria-label="Main">
+        <div class="bar1"><Brand /><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class={'links' + (menu ? ' open' : '')}>
+          {pages.map((p) => (
+            <a key={p.id} href={'#/' + p.id} class={p === page ? 'on' : ''} aria-current={p === page ? 'page' : undefined} onClick={() => setMenu(false)}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={p.icon} /></svg>{p.name}
+            </a>
+          ))}
+        </div>
+        <div class="foot sm">{s.session!.hostname}<br />Version {s.session!.version}</div>
+      </nav>
+      <main class="main">
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools /></div>
+        <Body key={page.id} sub={sub} />
+      </main>
+      {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
+    </div>
+  )
+}
+
+function Tools() {
+  const s = useStore()
+  const [dark, flip] = useTheme()
+  const [open, setOpen] = useState<'' | 'jobs' | 'alerts' | 'me'>('')
+  const [password, setPassword] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen('') }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen('') }
+    const nav = () => setOpen('')
+    addEventListener('pointerdown', out)
+    addEventListener('keydown', esc)
+    addEventListener('hashchange', nav)
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc); removeEventListener('hashchange', nav) }
+  }, [open])
+  const o = s.overview
+  const running = activeJobs(o)
+  const finished = (o?.jobs ?? []).filter((j) => !running.includes(j)).slice(0, 6)
+  const alerts = o?.alerts ?? []
+  const button = (id: typeof open, name: string, n?: number, kind?: 'in2' | 'wa') => (
+    <button type="button" class="b" aria-expanded={open === id} onClick={() => setOpen(open === id ? '' : id)}>{name}{n !== undefined && <Chip kind={n ? kind : ''}>{n}</Chip>}</button>
+  )
+  return (
+    <div class="r tools" ref={box}>
+      {isAdmin() && button('jobs', 'Jobs', running.length, 'in2')}
+      {isAdmin() && button('alerts', 'Alerts', alerts.length, 'wa')}
+      <button type="button" class="b" onClick={flip} aria-label={dark ? 'Switch to light colors' : 'Switch to dark colors'}>{dark ? 'Light' : 'Dark'}</button>
+      {button('me', 'Account')}
+      {open === 'jobs' && <section class="pn c pop"><h2>Jobs</h2>
+        {!running.length && <p class="mut">Nothing is running.</p>}
+        {running.map((j) => <div key={j.id} class="c tight"><div class="r nw"><b class="fill">{j.title}</b><span class="mut sm">{j.state === 'paused' ? 'Paused' : part(j) === null ? bytes(j.done) : Math.floor(part(j)! * 100) + '%'}</span></div><Bar part={part(j)} label={j.title} />{j.message && <span class="mut sm">{j.message}</span>}</div>)}
+        {finished.length > 0 && <><h3>Finished</h3>{finished.map((j) => <div key={j.id} class="r nw sm"><span class="fill">{j.title}</span><span class="mut">{j.state === 'done' ? 'Done' : j.state === 'failed' ? 'Failed' : 'Cancelled'}</span></div>)}</>}
+        <a href="#/models/downloads">See all downloads</a>
+      </section>}
+      {open === 'alerts' && <section class="pn c pop"><h2>Alerts</h2>{alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>}
+      {open === 'me' && <section class="pn c pop" style={{ maxWidth: '300px' }}>
+        <div><b>{s.session!.user?.name}</b><div class="mut sm">{isAdmin() ? 'Admin' : 'User'}</div></div>
+        <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>Change password</button>
+        <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>
+      </section>}
+      {password && <Dialog title="Change your password" close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}
+    </div>
+  )
+}
+
+export function Alerts() {
+  const { overview } = useStore()
+  return (
+    <div class="rows">{(overview?.alerts ?? []).map((a) => (
+      <div key={a.id} class="r">
+        <div class="grow">{a.level === 'error' && <><Chip kind="er">Problem</Chip> </>}{a.level === 'warning' && <><Chip kind="wa">Warning</Chip> </>}<b>{a.title}</b><p class="mut sm">{a.text}</p></div>
+        <div class="r">{a.link && <button type="button" class="b" onClick={() => go(a.link!)}>Open</button>}<Btn run={async () => { await post('/alerts/' + encodeURIComponent(a.id) + '/dismiss'); await refresh() }}>Dismiss</Btn></div>
+      </div>
+    ))}</div>
+  )
+}
+
+function PowerScreen() {
+  const { power } = useStore()
+  const [down, setDown] = useState(false)
+  useEffect(() => {
+    let seenDown = false
+    const from = Date.now()
+    const t = setInterval(async () => {
+      try {
+        const x = await get<Session>('/session')
+        if (!seenDown && Date.now() - from < 90000) return
+        clearInterval(t)
+        set({ power: null, overview: null, lost: false })
+        setSession(x)
+        if (x.state === 'ready') say('halOS is back')
+      } catch { seenDown = true; setDown(true) }
+    }, 2000)
+    return () => clearInterval(t)
+  }, [])
+  const restart = power === 'restart'
+  return (
+    <main class="gate"><section class="pn c" role="status"><Brand />
+      <h1>{restart ? 'Restarting' : down ? 'This machine is off' : 'Shutting down'}</h1>
+      <p class="mut">{restart ? 'This takes a minute or two. This page opens again by itself.' : down ? 'Press its power button to start it again. This page then opens by itself.' : 'Wait a moment before you unplug it.'}</p>
+      {(restart || !down) && <Bar part={null} label={restart ? 'Restarting' : 'Shutting down'} />}
+    </section></main>
+  )
+}
