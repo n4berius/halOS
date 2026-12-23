@@ -54,7 +54,10 @@ if [ "$what" = install ]; then
   mkdir "$root/boot/efi"; mount "$(part 1)" "$root/boot/efi"
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
-  bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
+  # Started by systemd itself: from a script in a service, as here, SELinux doesn't give bootc the
+  # rights it needs to label the new system.
+  systemd-run --quiet --collect --wait --pipe \
+    /usr/bin/bootc install to-filesystem --source-imgref "$source" --target-imgref "$image" --skip-fetch-check "${args[@]}" "$root"
 
   # The admin account. What the image says about accounts stays as it is.
   system="$(find "$root/ostree/deploy/default/deploy" -mindepth 1 -maxdepth 1 -type d)"

@@ -337,7 +337,9 @@ pub fn job() -> Job {
         "failed" => JobState::Failed,
         _ => JobState::None,
     };
-    let log = run(Command::new("journalctl").args(["-b", "-o", "cat", "-n", "20", "-u", JOB]))
+    // Only what the job itself said, not systemd's lines about it: the reason of a failure is there.
+    let unit = format!("_SYSTEMD_UNIT={JOB}.service");
+    let log = run(Command::new("journalctl").args(["-b", "-o", "cat", "-n", "40", &unit]))
         .unwrap_or_default();
     Job {
         state,
