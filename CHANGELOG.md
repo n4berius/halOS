@@ -1,6 +1,6 @@
 # What's new
 
-## 0.0.3
+## 0.0.4
 
 - Installs from a browser: pick the drive there, and restart when it is done.
 - Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.

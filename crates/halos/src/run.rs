@@ -296,7 +296,7 @@ pub fn boot() -> Result<()> {
         live::tidy();
         (models, vault::open_with_tpm())
     };
-    // Machines installed before 0.0.3 don't have it. No reason to fail a start either.
+    // Machines installed before 0.0.4 don't have it. No reason to fail a start either.
     if !live::is_live()
         && let Err(e) = start_menu()
     {
