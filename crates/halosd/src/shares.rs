@@ -1,0 +1,616 @@
+//! Folders on other machines, over SMB or NFS: which ones, how to sign in, and reading and writing
+//! there. The other machine isn't trusted: nothing on it can lead outside the share.
+
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, ensure};
+use axum::Json;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::StatusCode;
+use halos::system::{random_hex, run, write_file};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, bad, blocking, lock, refuse};
+use crate::auth::Admin;
+use crate::{Body, Shared};
+
+/// How long a share stays connected after somebody last looked at it.
+const IDLE: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Smb,
+    Nfs,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Share {
+    #[serde(default)]
+    pub id: String,
+    pub kind: Kind,
+    pub server: String,
+    pub folder: String,
+    /// SMB only. Nobody: as a guest.
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub domain: String,
+}
+
+impl Share {
+    pub fn name(&self) -> String {
+        format!("{} on {}", self.folder, self.server)
+    }
+
+    /// Takes what people have at hand, such as \\nas\models, and refuses what mount could misread.
+    fn tidy(&mut self) -> Result<()> {
+        let clean = |s: &str| s.trim().replace('\\', "/");
+        self.server = clean(&self.server);
+        self.folder = clean(&self.folder);
+        for start in ["smb:", "nfs:"] {
+            if let Some(rest) = self.server.strip_prefix(start) {
+                self.server = rest.to_owned();
+            }
+        }
+        self.server = self.server.trim_matches('/').to_owned();
+        // The whole address in the first field.
+        if let Some((server, folder)) = self.server.clone().split_once('/') {
+            self.server = server.trim_end_matches(':').to_owned();
+            if self.folder.trim_matches('/').is_empty() {
+                self.folder = folder.to_owned();
+            }
+        }
+        self.folder = self.folder.trim_matches('/').to_owned();
+        self.user = self.user.trim().to_owned();
+        self.domain = self.domain.trim().to_owned();
+        if self.kind == Kind::Nfs {
+            self.user.clear();
+            self.password.clear();
+            self.domain.clear();
+        } else if self.domain.is_empty()
+            && let Some((d, u)) = self.user.clone().split_once('\\')
+        {
+            (self.domain, self.user) = (d.to_owned(), u.to_owned());
+        }
+        let plain = self
+            .server
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c));
+        ensure!(
+            !self.server.is_empty() && plain && !self.server.starts_with(['-', ':']),
+            "write the server as a name or an address, such as nas.local or 192.168.1.20"
+        );
+        ensure!(
+            !self.folder.is_empty() || self.kind == Kind::Nfs,
+            "write the name of the shared folder too"
+        );
+        ensure!(
+            self.folder.split('/').all(|p| p != "..")
+                && !self.folder.chars().any(|c| c.is_control() || c == ','),
+            "that folder name doesn't work here"
+        );
+        for (what, text) in [
+            ("name", &self.user),
+            ("password", &self.password),
+            ("domain", &self.domain),
+        ] {
+            ensure!(
+                !text.chars().any(char::is_control),
+                "the {what} has a character that doesn't work here"
+            );
+        }
+        Ok(())
+    }
+
+    fn source(&self) -> String {
+        // An IPv6 address has colons of its own.
+        let v6 = self.server.matches(':').count() > 1;
+        match self.kind {
+            Kind::Smb => format!("//{}/{}", self.server, self.folder),
+            Kind::Nfs if v6 => format!("[{}]:/{}", self.server, self.folder),
+            Kind::Nfs => format!("{}:/{}", self.server, self.folder),
+        }
+    }
+
+    /// Never with the password: it goes in a file only root can read.
+    fn options(&self, sign_in: Option<&Path>, write: bool) -> String {
+        let mut o = format!(
+            "{},nosuid,nodev,noexec,soft",
+            if write { "rw" } else { "ro" }
+        );
+        match self.kind {
+            Kind::Smb => {
+                o += ",iocharset=utf8,file_mode=0600,dir_mode=0700";
+                match sign_in {
+                    Some(f) => o += &format!(",credentials={}", f.display()),
+                    None => o += ",guest",
+                }
+            }
+            Kind::Nfs => o += ",vers=4,timeo=100,retrans=2",
+        }
+        o
+    }
+
+    /// What mount said, for somebody who only typed an address.
+    fn explain(&self, said: &str) -> anyhow::Error {
+        let has = |all: &[&str]| all.iter().any(|t| said.contains(t));
+        let server = &self.server;
+        if has(&[
+            "could not resolve",
+            "resolve address",
+            "Name or service",
+            "Failed to resolve",
+        ]) {
+            anyhow!(
+                "there is no {server} on this network. Try its address in numbers instead of its name"
+            )
+        } else if self.kind == Kind::Smb
+            && has(&["error(13)", "error(126)", "error(127)", "error(128)"])
+        {
+            if self.user.is_empty() {
+                anyhow!("the server {server} wants a name and a password")
+            } else {
+                anyhow!(
+                    "the server {server} doesn't accept this name and password, or this user may not open {}",
+                    self.folder
+                )
+            }
+        } else if has(&["access denied", "error(13)", "not permitted"]) {
+            anyhow!(
+                "the server {server} doesn't let this machine in. Add this machine's address to those allowed for the share"
+            )
+        } else if has(&["error(2)", "error(6)", "No such file"]) {
+            anyhow!(
+                "the server {server} has no shared folder {}. Capital letters can matter",
+                self.folder
+            )
+        } else if has(&[
+            "error(95)",
+            "error(22)",
+            "rotocol not supported",
+            "requested NFS version",
+        ]) {
+            match self.kind {
+                Kind::Smb => anyhow!(
+                    "the server {server} only speaks an old version of SMB, or the folder is misspelled. Turn on SMB 2 or 3 there"
+                ),
+                Kind::Nfs => {
+                    anyhow!("the server {server} doesn't offer NFS 4. Turn it on there, or use SMB")
+                }
+            }
+        } else if has(&[
+            "timed out",
+            "refused",
+            "o route",
+            "unreachable",
+            "error(11",
+            "is down",
+        ]) {
+            anyhow!(
+                "the server {server} doesn't answer. Check that it is on, and that sharing over {} is turned on there",
+                match self.kind {
+                    Kind::Smb => "SMB",
+                    Kind::Nfs => "NFS",
+                }
+            )
+        } else {
+            let last = said.lines().next().unwrap_or("it gave no reason").trim();
+            anyhow!("the server {server} couldn't be connected: {last}")
+        }
+    }
+
+    fn json(&self) -> Value {
+        json!({ "id": self.id, "name": self.name(), "kind": self.kind, "server": self.server,
+                "folder": self.folder, "user": self.user, "domain": self.domain })
+    }
+}
+
+// ---- A connected share -----------------------------------------------------------------------------
+
+fn base() -> PathBuf {
+    std::env::var("HALOS_SHARES_DIR").map_or("/run/halos/shares".into(), Into::into)
+}
+
+/// A share for as long as this is held.
+#[derive(Debug)]
+pub struct Mounted {
+    dir: PathBuf,
+    root: File,
+}
+
+pub struct Item {
+    pub name: String,
+    pub folder: bool,
+    pub size: u64,
+}
+
+pub fn mount(share: &Share, write: bool) -> Result<Mounted> {
+    let base = base();
+    fs::create_dir_all(&base)?;
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o700))?;
+    let dir = base.join(random_hex(8)?);
+    fs::create_dir(&dir)?;
+    let sign_in = base.join(format!("{}.sign-in", random_hex(8)?));
+    let named = !share.user.is_empty();
+    if named {
+        let mut text = format!("username={}\npassword={}\n", share.user, share.password);
+        if !share.domain.is_empty() {
+            text += &format!("domain={}\n", share.domain);
+        }
+        write_file(&sign_in, text.as_bytes(), 0o600)?;
+    }
+    let kind = match share.kind {
+        Kind::Smb => "cifs",
+        Kind::Nfs => "nfs",
+    };
+    let options = share.options(named.then_some(&sign_in), write);
+    let done = run(Command::new("timeout")
+        .args(["40", "mount", "-t", kind, "-o", &options, "--"])
+        .arg(share.source())
+        .arg(&dir)
+        .env("LC_ALL", "C"));
+    if named {
+        let _ = fs::remove_file(&sign_in);
+    }
+    if let Err(e) = done {
+        let _ = fs::remove_dir(&dir);
+        let said = format!("{e:#}");
+        eprintln!("halosd: {}: {said}", share.name());
+        let said = said.trim_start_matches("timeout failed: ");
+        return Err(if said.is_empty() {
+            share.explain("timed out")
+        } else {
+            share.explain(said)
+        });
+    }
+    match File::open(&dir) {
+        Ok(root) => Ok(Mounted { dir, root }),
+        Err(e) => {
+            unmount(&dir);
+            Err(e).context("this user may not open the shared folder")
+        }
+    }
+}
+
+fn unmount(dir: &Path) {
+    // Lazily: a server that is gone must not hold anything up.
+    if let Err(e) = run(Command::new("umount").arg("-l").arg(dir)) {
+        eprintln!("halosd: {e:#}");
+    }
+    let _ = fs::remove_dir(dir);
+}
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        unmount(&self.dir);
+    }
+}
+
+impl Mounted {
+    #[cfg(test)]
+    pub fn of_folder(dir: &Path) -> Mounted {
+        Mounted {
+            dir: dir.join("nothing-mounted"),
+            root: File::open(dir).unwrap(),
+        }
+    }
+
+    /// Opens something inside. The kernel refuses links and names that lead out of the share: one
+    /// to /etc/shadow would be a file of this machine.
+    fn at(&self, path: &str, flags: i32, mode: u64) -> Result<File> {
+        let path = path.trim_matches('/');
+        let c = CString::new(if path.is_empty() { "." } else { path })?;
+        // SAFETY: open_how is plain numbers, for which zero is a value.
+        let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+        // Not waiting: a pipe with nobody at its other end would hold this up.
+        let more = if flags & libc::O_PATH == 0 {
+            libc::O_NONBLOCK | libc::O_NOCTTY
+        } else {
+            0
+        };
+        how.flags = (flags | libc::O_CLOEXEC | more) as u64;
+        how.mode = mode;
+        how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_MAGICLINKS;
+        // SAFETY: c and how outlive the call, and a descriptor it returns is ours alone.
+        unsafe {
+            let fd = libc::syscall(
+                libc::SYS_openat2,
+                self.root.as_raw_fd(),
+                c.as_ptr(),
+                &how,
+                size_of::<libc::open_how>(),
+            );
+            if fd < 0 {
+                let e = std::io::Error::last_os_error();
+                return Err(e).with_context(|| format!("{path} can't be opened"));
+            }
+            Ok(File::from_raw_fd(fd as i32))
+        }
+    }
+
+    pub fn open(&self, path: &str) -> Result<File> {
+        let f = self.at(path, libc::O_RDONLY, 0)?;
+        ensure!(f.metadata()?.is_file(), "{path} isn't a file");
+        Ok(f)
+    }
+
+    /// Writes a whole file, in place of one with that name. Needs a share mounted for writing.
+    #[allow(dead_code)] // For the backups.
+    pub fn write(&self, path: &str, data: &[u8]) -> Result<()> {
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC;
+        let mut f = self.at(path, flags, 0o600)?;
+        ensure!(f.metadata()?.is_file(), "{path} isn't a file");
+        f.write_all(data)?;
+        f.sync_all().context("the server didn't keep the file")
+    }
+
+    /// What a folder holds, without hidden things and what can't be read.
+    pub fn list(&self, path: &str) -> Result<Vec<Item>> {
+        let dir = self.at(path, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        let mut all = Vec::new();
+        for f in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?.flatten() {
+            let Ok(name) = f.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') || name.chars().any(char::is_control) {
+                continue;
+            }
+            let Ok(kind) = f.file_type() else { continue };
+            let meta = if kind.is_symlink() {
+                self.at(&format!("{path}/{name}"), libc::O_PATH, 0)
+                    .and_then(|f| Ok(f.metadata()?))
+            } else {
+                f.metadata().map_err(Into::into)
+            };
+            let Ok(m) = meta else { continue };
+            // Links to folders could go round in circles.
+            if m.is_file() || (m.is_dir() && !kind.is_symlink()) {
+                all.push(Item {
+                    name,
+                    folder: m.is_dir(),
+                    size: m.len(),
+                });
+            }
+            ensure!(all.len() <= 20000, "this folder holds too much to show");
+        }
+        all.sort_by_key(|i| i.name.to_lowercase());
+        Ok(all)
+    }
+
+    pub fn read(&self, path: &str, most: u64) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.open(path)?.take(most).read_to_end(&mut out)?;
+        Ok(out)
+    }
+}
+
+/// Shares somebody looks at or copies from, with the time of the last use.
+#[derive(Default)]
+pub struct Shares {
+    open: Mutex<BTreeMap<String, (Arc<Mounted>, Instant)>>,
+}
+
+impl Shares {
+    pub fn close(&self, id: &str) {
+        let old = lock(&self.open).remove(id);
+        drop(old);
+    }
+}
+
+pub fn find(app: &App, id: &str) -> Answer<Share> {
+    let all = app.web(|w| w.shares.clone())?;
+    match all.into_iter().find(|s| s.id == id) {
+        Some(s) => Ok(s),
+        None => refuse(
+            StatusCode::NOT_FOUND,
+            "That share isn't connected any more.",
+        ),
+    }
+}
+
+/// The share for reading, connected if it isn't yet.
+pub fn reading(app: &App, id: &str) -> Result<Arc<Mounted>> {
+    let share = find(app, id).map_err(|f| anyhow!(f.1))?;
+    if let Some((m, used)) = lock(&app.shares.open).get_mut(id) {
+        // One whose server went away and came back is dead for good.
+        if m.root.metadata().is_ok() {
+            *used = Instant::now();
+            return Ok(m.clone());
+        }
+    }
+    let m = Arc::new(mount(&share, false)?);
+    let old = lock(&app.shares.open).insert(id.into(), (m.clone(), Instant::now()));
+    drop(old);
+    Ok(m)
+}
+
+/// Lets go of shares nobody uses. Called every half minute.
+pub fn rest(app: &App) {
+    let mut done = Vec::new();
+    {
+        let mut open = lock(&app.shares.open);
+        let idle: Vec<String> = open
+            .iter()
+            .filter(|(_, (m, used))| Arc::strong_count(m) == 1 && used.elapsed() > IDLE)
+            .map(|(id, _)| id.clone())
+            .collect();
+        done.extend(idle.iter().filter_map(|id| open.remove(id)));
+    }
+    drop(done);
+}
+
+/// What an earlier halosd left connected.
+pub fn clean_up() {
+    for f in fs::read_dir(base()).into_iter().flatten().flatten() {
+        if f.path().is_dir() {
+            unmount(&f.path());
+        } else {
+            let _ = fs::remove_file(f.path());
+        }
+    }
+}
+
+// ---- Routes ----------------------------------------------------------------------------------------
+
+type Json_ = Answer<Json<Value>>;
+
+pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let all: Vec<Value> = app.web(|w| w.shares.iter().map(Share::json).collect())?;
+        Ok(Json(json!(all)))
+    })
+    .await
+}
+
+/// Saves a share once it could be opened. With the id of one that is there, in its place.
+pub async fn save(State(app): State<Shared>, _: Admin, Body(mut s): Body<Share>) -> Json_ {
+    blocking(move || {
+        s.tidy().map_err(bad)?;
+        if s.id.is_empty() {
+            s.id = random_hex(6)?;
+        } else {
+            let old = find(&app, &s.id)?;
+            // The page never gets the password, so it can't send it again. It stays with its server.
+            if s.password.is_empty() && (&s.server, &s.user) == (&old.server, &old.user) {
+                s.password = old.password;
+            }
+        }
+        let m = mount(&s, false).map_err(bad)?;
+        m.list("").map_err(bad)?;
+        app.change_web(|w| {
+            match w.shares.iter_mut().find(|x| x.id == s.id) {
+                Some(x) => *x = s.clone(),
+                None => w.shares.push(s.clone()),
+            }
+            Ok(())
+        })?;
+        app.shares.close(&s.id);
+        lock(&app.shares.open).insert(s.id.clone(), (Arc::new(m), Instant::now()));
+        Ok(Json(s.json()))
+    })
+    .await
+}
+
+pub async fn remove(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        if app.jobs.copying_from(&id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "A model is being copied from it. Wait or cancel that first.",
+            );
+        }
+        app.change_web(|w| {
+            w.shares.retain(|s| s.id != id);
+            Ok(())
+        })?;
+        app.shares.close(&id);
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn share(kind: Kind, server: &str, folder: &str) -> Share {
+        Share {
+            id: String::new(),
+            kind,
+            server: server.into(),
+            folder: folder.into(),
+            user: String::new(),
+            password: String::new(),
+            domain: String::new(),
+        }
+    }
+
+    #[test]
+    fn addresses_come_in_many_forms() {
+        for (kind, server, folder, source) in [
+            (Kind::Smb, "\\\\nas\\models", "", "//nas/models"),
+            (
+                Kind::Smb,
+                "smb://nas.local/models/llm/",
+                "",
+                "//nas.local/models/llm",
+            ),
+            (Kind::Smb, " nas ", "/my models/", "//nas/my models"),
+            (Kind::Nfs, "nas:/volume1/models", "", "nas:/volume1/models"),
+            (Kind::Nfs, "nfs://10.0.0.2/volume1", "", "10.0.0.2:/volume1"),
+            (Kind::Nfs, "fd00::2", "/x", "[fd00::2]:/x"),
+        ] {
+            let mut s = share(kind, server, folder);
+            s.tidy().unwrap();
+            assert_eq!(s.source(), source);
+        }
+    }
+
+    #[test]
+    fn nothing_typed_becomes_an_option_of_mount() {
+        for (server, folder) in [
+            ("-o", "x"),
+            ("nas", "x,uid=0"),
+            ("nas", "../x"),
+            ("nas", "x\ny"),
+            ("nas,exec", "x"),
+            ("nas", ""),
+        ] {
+            assert!(share(Kind::Smb, server, folder).tidy().is_err());
+        }
+        let mut s = share(Kind::Smb, "nas", "x");
+        s.user = "HOME\\sam".into();
+        s.password = "a,b".into();
+        s.tidy().unwrap();
+        assert_eq!((s.domain.as_str(), s.user.as_str()), ("HOME", "sam"));
+        assert!(!s.options(Some(Path::new("/run/x")), false).contains("a,b"));
+        s.password = "a\nguest".into();
+        assert!(s.tidy().is_err());
+    }
+
+    #[test]
+    fn nothing_leads_out_of_a_share() {
+        let dir = std::env::temp_dir().join(format!("halos-share-{}", random_hex(4).unwrap()));
+        fs::create_dir_all(dir.join("share/sub")).unwrap();
+        fs::write(dir.join("secret"), "secret").unwrap();
+        fs::write(dir.join("share/sub/model"), "model").unwrap();
+        let link = |to: &str, name: &str| {
+            std::os::unix::fs::symlink(to, dir.join("share").join(name)).unwrap()
+        };
+        link("sub/model", "inside");
+        link("../secret", "outside");
+        link("/etc/hostname", "absolute");
+        link("sub", "folder");
+        let m = Mounted::of_folder(&dir.join("share"));
+        assert_eq!(m.read("inside", 99).unwrap(), b"model");
+        for bad in [
+            "outside",
+            "absolute",
+            "../secret",
+            "sub/../../secret",
+            "sub",
+        ] {
+            assert!(m.open(bad).is_err(), "{bad}");
+        }
+        let names: Vec<String> = m.list("").unwrap().into_iter().map(|i| i.name).collect();
+        assert_eq!(names, ["inside", "sub"]);
+        m.write("sub/new", b"x").unwrap();
+        assert!(m.write("outside", b"x").is_err());
+        assert_eq!(fs::read(dir.join("secret")).unwrap(), b"secret");
+        std::mem::forget(m);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

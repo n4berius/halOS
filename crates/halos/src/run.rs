@@ -82,7 +82,18 @@ pub fn install(e: &Engine) -> Result<()> {
 pub fn start(id: &str) -> Result<()> {
     let e = find(id)?;
     let mut conf = config::load()?;
-    let choice = conf.engines.get(id).cloned().unwrap_or_default();
+    let mut choice = conf.engines.get(id).cloned().unwrap_or_default();
+    // Gone while the IOMMU is off. The main model works without it.
+    if let Some(npu) = &e.npu
+        && !choice.npu_models.is_empty()
+        && !npu.devices.iter().all(|d| Path::new(d).exists())
+    {
+        println!(
+            "The NPU isn't available now, so {} starts without its models",
+            e.name
+        );
+        choice.npu_models.clear();
+    }
     let m = unit::chosen_model(&e, &choice)?;
     for m in m.into_iter().chain(e.npu_files_for(&choice.npu_models)?) {
         ensure!(

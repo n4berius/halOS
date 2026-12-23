@@ -333,6 +333,17 @@ class Handler(BaseHTTPRequestHandler):
         if urlsplit(self.path).path != "/_fake":
             return self.fail(404, "Not Found")
         try:
+            told = json.loads(body or b"{}")
+            # {"publish": repository}: a new version of its main file. {"touch": repository}: only a new commit.
+            for what in ("publish", "touch"):
+                r = self.server.repos.get(told.pop(what, None))
+                if r:
+                    r.sha = hashlib.sha1(r.sha.encode()).hexdigest()
+                    if what == "publish":
+                        path = next(p for p, f in r.files.items() if isinstance(f, Big))
+                        old = r.files[path]
+                        r.files[path] = Big(f"{old.seed}+", old.size, old.header)
+            body = json.dumps(told)
             new = {k.replace("-", "_"): int(v) for k, v in json.loads(body or b"{}").items()}
         except (ValueError, AttributeError):
             return self.fail(400, "Send a JSON object of numbers")

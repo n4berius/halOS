@@ -150,6 +150,15 @@ check() { # stage
   wait_off 180 "$1"
 }
 
+iommu() { # stage
+  echo "=== iommu-$1"
+  vm "iommu-$1"
+  signed_in "iommu-$1"
+  send "$here/iommu.sh"
+  root bash /tmp/iommu.sh "$1"
+  root systemctl poweroff || true
+  wait_off 180 "iommu-$1"
+}
 old_system old-system
 on_display install-display
 in_browser install false true
@@ -159,4 +168,6 @@ check restarted
 # The password isn't set again after this: it comes back with the settings.
 in_browser reinstall true false
 check reinstalled
+if grep -q AuthenticAMD /proc/cpuinfo; then iommu change; iommu off; iommu on
+else echo "skip  turning the IOMMU off: this machine has no AMD processor"; fi
 echo "All of it works."

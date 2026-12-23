@@ -4,6 +4,7 @@ mod app;
 mod auth;
 mod backup;
 mod chats;
+mod copies;
 mod dns;
 mod engines;
 mod estimate;
@@ -11,6 +12,7 @@ mod gateway;
 mod health;
 mod https;
 mod hub;
+mod iommu;
 mod jobs;
 mod live;
 mod loom;
@@ -18,7 +20,9 @@ mod machine;
 mod mail;
 mod models;
 mod network;
+mod newer;
 mod recovery;
+mod shares;
 mod speed;
 mod updates;
 
@@ -112,6 +116,7 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
         .route("/updates/{id}/install", post(updates::install))
@@ -130,7 +135,15 @@ fn routes(app: Shared) -> Router {
         .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
+        .route("/models/check", post(newer::check))
         .route("/models/{id}", delete(models::remove))
+        .route("/models/{id}/update", post(newer::update))
+        .route("/models/{id}/back", post(newer::back))
+        .route("/models/{id}/previous", delete(newer::forget))
+        .route("/shares", get(shares::get).put(shares::save))
+        .route("/shares/{id}", delete(shares::remove))
+        .route("/shares/{id}/files", get(copies::browse))
+        .route("/shares/{id}/copy", post(copies::begin))
         .route("/engines/{id}", get(engines::get))
         .route("/engines/{id}/estimate", post(engines::estimate_route))
         .route("/engines/{id}/config", put(engines::set_config))
@@ -259,6 +272,7 @@ async fn main() -> Result<()> {
         if start.env.fake_files {
             wait_for_stand_in(&start);
         }
+        shares::clean_up();
         engines::first_look(&start);
         jobs::load(&start);
         if let Err(e) = https::load(&start) {
@@ -290,7 +304,7 @@ async fn main() -> Result<()> {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };
         std::thread::sleep(Duration::from_secs(wait));
-        for r in [updates::look(a), loom::look(a)] {
+        for r in [updates::look(a), loom::look(a), newer::look(a)] {
             if let Err(e) = r {
                 eprintln!("halosd: {e:#}");
             }
@@ -309,7 +323,10 @@ async fn main() -> Result<()> {
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
-    every(&app, Duration::from_secs(30), |a| a.tidy());
+    every(&app, Duration::from_secs(30), |a| {
+        a.tidy();
+        shares::rest(a);
+    });
 
     let l = listen("HALOS_LISTEN", 80).await?;
     println!("halosd: listening on {}", l.local_addr()?);

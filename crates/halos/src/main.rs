@@ -2,7 +2,7 @@
 //!
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
-use halos::{config, engine, live, menu, model, power, run, system, update, vault};
+use halos::{config, engine, iommu, live, menu, model, power, run, system, update, vault};
 
 use std::process::ExitCode;
 
@@ -24,6 +24,7 @@ halos runs AI engines on this machine. Most commands need sudo.
   halos update download                  download it, and change nothing yet
   halos update apply ['2026-12-24 03:00']   restart into it, now or at a time
   halos update back                      restart into the version before
+  halos iommu [on|off]                   off reads prompts faster, but ends the NPU. Needs a restart
   halos power                            the performance mode, and the watts in use
   halos power <mode>                     low-power, balanced or performance
   halos key                              show the API key apps use
@@ -155,6 +156,12 @@ fn command(args: &[&str]) -> Result<()> {
             config::save(&c)?;
             println!("The machine runs in {} mode", mode.name());
         }
+        ["iommu"] => println!("{}", serde_json::to_string_pretty(&iommu::status()?)?),
+        ["iommu", choice @ ("on" | "off")] => {
+            iommu::set(*choice == "off")?;
+            println!("The machine starts with the IOMMU {choice} from its next restart on");
+        }
+        ["iommu", "restart"] => iommu::restart()?,
         ["key"] => {
             let key = config::load()?.api_key;
             ensure!(

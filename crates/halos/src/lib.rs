@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod config;
 pub mod engine;
+pub mod iommu;
 pub mod live;
 pub mod menu;
 pub mod model;

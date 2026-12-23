@@ -43,7 +43,7 @@ const world = () => ({
 })
 let w = world()
 
-const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', format: c.format, tags: c.tags })
+const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', update: null, updating: false, previous: null, repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', format: c.format, tags: c.tags })
 function scene(name: string) {
   w = world()
   w.scene = name
@@ -51,7 +51,7 @@ function scene(name: string) {
   w.password = true
   w.user = { name: 'halos_admin', role: 'admin' }
   if (name === 'empty') return
-  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', format: 'native', tags: [] }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', format: 'native', tags: [] }]
+  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', update: null, updating: false, previous: null, repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', format: 'native', tags: [] }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', update: null, updating: false, previous: null, repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', format: 'native', tags: [] }]
   w.image = true
   const m = name === 'loom' ? CATALOG[3] : CATALOG[0]
   w.config = { model: m.id, values: { HALOGEN_KV_SLOTS: '2' }, extra: { HALOGEN_KEEPALIVE_TIMEOUT: '300' }, mode: 'both', npu_models: ['npu-embed'] }
@@ -101,7 +101,7 @@ function step() {
     if (j.kind === 'image') { w.image = true; start() }
     else if (!w.installed.some((m) => m.id === j.model)) {
       const c = CATALOG.find((x) => x.id === j.model), n = NPU.find((x) => x[0] === j.model)
-      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', format: 'native', tags: [] })
+      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', update: null, updating: false, previous: null, repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', format: 'native', tags: [] })
     }
   }
   if (w.engine.state === 'starting' && Date.now() - w.engine.at > 5000) Object.assign(w.engine, { state: 'running', message: '', since: now() })

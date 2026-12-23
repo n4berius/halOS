@@ -11,9 +11,10 @@
 //   E2E_HEADED=1                     show the browser
 'use strict'
 const { chromium } = require('playwright')
-const { spawn } = require('child_process')
+const { execFileSync, spawn } = require('child_process')
 const fs = require('fs')
 const net = require('net')
+const os = require('os')
 const path = require('path')
 
 const PASSWORD = 'correct horse battery'
@@ -108,8 +109,16 @@ async function startAll(more = {}) {
   return { base: 'http://127.0.0.1:' + port, hf: 'http://127.0.0.1:' + hf, stop, log: () => lines.join('').slice(-4000) }
 }
 
+// A pretend NAS with a few models. See dev/bin/mount.
+function nas() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'halos-nas-'))
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+  execFileSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import shares_test; shares_test.fill(sys.argv[2])', __dirname, path.join(dir, 'nas')], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
+  return dir
+}
+
 async function main() {
-  let own = process.env.E2E_BASE ? null : await startAll()
+  let own = process.env.E2E_BASE ? null : await startAll({ FAKE_SHARES: nas() })
   const base = process.env.E2E_BASE || own.base
   const hf = process.env.E2E_HF || own?.hf
   const speed = async (rate) => { if (hf) await fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify({ rate }) }) }
@@ -260,6 +269,68 @@ async function main() {
         check(reply.includes(`${SETTING}=${value}`), 'The engine itself reports other settings: ' + reply)
       })
     }
+
+    await step('Turn the IOMMU off later, then not after all', async () => {
+      await page.goto(base + '/#/engines/halogen/hardware')
+      const card = page.getByRole('button', { name: /IOMMU off/ })
+      await card.click()
+      await visible(dialog(page).getByText(/Less protection/))
+      await shot('iommu-dialog')
+      await dialog(page).getByRole('radio', { name: 'Restart at a time I choose' }).check()
+      await at.dialogOk(page, 'Restart later').click()
+      await visible(page.getByText('The IOMMU is turned off at the next restart of the machine.'))
+      await shot('iommu-waits')
+      await button(page, 'Don’t change it').click()
+      await page.getByText('The IOMMU is turned off at the next restart').waitFor({ state: 'detached' })
+      check(await card.getAttribute('aria-pressed') === 'false', 'The IOMMU should still be on')
+    })
+
+    if (own) await step('Copy a model from a share, after a wrong password', async () => {
+      await page.goto(base + '/#/models/share')
+      await button(page, 'Connect a share').click()
+      await dialog(page).getByLabel('Server').fill('nas')
+      await dialog(page).getByLabel('Shared folder').fill('llm')
+      await dialog(page).getByLabel(/^Name/).fill('tester')
+      await dialog(page).getByLabel(/^Password/).fill('wrong')
+      await at.dialogOk(page, 'Connect').click()
+      await visible(dialog(page).getByText(/doesn't accept this name and password/))
+      await shot('share-refused')
+      await dialog(page).getByLabel(/^Password/).fill('secret')
+      await at.dialogOk(page, 'Connect').click()
+      await visible(page.getByRole('heading', { name: 'llm on nas' }))
+      await visible(button(page, 'My tune'))
+      await shot('share-top')
+      await button(page, 'My tune').click()
+      await visible(button(page, /^Copy /))
+      await shot('share-model')
+      await button(page, /^Copy /).click()
+      await visible(at.finished(at.card(page, 'qwen38-27b-ht4')), 60)
+      await shot('share-copied')
+    })
+
+    if (own) await step('A newer version of a model: update it, then go back', async () => {
+      const fake = (body) => fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify(body) })
+      const repo = 'loom-examples/Qwen3-4B-loom'
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('searchbox').fill(repo)
+      await button(page, 'Search').click()
+      await button(page, /^Download/).click()
+      await visible(at.finished(at.card(page, 'Qwen3-4B-loom')), 60)
+      await fake({ publish: repo })
+      await page.goto(base + '/#/models/installed')
+      await button(page, 'Check for newer versions').click()
+      await button(page, 'Update Qwen3-4B-loom').click()
+      await visible(dialog(page).getByText(/to download/))
+      await shot('model-update')
+      await at.dialogOk(page, 'Download').click()
+      await visible(at.finished(at.card(page, 'Qwen3-4B-loom, newer version')), 60)
+      await page.goto(base + '/#/models/installed')
+      await visible(page.getByText(/The version before is still here/))
+      await shot('model-updated')
+      await button(page, 'Go back to the earlier Qwen3-4B-loom').click()
+      await at.dialogOk(page, 'Go back').click()
+      await visible(button(page, 'Update Qwen3-4B-loom'))
+    })
 
     await step('Create an API key', async () => {
       await at.nav(page, 'Credentials').click()

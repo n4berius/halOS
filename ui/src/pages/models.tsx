@@ -4,7 +4,9 @@ import { use } from '../engine'
 import { bytes, gib, num, plain } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
-import { Bar, Btn, Chip, Fit, MemoryMap, Segments, Tabs, Wait, left, part } from '../ui'
+import { FromShare } from './shares'
+import { WhenFields, seconds } from './updates'
+import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, Segments, Tabs, Wait, left, part } from '../ui'
 
 const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -18,13 +20,13 @@ export async function download(body: { catalog: string } | { source: string; rep
 
 export function ModelsPage({ sub }: { sub: string[] }) {
   const { overview } = useStore()
-  const tab = ['recommended', 'installed', 'find', 'downloads'].includes(sub[0]) ? sub[0] : 'recommended'
+  const tab = ['recommended', 'installed', 'find', 'share', 'downloads'].includes(sub[0]) ? sub[0] : 'recommended'
   const { data, error, reload } = useGet<Models>('/models', modelsWatch(overview))
   const busy = activeJobs(overview).filter((j) => j.kind === 'model').length
   return (
     <>
-      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
-      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'find' ? <Find free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
+      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'From a share'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
+      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare free={data?.disk.free ?? Infinity} /> : tab === 'find' ? <Find free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
     </>
   )
@@ -74,6 +76,13 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const { overview } = useStore()
   const now = theEngine(overview)
   const d = data.disk
+  const [updating, setUpdating] = useState<InstalledModel | null>(null)
+  const path = (m: InstalledModel) => '/models/' + encodeURIComponent(m.id)
+  const check = async () => {
+    const { found } = await post<{ found: number }>('/models/check')
+    reload()
+    say(found ? plain(found, 'model') + ' with a newer version' : 'Every model is up to date')
+  }
   return (
     <section class="pn c">
       <div class="r"><h2>Room for models</h2><span class="sp" /><span class="mut">{bytes(d.free)} free of {bytes(d.total)}</span></div>
@@ -83,17 +92,46 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <thead><tr><th scope="col" style={{ width: '42%' }}>Model</th><th scope="col">Size on disk</th><th scope="col">Source</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
           <tbody>{data.installed.map((m) => (
             <tr key={m.id}>
-              <th scope="row">{m.name}{m.kind === 'npu' && <> <Chip>NPU helper</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}</th>
-              <td data-l="Size on disk">{bytes(m.size)}</td><td data-l="Source">{{ huggingface: 'Hugging Face', openface: 'OpenFace', local: 'This machine' }[m.source]}</td>
+              <th scope="row">{m.name}{m.update && !m.updating && <> <Chip kind="in2">Newer version</Chip></>}{m.kind === 'npu' && <> <Chip>NPU helper</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}
+                {m.previous !== null && !m.updating && <div class="r sm" style={{ fontWeight: 400, gap: '4px 14px' }}><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
+                  <button type="button" class="b s" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
+                  <button type="button" class="b s" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}</th>
+              <td data-l="Size on disk">{bytes(m.size)}</td><td data-l="Source">{{ huggingface: 'Hugging Face', openface: 'OpenFace', local: 'A share' }[m.source]}</td>
               <td><div class="r nw">
+                {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
                 {m.in_use ? <Chip kind="ok">In use</Chip> : m.kind === 'npu' ? <a class="b" href="#/engines/halogen/hardware">Set up</a> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
-                {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can download it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/models/' + encodeURIComponent(m.id)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
+                {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/models/' + encodeURIComponent(m.id)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
               </div></td>
             </tr>
           ))}</tbody>
         </table></div>
       )}
+      {data.installed.length > 0 && <div class="r"><p class="mut sm grow">halOS looks for newer versions twice a day. Nothing updates by itself.</p><Btn busy="Checking" run={check}>Check for newer versions</Btn></div>}
+      {updating?.update && <UpdateModel m={updating} free={d.free} close={() => setUpdating(null)} />}
     </section>
+  )
+}
+
+function UpdateModel({ m, free, close }: { m: InstalledModel; free: number; close: () => void }) {
+  const { overview } = useStore()
+  const [at, setAt] = useState<string | null>(null)
+  const runs = m.in_use && ['running', 'starting'].includes(theEngine(overview)?.state ?? '')
+  const { download, changes } = m.update!
+  const run = async () => {
+    await post(`/models/${encodeURIComponent(m.id)}/update`, runs && at ? { at: seconds(at) } : {})
+    close()
+    await refresh()
+    go('/models/downloads')
+  }
+  return (
+    <Dialog title={'Update ' + m.name} close={close}>
+      <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {changes && <a href={changes} target="_blank" rel="noreferrer">See the changes</a>}</p>
+      {download > free ? <><p class="note wa">There is not enough room on the drive. {bytes(free)} is free. Delete a model you no longer use first.</p><div class="r"><button type="button" class="b" onClick={close}>Close</button></div></> : (
+        <Form ok={!runs ? 'Download' : at ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
+          {runs && <><p>The engine restarts to use it, so replies being written then stop.</p><WhenFields now="Restart as soon as it is downloaded" at={at} set={setAt} /></>}
+        </Form>
+      )}
+    </Dialog>
   )
 }
 
@@ -111,10 +149,10 @@ function Downloads({ models }: { models: Models | null }) {
       const p = part(j)
       return (
         <section key={j.id} class="pn c">
-          <div class="r"><div class="r grow"><h2>{j.title}</h2><Chip kind={JOB[j.state][1]}>{JOB[j.state][0]}</Chip></div>
+          <div class="r"><div class="r grow"><h2>{j.title}</h2><Chip kind={JOB[j.state][1]}>{j.copy && j.state === 'running' ? 'Copying' : JOB[j.state][0]}</Chip></div>
             {j.kind === 'model' && j.state === 'running' && <Btn busy="Pausing" run={act(j, 'pause')}>Pause</Btn>}
             {j.kind === 'model' && (j.state === 'paused' || j.state === 'failed') && <Btn kind="p" busy="Resuming" run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
-            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: 'Cancel this download?', text: 'The part that is already here is deleted.', ok: 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
+            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
             {m?.kind === 'main' && m.engine && (m.in_use ? <Chip kind="ok">In use</Chip> : <Btn kind="p" busy="Starting" run={() => use(m, theEngine(overview))}>Use this model</Btn>)}
             {m?.kind === 'npu' && <a class="b p" href="#/engines/halogen/hardware">Set up</a>}
             {!live && <Btn run={async () => { await api('DELETE', '/jobs/' + encodeURIComponent(j.id)); await refresh() }}>Clear</Btn>}

@@ -83,6 +83,8 @@ h1:focus { outline: none; }
 .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .box { padding: 12px; background: var(--bg); border-radius: var(--radius-s); }
 .err { color: var(--er); font-weight: 600; }
+.lk { padding: 6px 0; border: 0; background: none; color: var(--ac); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; overflow-wrap: anywhere; }
+.files { margin: 0; padding: 0; list-style: none; columns: 260px; }
 .note { padding: 12px 14px; border-radius: var(--radius-s); background: var(--acs); }
 .note.wa { background: var(--wab); color: var(--wa); }
 .note.er { background: var(--erb); color: var(--er); }

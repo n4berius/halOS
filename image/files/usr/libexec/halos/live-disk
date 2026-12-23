@@ -25,9 +25,10 @@ cleanup() {
 trap cleanup EXIT
 
 # The USB drive carries the image, so an install needs no internet. If it was unplugged, the image
-# comes from the network.
+# comes from the network. A network start doesn't use a drive that is plugged in by chance: it may
+# hold an older version.
 carried=/dev/disk/by-partlabel/halos-image
-if [ "$what" = install ] && [ -e "$carried" ]; then
+if [ "$what" = install ] && grep -qw root=live:PARTLABEL=halos-live /proc/cmdline && [ -e "$carried" ]; then
   mkdir "$work/image"
   mount -o ro "$carried" "$work/image"
   source="oci:$work/image:edge"
