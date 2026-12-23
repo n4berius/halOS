@@ -1,0 +1,33 @@
+name: Debug
+on: { push: { branches: [claude/project-thread-fqkujl] } }
+permissions: { contents: read, packages: read }
+jobs:
+  t:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { fix: [none, direct] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass mtools
+          pipx install virt-firmware==26.12.1
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      - run: |
+          sudo podman pull ghcr.io/n4berius/halos:edge
+          [ ${{ matrix.fix }} = none ] || cp image/files/usr/libexec/halos/live-disk /tmp/live-disk
+          printf 'FROM ghcr.io/n4berius/halos:edge\n%s\n' "$([ ${{ matrix.fix }} = none ] || echo 'COPY image/files/usr/libexec/halos/live-disk /usr/libexec/halos/live-disk')" > /tmp/C
+          sudo podman build -t ghcr.io/n4berius/halos:edge -f /tmp/C .
+          sudo -E netboot/build.sh http://10.0.2.2:8000
+          sudo chown -R "$USER" output
+          sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3
+          sudo podman push --tls-verify=false ghcr.io/n4berius/halos:edge localhost:5000/halos:edge
+      - run: |
+          # Only the starts that matter here.
+          sed -i '/^  from_usb usb; /,/^  else echo "FAIL  the disk was written to"; failed=1; fi$/d' tests/netboot/run.sh
+          sed -i 's/^failed=0$/failed=0; ls -Z \/usr\/bin\/bootc \/usr\/bin\/ostree \/usr\/bin\/halos; ps -eZ | grep halos; systemd-run -q --wait --pipe bash -c "id -Z"/' tests/netboot/check.sh
+          sed -i 's/^if \[ "$failed" = 1 \]; then$/journalctl -b -u halos-live-job -o cat --no-pager; journalctl -b --no-pager -t bootc; &/' tests/netboot/check.sh
+          tests/netboot/run.sh output/netboot test-output usb

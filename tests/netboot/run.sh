@@ -103,7 +103,7 @@ s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"device_del s
   if [ "$(du -k "$out/usb-disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
   else echo "FAIL  the disk was written to"; failed=1; fi
   from_usb usb-keep; check usb-keep keep; off usb-keep
-  from_usb usb-install; check usb-install install; off usb-install
+  from_usb usb-install; check usb-install 'install web'; off usb-install
   disk=usb-disk.img vm usb-installed OVMF_CODE_4M.secboot.fd vars-2023.fd -nic "user,model=virtio-net-pci,$ports"
   check usb-installed installed; off usb-installed
 }

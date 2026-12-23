@@ -40,7 +40,7 @@ export function LivePanel() {
       {data.in_memory
         ? <p class="lead"><b>A restart loses your models and settings.</b> They are in memory, which models you download also take up. Keep them on a drive, or install halOS.</p>
         : <p class="mut lead">Your models and settings are on the drive {data.disk} and stay after a restart. halOS itself still starts from the network or the USB drive until you install it.</p>}
-      {state === 'failed' && <div class="note er" role="alert"><b>{job.what === 'install' ? 'halOS was not installed.' : 'Models and settings were not moved.'}</b>{job.log.filter((l) => l.trim()).slice(-4).map((l, i) => <div key={i} class="sm">{l}</div>)}</div>}
+      {state === 'failed' && <div class="note er" role="alert"><b>{job.what === 'install' ? 'halOS was not installed.' : 'Models and settings were not moved.'}</b>{job.log.filter((l) => l.trim()).slice(-12).map((l, i) => <div key={i} class="sm">{l}</div>)}</div>}
       <div class="r">
         <button type="button" class="b p" onClick={() => setOpen('install')}>Install halOS</button>
         {data.in_memory && <button type="button" class="b" onClick={() => setOpen('keep')}>Keep models and settings on a drive</button>}

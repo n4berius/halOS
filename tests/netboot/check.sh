@@ -1,9 +1,9 @@
 #!/bin/bash
-# Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure
+# Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure [web]
 # Functions that only run inside ok look unused. The number depends on the version.
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
-stage="$1"
+stage="$1" how="${2:-}"
 failed=0
 ok() { # description, shell command
   local out
@@ -20,7 +20,7 @@ web() { # path, JSON to send
 }
 web_job_done() {
   local said=""
-  for _ in $(seq 60); do
+  for _ in $(seq 240); do
     said="$(web live)"
     case "$(jq -r .job.state <<< "$said" 2> /dev/null)" in done) return 0 ;; failed) break ;; esac
     sleep 2
@@ -74,9 +74,16 @@ case "$stage" in
     ;;
   install)
     # The test's registry in place of ghcr.io.
-    printf '[[registry]]\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
-    answers disk=vda keep=yes password=vm-test-password source=docker://10.0.2.2:5000/halos:edge
-    ok "halOS installs itself" "halos live install /run/halos/answers"
+    printf '[[registry]]\nprefix = "ghcr.io/n4berius"\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
+    if [ "$how" = web ]; then
+      ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
+      ok "the web UI starts an install" "web live/begin '{\"what\":\"install\",\"disk\":\"vda\",\"keep\":true,\"erase\":false,\"password\":\"vm-test-password\"}'"
+      ok "halOS installs itself" "web_job_done"
+    else
+      # In a service, as the display's menu is. That gets other rights from SELinux than a sign-in.
+      answers disk=vda keep=yes password=vm-test-password
+      ok "halOS installs itself" "systemd-run -q --wait --pipe halos live install /run/halos/answers"
+    fi
     ok "no file system of it stays mounted" "! lsblk -nro MOUNTPOINTS /dev/vda3 | grep ."
     ;;
   installed)
