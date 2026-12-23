@@ -77,8 +77,8 @@ off() { # name of the logs
 
 from_net memory; check memory memory; off memory
 # 200 GB of nothing: a file without a single written block.
-[ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ] && echo "ok    the disk is untouched" \
-  || { echo "FAIL  the disk was written to: $(du -k "$out/disk.img")"; filefrag -v "$out/disk.img" | head; failed=1; }
+if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
+else echo "FAIL  the disk was written to"; filefrag -v "$out/disk.img" | head; failed=1; fi
 
 from_net keep; check keep keep; off keep
 from_net kept; check kept kept; off kept
