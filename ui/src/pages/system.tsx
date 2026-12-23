@@ -4,7 +4,7 @@ import { duration } from '../format'
 import { ask, refresh, set, useGet, useStore } from '../store'
 import { Btn, Chip, Copy, Dialog, Tabs, Wait } from '../ui'
 import { Account } from './account'
-import { BackupPanel } from './backup'
+import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
@@ -33,6 +33,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
         {tab === 'backup' && <>
           <Recovery name={name} />
           <BackupPanel name={name} />
+          <AutoBackupPanel />
           <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
         </>}
       </div>
@@ -102,8 +103,8 @@ function Recovery({ name }: { name: string }) {
       <div class="r">
         <div class="grow"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
         {data.made
-          ? <><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => ask({ title: 'Create a new recovery key?', text: 'The one you saved before stops working.', ok: 'Create', run: make })}>Create a new one</button></>
-          : <><Chip kind="wa">Not created yet</Chip><Btn kind="p" busy="Creating" run={make}>Create recovery key</Btn></>}
+          ? <div class="r"><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => ask({ title: 'Create a new recovery key?', text: 'The one you saved before stops working.', ok: 'Create', run: make })}>Create a new one</button></div>
+          : <div class="r"><Chip kind="wa">Not created yet</Chip><Btn kind="p" busy="Creating" run={make}>Create recovery key</Btn></div>}
       </div>
       {key && (
         <Dialog title="Save your recovery key now" close={() => setKey('')}>

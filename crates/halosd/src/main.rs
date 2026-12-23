@@ -2,6 +2,7 @@
 
 mod app;
 mod auth;
+mod autosave;
 mod backup;
 mod chats;
 mod copies;
@@ -97,6 +98,11 @@ fn routes(app: Shared) -> Router {
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))
+        .route(
+            "/backup/auto",
+            get(autosave::get).put(autosave::set).delete(autosave::off),
+        )
+        .route("/backup/auto/run", post(autosave::run_now))
         .route(
             "/backup/restore",
             post(backup::restore).layer(DefaultBodyLimit::max(32 << 20)),
@@ -300,6 +306,11 @@ async fn main() -> Result<()> {
         updates::note_power(a);
     });
     every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
+    every(&app, Duration::from_secs(5 * 60), |a| {
+        // First, so that the network has time to come up.
+        std::thread::sleep(Duration::from_secs(60));
+        autosave::look(a);
+    });
     every(&app, Duration::from_secs(12 * 3600), |a| {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };

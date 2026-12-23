@@ -297,6 +297,10 @@ export interface InstalledModel {
 // GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
 export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
 export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
+// GET /api/backup/auto -> AutoBackup, or {share: ""} while they are off   PUT /api/backup/auto AutoBackupForm -> AutoBackup (kept once a first backup worked)
+// POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
+export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
+export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
 // GET /api/shares/{id}/files?path= -> ShareFolder
 export interface ShareFolder {
   folders: string[]

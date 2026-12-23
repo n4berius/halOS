@@ -488,6 +488,15 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system/alerts",
         );
     }
+    if let Some(why) = crate::autosave::problem(app) {
+        add(
+            format!("backup-{}", short_hash(&why)),
+            "warning",
+            "The settings backup failed".into(),
+            format!("{why} halOS tries again every hour."),
+            "/system/backup",
+        );
+    }
     if crate::recovery::made(app) == Some(false) {
         add(
             "recovery-key".into(),

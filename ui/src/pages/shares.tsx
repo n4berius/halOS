@@ -32,7 +32,7 @@ export function FromShare({ free }: { free: number }) {
   )
 }
 
-function Connect({ old, close, done }: { old: Share | null; close: () => void; done: (s: Share) => void }) {
+export function Connect({ old, close, done }: { old: Share | null; close: () => void; done: (s: Share) => void }) {
   const [f, setF] = useState<ShareForm>(old ? { ...old, password: '' } : { kind: 'smb', server: '', folder: '', user: '', password: '' })
   const set = (k: keyof ShareForm) => (e: { currentTarget: HTMLInputElement }) => setF({ ...f, [k]: e.currentTarget.value })
   const kind = (k: Share['kind'], name: string, text: string) => (

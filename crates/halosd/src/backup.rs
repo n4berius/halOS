@@ -223,6 +223,12 @@ pub struct Make {
     password: String,
 }
 
+/// The file as it is saved.
+pub fn sealed(app: &App, password: &str) -> Answer<Vec<u8>> {
+    let s = seal(&collect(app)?, password)?;
+    Ok(serde_json::to_vec(&s).map_err(anyhow::Error::from)?)
+}
+
 pub async fn make(
     State(app): State<Shared>,
     _: Admin,
