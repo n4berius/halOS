@@ -179,12 +179,13 @@ let_go() {
 }
 # Erases nothing until all of the disk is free.
 empty_disk() {
-  local try p parts left said
+  local try p parts left said why
   parts="$(lsblk -nrpo KNAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1 }')"
   for try in 1 2 3 4 5; do
     said="$(let_go 2>&1)"
     left=""
-    for p in $parts "/dev/$disk"; do left+="$(wipefs --no-act -aq "$p" 2>&1)"; done
+    # By its result: it also says something when all is well.
+    for p in $parts "/dev/$disk"; do why="$(wipefs --no-act -aq "$p" 2>&1)" || left+="$why"$'\n'; done
     [ -n "$left" ] || break
     sleep "$try"
   done
