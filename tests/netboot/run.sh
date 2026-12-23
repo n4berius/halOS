@@ -85,8 +85,7 @@ check installed installed; off installed
 
 # The same with Secure Boot on: iPXE's signed loader, then Fedora's, then the kernel.
 curl -fsSL --retry 3 "$ipxe" | tar -xz -C "$out/sb"
-find "$out/sb" -type f | sort > "$out/sb.log"
-shim="$(find "$out/sb" -path '*x86_64-sb*' -name '*shim*.efi' | grep -v snponly | head -n 1)"
+shim="$out/sb/ipxeboot/x86_64-sb/ipxe-shim.efi"
 cat > "$(dirname "$shim")/autoexec.ipxe" <<S
 #!ipxe
 dhcp
