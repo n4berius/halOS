@@ -2,7 +2,7 @@ name: Image
 # Checks the code, builds the system and its USB installer, and installs it in a virtual machine.
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     paths-ignore: ["**.md"]
   workflow_dispatch:
 

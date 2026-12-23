@@ -1,0 +1,19 @@
+name: Halogen record
+# Prints the list of NPU models, with their files and hashes, that a Halogen container carries.
+# scripts/halogen-npu.py turns it into the npu part of engines/halogen.json.
+on:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/halogen-record.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker run --rm --network=none --entrypoint cat "$(jq -r .image engines/halogen.json)" /opt/halogen/npu/models.txt
