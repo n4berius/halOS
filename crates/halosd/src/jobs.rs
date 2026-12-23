@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::fs;
-use std::os::unix::fs::chown;
+use std::os::unix::fs::lchown;
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -499,6 +499,10 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     j.total.store(plan.total, Ordering::Relaxed);
     j.done.store(0, Ordering::Relaxed);
     let e = app.engine(&plan.engine)?;
+    for m in &plan.models {
+        m.check(&e)
+            .with_context(|| format!("{} can't be downloaded safely", m.name))?;
+    }
     let hub = hub(app);
     let token = crate::auth::token(app);
     let models = &app.env.models;
@@ -576,11 +580,12 @@ fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
     if app.env.dev() {
         return Ok(());
     }
-    chown(path, Some(ENGINE_ID), Some(ENGINE_ID))?;
+    // Never through a link: that account could have made one.
+    lchown(path, Some(ENGINE_ID), Some(ENGINE_ID))?;
     if let Some(parent) = path.parent().filter(|p| *p != app.env.models) {
-        chown(parent, Some(ENGINE_ID), Some(ENGINE_ID))?;
+        lchown(parent, Some(ENGINE_ID), Some(ENGINE_ID))?;
     }
-    if path.is_dir() {
+    if fs::symlink_metadata(path)?.is_dir() {
         for f in fs::read_dir(path)? {
             give_to_engine(app, &f?.path())?;
         }

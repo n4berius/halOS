@@ -532,17 +532,22 @@ pub struct LoginForm {
     password: String,
 }
 
-pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
-    // One at a time, and a wrong one takes a second: guessing gets nowhere.
+/// One at a time, and a wrong one takes a second: guessing gets nowhere.
+async fn try_password(app: &Shared, name: &str, password: String) -> Answer<bool> {
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _one = ONE.lock().await;
-    let a = app.clone();
-    let (name, password) = (b.name, b.password);
-    let n = name.clone();
-    if blocking(move || password_is(&a, &n, &password)).await? {
-        return blocking(move || sign_in(&app, &name)).await;
+    let (app, name) = (app.clone(), name.to_owned());
+    let right = blocking(move || password_is(&app, &name, &password)).await?;
+    if !right {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    Ok(right)
+}
+
+pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
+    if try_password(&app, &b.name, b.password).await? {
+        return blocking(move || sign_in(&app, &b.name)).await;
+    }
     refuse(
         StatusCode::UNAUTHORIZED,
         "That name and password don't match.",
@@ -612,10 +617,10 @@ pub async fn my_password(
     Body(b): Body<NewPassword>,
 ) -> Answer<Json<Value>> {
     let this = cookie(&headers).map(sha);
+    if !try_password(&app, &me.name, b.current).await? {
+        return refuse(StatusCode::FORBIDDEN, "The current password isn't right.");
+    }
     blocking(move || {
-        if !password_is(&app, &me.name, &b.current)? {
-            return refuse(StatusCode::FORBIDDEN, "The current password isn't right.");
-        }
         set_password(&app, &me.name, &b.password)?;
         app.change_web(|w| {
             w.sessions

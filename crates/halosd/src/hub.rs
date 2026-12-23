@@ -442,7 +442,7 @@ impl Hub {
         } else {
             name
         };
-        Ok(Model {
+        let m = Model {
             id: id.into(),
             name,
             about: format!("From {} on Hugging Face.", t.repo),
@@ -468,7 +468,10 @@ impl Hub {
                 .into_iter()
                 .collect(),
             files,
-        })
+        };
+        m.check(e)
+            .context("this package has files that halOS doesn't trust")?;
+        Ok(m)
     }
 
     /// The model the engine file already has for this file, if it is one of those.

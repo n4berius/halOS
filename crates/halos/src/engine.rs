@@ -483,7 +483,9 @@ impl Engine {
 }
 
 impl Model {
-    fn check(&self, engine: &Engine) -> Result<()> {
+    /// Also for models that don't come from an engine file: their makers choose file names and
+    /// sources, and halOS writes those files as root.
+    pub fn check(&self, engine: &Engine) -> Result<()> {
         ensure!(is_name(&self.id), "bad id");
         ensure!(
             self.repo

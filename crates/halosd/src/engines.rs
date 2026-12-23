@@ -357,12 +357,12 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     started
 }
 
-/// Downloads the container image, shown among the downloads.
 /// Whether podman has its container image already.
 pub fn has_image(app: &App, e: &Engine) -> bool {
     run(podman(app).args(["image", "exists", &e.image])).is_ok()
 }
 
+/// Downloads the container image, shown among the downloads.
 pub fn pull(app: &Shared, e: &Engine, cancelled: &AtomicBool) -> Result<()> {
     let job = app.jobs.image(&format!("{} {}", e.name, e.version));
     let result = (|| {

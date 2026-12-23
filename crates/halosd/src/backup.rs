@@ -144,6 +144,11 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         }
         files.push((format!("{}.json", e.id), text));
     }
+    for e in app.engines() {
+        for m in c.models.get(&e.id).into_iter().flatten() {
+            m.check(&e).map_err(bad)?;
+        }
+    }
     if let Some(active) = app.config()?.active {
         engines::stop_now(app, &active)?;
     }

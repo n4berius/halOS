@@ -37,6 +37,8 @@ fn is_private(name: &HeaderName) -> bool {
         "origin",
         "referer",
         "accept-encoding",
+        // From an engine: only halOS signs browsers in.
+        "set-cookie",
     ]
     .contains(&name.as_str())
 }
@@ -103,6 +105,22 @@ fn tokens(head: &[u8], tail: &[u8]) -> Option<u64> {
     get("predicted_n").map(|p| p + get("prompt_n").unwrap_or(0))
 }
 
+/// Only the model API. A path such as /v1/../metrics would reach the engine's other pages, some of
+/// which halOS alone may read.
+fn engine_address(port: u16, path: &str) -> Answer<reqwest::Url> {
+    let url = reqwest::Url::parse(&format!("http://127.0.0.1:{port}{path}")).ok();
+    // Reading the address has worked out its dots by now, also written as %2e. The engine might
+    // read %2f as a slash.
+    url.filter(|u| {
+        let p = u.path().to_ascii_lowercase();
+        p.starts_with("/v1/") && !p.contains("%2f") && !p.contains("%5c")
+    })
+    .ok_or(Fail(
+        StatusCode::NOT_FOUND,
+        "That isn't part of the model API.".into(),
+    ))
+}
+
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
@@ -119,13 +137,14 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     };
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let to = engine_address(e.port, path)?;
     let mut headers = passed_on(&parts.headers);
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
     let sent = app
         .http
-        .request(parts.method, format!("http://127.0.0.1:{}{path}", e.port))
+        .request(parts.method, to)
         .headers(headers)
         .body(reqwest::Body::wrap_stream(body.into_data_stream()))
         .send()
@@ -158,6 +177,11 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let mut r = Response::new(Body::from_stream(stream));
     *r.status_mut() = status;
     *r.headers_mut() = headers;
+    // An answer is never a page: nothing in it may run with this browser's sign-in.
+    r.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
     // For a proxy in front of halOS: don't hold the stream back.
     r.headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
@@ -167,6 +191,21 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_model_api_is_reached() {
+        let ok = |p: &str| engine_address(1234, p).is_ok();
+        assert!(ok("/v1/chat/completions") && ok("/v1/models?x=../y"));
+        for bad in [
+            "/v1/../metrics",
+            "/v1/%2e%2e/metrics",
+            "/v1/a/.%2E/../metrics",
+            "/v1/..%2fmetrics",
+            "/v1/..\\metrics",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn tokens_are_found_in_each_kind_of_answer() {

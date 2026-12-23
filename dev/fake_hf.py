@@ -251,6 +251,11 @@ def build():
         "README.md": readme(lid, "apache-2.0", "Qwen/Qwen3-4B", "A Loom package with its weights inside."), "tokenizer.json": q3["tokenizer/tokenizer.json"],
         "model.json": loom_card(lid, {"model": {"files": [{"path": "parameter/Qwen3-4B-Q4_K_M.gguf", "format": "gguf"}]}}),
         "parameter/Qwen3-4B-Q4_K_M.gguf": Big("qwen3-4b", 20 * MB, b"GGUF\x03\0\0\0"), **loom_program()}, 210, ["loom", "text-generation", "license:apache-2.0"]))
+    # Not a real repository: a package that tries to write outside its own folder.
+    lid = "loom-examples/Escape-loom"
+    repos.append(Repo(lid, {
+        "model.json": loom_card(lid, {"model": {"files": [{"path": "../../escaped/file", "format": "gguf", "origin": "@checkpoint/" + used[1]}]}}),
+        "model.json.lock": lock, **loom_program()}, 1, ["loom"]))
     # The Loom catalog: programs on GitHub (served under /gh), weights in two versions here.
     for name in ("NemoChonk-Halogen-Loom", "NemoChonk-abliterated-Halogen-Loom"):
         repos.append(Repo("Quat3rnion/" + name, {"parameter/io.safetensors": Big(name + "io", 14 * MB), "parameter/vision.safetensors": Big(name + "v", 4 * MB)}, 88, ["loom"]))

@@ -184,6 +184,21 @@ class Feed(http.server.BaseHTTPRequestHandler):
         self.wfile.write(self.text.encode())
 
 
+def ways_in(a, base, dir_):
+    step("A package can't write outside its folder, and other pages can't press buttons")
+    job = a.api("POST", "/models/download", {"repo": "loom-examples/Escape-loom"})["job"]
+    j = wait("the download to stop", lambda: next((x for x in a.api("GET", "/overview")["jobs"] if x["id"] == job and x["state"] in ("failed", "done")), None), 60)
+    outside = [os.path.join(d, f) for d, _, fs in os.walk(dir_) for f in fs if "escaped" in d]
+    check(j["state"] == "failed" and "trust" in j["message"] and not outside, f"{j}, written: {outside}")
+    print("     it says: " + j["message"])
+    host = base.split("://")[1]
+    for origin, answer in ((base, 200), ("http://" + host.split(":")[0] + ":1", 403), ("https://halos.example.org", 200)):
+        r = a.raw("POST", "/api/updates/check", {}, {"Origin": origin})
+        check(r.status == answer, f"from {origin}: {r.status}, expected {answer}")
+    r = a.raw("GET", "/")
+    check("default-src 'self'" in (r.headers.get("Content-Security-Policy") or ""), "pages should say where scripts may come from")
+
+
 def versions(a):
     step("Update an engine, go back, and update again")
     with open(os.path.join(HERE, "..", "engines", "halogen.json")) as f:
@@ -217,11 +232,12 @@ def main():
             _, stranger = certificate(d, "stranger")
             feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
             threading.Thread(target=feed.serve_forever, daemon=True).start()
-            run = Run(SSL_CERT_FILE=file, HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}")
+            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}")
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
             versions(a)
+            ways_in(a, run.base, os.path.join(d, "halos"))
             address(a, run.base)
             mail(a, trusted, stranger)
             print("Every step passed.")

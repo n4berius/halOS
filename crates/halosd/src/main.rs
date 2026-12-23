@@ -27,7 +27,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRequest, Request};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
@@ -123,6 +123,7 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
         .route("/engines/{id}/{action}", post(engines::act))
+        .layer(middleware::from_fn(same_page))
         .fallback(|| async {
             Fail(
                 StatusCode::NOT_FOUND,
@@ -144,11 +145,47 @@ fn routes(app: Shared) -> Router {
         .with_state(app)
 }
 
+/// A browser sends the sign-in along from pages at other ports of this address too, such as an
+/// engine's own. Those may not change anything.
+async fn same_page(req: Request, next: Next) -> Response {
+    if !req.method().is_safe() && from_other_port(req.headers()) {
+        return Fail(
+            StatusCode::FORBIDDEN,
+            "This request comes from another page.".into(),
+        )
+        .into_response();
+    }
+    next.run(req).await
+}
+
+fn from_other_port(headers: &HeaderMap) -> bool {
+    let text = |h| headers.get(h).and_then(|v| v.to_str().ok());
+    let (Some(origin), Some(host)) = (text(header::ORIGIN), text(header::HOST)) else {
+        return false;
+    };
+    let from = origin.split_once("://").map_or(origin, |(_, a)| a);
+    let name = |a: &str| a.rsplit_once(':').map_or(a, |(n, _)| n).to_lowercase();
+    // Another name is a proxy in front of halOS. The browser holds back the sign-in from other
+    // sites by itself.
+    !from.eq_ignore_ascii_case(host) && name(from) == name(host)
+}
+
+/// The pages load nothing from elsewhere, and no script that isn't one of their files.
+const POLICY: &str = "default-src 'self'; img-src 'self' data:; font-src 'self' data:; \
+     style-src 'self' 'unsafe-inline'; connect-src 'self' http:; object-src 'none'; \
+     base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 async fn safe_headers(req: Request, next: Next) -> Response {
     let path = req.uri().path();
     let fresh = !path.starts_with("/assets/");
     let mut r = next.run(req).await.into_response();
     let h = r.headers_mut();
+    if !h.contains_key(header::CONTENT_SECURITY_POLICY) {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(POLICY),
+        );
+    }
     let mut set = |k, v| h.insert(k, HeaderValue::from_static(v));
     set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(header::X_FRAME_OPTIONS, "DENY");
