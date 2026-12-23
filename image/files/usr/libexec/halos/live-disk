@@ -66,9 +66,11 @@ if [ "$what" = install ]; then
   mount -o remount,rw "$root"
   mkdir -p "$data/home"
   mount --bind "$data" "$system/var"
-  # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it,
-  # or the first start brings it back from settings that were kept.
-  hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
+  # With the password chosen here, if there is one. Otherwise the first visit to the web UI sets it.
+  # Never with kept settings: they bring their owner's password, and here any visitor may have
+  # chosen one.
+  hash=""
+  [ "$keep" = yes ] || hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
   chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   echo halos > "$system/etc/hostname"
   setfiles -F -r "$system" "$system/etc/selinux/targeted/contexts/files/file_contexts" "$system/etc" "$system/var/home"

@@ -20,7 +20,7 @@ def screen():
 def see(text, seconds=30):
     end = time.time() + seconds
     while text not in (now := screen()):
-        if time.time() > end:
+        if time.time() > end or "was not installed" in now:
             shown = "\n".join(line for i in range(0, len(now), 80) if (line := now[i:i + 80].strip()))
             sys.exit(f"FAIL  the display never showed {text!r}, but:\n{shown}")
         time.sleep(1)
