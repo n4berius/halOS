@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use crate::config::Choice;
-use crate::engine::{CACHE, Engine, Model};
+use crate::engine::{CACHE, Engine, Format, Model};
 use crate::model::cache_dir;
 use crate::system::MODELS;
 
@@ -34,6 +34,20 @@ pub fn variables(
         setting.check_value(&value)?;
         if let Some(v) = setting.env_value(&value) {
             env.insert(name, v);
+        }
+    }
+    if let (Some(s), Some(m)) = (&engine.memory, model.filter(|m| m.format == Format::Native))
+        && let Some(context) = env.get(&s.context).and_then(|c| c.parse().ok())
+    {
+        let reach = m.reach.unwrap_or_default();
+        ensure!(
+            context <= reach.most,
+            "{} takes at most {} tokens in one conversation. Choose a shorter one",
+            m.name,
+            reach.most
+        );
+        if let (Some(name), Some(factor)) = (&s.stretch, reach.stretch(context)) {
+            env.insert(name.clone(), factor.to_string());
         }
     }
     for (name, value) in &choice.extra {
@@ -285,6 +299,30 @@ mod tests {
         c.settings.clear();
         c.extra.insert("HALOGEN_CACHE_DIR".into(), "/cache".into());
         assert!(unit(&c).contains(line));
+    }
+
+    #[test]
+    fn a_longer_context_stretches_only_the_models_that_need_it() {
+        let e = halogen();
+        let yarn = |m: &str, tokens: &str| {
+            let c = choice(m, &[("HALOGEN_CTX", tokens)]);
+            let m = chosen_model(&e, &c).unwrap();
+            variables(&e, m, &c, "k", 128).map(|v| v.get("HALOGEN_ROPE_YARN").cloned())
+        };
+        let flash = "qwen3.8-flash-next";
+        assert_eq!(yarn(flash, "262144").unwrap(), None);
+        assert_eq!(yarn(flash, "524288").unwrap().unwrap(), "2");
+        assert_eq!(yarn(flash, "600000").unwrap().unwrap(), "4");
+        assert_eq!(yarn(flash, "1048576").unwrap().unwrap(), "4");
+        assert_eq!(yarn("qwen4-35b-a3b", "1048576").unwrap(), None);
+        assert!(yarn("qwen3.8-27b", "524288").is_err());
+        // One the user added has the reach of its family, also after it was written to the list.
+        let mut own = e.model(flash).unwrap().clone();
+        own.id = "own".into();
+        let text = serde_json::to_string(&own).unwrap();
+        assert!(!text.contains("reach"));
+        let with = halogen().with_models(vec![serde_json::from_str(&text).unwrap()]);
+        assert_eq!(with.model("own").unwrap().reach.unwrap().most, 1048576);
     }
 
     #[test]

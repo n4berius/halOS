@@ -633,6 +633,9 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         }
         crate::newer::reuse(app, &e, m)?;
     }
+    for m in &plan.models {
+        crate::newer::borrow(app, &e, m, &plan.folder(app, &e, m))?;
+    }
     let have: u64 = plan
         .models
         .iter()

@@ -265,6 +265,7 @@ fn model(
         format: Format::Loom,
         memory: Some(loom_memory(gib)),
         speed: String::new(),
+        reach: None,
         tags,
         files,
     })

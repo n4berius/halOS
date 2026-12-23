@@ -540,6 +540,7 @@ impl Hub {
             format: v.format,
             memory,
             speed: String::new(),
+            reach: None,
             tags: removed
                 .then(|| REFUSALS_REMOVED.into())
                 .into_iter()

@@ -57,6 +57,14 @@
         {
           "value": "262144",
           "label": "262,144 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        },
+        {
+          "value": "1048576",
+          "label": "1,048,576 tokens"
         }
       ]
     },
@@ -225,10 +233,22 @@
       "max": 1024,
       "default": "64",
       "presets": [
-        { "value": "32", "label": "32 GiB" },
-        { "value": "64", "label": "64 GiB" },
-        { "value": "128", "label": "128 GiB" },
-        { "value": "256", "label": "256 GiB" }
+        {
+          "value": "32",
+          "label": "32 GiB"
+        },
+        {
+          "value": "64",
+          "label": "64 GiB"
+        },
+        {
+          "value": "128",
+          "label": "128 GiB"
+        },
+        {
+          "value": "256",
+          "label": "256 GiB"
+        }
       ]
     },
     {
@@ -394,7 +414,8 @@
     "compact": "HALOGEN_KV8",
     "batch": "HALOGEN_MAX_TOK",
     "images": "HALOGEN_VISION_TOWER",
-    "reserve": "HALOGEN_HOST_RESERVE_GIB"
+    "reserve": "HALOGEN_HOST_RESERVE_GIB",
+    "stretch": "HALOGEN_ROPE_YARN"
   },
   "models": [
     {
@@ -416,6 +437,10 @@
         "work_small_gib": 8,
         "reserve_gib": 20,
         "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 1048576
       },
       "speed": "100 tokens a second",
       "tags": [
@@ -465,9 +490,84 @@
       ]
     },
     {
+      "id": "qwen4-35b-a3b-ht5",
+      "name": "Qwen4-35B-A3B ht5",
+      "about": "Fast, and serves many people or agents at once. 5 bits a weight, so it stays closer to the original than ht4.",
+      "min_memory_gib": 88,
+      "download_gib": 43,
+      "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5",
+      "revision": "e4a17ae6fe07f51a71143ddc01eb9eead0f9392f",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen4-35b-a3b-ht5.hgn"
+      },
+      "memory": {
+        "weights_gib": 22,
+        "position_bytes": 25280,
+        "position_bytes_compact": 14456,
+        "work_gib": 12.65,
+        "work_small_gib": 8.2,
+        "reserve_gib": 19,
+        "slots": 8
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
+      },
+      "speed": "126 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "qwen4-35b-a3b-dflash2-ht5-mixed.hgn",
+          "sha256": "409b49ff1e522470ef79da3c3cc63b468b505747b0f291a3ac7ed14ea3fdbaee"
+        },
+        {
+          "path": "qwen4-35b-a3b-drafter-v2.hgn",
+          "sha256": "db6da154237b1f6e4b33234ac9cbc62bc2052389c6d99ce3b0fdbefbc42b5d2c"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht4-ngram.hgn",
+          "sha256": "a26a3cbd62b7fcf0c2a0ce612c73485d309ba390118e48eee01bdc6549f84ec0"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht5.hgn",
+          "sha256": "0dafda1f44b4c5ed0d392e860ecfab2fb24e3ee61d3eaf1206924b3f239c4515"
+        },
+        {
+          "path": "qwen4-35b-a3b-vision.hgn",
+          "sha256": "25891f2862587630a4ff259676589ecbad9d6678ca11c231860dcb9157cd5101"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"
+        }
+      ]
+    },
+    {
       "id": "qwen4-35b-a3b",
-      "name": "Qwen4-35B-A3B",
-      "about": "Fast and light. Serves many people or agents at once.",
+      "name": "Qwen4-35B-A3B ht4",
+      "about": "The smaller version of Qwen4-35B-A3B, 4 bits a weight. Faster for one person.",
       "min_memory_gib": 80,
       "download_gib": 38,
       "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht4",
@@ -483,6 +583,10 @@
         "work_small_gib": 8.2,
         "reserve_gib": 19,
         "slots": 8
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
       },
       "speed": "161 tokens a second",
       "tags": [
