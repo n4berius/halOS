@@ -84,6 +84,9 @@ pub struct Key {
 pub struct Login {
     user: String,
     until: u64,
+    /// Without a password, and good only until there is one. See open_to_all.
+    #[serde(default)]
+    open: bool,
 }
 
 /// By "user:name" or "key:id".
@@ -207,6 +210,52 @@ fn linux_password(password: &str) -> bool {
     )
     .is_ok()
 }
+
+/// halos_admin has no password yet.
+fn no_password(app: &App) -> Answer<bool> {
+    if linux_admin() {
+        return Ok(halos::admin::needs_setup()?);
+    }
+    app.web(|w| w.admin.is_none())
+}
+
+/// Who only tries halOS needs no password, until someone chooses one. Settings on a drive outlast
+/// the try, so those need one.
+fn open_to_all(app: &App) -> bool {
+    app.env.open() && crate::live::in_memory(app) && no_password(app).unwrap_or(false)
+}
+
+/// Without a password, any website could lead its own name to this machine and act as its page.
+/// It can't do that with a plain address or a name that exists only in the local network.
+fn local_name(headers: &HeaderMap) -> bool {
+    // Missing only with HTTP/2, where the certificate has proved the name.
+    let Some(host) = headers.get(header::HOST) else {
+        return true;
+    };
+    let host = host.to_str().unwrap_or(".").to_lowercase();
+    if host.starts_with('[') {
+        return true;
+    }
+    let name = host.split(':').next().unwrap_or_default();
+    name.parse::<std::net::Ipv4Addr>().is_ok()
+        || !name.contains('.')
+        || [".local", ".lan", ".home", ".internal", ".home.arpa"]
+            .iter()
+            .any(|end| name.ends_with(end))
+}
+
+fn only_local_name(headers: &HeaderMap) -> Answer<()> {
+    if local_name(headers) {
+        return Ok(());
+    }
+    refuse(
+        StatusCode::FORBIDDEN,
+        "halOS has no password yet. Open it at its address until then, such as http://192.168.1.20.",
+    )
+}
+
+/// Held while the first password is chosen, so that only one person can.
+static FIRST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn check_password_rules(password: &str) -> Answer<()> {
     if password.chars().count() < 8 {
@@ -344,17 +393,23 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
         return Err(SIGN_IN);
     };
     let id = sha(c);
-    app.web(|w| {
-        let s = w.sessions.get(&id).filter(|s| s.until > now())?;
-        Some(Caller {
-            name: s.user.clone(),
-            role: w.role(&s.user)?,
-            key: None,
-            kind: "user".into(),
-            scope: "all".into(),
-        })
-    })?
-    .ok_or(SIGN_IN)
+    let (caller, open) = app
+        .web(|w| {
+            let s = w.sessions.get(&id).filter(|s| s.until > now())?;
+            let caller = Caller {
+                name: s.user.clone(),
+                role: w.role(&s.user)?,
+                key: None,
+                kind: "user".into(),
+                scope: "all".into(),
+            };
+            Some((caller, s.open))
+        })?
+        .ok_or(SIGN_IN)?;
+    if open && !open_to_all(app) {
+        return Err(SIGN_IN);
+    }
+    Ok(caller)
 }
 
 /// An API key, or else the browser's sign-in.
@@ -423,21 +478,31 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
         "locked"
     } else if user.is_some() {
         "ready"
-    } else if !linux_admin() && app.web(|w| w.admin.is_none()).unwrap_or(false) {
+    } else if no_password(app).unwrap_or(false) {
         "setup"
     } else {
         "signed_out"
     };
     json!({
         "state": state,
+        "open": open_to_all(app),
         "version": env!("CARGO_PKG_VERSION"),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
     })
 }
 
-pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
-    Json(session_json(&app, from_cookie(&app, &headers).ok()))
+pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
+    blocking(move || {
+        let user = from_cookie(&app, &headers).ok();
+        if user.is_none() && open_to_all(&app) {
+            only_local_name(&headers)?;
+            // A cookie all the same: the browser keeps it from other websites.
+            return sign_in_as(&app, ADMIN, true);
+        }
+        Ok(Json(session_json(&app, user)).into_response())
+    })
+    .await
 }
 
 fn with_cookie(value: &str, age: u64, body: Value) -> Response {
@@ -450,6 +515,10 @@ fn with_cookie(value: &str, age: u64, body: Value) -> Response {
 }
 
 fn sign_in(app: &App, name: &str) -> Answer<Response> {
+    sign_in_as(app, name, false)
+}
+
+fn sign_in_as(app: &App, name: &str, open: bool) -> Answer<Response> {
     let secret = random_hex(32)?;
     let role = app.change_web(|w| {
         w.sessions.retain(|_, s| s.until > now());
@@ -458,6 +527,7 @@ fn sign_in(app: &App, name: &str) -> Answer<Response> {
             Login {
                 user: name.into(),
                 until: now() + SESSION_S,
+                open,
             },
         );
         Ok(w.role(name).unwrap_or(Role::User))
@@ -481,18 +551,21 @@ pub struct Setup {
     password: String,
 }
 
-pub async fn setup(State(app): State<Shared>, Body(b): Body<Setup>) -> Answer<Response> {
+/// The first password for halos_admin. Once there is one, only who knows it can change it here.
+pub async fn setup(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+    Body(b): Body<Setup>,
+) -> Answer<Response> {
     blocking(move || {
-        if linux_admin() || app.web(|w| w.admin.is_some())? {
+        only_local_name(&headers)?;
+        let _one = lock(&FIRST);
+        if !no_password(&app)? {
             return refuse(StatusCode::CONFLICT, "halOS is set up already. Sign in.");
         }
-        check_password_rules(&b.password)?;
-        let hash = Hash::new(&b.password)?;
+        set_password(&app, ADMIN, &b.password)?;
         app.change_web(|w| {
-            if w.admin.is_some() {
-                return refuse(StatusCode::CONFLICT, "halOS is set up already. Sign in.");
-            }
-            w.admin = Some(hash);
+            w.forget_logins(ADMIN);
             Ok(())
         })?;
         sign_in(&app, ADMIN)
@@ -928,5 +1001,30 @@ mod tests {
         m.insert(header::COOKIE, "halos_session_old=xyz".parse().unwrap());
         assert_eq!(cookie(&m), None);
         assert!(month() > 2026 * 12);
+    }
+
+    #[test]
+    fn a_website_cannot_pose_as_a_halos_without_a_password() {
+        let from = |host: &str| {
+            let mut m = HeaderMap::new();
+            m.insert(header::HOST, host.parse().unwrap());
+            local_name(&m)
+        };
+        for good in [
+            "192.168.1.20",
+            "10.0.0.2:8080",
+            "[fe80::1]:80",
+            "halos",
+            "HALOS.local:80",
+        ] {
+            assert!(from(good), "{good}");
+        }
+        for bad in [
+            "evil.example",
+            "192.168.1.20.evil.example",
+            "local.evil.example:80",
+        ] {
+            assert!(!from(bad), "{bad}");
+        }
     }
 }

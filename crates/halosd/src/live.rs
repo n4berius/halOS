@@ -1,5 +1,5 @@
-//! halOS started without being installed, from the network or a USB drive: whether settings survive a restart, and moving them or halOS
-//! itself onto a drive.
+//! halOS started without being installed, from the network or a USB drive: whether settings survive
+//! a restart, and moving them or halOS itself onto a drive.
 
 use std::sync::Mutex;
 
