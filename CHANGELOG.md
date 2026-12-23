@@ -1,5 +1,10 @@
 # What's new
 
+## 0.0.5
+
+- Uses the whole width of a large screen, with a chat beside every page that you can hide.
+- Has a logo, and a button to report an issue.
+
 ## 0.0.4
 
 - Installs from a browser: pick the drive there, and restart when it is done.
