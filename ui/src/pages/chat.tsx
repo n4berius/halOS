@@ -1,11 +1,11 @@
 // A plain chat with the running model. The conversation lives in this tab's memory only.
 import { useEffect, useLayoutEffect, useReducer, useRef } from 'preact/hooks'
-import type { EngineSummary } from '../api'
-import { Progress, start } from '../engine'
-import { num } from '../format'
+import type { EngineSummary, Models } from '../api'
+import { Progress, start, use } from '../engine'
+import { bytes, num } from '../format'
 import { Markdown } from '../markdown'
-import { ask, isAdmin, signedOut, theEngine, useStore } from '../store'
-import { Btn, Copy, Wait } from '../ui'
+import { activeJobs, ask, isAdmin, signedOut, theEngine, useGet, useStore } from '../store'
+import { Bar, Btn, Copy, Wait, left, part } from '../ui'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; speed?: number; error?: string; stopped?: boolean; cut?: boolean }
 
@@ -63,41 +63,50 @@ async function answer(model: string) {
   if (talk.abort === abort) talk.abort = null
   redraw()
 }
-const clear = () => { talk.abort?.abort(); talk.abort = null; talk.list = []; redraw() }
+export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.list = []; redraw() }
 
-export function Chat() {
+const fresh = () => talk.list.length > 2 ? ask({ title: 'Start a new chat?', text: 'halOS does not keep this conversation.', ok: 'New chat', run: async () => clear() }) : clear()
+
+/** The whole page, or with `dock` the panel beside the other pages. Both show the same conversation, one at a time. */
+export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's chat.
   if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.owner = session.user.name }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const box = useRef<HTMLTextAreaElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
+  const inDock = !!dock
   useEffect(() => {
     talk.redraw = () => tick(undefined as never)
-    const f = () => { follow.current = document.documentElement.scrollHeight - innerHeight - scrollY < 80 }
+    const f = () => { if (!inDock) follow.current = document.documentElement.scrollHeight - innerHeight - scrollY < 80 }
     addEventListener('scroll', f, { passive: true })
     return () => { talk.redraw = () => {}; removeEventListener('scroll', f) }
   }, [])
-  useLayoutEffect(() => { if (follow.current && talk.list.length) scrollTo(0, document.documentElement.scrollHeight) })
+  useLayoutEffect(() => {
+    if (!follow.current || !talk.list.length) return
+    if (!inDock) scrollTo(0, document.documentElement.scrollHeight)
+    else if (list.current) list.current.scrollTop = list.current.scrollHeight
+  })
   useLayoutEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = b.scrollHeight + 'px' } })
 
   const e = theEngine(overview)
   const ready = e?.state === 'running'
-  // Ready to type at once, except on a touch screen where that would open the keyboard.
-  useEffect(() => { if (ready && matchMedia('(hover: hover)').matches) box.current?.focus({ preventScroll: true }) }, [ready])
+  // Ready to type at once, except in the panel, which must not take the focus from the page, and on a touch screen where that would open the keyboard.
+  useEffect(() => { if (ready && !inDock && matchMedia('(hover: hover)').matches) box.current?.focus({ preventScroll: true }) }, [ready])
   if (!overview) return <Wait />
   const busy = !!talk.abort
   const submit = () => { if (ready && e) { follow.current = true; send(e.model_name) } }
   const again = () => { talk.list.pop(); if (e) answer(e.model_name) }
-  return (
+  const body = (
     <div class="chat">
-      {talk.list.length > 0 && <div class="r"><span class="mut sm fill">{e?.model?.name}</span><Btn run={() => talk.list.length > 2 ? ask({ title: 'Start a new chat?', text: 'halOS does not keep this conversation.', ok: 'New chat', run: async () => clear() }) : clear()}>New chat</Btn></div>}
-      {(ready || talk.list.length > 0) && <div class="msgs">
-        {!talk.list.length && ready && <section class="pn c"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. The chat is gone when you close or reload this page.</p></section>}
+      {!dock && talk.list.length > 0 && <div class="r"><span class="mut sm fill">{e?.model?.name}</span><Btn run={fresh}>New chat</Btn></div>}
+      {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={dock ? (ev) => { const b = ev.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 } : undefined}>
+        {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. The chat is gone when you close or reload this page.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
-      {!ready && <NotReady e={e} />}
+      {!ready && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {ready && <div class="ask">
         <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
           <textarea ref={box} rows={1} aria-label="Your message" placeholder="Write a message" value={talk.draft}
@@ -107,6 +116,40 @@ export function Chat() {
         </form>
       </div>}
     </div>
+  )
+  if (!dock) return body
+  return (
+    <>
+      <header>
+        <div class="fill"><h2>Chat</h2>{e?.model && <div class="mut sm">{e.model.name}</div>}</div>
+        {talk.list.length > 0 && <Btn run={fresh}>New chat</Btn>}
+        <a class="b" href="#/chat">Full page</a>
+        <button type="button" class="b" onClick={dock.hide}>Hide</button>
+      </header>
+      {body}
+    </>
+  )
+}
+
+/** The way to a first chat: which model, its download, and the start. */
+function Steps({ e }: { e: EngineSummary }) {
+  const { overview } = useStore()
+  const job = activeJobs(overview).find((j) => j.kind === 'model')
+  const models = useGet<Models>('/models', job?.id)
+  const here = models.data?.installed.find((m) => m.kind === 'main' && m.engine)
+  const now = job ? 2 : here ? 3 : 1
+  const step = (n: number, title: string, text: preact.ComponentChildren) => (
+    <li class={n === now ? 'now' : n < now ? 'done' : ''} aria-current={n === now ? 'step' : undefined}><span class="n">{n}</span><b>{title}{n < now && <span class="vh"> (done)</span>}</b>{n === now && text}</li>
+  )
+  return (
+    <section class="c hello" style={{ gap: '26px' }}>
+      <div><h2>You can chat here soon</h2><p class="mut">Three steps, and this panel is ready on every page.</p></div>
+      <ol class="steps">
+        {step(1, 'Choose a model', <><span class="mut">halOS shows the ones that suit this machine.</span><a class="b p" href="#/models">See the models</a></>)}
+        {step(2, 'Download it', job && <><span class="mut">{job.title}. {bytes(job.done)}{job.total ? ' of ' + bytes(job.total) : ''}. {left(job)}</span><Bar part={part(job)} label={job.title} /></>)}
+        {step(3, 'Start it', here && <><span class="mut">{here.name} is on this machine. The first start can take several minutes.</span><Btn kind="p" busy="Starting" run={() => use(here, e)}>Start the model</Btn></>)}
+      </ol>
+    </section>
   )
 }
 

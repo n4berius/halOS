@@ -185,10 +185,12 @@ function Settings(p: { settings: Setting[]; known: Setting[]; rows: (s: Setting[
     <>
       <div class="r"><input class="in grow" type="search" style={{ width: 'auto' }} aria-label="Search settings" placeholder="Search settings or variable names" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
         <button type="button" class="b" aria-pressed={all} onClick={() => setAll(!all)}>{all ? 'Show everyday settings' : 'Show all settings'}</button></div>
+      <div class="flow wide">
       {!find && p.model}
       {groups.map((g) => <section key={g} class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>{g}</h2>{p.rows(hits.filter((s) => s.group === g))}</section>)}
       {!hits.length && <p class="mut">No setting matches that. You can still add any variable by its name below.</p>}
       <Extra {...p} />
+      </div>
     </>
   )
 }

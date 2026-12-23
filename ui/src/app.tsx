@@ -1,6 +1,6 @@
 // Decides what to show: loading, first run, sign-in, or the pages with their frame.
 import type { ComponentType } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session } from './api'
 import { bytes } from './format'
 import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useRoute, useStore } from './store'
@@ -90,6 +90,46 @@ function InstallFirst() {
   return looked ? <Frame /> : <main class="gate"><p class="mut" role="status">Loading</p></main>
 }
 
+// ---- The chat panel: on wide screens only, and this browser remembers its width and whether it is open ----
+const DOCK = matchMedia('(min-width: 1600px)')
+const keptAs = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
+const keepAs = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private window */ } }
+const limit = (n: number) => Math.round(Math.min(Math.max(n, 380), innerWidth * 0.45))
+
+function useDock(allowed: boolean) {
+  const [wide, setWide] = useState(DOCK.matches)
+  const [open, setOpen] = useState(keptAs('chat-panel') !== 'hidden')
+  const [width, setWidth] = useState(Number(keptAs('chat-width')) || 0) // 0: a share of the window
+  const [, resized] = useState(0)
+  useEffect(() => {
+    const f = () => { setWide(DOCK.matches); resized(innerWidth) }
+    addEventListener('resize', f)
+    return () => removeEventListener('resize', f)
+  }, [])
+  const px = limit(width || Math.min(innerWidth * 0.26, 680))
+  const shown = wide && open && allowed
+  // On the root, because messages in the corner have to stay clear of the panel too.
+  useLayoutEffect(() => { document.documentElement.style.setProperty('--dock', shown ? px + 'px' : '0px') }, [shown, px])
+  return {
+    shown, px,
+    offer: wide && !open && allowed,
+    toggle: (on: boolean) => { keepAs('chat-panel', on ? 'open' : 'hidden'); setOpen(on) },
+    size: (n: number) => { const v = limit(n); keepAs('chat-width', String(v)); setWidth(v) },
+  }
+}
+
+function Dock({ d }: { d: ReturnType<typeof useDock> }) {
+  return (
+    <aside class="dock" aria-label="Chat">
+      <div class="grip" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Width of the chat panel" aria-valuenow={d.px} aria-valuemin={380} aria-valuemax={limit(Infinity)}
+        onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) }}
+        onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) d.size(document.documentElement.clientWidth - e.clientX) }}
+        onKeyDown={(e) => { const by = { ArrowLeft: 40, ArrowRight: -40 }[e.key]; if (by) { e.preventDefault(); d.size(d.px + by) } }} />
+      <Chat dock={{ hide: () => d.toggle(false) }} />
+    </aside>
+  )
+}
+
 function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
@@ -111,6 +151,7 @@ function Frame() {
     shown.current = title
   }, [title])
   const Body = inEngine ? Halogen : page.page
+  const dock = useDock(page !== CHAT && page !== INSTALL)
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
@@ -125,16 +166,17 @@ function Frame() {
         <div class="foot sm">{s.session!.hostname}<br />Version {s.session!.version}</div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools /></div>
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} /></div>
         {isAdmin() && page !== INSTALL && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
+      {dock.shown && <Dock d={dock} />}
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
     </div>
   )
 }
 
-function Tools() {
+function Tools({ chat }: { chat?: () => void }) {
   const s = useStore()
   const [dark, flip] = useTheme()
   const [open, setOpen] = useState<'' | 'jobs' | 'alerts' | 'me'>('')
@@ -163,6 +205,7 @@ function Tools() {
       {isAdmin() && button('alerts', 'Alerts', alerts.length, 'wa')}
       <button type="button" class="b" onClick={flip} aria-label={dark ? 'Switch to light colors' : 'Switch to dark colors'}>{dark ? 'Light' : 'Dark'}</button>
       {button('me', 'Account')}
+      {chat && <button type="button" class="b" onClick={chat}>Show chat</button>}
       {open === 'jobs' && <section class="pn c pop"><h2>Jobs</h2>
         {!running.length && <p class="mut">Nothing is running.</p>}
         {running.map((j) => <div key={j.id} class="c tight"><div class="r nw"><b class="fill">{j.title}</b><span class="mut sm">{j.state === 'paused' ? 'Paused' : part(j) === null ? bytes(j.done) : Math.floor(part(j)! * 100) + '%'}</span></div><Bar part={part(j)} label={j.title} />{j.message && <span class="mut sm">{j.message}</span>}</div>)}

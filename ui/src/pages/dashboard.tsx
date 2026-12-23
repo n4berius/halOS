@@ -13,9 +13,9 @@ export function Dashboard() {
   if (!overview) return <Wait />
   const points = metrics.data?.points ?? []
   return (
-    <>
+    <div class="dash">
       {e && (e.model ? <Status e={e} /> : <NextStep e={e} />)}
-      <div class="g2 even">
+      <section class="pn c"><h2>Needs your attention</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
         <section class="pn c">
           <h2>Connect an app</h2>
           <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and an API key.</p>
@@ -23,20 +23,18 @@ export function Dashboard() {
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
           <a class="b" href="#/credentials/keys">Create an API key</a>
         </section>
-        <section class="pn c"><h2>Needs your attention</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
-      </div>
-      <div class="g2">
-        <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
-        <LineChart def={CHARTS.system[0]} points={points} range="1h" />
-      </div>
-    </>
+      <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
+      <LineChart def={CHARTS.system[0]} points={points} range="1h" />
+      {/* Memory, power and temperature, where there is room for them. */}
+      {[3, 4, 5].map((i) => <div key={i} class="more"><LineChart def={CHARTS.system[i]} points={points} range="1h" /></div>)}
+    </div>
   )
 }
 
 function Status({ e }: { e: EngineSummary }) {
   const { data } = useGet<EngineDetail>('/engines/' + e.id, e.state + e.model?.id)
   return (
-    <section class="pn c">
+    <section class="pn c first">
       <div class="r"><h2>{e.name}</h2><span class="mut">Version {e.version}</span><EngineChip e={e} /></div>
       <div>
         <div class="big">{e.model?.name}</div>
@@ -65,7 +63,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   const ready = models.data?.installed.find((m) => m.kind === 'main' && m.engine)
   const best = models.data?.recommended.find((m) => m.best) ?? models.data?.recommended[0]
   if (job) return (
-    <section class="pn c">
+    <section class="pn c first">
       <h2>Your model is on its way</h2>
       <div class="big">{job.title}</div>
       <Bar part={part(job)} label={job.title} />
@@ -76,7 +74,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   )
   if (ready) return <Ready m={ready} e={e} />
   return (
-    <section class="pn c">
+    <section class="pn c first">
       <h2>Next step</h2>
       <div class="big">Choose a model</div>
       <p class="mut lead">A model is what answers you. halOS has picked the ones that suit this machine. Nothing downloads until you choose it.</p>
@@ -86,7 +84,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   )
 }
 const Ready = ({ m, e }: { m: InstalledModel; e: EngineSummary }) => (
-  <section class="pn c">
+  <section class="pn c first">
     <h2>Next step</h2>
     <div class="big">Start {m.name}</div>
     <p class="mut lead">It is on this machine and ready to use. halOS sets up {e.name} with the recommended settings. The first start can take several minutes.</p>
