@@ -44,6 +44,7 @@ export interface EngineSummary {
   model: { id: string; name: string } | null
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
+  context: number | null // the most tokens one conversation can hold; null while nothing runs
   since: number | null
 }
 export interface Job {

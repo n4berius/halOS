@@ -2,12 +2,27 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { api, get, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use } from '../engine'
-import { ago, bytes, num } from '../format'
+import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, say, signedOut, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Copy, Wait, left, part } from '../ui'
 
-interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean }
+interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
+/** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
+interface Count { read: number; known: number /* of those read, still in the engine's memory */; wrote: number; used: number; about?: boolean }
+const NONE: Count = { read: 0, known: 0, wrote: 0, used: 0 }
+/** Where the conversation stands. */
+function total(list: Message[]) {
+  const all = { ...NONE, speed: 0 }
+  for (const { count: c, speed } of list) {
+    if (speed) all.speed = speed
+    if (!c) continue
+    all.read += c.read; all.known += c.known; all.wrote += c.wrote
+    all.used = c.used || all.used
+    all.about ||= c.about
+  }
+  return all
+}
 
 // Kept outside the component so that a reply goes on while you look at another page.
 const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], owner: '', abort: null as AbortController | null, redraw: () => {} }
@@ -24,19 +39,26 @@ async function send(model: string) {
   talk.images = []
   await answer(model)
 }
-async function answer(model: string) {
+async function answer(model: string, earlier = NONE) {
   const messages = talk.list.filter((m) => m.text || m.images).map((m) => ({
     role: m.role,
     content: m.images ? [...m.images.map((url) => ({ type: 'image_url', image_url: { url } })), ...(m.text ? [{ type: 'text', text: m.text }] : [])] : m.text,
   }))
   talk.id ||= newId()
+  // Until the engine tells the real numbers, and if the reply is stopped before that: one token for each part, and four letters a token.
+  const asked = talk.list.at(-1)
+  const guess = total(talk.list).used + Math.ceil((asked?.text.length ?? 0) / 4)
+  let parts = 0, began = 0
+  const set = (read: number, known: number, wrote: number, about?: boolean) => {
+    me.count = { read: earlier.read + read, known: earlier.known + known, wrote: earlier.wrote + wrote, used: read + wrote, about: about || earlier.about }
+  }
   const kept = { id: talk.id, owner: talk.owner, list: talk.list }
   const me: Message = { role: 'assistant', text: '', thinking: '' }
   talk.list.push(me)
   const abort = (talk.abort = new AbortController())
   redraw()
   try {
-    const r = await fetch('/v1/chat/completions', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true }) })
+    const r = await fetch('/v1/chat/completions', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) })
     if (r.status === 401) signedOut()
     if (!r.ok || !r.body) throw new Error(words((await r.json().catch(() => ({}))).error) || 'The engine did not answer (' + r.status + ').')
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -51,7 +73,17 @@ async function answer(model: string) {
       if (c?.delta?.reasoning_content) me.thinking += c.delta.reasoning_content
       if (c?.delta?.content) me.text += c.delta.content
       if (c?.finish_reason === 'length') me.cut = true
-      if (d.timings?.predicted_per_second) me.speed = d.timings.predicted_per_second
+      if (c?.delta?.content || c?.delta?.reasoning_content) {
+        parts++
+        began ||= performance.now()
+        const s = (performance.now() - began) / 1000
+        if (s > 0.5) me.speed = parts / s
+        set(guess, 0, parts, true)
+      }
+      const t = d.timings, u = d.usage
+      if (t?.predicted_per_second) me.speed = t.predicted_per_second
+      if (u?.prompt_tokens) set(u.prompt_tokens, u.prompt_tokens_details?.cached_tokens ?? 0, u.completion_tokens ?? parts)
+      else if (t?.predicted_n) set((t.prompt_n ?? 0) + (t.cache_n ?? 0), t.cache_n ?? 0, t.predicted_n)
       redraw()
     }
     for (;;) {
@@ -66,6 +98,7 @@ async function answer(model: string) {
     if (abort.signal.aborted) me.stopped = true
     else me.error = e instanceof TypeError ? 'The connection to halOS was lost.' : (e as Error).message
   }
+  if (!me.count && earlier !== NONE) me.count = { ...earlier, used: 0 }
   if (talk.abort === abort) talk.abort = null
   redraw()
   await save(kept)
@@ -104,6 +137,10 @@ async function addImages(files: Iterable<File>) {
   redraw()
 }
 
+/** Whether the messages scroll by themselves, as in the panel and on a phone, and not the page. */
+const inside = (list: HTMLElement | null) => !!list && getComputedStyle(list).overflowY === 'auto'
+const TOUCH = matchMedia('(hover: none)')
+
 /** The whole page, or with `dock` the panel beside the other pages. Both show the same conversation, one at a time. */
 export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
@@ -118,14 +155,29 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   const inDock = !!dock
   useEffect(() => {
     talk.redraw = () => tick(undefined as never)
-    const f = () => { if (!inDock) follow.current = document.documentElement.scrollHeight - innerHeight - scrollY < 80 }
+    const f = () => { if (!inside(list.current)) follow.current = document.documentElement.scrollHeight - innerHeight - scrollY < 80 }
     addEventListener('scroll', f, { passive: true })
     return () => { talk.redraw = () => {}; removeEventListener('scroll', f) }
   }, [])
+  // On a phone the page is as high as what the keyboard leaves free. Safari moves the page up instead of making it smaller, so move it back.
+  useEffect(() => {
+    const v = window.visualViewport
+    if (inDock || !v) return
+    const root = document.documentElement
+    const f = () => {
+      if (v.scale > 1.01) return
+      root.style.setProperty('--seen', v.height + 'px')
+      if (inside(list.current) && scrollY) scrollTo(0, 0)
+      tick(undefined as never)
+    }
+    f()
+    v.addEventListener('resize', f)
+    return () => { v.removeEventListener('resize', f); root.style.removeProperty('--seen') }
+  }, [])
   useLayoutEffect(() => {
     if (!follow.current || !talk.list.length) return
-    if (!inDock) scrollTo(0, document.documentElement.scrollHeight)
-    else if (list.current) list.current.scrollTop = list.current.scrollHeight
+    if (list.current && inside(list.current)) list.current.scrollTop = list.current.scrollHeight
+    else scrollTo(0, document.documentElement.scrollHeight)
   })
   useLayoutEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = b.scrollHeight + 'px' } })
 
@@ -136,7 +188,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   if (!overview) return <Wait />
   const busy = !!talk.abort
   const submit = () => { if (ready && e) { follow.current = true; send(e.model_name) } }
-  const again = () => { talk.list.pop(); if (e) answer(e.model_name) }
+  const again = () => { const old = talk.list.pop(); if (e) answer(e.model_name, old?.count) }
   const pick = () => {
     if (e?.images) return file.current?.click()
     ask({
@@ -153,21 +205,23 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   const body = past ? <div class="chat">{top}<Past open={() => { follow.current = true; setPast(false) }} /></div> : (
     <div class="chat">
       {top}
-      {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={dock ? (ev) => { const b = ev.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 } : undefined}>
+      {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
         {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
       {!ready && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
+      {!ready && talk.list.length > 0 && <Use most={null} />}
       {ready && <div class="ask">
+        <Use most={e.context} />
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
         <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
-          {(e.images || isAdmin()) && <button type="button" class="b" onClick={pick}>Picture</button>}
+          {(e.images || isAdmin()) && <button type="button" class="b pic" onClick={pick}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01" /></svg><span>Picture</span></button>}
           <input ref={file} type="file" accept="image/*" multiple hidden aria-label="Pictures" onChange={(ev) => { addImages([...ev.currentTarget.files ?? []]); ev.currentTarget.value = '' }} />
           <textarea ref={box} rows={1} aria-label="Your message" placeholder="Write a message" value={talk.draft}
             onInput={(ev) => { talk.draft = ev.currentTarget.value; tick(undefined as never) }}
             onPaste={(ev) => { const f = [...ev.clipboardData?.files ?? []]; if (f.length && e.images) { ev.preventDefault(); addImages(f) } }}
-            onKeyDown={(ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit() } }} />
+            onKeyDown={(ev) => { if (ev.key === 'Enter' && !TOUCH.matches && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit() } }} />
           {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!talk.draft.trim() && !talk.images.length}>Send</button>}
         </form>
       </div>}
@@ -183,6 +237,37 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
         <button type="button" class="b" onClick={dock.hide}>Hide</button>
       </header>
       {body}
+    </>
+  )
+}
+
+/** How full the model's context is, how fast it writes, and the tokens of the whole conversation. */
+function Use({ most }: { most: number | null }) {
+  const t = total(talk.list)
+  if (!t.read) return null
+  const part = most ? Math.min(t.used / most, 1) : null
+  const percent = part === null ? '' : part > 0 && part < 0.01 ? 'under 1%' : num(part * 100) + '%'
+  const speed = t.speed ? num(t.speed, t.speed < 10 ? 1 : 0) : ''
+  return (
+    <>
+      {part !== null && part >= 0.9 && <p class="note wa sm">This chat has almost filled the model’s context. Start a new chat soon, or the model can’t answer any more.</p>}
+      <details class="use sm">
+        <summary>
+          <span>Context {percent || short(t.used)}</span>
+          {speed && <span>{speed} tokens/s</span>}
+          <span>{short(t.read)} in</span><span>{short(t.wrote)} out</span>
+        </summary>
+        <dl>
+          <div><dt>Context used</dt><dd>{num(t.used)}{most ? ' of ' + num(most) : ''} tokens</dd></div>
+          {part !== null && <Bar part={part} label="Context used" />}
+          <p class="mut">What the model keeps in mind of this chat. When it is full, start a new one.</p>
+          {speed && <div><dt>Writing speed</dt><dd>{speed} tokens per second</dd></div>}
+          <div><dt>Tokens in</dt><dd>{num(t.read)}</dd></div>
+          <p class="mut">The model reads the whole chat again for every reply.{t.known > 0 && ` ${num(t.known)} of these were still in memory and took almost no time.`}</p>
+          <div><dt>Tokens out</dt><dd>{num(t.wrote)}</dd></div>
+          <p class="mut">Its replies and its thinking.{t.about && ' Replies that were stopped are counted roughly.'}</p>
+        </dl>
+      </details>
     </>
   )
 }

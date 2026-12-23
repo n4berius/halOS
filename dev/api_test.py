@@ -254,7 +254,7 @@ class Test:
         print("     states: " + ", ".join(seen))
         check("starting" in seen, f"never saw it starting: {seen}")
         e = self.engine()
-        check(e["model"]["id"] == self.model["id"] and e["model_name"], f"engine: {e}")
+        check(e["model"]["id"] == self.model["id"] and e["model_name"] and e["context"] >= 8192, f"engine: {e}")
         self.name = e["model_name"]
         check(next(x for x in a.api("GET", "/models")["installed"] if x["id"] == self.model["id"])["in_use"], "the model is not marked in use")
 

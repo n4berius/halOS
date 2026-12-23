@@ -41,6 +41,8 @@ pub struct Live {
     pub seen: Seen,
     /// What apps send as "model".
     pub model_name: String,
+    /// The most tokens that one conversation can hold, as the engine itself says.
+    context: Option<u64>,
     pub since: Option<u64>,
     pub why: String,
 }
@@ -157,7 +159,7 @@ fn why(app: &App, e: &Engine) -> String {
 }
 
 /// The model's name as the engine gives it to apps.
-fn served_name(app: &App, e: &Engine) -> Option<String> {
+fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
     let key = app.config().ok()?.api_key;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
@@ -173,7 +175,11 @@ fn served_name(app: &App, e: &Engine) -> Option<String> {
         .read_to_string()
         .ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
-    v["data"][0]["id"].as_str().map(str::to_owned)
+    let m = &v["data"][0];
+    let context = ["context_length", "max_model_len"]
+        .iter()
+        .find_map(|k| m[k].as_u64());
+    Some((m["id"].as_str()?.to_owned(), context))
 }
 
 /// Looks at the container again. Called every two seconds, and after each change.
@@ -196,12 +202,16 @@ pub fn watch(app: &App) {
         seen = Seen::Loading;
     }
     let same = before.seen == seen;
+    let (model_name, context) = match seen {
+        Seen::Running if same && !before.model_name.is_empty() => {
+            (before.model_name, before.context)
+        }
+        Seen::Running => served(app, &e).unwrap_or_default(),
+        _ => Default::default(),
+    };
     let live = Live {
-        model_name: match seen {
-            Seen::Running if same && !before.model_name.is_empty() => before.model_name,
-            Seen::Running => served_name(app, &e).unwrap_or_default(),
-            _ => String::new(),
-        },
+        model_name,
+        context,
         since: match seen {
             Seen::Running if same => before.since,
             Seen::Running => Some(now()),
@@ -521,6 +531,8 @@ pub struct Summary {
     pub model_name: String,
     /// Whether the model reads pictures that are sent along.
     images: bool,
+    /// The most tokens that one conversation can hold. None while nothing runs, or if it doesn't say.
+    context: Option<u64>,
     since: Option<u64>,
 }
 
@@ -577,6 +589,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             String::new()
         },
         images: images.unwrap_or(false),
+        context: live.context.filter(|_| running),
         since: live.since.filter(|_| running),
     }
 }
