@@ -486,6 +486,9 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         None => {
             j.set("running", "Reading the list of files");
             let p = make_plan(app, what)?;
+            for m in &p.models {
+                crate::accept::check(app, m).map_err(|f| anyhow::anyhow!(f.1))?;
+            }
             let mut i = lock(&j.info);
             i.model = p.models.last().map(|m| m.id.clone());
             i.plan = Some(p.clone());

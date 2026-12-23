@@ -4,8 +4,8 @@ import { post, put, type Config, type EngineDetail, type Estimate, type Installe
 import { Progress, StartStop, restart, use } from '../engine'
 import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, useGet, useStore } from '../store'
-import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, Tabs, Toggle, Wait, part } from '../ui'
-import { download, modelsWatch } from './models'
+import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, RemovedBanner, Tabs, Toggle, Wait, part } from '../ui'
+import { download, modelsWatch, twins } from './models'
 import { UpdatesPanel } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
@@ -138,9 +138,10 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
           if (m) use(m, detail)
         }}>
           {!mine.some((m) => m.id === detail.model!.id) && <option value={detail.model.id}>{detail.model.name}</option>}
-          {mine.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          {mine.map((m) => <option key={m.id} value={m.id}>{m.name}{twins(m, mine) && ' · ' + m.repo.split('/').pop()}</option>)}
         </select>
       </div>
+      {detail.model.refusals_removed && <div style={{ paddingBottom: '14px' }}><RemovedBanner /></div>}
     </section>
   )
 }
@@ -256,10 +257,10 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
     <>
       <p class="mut lead">Loom runs models that come as ready-made packages, inside the same engine and with the same address. A package takes the place of the main model while it is in use.</p>
       <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models on this machine</h2>
-        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow">{m.name}</b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
+        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow">{m.name}{m.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}</b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
           : <p class="mut">None yet.</p>}
       </section>
-      {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b><p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
+      {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
       {loom ? rows.length > 0 && <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Loom settings</h2>{rows}</section>
         : <p class="mut">Loom settings show here while a Loom model is in use.</p>}
     </>

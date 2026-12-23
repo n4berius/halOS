@@ -280,8 +280,47 @@ async function main() {
       await visible(button(page, 'Check and save'))
     })
 
+    const WARNING = 'WARNING: This model has had its refusals removed'
+    if (!MOCK) await step('Community makers fold, show five first, and scroll', async () => {
+      await page.goto(base + '/#/models/find')
+      const maker = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*johnlockejrr/ }) })
+      const rows = maker.getByRole('button', { name: /^See versions/ })
+      await visible(rows.first())
+      check(await rows.count() === 5, 'Not five at first: ' + await rows.count())
+      await shot('makers')
+      await maker.getByRole('button', { name: /^Show \d+ more$/ }).click()
+      check(await rows.count() > 5, 'Show more shows no more')
+      await shot('makers-all')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await shot('makers-phone')
+      await page.setViewportSize({ width: 1280, height: 900 })
+      await maker.getByRole('button', { name: /johnlockejrr/ }).first().click()
+      check(await rows.first().isHidden(), 'It does not fold')
+    })
+    if (!MOCK) await step('A model without refusals: the banner, and a warning to accept', async () => {
+      await page.goto(base + '/#/models/recommended')
+      const card = page.locator('section').filter({ hasText: WARNING })
+      await visible(card.getByRole('heading', { name: 'NemoChonk Nano', exact: true }))
+      await shot('refusals-card')
+      await card.getByRole('button', { name: /^Download/ }).click()
+      const ok = at.dialogOk(page, 'Accept and download')
+      check(await ok.isDisabled(), 'It can be downloaded without accepting')
+      await dialog(page).getByRole('checkbox').check()
+      await shot('refusals-dialog')
+      await ok.click()
+      await visible(at.finished(at.card(page, 'NemoChonk Nano')), 90)
+      await page.goto(base + '/#/models/installed')
+      await visible(page.getByText(/^Accepted by halos_admin on/))
+      await shot('refusals-installed')
+      await button(page, 'Use NemoChonk Nano').click()
+      await at.dialogOk(page, 'Switch').click()
+      await visible(page.getByText('Ready to answer.', { exact: false }), 90)
+      await visible(page.getByText(WARNING).first())
+      await shot('refusals-dashboard')
+    })
+
     await step('Add a user and sign in as them', async () => {
-      await at.tab(page, 'Users').click()
+      await page.goto(base + '/#/credentials/users')
       await at.addUser(page).click()
       await at.dialogName(page).fill(USER.name)
       await at.dialogPassword(page).fill(USER.password)
@@ -297,6 +336,7 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,My access', 'A user should see only Chat and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
+      if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })
 
     if (own) {

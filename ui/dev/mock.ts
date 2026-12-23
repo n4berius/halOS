@@ -42,7 +42,7 @@ const world = () => ({
 })
 let w = world()
 
-const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', format: c.format, tags: c.tags })
+const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', format: c.format, tags: c.tags, refusals_removed: false, accepted: null })
 function scene(name: string) {
   w = world()
   w.scene = name
@@ -50,7 +50,7 @@ function scene(name: string) {
   w.password = true
   w.user = { name: 'halos_admin', role: 'admin' }
   if (name === 'empty') return
-  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', format: 'native', tags: [] }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', format: 'native', tags: [] }]
+  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', format: 'native', tags: [], refusals_removed: false, accepted: null }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', format: 'native', tags: [], refusals_removed: false, accepted: null }]
   w.image = true
   const m = name === 'loom' ? CATALOG[3] : CATALOG[0]
   w.config = { model: m.id, values: { HALOGEN_KV_SLOTS: '2' }, extra: { HALOGEN_KEEPALIVE_TIMEOUT: '300' }, mode: 'both', npu_models: ['npu-embed'] }
@@ -100,7 +100,7 @@ function step() {
     if (j.kind === 'image') { w.image = true; start() }
     else if (!w.installed.some((m) => m.id === j.model)) {
       const c = CATALOG.find((x) => x.id === j.model), n = NPU.find((x) => x[0] === j.model)
-      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', format: 'native', tags: [] })
+      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', format: 'native', tags: [], refusals_removed: false, accepted: null })
     }
   }
   if (w.engine.state === 'starting' && Date.now() - w.engine.at > 5000) Object.assign(w.engine, { state: 'running', message: '', since: now() })
@@ -119,7 +119,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name } : null, model_name: m ? 'halogen-' + m.id : '' }
+  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, model_name: m ? 'halogen-' + m.id : '' }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -178,7 +178,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     return { live: false, checked: now(), items: [one('halos', 'halOS', '0.1.0', null), one('halogen', 'Halogen Flash Server', w.engine.version, '0.25.0')] }
   }
   if (/^POST \/updates\//.test(r)) return {}
-  if (r === 'GET /models/makers') return { makers: [{ maker: 'Quat3rnion', models: [{ repo: 'Quat3rnion/Sample-abliterated-HGN', downloads: 88, updated: '2026-12-14', runs: true, gated: false, refusals_removed: true }] }] }
+  if (r === 'POST /models/accept') return {}
+  if (r === 'GET /models/makers') return { makers: [{ maker: 'Quat3rnion', models: [{ repo: 'Quat3rnion/Sample-abliterated-HGN', downloads: 88, updated: '2026-12-14', runs: true, engine: 'halogen', gated: false, refusals_removed: true }] }] }
   if (r === 'GET /power') return { mode: 'balanced', watts: 41, modes: [['low-power', 'Quiet', 50], ['balanced', 'Balanced', 100], ['performance', 'Performance', null]].map(([id, name, w]) => ({ id, name, text: 'Sample text.', recommended: id === 'balanced', limit_watts: null, measured_watts: w })) }
   if (r === 'PUT /power') return {}
   if (r === 'GET /settings') return { hf_token_set: w.hf }
@@ -207,7 +208,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /models') return {
     disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)) })),
-    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, engine: 'halogen', best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
+    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, engine: 'halogen', refusals_removed: false, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
   }
   if (r === 'POST /models/download') return fetchModel(b)
   if ((m = r.match(/^DELETE \/models\/(.+)$/))) { w.installed = w.installed.filter((x) => x.id !== decodeURIComponent(m![1])); return {} }
@@ -216,7 +217,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     const repo = q.get('repo')!
     if (repo.includes('27b') && !w.hf) throw new Fail(403, 'This model asks you to accept its terms on Hugging Face first.')
     if (repo.startsWith('Qwen/')) return { repo, files: [{ path: 'model.safetensors', size: 66 * GB }], variants: [], size: 66 * GB, engine: null, note: 'These are the original weights. Halogen needs a version made for it.' }
-    return { repo, files: [], size: 80 * GB, engine: 'halogen', note: '', variants: [{ name: '4-bit', files: ['a.hgn', 'tokenizer.json'], size: 37.5 * GB }, { name: '5-bit', files: ['b.hgn', 'tokenizer.json'], size: 42.2 * GB }] }
+    return { repo, files: [], size: 80 * GB, engine: 'halogen', note: '', refusals_removed: /abliterated/i.test(repo), variants: [{ name: '4-bit', files: ['a.hgn', 'tokenizer.json'], size: 37.5 * GB }, { name: '5-bit', files: ['b.hgn', 'tokenizer.json'], size: 42.2 * GB }] }
   }
   throw new Fail(404, 'The mock has no answer for ' + r)
 }

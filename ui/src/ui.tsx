@@ -1,7 +1,7 @@
 // The small parts every page is made of.
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
-import type { EngineSummary, Estimate, Job } from './api'
+import { post, type EngineSummary, type Estimate, type Job } from './api'
 import { duration, gib } from './format'
 import { dismiss, explain, say, set, useStore } from './store'
 
@@ -84,14 +84,27 @@ export function Dialog(p: Kids & { title: string; close: () => void }) {
   )
 }
 
+/** On every model that was changed so that it no longer refuses. */
+export const RemovedBanner = ({ children }: { children?: ComponentChildren }) => (
+  <div class="note er removed" role="note"><b><span aria-hidden="true">⚠</span> WARNING: This model has had its refusals removed</b>{children}</div>
+)
+
 export function AskHost() {
   const { ask } = useStore()
+  const [yes, setYes] = useState(false)
+  useEffect(() => setYes(false), [ask])
   if (!ask) return null
   const close = () => set({ ask: null })
   return (
     <Dialog key={ask.title} title={ask.title} close={close}>
-      <p class="mut">{ask.text}</p>
-      <Form ok={ask.ok} danger={ask.danger} onCancel={close} run={async () => { await ask.run(); close() }} />
+      {ask.text && <p class="mut">{ask.text}</p>}
+      {ask.removed && <RemovedBanner />}
+      <Form ok={ask.ok} danger={ask.danger} disabled={!!ask.removed && !yes} onCancel={close} run={async () => { if (ask.removed) await post('/models/accept', { repo: ask.removed }); await ask.run(); close() }}>
+        {ask.removed && <>
+          <p>Its maker changed it so that it no longer turns requests down. It can write harmful, illegal, offensive or false things, and halOS doesn’t filter them. Everyone who can chat here or has an API key can use it while it runs.</p>
+          <label class="radio"><input type="checkbox" checked={yes} onChange={(e) => setYes(e.currentTarget.checked)} /><span>I understand this and accept responsibility for how this model is used.</span></label>
+        </>}
+      </Form>
     </Dialog>
   )
 }

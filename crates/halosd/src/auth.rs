@@ -44,6 +44,8 @@ pub struct Web {
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
+    /// Who took responsibility for a model without refusals, by its repository.
+    pub accepted: BTreeMap<String, crate::accept::Accepted>,
     /// Whose token that is, as Hugging Face said when it was saved.
     pub hf_account: Option<crate::hub::Account>,
     pub dismissed: Vec<String>,

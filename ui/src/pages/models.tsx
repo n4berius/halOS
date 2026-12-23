@@ -1,10 +1,10 @@
-import { useState } from 'preact/hooks'
+import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
-import { bytes, gib, num, plain } from '../format'
+import { bytes, date, gib, num, plain } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
-import { Bar, Btn, Chip, Fit, MemoryMap, Segments, Tabs, Wait, left, part } from '../ui'
+import { Bar, Btn, Chip, Fit, MemoryMap, RemovedBanner, Segments, Tabs, Wait, left, part } from '../ui'
 
 const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -15,6 +15,22 @@ export async function download(body: { catalog: string } | { source: string; rep
   await refresh()
   if (show) go('/models/downloads')
 }
+
+/** Asks first about a model without refusals, each time. */
+function wanted(name: string, removed: string | false, body: Parameters<typeof download>[0]) {
+  if (!removed) return download(body)
+  ask({ title: 'Download ' + name + '?', text: '', ok: 'Accept and download', removed, run: () => download(body) })
+}
+
+/** Which engine runs it. The name comes from the engine itself. */
+function RunsOn({ engine }: { engine: string | null }) {
+  const { overview } = useStore()
+  const e = overview?.engines.find((x) => x.id === engine)
+  return e ? <Chip>Runs on {e.name}</Chip> : null
+}
+
+/** Two versions can have the same name from their maker. Then the repository tells them apart. */
+export const twins = (m: { id: string; name: string }, all: { id: string; name: string }[]) => all.some((x) => x.id !== m.id && x.name === m.name)
 
 export function ModelsPage({ sub }: { sub: string[] }) {
   const { overview } = useStore()
@@ -45,13 +61,14 @@ function Recommended({ data }: { data: Models }) {
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}<Tags tags={m.tags} /></div>
+              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
-                  : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { id: m.id, name: m.name, engine: m.engine }, now)}>Use this model</Btn>
-                    : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={() => download({ catalog: m.id })}>Download</Btn>}
+                  : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>
+                    : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id })}>Download</Btn>}
             </div>
-            <p class="mut" style={{ maxWidth: '76ch' }}>{m.text}</p>
+            {m.refusals_removed && <RemovedBanner />}
+            <p class="mut" style={{ maxWidth: '76ch' }}>{m.text}{twins(m, data.recommended) && <> <span class="mono">{m.repo}</span></>}</p>
             <MemoryMap est={m.estimate} height={22} />
             <div class="r sm" style={{ gap: '6px 28px' }}>
               <span><span class="mut">Memory in use</span> <b>{num(m.estimate.used_gib)} of {gib(m.estimate.total_gib)}</b></span>
@@ -83,7 +100,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <thead><tr><th scope="col" style={{ width: '42%' }}>Model</th><th scope="col">Size on disk</th><th scope="col">Source</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
           <tbody>{data.installed.map((m) => (
             <tr key={m.id}>
-              <th scope="row">{m.name}{m.kind === 'npu' && <> <Chip>NPU helper</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}</th>
+              <th scope="row">{m.name}{m.kind === 'main' && m.repo && <div class="mono mut" style={{ fontWeight: 400 }}>{m.repo}</div>}{m.refusals_removed && <RemovedBanner>{m.accepted && <div class="sm">Accepted by {m.accepted.by} on {date(m.accepted.at)}.</div>}</RemovedBanner>}{m.kind === 'npu' && <> <Chip>NPU helper</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}</th>
               <td data-l="Size on disk">{bytes(m.size)}</td><td data-l="Source">{{ huggingface: 'Hugging Face', openface: 'OpenFace', local: 'This machine' }[m.source]}</td>
               <td><div class="r nw">
                 {m.in_use ? <Chip kind="ok">In use</Chip> : m.kind === 'npu' ? <a class="b" href="#/engines/halogen/hardware">Set up</a> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
@@ -177,21 +194,42 @@ function Find({ free }: { free: number }) {
 
 export const Tags = ({ tags }: { tags: string[] }) => <>{tags.map((t) => <Chip key={t} kind={t === 'Refusals removed' ? 'er' : ''}>{t}</Chip>)}</>
 
-function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
+const Hits = (p: { hits: SearchHit[]; free: number }) => <section class="pn rows" style={{ paddingBlock: '8px 22px' }}><HitRows {...p} /></section>
+
+function HitRows({ hits, free }: { hits: SearchHit[]; free: number }) {
   const [open, setOpen] = useState<string | null>(null)
   return (
-    <section class="pn rows" style={{ paddingBlock: '8px 22px' }}>{hits.map((h, i) => (
+    <>{hits.map((h, i) => (
       <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
         <div class="r">
           <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{h.repo}</b><div class="mut sm">{plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
           {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
           {h.gated && <Chip kind="wa">Needs access</Chip>}
-          {h.runs ? <Chip kind="ok">Runs here</Chip> : <Chip>No engine for it</Chip>}
+          {h.runs ? <RunsOn engine={h.engine} /> : <Chip>No engine for it</Chip>}
           <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : 'See versions'}</button>
         </div>
         {open === h.repo && <Repo repo={h.repo} free={free} />}
       </div>
-    ))}</section>
+    ))}</>
+  )
+}
+
+const FIRST = 5
+
+/** One maker: folds away, starts with a few models, and scrolls by itself once all are shown. */
+function Maker({ maker, models, free }: { maker: string; models: SearchHit[]; free: number }) {
+  const [open, setOpen] = useState(true)
+  const [all, setAll] = useState(false)
+  const id = useId()
+  const more = models.length - FIRST
+  return (
+    <section class="pn c">
+      <h3><button type="button" class="fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span aria-hidden="true">{open ? '▾' : '▸'}</span><span class="fill">{maker}</span><span class="mut sm">{plain(models.length, 'model')}</span></button></h3>
+      <div id={id} hidden={!open}>
+        <div class={'rows' + (all ? ' scroll' : '')} {...(all && { tabIndex: 0, role: 'region', 'aria-label': 'Models by ' + maker })}><HitRows hits={all ? models : models.slice(0, FIRST)} free={free} /></div>
+        {more > 0 && <button type="button" class="b" style={{ marginTop: '14px' }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show ' + more + ' more'}</button>}
+      </div>
+    </section>
   )
 }
 
@@ -203,7 +241,7 @@ function Makers({ free }: { free: number }) {
   return (
     <>
       <div><h2>From community makers</h2><p class="mut lead">These people publish models for Halogen. halOS hasn’t tested them. “Refusals removed” means the maker changed the model so that it no longer turns requests down, including harmful ones.</p></div>
-      {found.map((m) => <div key={m.maker} class="c"><h3>{m.maker}</h3><Hits hits={m.models} free={free} /></div>)}
+      {found.map((m) => <Maker key={m.maker} {...m} free={free} />)}
     </>
   )
 }
@@ -217,13 +255,14 @@ function Repo({ repo, free }: { repo: string; free: number }) {
   const v = data.variants[pick]
   return (
     <div class="c box">
+      {data.refusals_removed && <RemovedBanner />}
       {data.note && <p>{data.note}</p>}
       {!v ? <p class="mut">{data.engine ? 'There is nothing to download here.' : 'No engine on this machine can run this model.'} It holds {plain(data.files.length, 'file')}, {bytes(data.size)} in total.</p> : <>
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, padding: '0 0 8px' }}>{data.variants.length > 1 ? 'Choose a version. Smaller ones use less memory and are a little less exact.' : 'Version'}</legend>
           {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} onChange={() => setPick(i)} /><span class="fill">{x.name}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
         </fieldset>
         {v.size > free ? <p class="note wa">There is not enough room on the drive. {bytes(free)} is free.</p>
-          : <Btn kind="p" busy="Starting" run={() => download({ source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}
+          : <Btn kind="p" busy="Starting" run={async () => wanted(data.repo.split('/')[1], data.refusals_removed && data.repo, { source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}
       </>}
     </div>
   )

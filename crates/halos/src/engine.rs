@@ -214,6 +214,65 @@ pub struct Model {
     pub files: Vec<ModelFile>,
 }
 
+/// The tag of a model that was changed so that it no longer refuses.
+pub const REFUSALS_REMOVED: &str = "Refusals removed";
+
+/// Whether a name, a tag or a title says so. Makers have many words for it.
+pub fn refusals_removed(text: &str) -> bool {
+    let text: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| if " _.".contains(c) { '-' } else { c })
+        .collect();
+    [
+        "abliterat",
+        "ablated",
+        "heretic",
+        "uncensor",
+        "un-censor",
+        "decensor",
+        "de-censor",
+        "censorship-removed",
+        "derestrict",
+        "unrestricted",
+        "unfiltered",
+        "unaligned",
+        "de-aligned",
+        "refusals-removed",
+        "refusal-removed",
+        "no-refusal",
+        "norefus",
+        "zero-refusal",
+        "derefus",
+        "anti-refusal",
+        "antirefusal",
+        "orthogonalized",
+        "jailbroken",
+    ]
+    .iter()
+    .any(|w| text.contains(w))
+}
+
+impl Model {
+    pub fn refusals_removed(&self) -> bool {
+        self.tags.iter().any(|t| t == REFUSALS_REMOVED)
+            || [&self.name, &self.repo, &self.id]
+                .into_iter()
+                .chain(self.files.iter().map(|f| &f.path))
+                .any(|t| refusals_removed(t))
+    }
+
+    /// The tag for it, and the name as its maker wrote it: up to 0.0.4 halOS added to that.
+    fn label(&mut self) {
+        if self.refusals_removed() && !self.tags.iter().any(|t| t == REFUSALS_REMOVED) {
+            self.tags.push(REFUSALS_REMOVED.into());
+        }
+        if let Some(name) = self.name.strip_suffix(" (refusals removed)") {
+            self.name = name.to_owned();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryDefaults {
@@ -401,7 +460,8 @@ impl Engine {
     /// The engine with models the user added. One that doesn't pass the same checks, or has a name
     /// that is taken, is left out.
     pub fn with_models(mut self, added: Vec<Model>) -> Engine {
-        for m in added {
+        for mut m in added {
+            m.label();
             if self.any_model(&m.id).is_ok() {
                 continue;
             }
@@ -651,6 +711,36 @@ pub mod tests {
         let text = include_str!("../../../engines/halogen.json");
         assert!(text.contains(from), "{from} is not in the engine file");
         Engine::parse(&text.replacen(from, to, 1))
+    }
+
+    #[test]
+    fn models_without_refusals_are_told_by_their_names() {
+        for yes in [
+            "Quat3rnion/NemoChonk-abliterated-Loom",
+            "Some Model Uncensored",
+            "x/qwen_no_refusals",
+            "Heretic v2",
+            "base_model:a/b-Decensored",
+        ] {
+            assert!(refusals_removed(yes), "{yes}");
+        }
+        for no in [
+            "peonist-ai/halogen-qwen3.8-27b-ht4",
+            "NemoChonk Nano",
+            "Laboratory 7B",
+        ] {
+            assert!(!refusals_removed(no), "{no}");
+        }
+        let e = halogen();
+        assert!(!e.all_models().any(Model::refusals_removed));
+        let mut m = e.models[0].clone();
+        m.id = "mine".into();
+        m.repo = "a/Some-Abliterated".into();
+        m.name = "Some Model (refusals removed)".into();
+        let e = e.with_models(vec![m]);
+        let m = e.model("mine").unwrap();
+        assert_eq!(m.name, "Some Model");
+        assert!(m.tags.iter().any(|t| t == REFUSALS_REMOVED));
     }
 
     #[test]

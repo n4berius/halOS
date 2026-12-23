@@ -41,7 +41,8 @@ export interface EngineSummary {
   version: string // image tag, "0.24.1"
   state: EngineState
   message: string // progress or the reason it failed, in plain words; may be empty
-  model: { id: string; name: string } | null
+  // accepted: an admin has read the warning about removed refusals and takes responsibility
+  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean } | null
   model_name: string // the id apps send as "model"
   since: number | null
 }
@@ -248,6 +249,7 @@ export interface CatalogModel {
   download: number
   speed: string // "100 tokens a second", may be empty
   tags: string[] // "Reads images"
+  refusals_removed: boolean
   best: boolean // the one to highlight
   estimate: Estimate // with the recommended settings
   state: 'available' | 'downloading' | 'installed' | 'in_use'
@@ -263,7 +265,10 @@ export interface InstalledModel {
   kind: 'main' | 'npu'
   format: 'native' | 'loom'
   tags: string[]
+  refusals_removed: boolean
+  accepted: { by: string; at: number } | null
 }
+// POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
@@ -272,6 +277,7 @@ export interface SearchHit {
   downloads: number
   updated: string
   runs: boolean // looks like something an installed engine can run
+  engine: string | null // that engine
   gated: boolean
   refusals_removed: boolean // show this clearly wherever the model shows
 }
@@ -284,6 +290,7 @@ export interface RepoInfo {
   size: number
   engine: string | null
   note: string
+  refusals_removed: boolean
 }
 
 // ---- Accounts ----

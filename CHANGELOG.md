@@ -1,5 +1,12 @@
 # What's new
 
+## 0.0.5
+
+- Warns about models that had their refusals removed, such as abliterated, uncensored or heretic ones: a red banner wherever such a model shows, also in Chat, and a warning an admin accepts before the download or the first start. halOS tells them by their name, tags and model card. A model that runs already keeps running.
+- Shows each model under the name its maker gave it.
+- Folds each community maker away, shows five models first, and scrolls the rest.
+- Says which engine a model runs on.
+
 ## 0.0.4
 
 - Installs from a browser: pick the drive there, and restart when it is done.

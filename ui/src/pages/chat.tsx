@@ -5,7 +5,7 @@ import { Progress, start } from '../engine'
 import { num } from '../format'
 import { Markdown } from '../markdown'
 import { ask, isAdmin, signedOut, theEngine, useStore } from '../store'
-import { Btn, Copy, Wait } from '../ui'
+import { Btn, Copy, RemovedBanner, Wait } from '../ui'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; speed?: number; error?: string; stopped?: boolean; cut?: boolean }
 
@@ -91,6 +91,7 @@ export function Chat() {
   const again = () => { talk.list.pop(); if (e) answer(e.model_name) }
   return (
     <div class="chat">
+      {e?.model?.refusals_removed && <RemovedBanner />}
       {talk.list.length > 0 && <div class="r"><span class="mut sm fill">{e?.model?.name}</span><Btn run={() => talk.list.length > 2 ? ask({ title: 'Start a new chat?', text: 'halOS does not keep this conversation.', ok: 'New chat', run: async () => clear() }) : clear()}>New chat</Btn></div>}
       {(ready || talk.list.length > 0) && <div class="msgs">
         {!talk.list.length && ready && <section class="pn c"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. The chat is gone when you close or reload this page.</p></section>}
