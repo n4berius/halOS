@@ -364,6 +364,28 @@ class Test:
         secret = sam.api("POST", "/keys", {"name": "laptop", "kind": "user"})["secret"]
         check([k["name"] for k in sam.api("GET", "/keys")] == ["laptop"], "a user sees only their own keys")
         check(wait("their use", lambda: sam.api("GET", "/usage/me")["tokens_month"], 10) > 0, "usage")
+        step("Token totals, and a key that expires")
+        r = json.loads(sam.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Count me"}]}, headers={"Authorization": "Bearer " + secret}).read())["usage"]
+        usage = lambda range_="all": a.api("GET", "/usage?range=" + range_)
+        rows = lambda: {(x["kind"], x["name"]): x for x in usage()["rows"]}
+        k = wait("the key's use", lambda: (x := rows()["key", "laptop"])["requests"] and x, 10)
+        check((k["input"], k["output"], k["requests"], k["owner"]) == (r["prompt_tokens"], r["completion_tokens"], 1, "sam"), f"the key's row: {k}, the answer said {r}")
+        u, t = rows()["user", "sam"], usage()["total"]
+        check(u["requests"] == 2 and u["input"] > k["input"] and u["output"] > k["output"], f"a key counts for its owner too: {u}")
+        check(usage("7d")["total"] == t, "everything was in the last 7 days")
+        for f in ("input", "output", "requests"):
+            check(sum(x[f] for x in usage()["rows"] if x["kind"] != "key") == t[f], f"people and service tokens should add up to the total of {f}: {usage()}")
+        sam.api("GET", "/usage", expect=403)
+        login = {x["name"]: x["last_login"] for x in a.api("GET", "/users")}
+        check(all(x and abs(x - time.time()) < 600 for x in login.values()), f"last sign-ins: {login}")
+        sam.api("POST", "/keys", {"name": "old", "kind": "user", "expires": int(time.time()) - 5}, expect=400)
+        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 3})
+        models = lambda s: Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + s})
+        check(short["key"]["expires"] and models(short["secret"]).status == 200, "it works until then")
+        time.sleep(4)
+        r = models(short["secret"])
+        check(r.status == 401 and b"expired" in r.read() and models(secret).status == 200, "an expired key still works, or doesn't say why")
+        check(next(x for x in sam.api("GET", "/keys") if x["name"] == "short")["last_used"], "the last use of a key that only listed the models")
         sam.api("POST", "/me/password", {"current": "sams long password", "password": "a new long password"})
         Client(self.base).api("POST", "/login", {"name": "sam", "password": "a new long password"})
         a.api("DELETE", "/users/halos_admin", expect=(400, 403, 409, 422))
@@ -374,6 +396,8 @@ class Test:
         a.api("GET", chat, expect=404)
         sam.api("GET", "/chats/list", expect=404)
         a.api("DELETE", "/users/sam")
+        gone = [x for x in usage()["rows"] if x["removed"]]
+        check({x["kind"] for x in gone} == {"user", "key"} and usage()["total"] == t, f"the totals keep what a removed user used: {usage()}")
         sam.api("GET", "/overview", expect=401)
         check(Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + secret}).status == 401, "a removed user's key still works")
         a.api("POST", "/users", {"name": "sam", "password": "another sams password", "role": "user"})

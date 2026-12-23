@@ -343,9 +343,10 @@ export interface User {
   main: boolean // halos_admin: cannot be removed or lowered
   tokens_month: number
   created: number
+  last_login: number | null // here in the browser
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
-// POST /api/keys {name, kind, owner?, scope?} -> {secret, key: Key}   the secret is shown once
+// POST /api/keys {name, kind, owner?, scope?, expires?} -> {secret, key: Key}   the secret is shown once
 // DELETE /api/keys/{id} -> {}
 export interface Key {
   id: string
@@ -356,7 +357,25 @@ export interface Key {
   hint: string // "hal_ab12…9f"
   created: number
   last_used: number | null
+  expires: number | null // null: never
   tokens_month: number
+}
+// GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
+export interface Usage {
+  since: number
+  total: { input: number; output: number; requests: number }
+  rows: UsageRow[] // use of an API key is in its own row and in its owner's
+}
+export interface UsageRow {
+  kind: 'user' | 'key' | 'service'
+  id: string
+  name: string
+  owner: string // of an API key
+  removed: boolean // everything of this kind that is gone, together
+  input: number
+  output: number
+  requests: number
+  last_used: number | null
 }
 // GET /api/usage/me -> {tokens_month, requests_month}
 

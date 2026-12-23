@@ -4,13 +4,14 @@ import { CHARTS, LineChart, MetricsTable, RANGES, type Range } from '../charts'
 import { ago, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
+import { Tokens } from './usage'
 
 export function Reporting({ sub }: { sub: string[] }) {
-  const tab = ['engine', 'system', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
+  const tab = ['engine', 'system', 'tokens', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
   return (
     <>
-      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
-      {tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
+      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['tokens', 'Tokens'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
+      {tab === 'tokens' ? <Tokens /> : tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
     </>
   )
 }

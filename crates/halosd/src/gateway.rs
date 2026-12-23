@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use futures_util::StreamExt;
 
@@ -13,6 +13,7 @@ use crate::Shared;
 use crate::app::{Answer, App, Fail, refuse};
 use crate::auth::{Caller, api_caller};
 use crate::engines;
+use crate::usage::Sum;
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -73,8 +74,16 @@ impl Count {
 /// Also when the client leaves halfway: what was written until then counts.
 impl Drop for Count {
     fn drop(&mut self) {
-        let tokens = tokens(&self.head, &self.tail).unwrap_or(self.events);
-        self.app.count(&self.who, tokens);
+        let (input, output) = tokens(&self.head, &self.tail).unwrap_or((0, self.events));
+        let requests = 1;
+        self.app.count(
+            &self.who,
+            Sum {
+                input,
+                output,
+                requests,
+            },
+        );
     }
 }
 
@@ -94,15 +103,23 @@ fn last(text: &[u8], name: &str) -> Option<u64> {
 }
 
 /// Tokens read and written, as OpenAI's API, Anthropic's or the engine itself reports them.
-fn tokens(head: &[u8], tail: &[u8]) -> Option<u64> {
+/// What the engine still knew of a prompt counts as read too: only OpenAI's API has it in the same
+/// number.
+fn tokens(head: &[u8], tail: &[u8]) -> Option<(u64, u64)> {
     let get = |n: &str| last(tail, n).or_else(|| last(head, n));
+    let sum = |names: &[&str]| names.iter().filter_map(|n| get(n)).sum::<u64>();
     if let Some(p) = get("prompt_tokens") {
-        return Some(p + get("completion_tokens").unwrap_or(0));
+        return Some((p, sum(&["completion_tokens"])));
     }
     if let Some(o) = get("output_tokens") {
-        return Some(o + get("input_tokens").unwrap_or(0));
+        let read = [
+            "input_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        ];
+        return Some((sum(&read), o));
     }
-    get("predicted_n").map(|p| p + get("prompt_n").unwrap_or(0))
+    get("predicted_n").map(|p| (sum(&["prompt_n", "cache_n"]), p))
 }
 
 /// Only the model API. A path such as /v1/../metrics would reach the engine's other pages, some of
@@ -136,6 +153,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         );
     };
     let (parts, body) = req.into_parts();
+    // Asking for the list of models uses none.
+    let counts = parts.method == Method::POST;
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
     let mut headers = passed_on(&parts.headers);
@@ -161,7 +180,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     };
     let status = answer.status();
     let headers = passed_on(answer.headers());
-    let mut count = status.is_success().then(|| Count {
+    let mut count = (counts && status.is_success()).then(|| Count {
         app: app.clone(),
         who,
         head: vec![],
@@ -210,15 +229,18 @@ mod tests {
     #[test]
     fn tokens_are_found_in_each_kind_of_answer() {
         let openai = br#"{"choices":[{"message":{"content":"say \"prompt_tokens\": 9"}}],"usage":{"prompt_tokens": 7,"completion_tokens":5}}"#;
-        assert_eq!(tokens(openai, openai), Some(12));
+        assert_eq!(tokens(openai, openai), Some((7, 5)));
         let (head, tail) = (
             br#"data: {"message":{"usage":{"input_tokens":11}}}"#,
             br#"data: {"usage":{"output_tokens":4}}"#,
         );
-        assert_eq!(tokens(head, tail), Some(15));
+        assert_eq!(tokens(head, tail), Some((11, 4)));
         assert_eq!(
-            tokens(b"", br#"{"timings":{"prompt_n":3,"predicted_n":2}}"#),
-            Some(5)
+            tokens(
+                b"",
+                br#"{"timings":{"prompt_n":3,"cache_n":4,"predicted_n":2}}"#
+            ),
+            Some((7, 2))
         );
         assert_eq!(tokens(b"", b"data: [DONE]"), None);
     }

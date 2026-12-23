@@ -139,6 +139,16 @@ input[type="file"].in { padding: 8px; }
 .t thead th { font-size: 14px; color: var(--mut); font-weight: 600; padding-top: 0; }
 .t tbody tr:last-child > * { border-bottom: 0; padding-bottom: 0; }
 .t.num td { font-variant-numeric: tabular-nums; }
+.sort { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.sort:hover, [aria-sort$=ending] .sort { color: var(--ink); }
+.sort span { width: 12px; font-size: 10px; }
+.tally { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
+.tally > :first-child { grid-column: 1 / -1; }
+.tally dt { color: var(--mut); }
+.tally dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tally dd.big { font-size: clamp(28px, 3vw, 40px); }
+.narrow { display: none; }
+.narrow span { flex: none; }
 
 /* Things on top */
 .pop { position: absolute; right: 0; top: 52px; width: min(400px, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto; z-index: 6; box-shadow: 0 12px 32px rgba(0, 0, 0, .18); }
@@ -235,6 +245,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 @media (max-width: 640px) {
   .plot + .r { flex-wrap: wrap; } .plot + .r .stats { order: 1; width: 100%; }
   .t.cards { min-width: 0; display: block; }
+  .narrow { display: flex; }
   .t.cards thead { display: none; }
   .t.cards tbody, .t.cards tr { display: block; }
   .t.cards tr { padding: 14px 0; border-bottom: 1px solid var(--ln); }

@@ -1,16 +1,30 @@
 // Creating, showing once and revoking API keys and service tokens.
 import { useState } from 'preact/hooks'
 import { del, post, type Key, type User } from '../api'
-import { ago, tokens } from '../format'
+import { ago, date, duration, tokens } from '../format'
 import { ask, isAdmin } from '../store'
-import { Copy, Dialog, Field, Form } from '../ui'
+import { Chip, Copy, Dialog, Field, Form } from '../ui'
 
 export const SCOPES: Record<Key['scope'], string> = { all: 'Models and metrics', models: 'Models only', metrics: 'Metrics only' }
+
+const DAY = 86400
+const LIVES: [string, string][] = [['', 'Never'], ['7', 'In 7 days'], ['30', 'In 30 days'], ['90', 'In 90 days'], ['365', 'In a year'], ['day', 'On a day you choose']]
+/** For a date field: this day where the person is. */
+const field = (t: number) => { const d = new Date(t * 1000); return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-') }
+
+function Expires({ at }: { at: number | null }) {
+  if (!at) return <>Never</>
+  const left = at - Date.now() / 1000
+  if (left <= 0) return <Chip kind="er">Expired</Chip>
+  return left < 3 * DAY ? <Chip kind="wa">In {duration(left)}</Chip> : <>{date(at)}</>
+}
 
 export function NewKey({ kind, users, close, made }: { kind: Key['kind']; users?: User[]; close: () => void; made: () => void }) {
   const [name, setName] = useState('')
   const [owner, setOwner] = useState('')
   const [scope, setScope] = useState<Key['scope']>('models')
+  const [life, setLife] = useState('')
+  const [day, setDay] = useState('')
   const [secret, setSecret] = useState('')
   const word = kind === 'user' ? 'API key' : 'service token'
   if (secret) return (
@@ -24,13 +38,17 @@ export function NewKey({ kind, users, close, made }: { kind: Key['kind']; users?
     <Dialog title={kind === 'user' ? 'Create an API key' : 'Create a service token'} close={close}>
       <p class="mut">{kind === 'user' ? 'Give it the name of the app or device that will use it.' : 'For a proxy or another service, not for a person.'}</p>
       <Form ok="Create" onCancel={close} run={async () => {
-        const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }) })
+        // A chosen day still counts, up to its end.
+        const expires = life === 'day' ? Math.floor(new Date(day + 'T23:59:59').getTime() / 1000) : life ? Math.floor(Date.now() / 1000) + Number(life) * DAY : null
+        const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }), ...(expires && { expires }) })
         setSecret(r.secret)
         made()
       }}>
         <Field label="Name" value={name} set={setName} placeholder={kind === 'user' ? 'Office laptop' : 'LiteLLM proxy'} focus />
         {kind === 'user' && users && <label class="f">Owner<select class="in" value={owner} onChange={(e) => setOwner(e.currentTarget.value)}><option value="">Me</option>{users.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}</select><span class="mut sm">Use counts toward this person.</span></label>}
         {kind === 'service' && <label class="f">Can use<select class="in" value={scope} onChange={(e) => setScope(e.currentTarget.value as Key['scope'])}>{(['models', 'metrics', 'all'] as const).map((x) => <option key={x} value={x}>{SCOPES[x]}</option>)}</select></label>}
+        <label class="f">Stops working<select class="in" value={life} onChange={(e) => setLife(e.currentTarget.value)}>{LIVES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select><span class="mut sm">Can’t be changed later. Create a new one instead.</span></label>
+        {life === 'day' && <label class="f">Last day<input class="in" type="date" required min={field(Date.now() / 1000)} value={day} onInput={(e) => setDay(e.currentTarget.value)} /></label>}
       </Form>
     </Dialog>
   )
@@ -42,9 +60,9 @@ export function KeyTable({ keys, kind, changed }: { keys: Key[]; kind: Key['kind
   if (!keys.length) return <p class="mut">{service ? 'No service tokens yet.' : 'No API keys yet. Create one for each app or device you want to connect.'}</p>
   return (
     <div class="tw"><table class="t cards">
-      <thead><tr><th scope="col">Name</th>{owners && <th scope="col">Owner</th>}{service && <th scope="col">Can use</th>}<th scope="col">{service ? 'Token' : 'Key'}</th><th scope="col">Tokens this month</th><th scope="col">Last used</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+      <thead><tr><th scope="col">Name</th>{owners && <th scope="col">Owner</th>}{service && <th scope="col">Can use</th>}<th scope="col">{service ? 'Token' : 'Key'}</th><th scope="col">Tokens this month</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
       <tbody>{keys.map((k) => (
-        <tr key={k.id}><th scope="row">{k.name}</th>{owners && <td data-l="Owner">{k.owner}</td>}{service && <td data-l="Can use">{SCOPES[k.scope]}</td>}<td data-l={service ? 'Token' : 'Key'}><span class="mono">{k.hint}</span></td><td data-l="Tokens this month">{tokens(k.tokens_month)}</td><td data-l="Last used">{ago(k.last_used)}</td>
+        <tr key={k.id}><th scope="row">{k.name}</th>{owners && <td data-l="Owner">{k.owner}</td>}{service && <td data-l="Can use">{SCOPES[k.scope]}</td>}<td data-l={service ? 'Token' : 'Key'}><span class="mono">{k.hint}</span></td><td data-l="Tokens this month">{tokens(k.tokens_month)}</td><td data-l="Last used">{ago(k.last_used)}</td><td data-l="Expires"><Expires at={k.expires} /></td>
           <td><button type="button" class="b d" aria-label={'Revoke ' + k.name} onClick={() => ask({ title: 'Revoke ' + k.name + '?', text: 'Anything that uses it stops working right away. This cannot be undone.', ok: 'Revoke', danger: true, run: async () => { await del('/keys/' + encodeURIComponent(k.id)); changed() } })}>Revoke</button></td></tr>
       ))}</tbody>
     </table></div>

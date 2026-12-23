@@ -26,6 +26,7 @@ mod recovery;
 mod shares;
 mod speed;
 mod updates;
+mod usage;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -79,6 +80,7 @@ fn routes(app: Shared) -> Router {
         .route("/logout", post(auth::logout))
         .route("/unlock", post(auth::unlock))
         .route("/me/password", post(auth::my_password))
+        .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(

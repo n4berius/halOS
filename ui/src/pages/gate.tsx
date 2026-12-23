@@ -27,7 +27,7 @@ export function Gate() {
 function SignIn() {
   const { session } = useStore()
   const setup = session!.state === 'setup'
-  const [name, setName] = useState('halos_admin')
+  const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const run = async () => {
@@ -44,11 +44,11 @@ function SignIn() {
       <Form key={session!.state} ok={setup ? 'Save and continue' : 'Sign in'} busy={setup ? 'Saving' : 'Signing in'} run={run}>
         {setup
           ? <input type="text" name="username" autocomplete="username" value="halos_admin" readOnly hidden />
-          : <Field label="Name" value={name} set={setName} auto="username" />}
-        <Field label="Password" type="password" value={password} set={setPassword} auto={setup ? 'new-password' : 'current-password'} min={setup ? 8 : undefined} help={setup ? 'At least 8 characters. A few words in a row work well.' : undefined} focus />
+          : <Field label="Name" value={name} set={setName} auto="username" focus />}
+        <Field label="Password" type="password" value={password} set={setPassword} auto={setup ? 'new-password' : 'current-password'} min={setup ? 8 : undefined} help={setup ? 'At least 8 characters. A few words in a row work well.' : undefined} focus={setup} />
         {setup && <Field label="Password again" type="password" value={again} set={setAgain} auto="new-password" />}
       </Form>
-      {!setup && <p class="mut sm">Forgot it? Another admin can set a new one under Credentials. The main admin password can be reset at the machine, with a screen and keyboard.</p>}
+      {!setup && <p class="mut sm">Forgot your name or password? Another admin can look under Credentials. For the main admin, plug a screen and keyboard into the machine: its menu shows the name and sets a new password.</p>}
     </section></main>
   )
 }

@@ -2,7 +2,7 @@
 // POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, Metrics, Setting, User } from '../src/api'
+import type { CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -37,7 +37,7 @@ const world = () => ({
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
-  users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now() }] as User[],
+  users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60 }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
 })
@@ -63,8 +63,8 @@ function scene(name: string) {
     { id: 'j4', kind: 'model', title: 'Turn speech into text', state: 'failed', done: 0.4 * GB, total: 1.4 * GB, rate: 0, message: 'The connection to Hugging Face was lost.', model: 'npu-asr', updated: now() - 9999 },
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
-  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now() }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now() })
-  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, tokens_month: last ? 1234567 : 0 })
+  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200 }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400 })
+  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0 })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
   if (name === 'failed') Object.assign(w.engine, { state: 'failed', since: null, message: 'The model needs more memory than this machine has free. Lower "Memory for conversations" and try again.' })
@@ -153,7 +153,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
-    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, tokens_month: 0 }
+    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0 }
     w.keys.push(key)
     return { secret: 'hal_SAMPLEnotarealkey0123456789abcdef', key }
   }
@@ -161,6 +161,14 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212 }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
+
+  if ((m = r.match(/^GET \/usage\?range=(.+)$/))) {
+    const part = { '7d': 0.2, '30d': 0.6 }[m[1]] ?? 1
+    const row = (kind: UsageRow['kind'], id: string, name: string, owner: string, total: number, last: number | null) => ({ kind, id, name, owner, removed: false, input: Math.round(total * 0.88 * part), output: Math.round(total * 0.12 * part), requests: Math.round((total * part) / 4200), last_used: last })
+    const rows = [...w.users.map((u) => row('user', u.name, u.name, '', u.tokens_month * 3, now() - 300)), ...w.keys.map((k) => row(k.kind === 'service' ? 'service' : 'key', k.id, k.name, k.owner, k.tokens_month * 3, k.last_used))]
+    const sum = (f: 'input' | 'output' | 'requests') => rows.filter((x) => x.kind !== 'key').reduce((n, x) => n + x[f], 0)
+    return { since: now() - 40 * 86400, total: { input: sum('input'), output: sum('output'), requests: sum('requests') }, rows }
+  }
 
   if ((m = r.match(/^POST \/alerts\/(.+)\/dismiss$/))) { w.dismissed.push(m[1]); return {} }
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
@@ -187,7 +195,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /users') return w.users
-  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now() }); return {} }
+  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else if (b.role) w.users.find((u) => u.name === m![2])!.role = b.role; return {} }
   if (r === 'GET /chats') return w.chats.map(({ messages: _, ...c }: any) => c)
   if (r === 'DELETE /chats') { w.chats = []; return {} }

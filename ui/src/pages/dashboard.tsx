@@ -5,6 +5,7 @@ import { Progress, StartStop, use } from '../engine'
 import { bytes, duration } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, Wait, left, part } from '../ui'
+import { Tally } from './usage'
 
 export function Dashboard() {
   const { overview } = useStore()
@@ -23,6 +24,7 @@ export function Dashboard() {
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
           <a class="b" href="#/credentials/keys">Create an API key</a>
         </section>
+      <Tally />
       <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
       <LineChart def={CHARTS.system[0]} points={points} range="1h" />
       {/* Memory, power and temperature, where there is room for them. */}

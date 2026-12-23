@@ -45,6 +45,8 @@ struct Content {
     engines: BTreeMap<String, String>,
     #[serde(default)]
     https: Option<https::Saved>,
+    #[serde(default)]
+    usage: Option<crate::usage::Totals>,
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
@@ -126,6 +128,7 @@ fn collect(app: &App) -> Answer<Content> {
         models,
         engines,
         https: https::read(app)?,
+        usage: Some(crate::usage::to_keep(app)?),
     })
 }
 
@@ -199,6 +202,10 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         w.put_back(c.web);
         Ok(())
     })?;
+    if let Some(u) = c.usage {
+        crate::usage::put_back(app, u)?;
+    }
+    crate::usage::sweep(app)?;
     if let Some(h) = c.https {
         https::write(app, &h)?;
         https::load(app)?;
@@ -282,6 +289,7 @@ mod tests {
             models: BTreeMap::new(),
             engines: BTreeMap::new(),
             https: None,
+            usage: None,
         };
         let mut s = seal(&content, "a password").unwrap();
         assert!(!serde_json::to_string(&s).unwrap().contains("secret"));

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { del, post, put, type Key, type Role, type User } from '../api'
-import { tokens } from '../format'
+import { ago, tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { HuggingFace } from './huggingface'
@@ -25,9 +25,9 @@ function Users() {
     <section class="pn c">
       <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
       <div class="tw"><table class="t cards">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Tokens this month</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Tokens this month</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
         <tbody>{data.map((u) => (
-          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td>
+          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td><td data-l="Last sign-in">{ago(u.last_login)}</td>
             <td><div class="r nw"><button type="button" class="b" aria-label={'Change ' + u.name} onClick={() => setEdit(u)}>Change</button>{!u.main && <button type="button" class="b d" aria-label={'Remove ' + u.name} onClick={() => remove(u)}>Remove</button>}</div></td></tr>
         ))}</tbody>
       </table></div>

@@ -139,6 +139,7 @@ pub struct App {
     pub web: Mutex<Option<auth::Web>>,
     /// Requests counted since the last save. See auth::Web.
     pub usage_changed: AtomicBool,
+    pub usage: crate::usage::Usage,
     pub jobs: jobs::Jobs,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
@@ -168,6 +169,7 @@ impl App {
             env,
             web: Mutex::new(None),
             usage_changed: AtomicBool::new(false),
+            usage: Default::default(),
             jobs: Default::default(),
             engine: Default::default(),
             machine: Default::default(),

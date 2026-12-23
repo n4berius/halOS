@@ -15,6 +15,9 @@
 - Can keep conversations on the drive, so that long ones go on quickly after the engine restarts. A switch and a size in Halogen's settings, off by default because the files aren't encrypted.
 - Conversations of up to a million tokens with Qwen3.8-Flash-Next and Qwen4-35B-A3B. Halogen's settings show the memory it takes, and halOS sets YaRN by itself for the model that needs it.
 - Offers Halogen's 5-bit Qwen4-35B-A3B (ht5), which stays closer to the original model, beside the 4-bit one (ht4). Files that both use download once and take their space once.
+- Counts the tokens the models read and wrote, on the dashboard and under Reporting, for each user, API key and service token. The totals start with this version and stay over restarts and engine changes.
+- API keys and service tokens can expire on a day you choose, and users show when they last signed in.
+- The sign-in page no longer fills in or names the main admin once the password is set.
 - Keeps a model usable when an engine update names a newer version of it.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
 

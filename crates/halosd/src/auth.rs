@@ -33,7 +33,7 @@ pub enum Role {
 }
 
 /// What only the web service needs to keep.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Web {
     /// Only where the machine has no halos_admin account, such as while developing.
@@ -58,6 +58,8 @@ pub struct Web {
     pub downloads: Vec<crate::jobs::Saved>,
     pub copies: Vec<crate::jobs::Saved>,
     pub shares: Vec<crate::shares::Share>,
+    /// When each person last signed in here.
+    pub last_login: BTreeMap<String, u64>,
     pub autosave: Option<crate::autosave::Plan>,
 }
 
@@ -85,6 +87,9 @@ pub struct Key {
     pub hash: String,
     pub created: u64,
     pub last_used: Option<u64>,
+    /// When it stops working. None is never.
+    #[serde(default)]
+    pub expires: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -189,6 +194,7 @@ impl Web {
         self.autosave = k.autosave;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
+        self.last_login.retain(|name, _| name == ADMIN);
     }
 
     fn usage(&self, id: &str) -> Usage {
@@ -198,6 +204,14 @@ impl Web {
         } else {
             Usage::default()
         }
+    }
+    /// Also of someone who signed in before halOS kept the time.
+    fn last_login(&self, name: &str) -> Option<u64> {
+        let kept = self.last_login.get(name).copied();
+        kept.or_else(|| {
+            let mine = self.sessions.values().filter(|s| s.user == name && !s.open);
+            mine.map(|s| s.until.saturating_sub(SESSION_S)).max()
+        })
     }
     fn role(&self, name: &str) -> Option<Role> {
         if name == ADMIN {
@@ -335,7 +349,9 @@ impl App {
     }
 
     /// Counts one request. Kept in memory, and written now and then.
-    pub fn count(&self, who: &Caller, tokens: u64) {
+    pub fn count(&self, who: &Caller, used: crate::usage::Sum) {
+        crate::usage::count(self, who, used);
+        let tokens = used.input + used.output;
         let mut kept = lock(&self.web);
         let Some(web) = kept.as_mut() else { return };
         let mut ids = vec![format!("user:{}", who.name)];
@@ -343,9 +359,6 @@ impl App {
             ids = vec![format!("key:{k}")];
             if who.kind != "service" {
                 ids.push(format!("user:{}", who.name));
-            }
-            if let Some(k) = web.keys.iter_mut().find(|x| x.id == *k) {
-                k.last_used = Some(now());
             }
         }
         for id in ids {
@@ -362,8 +375,24 @@ impl App {
         self.usage_changed.store(true, Ordering::Relaxed);
     }
 
+    /// Every use, also one that fails or only reads the metrics. Prometheus asks every few seconds,
+    /// so the drive gets the time once in 10 minutes.
+    fn used(&self, key: &str) {
+        let mut kept = lock(&self.web);
+        let k = kept
+            .as_mut()
+            .and_then(|w| w.keys.iter_mut().find(|k| k.id == key));
+        if let Some(k) = k {
+            if k.last_used.is_none_or(|t| t + 600 < now()) {
+                self.usage_changed.store(true, Ordering::Relaxed);
+            }
+            k.last_used = Some(now());
+        }
+    }
+
     /// Writes the counts, and forgets everything while the encrypted area is locked.
     pub fn tidy(&self) {
+        crate::usage::tidy(self);
         let mut kept = lock(&self.web);
         if !self.env.open() {
             *kept = None;
@@ -443,20 +472,33 @@ pub fn api_caller(app: &App, headers: &HeaderMap) -> Answer<Caller> {
         });
     };
     let hash = sha(key);
-    app.web(|w| {
+    let found = app.web(|w| {
         let k = w.keys.iter().find(|k| same(&k.hash, &hash))?;
-        Some(Caller {
+        let caller = Caller {
             name: k.owner.clone(),
             role: w.role(&k.owner)?,
             key: Some(k.id.clone()),
             kind: k.kind.clone(),
             scope: k.scope.clone(),
-        })
-    })?
-    .ok_or(Fail(
-        StatusCode::UNAUTHORIZED,
-        "This API key isn't one of halOS's, or it was removed.".into(),
-    ))
+        };
+        Some((caller, k.expires.is_some_and(|t| t <= now())))
+    })?;
+    match found {
+        Some((_, true)) => refuse(
+            StatusCode::UNAUTHORIZED,
+            "This API key has expired. Create a new one in halOS.",
+        ),
+        Some((caller, false)) => {
+            if let Some(k) = &caller.key {
+                app.used(k);
+            }
+            Ok(caller)
+        }
+        None => refuse(
+            StatusCode::UNAUTHORIZED,
+            "This API key isn't one of halOS's, or it was removed.",
+        ),
+    }
 }
 
 /// Anybody who signed in.
@@ -546,6 +588,9 @@ fn sign_in_as(app: &App, name: &str, open: bool) -> Answer<Response> {
                 open,
             },
         );
+        if !open {
+            w.last_login.insert(name.into(), now());
+        }
         Ok(w.role(name).unwrap_or(Role::User))
     })?;
     let caller = Caller {
@@ -723,6 +768,7 @@ pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
     app.web(|w| {
         let row = |name: &str, role: Role, created: u64| {
             json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
+                    "last_login": w.last_login(name),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
         let mut all = vec![row(ADMIN, Role::Admin, 0)];
@@ -757,6 +803,8 @@ pub async fn add_user(
         }
         check_password_rules(&b.password)?;
         let password = Hash::new(&b.password)?;
+        // Someone else may have had this name before.
+        crate::usage::sweep(&app)?;
         let name = b.name.clone();
         app.change_web(|w| {
             if b.name == ADMIN || b.name == "root" || w.users.contains_key(&b.name) {
@@ -841,11 +889,13 @@ pub async fn remove_user(
             return refuse(StatusCode::NOT_FOUND, format!("There is no user {name}."));
         }
         w.forget_logins(&name);
+        w.last_login.remove(&name);
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
         Ok(())
     })?;
     crate::chats::forget(&app, &name);
+    crate::usage::sweep(&app)?;
     Ok(Json(json!({})))
 }
 
@@ -854,7 +904,7 @@ pub async fn remove_user(
 fn key_json(w: &Web, k: &Key) -> Value {
     json!({
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
-        "created": k.created, "last_used": k.last_used,
+        "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
     })
 }
@@ -877,6 +927,7 @@ pub struct NewKey {
     kind: String,
     owner: Option<String>,
     scope: Option<String>,
+    expires: Option<u64>,
 }
 
 pub async fn add_key(
@@ -911,6 +962,12 @@ pub async fn add_key(
             );
         }
     };
+    if b.expires.is_some_and(|t| t <= now()) {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "Choose a day in the future for the key to expire.",
+        );
+    }
     let secret = format!("hal_{}", random_hex(24)?);
     let key = Key {
         id: random_hex(6)?,
@@ -922,6 +979,7 @@ pub async fn add_key(
         hash: sha(&secret),
         created: now(),
         last_used: None,
+        expires: b.expires,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
@@ -948,8 +1006,10 @@ pub async fn remove_key(
             return refuse(StatusCode::NOT_FOUND, "That key is gone already.");
         }
         w.usage.remove(&format!("key:{id}"));
-        Ok(Json(json!({})))
-    })
+        Ok(())
+    })?;
+    crate::usage::sweep(&app)?;
+    Ok(Json(json!({})))
 }
 
 pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
