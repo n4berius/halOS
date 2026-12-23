@@ -3,14 +3,15 @@ import { del, post, put, type Key, type Role, type User } from '../api'
 import { tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
+import { HuggingFace } from './huggingface'
 import { KeyTable, NewKey } from './keys'
 
 export function Credentials({ sub }: { sub: string[] }) {
-  const tab = ['users', 'keys', 'tokens'].includes(sub[0]) ? sub[0] : 'users'
+  const tab = ['users', 'keys', 'tokens', 'huggingface'].includes(sub[0]) ? sub[0] : 'users'
   return (
     <>
-      <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens']]} />
-      {tab === 'users' ? <Users /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
+      <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens'], ['huggingface', 'Hugging Face']]} />
+      {tab === 'users' ? <Users /> : tab === 'huggingface' ? <HuggingFace /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
     </>
   )
 }

@@ -375,8 +375,15 @@ class Test:
         if r.status < 400:  # refused at once, or as a failed job
             j = wait("the refusal", lambda: (x := self.job(d["job"]))["state"] == "failed" and x, 20)
             check(j["message"], "a failed download needs a message")
+        for wrong in ("hf_revoked", "not a token"):
+            a.api("PUT", "/settings", {"hf_token": wrong}, expect=400)
+        check(not a.api("GET", "/settings")["hf_token_set"], "a token that doesn't work was saved")
+        a.api("PUT", "/settings", {"hf_token": "hf_stranger"})
+        e = a.api("GET", f"/models/repo?source=huggingface&repo={gated}", expect=(400, 403, 404, 500, 502))["error"]
+        check("Accept the terms" in e and "huggingface.co/" + gated in e, f"it should say to accept the terms: {e}")
         a.api("PUT", "/settings", {"hf_token": "hf_test"})
-        check(a.api("GET", "/settings")["hf_token_set"], "the token is not saved")
+        s = a.raw("GET", "/api/settings").read().decode()
+        check(json.loads(s)["hf_account"] == {"name": "tester", "role": "read"} and "hf_test" not in s, f"the token's account, and never the token: {s}")
         self.finish(a.api("POST", "/models/download", body)["job"])
         step("A connection dropped halfway")
         self.fake(fail_every=2)

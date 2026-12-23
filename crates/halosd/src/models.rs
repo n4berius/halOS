@@ -201,12 +201,11 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
             .map(|(p, f)| json!({ "path": p, "size": f.size }))
             .collect();
         let size: u64 = t.files.values().map(|f| f.size).sum();
-        let mut note = String::new();
-        let mut found = Vec::new();
+        let mut problem = None;
         for e in app.engines() {
             match hub.variants(&e, &t) {
                 Ok(v) if !v.is_empty() => {
-                    found = v
+                    let found: Vec<Value> = v
                         .iter()
                         .map(|v| json!({ "name": v.name, "files": v.files(), "size": v.size }))
                         .collect();
@@ -214,14 +213,15 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
                         "size": size, "engine": e.id, "note": "" })));
                 }
                 Ok(_) => {}
-                Err(e) => note = crate::app::sentence(&e),
+                Err(e) => problem = Some(e),
             }
         }
-        if note.is_empty() {
-            note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages."
-                .into();
+        // Such as terms to accept first. Whether an engine can run it isn't known then.
+        if let Some(e) = problem {
+            return Err(bad(e));
         }
-        Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found, "size": size,
+        let note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.";
+        Ok(Json(json!({ "repo": t.repo, "files": files, "variants": [], "size": size,
             "engine": null, "note": note })))
     })
     .await

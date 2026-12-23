@@ -1,9 +1,10 @@
 import { useState } from 'preact/hooks'
-import { api, del, get, post, put, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit, type Settings } from '../api'
+import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
 import { bytes, gib, num, plain } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, Chip, Field, Fit, Form, MemoryMap, Segments, Tabs, Wait, left, part } from '../ui'
+import { Links, WantToken } from './huggingface'
+import { Bar, Btn, Chip, Fit, MemoryMap, Segments, Tabs, Wait, left, part } from '../ui'
 
 const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -63,6 +64,7 @@ function Recommended({ data }: { data: Models }) {
         )
       })}
       {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
+      <WantToken />
       <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>
     </>
   )
@@ -126,7 +128,7 @@ function Downloads({ models }: { models: Models | null }) {
               {j.message && <span>{j.message}</span>}
             </div>
           </>}
-          {j.state === 'failed' && <p class="err">{j.message || 'The download stopped. Try again to go on from where it was.'}</p>}
+          {j.state === 'failed' && <p class="err"><Links text={j.message || 'The download stopped. Try again to go on from where it was.'} /></p>}
         </section>
       )
     })}</>
@@ -162,13 +164,13 @@ function Find({ free }: { free: number }) {
         <input class="in grow" style={{ width: 'auto' }} type="search" aria-label="Search models" placeholder="Search by name, or paste owner/name" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
         <button class="b p" disabled={searching || !q.trim()}>{searching && <span class="spin" />}{searching ? 'Searching' : 'Search'}</button>
       </form>
-      {error && <p class="err" role="alert">{error}</p>}
+      {error && <p class="err" role="alert"><Links text={error} /></p>}
       {direct && <section class="pn c"><h2 class="mono" style={{ fontSize: '16px' }}>{direct}</h2><Repo key={direct} repo={direct} free={free} /></section>}
       {hits && (hits.length ? (
         <Hits hits={hits} free={free} />
       ) : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
       {!hits && !direct && <Makers free={free} />}
-      <Token />
+      <WantToken />
     </>
   )
 }
@@ -187,7 +189,7 @@ function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
           {h.runs ? <Chip kind="ok">Runs here</Chip> : <Chip>No engine for it</Chip>}
           <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : 'See versions'}</button>
         </div>
-        {open === h.repo && <Repo repo={h.repo} free={free} gated={h.gated} />}
+        {open === h.repo && <Repo repo={h.repo} free={free} />}
       </div>
     ))}</section>
   )
@@ -196,7 +198,7 @@ function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
 function Makers({ free }: { free: number }) {
   const { data, error } = useGet<{ makers: { maker: string; models: SearchHit[] }[] }>('/models/makers')
   const found = data?.makers.filter((m) => m.models.length) ?? []
-  if (error) return <p class="mut">{error}</p>
+  if (error) return <p class="mut"><Links text={error} /></p>
   if (!found.length) return null
   return (
     <>
@@ -207,10 +209,10 @@ function Makers({ free }: { free: number }) {
 }
 const day = (s: string) => { const d = new Date(s); return isNaN(+d) ? s : d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) }
 
-function Repo({ repo, free, gated }: { repo: string; free: number; gated?: boolean }) {
+function Repo({ repo, free }: { repo: string; free: number }) {
   const { data, error, reload } = useGet<RepoInfo>('/models/repo?source=huggingface&repo=' + encodeURIComponent(repo))
   const [pick, setPick] = useState(0)
-  if (error) return <div class="c"><p class="err" role="alert">{error}</p>{gated && <p class="mut sm">Accept the terms on the model's Hugging Face page, then save an access token below.</p>}<Btn run={reload}>Try again</Btn></div>
+  if (error) return <div class="c"><p class="err" role="alert"><Links text={error} /></p><Btn run={reload}>Try again</Btn></div>
   if (!data) return <p class="mut r" role="status"><span class="spin" />Reading the file list</p>
   const v = data.variants[pick]
   return (
@@ -224,22 +226,5 @@ function Repo({ repo, free, gated }: { repo: string; free: number; gated?: boole
           : <Btn kind="p" busy="Starting" run={() => download({ source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}
       </>}
     </div>
-  )
-}
-
-function Token() {
-  const { data, reload } = useGet<Settings>('/settings')
-  const [token, setToken] = useState('')
-  const [edit, setEdit] = useState(false)
-  if (!data) return null
-  return (
-    <section class="pn c">
-      <div><h2>Hugging Face access token</h2><p class="mut lead" style={{ marginTop: '4px' }}>Only needed for models that ask you to accept their terms. You create a token in your Hugging Face account settings, with permission to read.</p></div>
-      {data.hf_token_set && !edit ? <div class="r"><Chip kind="ok">Token saved</Chip><button type="button" class="b" onClick={() => setEdit(true)}>Replace</button>
-        <button type="button" class="b d" onClick={() => ask({ title: 'Remove the token?', text: 'Models that need access can no longer be downloaded. Models already here stay.', ok: 'Remove', danger: true, run: async () => { await put('/settings', { hf_token: '' }); reload() } })}>Remove</button></div>
-        : <Form ok="Save token" busy="Saving" onCancel={edit ? () => setEdit(false) : undefined} run={async () => { await put('/settings', { hf_token: token.trim() }); setToken(''); setEdit(false); say('Token saved'); reload() }}>
-          <Field label="Access token" type="password" value={token} set={setToken} placeholder="hf_..." auto="off" />
-        </Form>}
-    </section>
   )
 }

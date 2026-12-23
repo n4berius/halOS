@@ -4,6 +4,7 @@
 
 - Installs from a browser: pick the drive and a password there, and restart when it is done.
 - Installs on a drive that still has LVM, RAID or swap of an earlier system on it, which failed with "Device or resource busy".
+- Has a place for your Hugging Face token, under Credentials. It is checked when you save it. If a model asks for its terms to be accepted, halOS says where.
 - Sends alerts by email through your own mail account, such as Gmail, iCloud Mail or Fastmail.
 - Shows and changes the machine's address in the browser. If the new address doesn't work, the old one comes back by itself.
 - Goes back to the version before an update, for halOS and for each engine.

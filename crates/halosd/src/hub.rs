@@ -6,6 +6,7 @@ use std::io::Read;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use halos::engine::{Engine, Format, Model, ModelFile, Source};
 use halos::system::hex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -17,6 +18,13 @@ pub struct Hub {
     base: String,
     token: Option<String>,
     agent: ureq::Agent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub name: String,
+    /// "read", "write" or "fineGrained".
+    pub role: String,
 }
 
 #[derive(Debug, Clone)]
@@ -100,19 +108,60 @@ impl Hub {
     pub fn explain(&self, e: ureq::Error, repo: &str) -> anyhow::Error {
         match e {
             ureq::Error::StatusCode(401 | 403) if self.token.is_none() => anyhow!(
-                "{repo} isn't open to everyone. Ask for access on its Hugging Face page, then add \
-                 your Hugging Face token under Credentials"
+                "{repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
+                 terms on huggingface.co/{repo}, then add your token under Credentials"
             ),
-            ureq::Error::StatusCode(401 | 403) => anyhow!(
-                "your Hugging Face token has no access to {repo}. Ask for access on its Hugging Face page"
+            // It says this for models that are open to everyone, too.
+            ureq::Error::StatusCode(401) => anyhow!(
+                "Hugging Face no longer accepts your token. Replace or remove it under Credentials"
+            ),
+            ureq::Error::StatusCode(403) => anyhow!(
+                "your Hugging Face account has no access to {repo} yet. Accept the terms on \
+                 huggingface.co/{repo} with the account the token is from, then try again. Some makers \
+                 approve each request by hand. A fine-grained token also needs read access to gated \
+                 repositories"
             ),
             ureq::Error::StatusCode(404) => anyhow!("there is no {repo} on Hugging Face"),
+            ureq::Error::StatusCode(429) if self.token.is_none() => anyhow!(
+                "Hugging Face asks to slow down. Try again in a few minutes. Its limits are higher \
+                 with a token, which you can add under Credentials"
+            ),
             ureq::Error::StatusCode(429) => {
                 anyhow!("Hugging Face asks to slow down. Try again in a few minutes")
             }
             ureq::Error::StatusCode(c) => anyhow!("Hugging Face answered with error {c}"),
             e => anyhow!("Hugging Face can't be reached. Check the internet connection ({e})"),
         }
+    }
+
+    /// Whose token this is. Fails when Hugging Face doesn't accept it.
+    pub fn account(&self) -> Result<Account> {
+        let url = format!("{}/api/whoami-v2", self.base);
+        let token = self.token.as_deref().unwrap_or_default();
+        let answer = self
+            .agent
+            .get(&url)
+            .header("Authorization", format!("Bearer {token}"))
+            .call();
+        let text = match answer {
+            Ok(mut r) => r.body_mut().read_to_string()?,
+            Err(ureq::Error::StatusCode(401 | 403)) => {
+                bail!("Hugging Face doesn't accept this token. Copy it again, or create a new one")
+            }
+            Err(e) => {
+                return Err(self
+                    .explain(e, "that page")
+                    .context("the token couldn't be checked, so it wasn't saved"));
+            }
+        };
+        let v: Value = serde_json::from_str(&text).context("Hugging Face's answer is damaged")?;
+        Ok(Account {
+            name: v["name"].as_str().unwrap_or_default().to_owned(),
+            role: v["auth"]["accessToken"]["role"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        })
     }
 
     fn json(&self, url: &str, repo: &str) -> Result<(Value, Option<String>)> {

@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use argon2::Argon2;
 use axum::extract::{FromRequestParts, Path, State};
 use axum::http::{HeaderMap, StatusCode, header, request::Parts};
@@ -44,6 +44,8 @@ pub struct Web {
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
+    /// Whose token that is, as Hugging Face said when it was saved.
+    pub hf_account: Option<crate::hub::Account>,
     pub dismissed: Vec<String>,
     /// Where alerts go by email, and which did, with the time.
     pub mail: Option<crate::mail::Account>,
@@ -148,6 +150,7 @@ pub struct Kept {
     keys: Vec<Key>,
     usage: BTreeMap<String, Usage>,
     hf_token: String,
+    hf_account: Option<crate::hub::Account>,
     mail: Option<crate::mail::Account>,
 }
 
@@ -158,6 +161,7 @@ impl Web {
             keys: self.keys.clone(),
             usage: self.usage.clone(),
             hf_token: self.hf_token.clone(),
+            hf_account: self.hf_account.clone(),
             mail: self.mail.clone(),
         }
     }
@@ -167,6 +171,7 @@ impl Web {
         self.keys = k.keys;
         self.usage = k.usage;
         self.hf_token = k.hf_token;
+        self.hf_account = k.hf_account;
         self.mail = k.mail;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
@@ -870,7 +875,8 @@ pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer
 // ---- Settings -----------------------------------------------------------------------------------
 
 pub async fn settings(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
-    app.web(|w| Json(json!({ "hf_token_set": !w.hf_token.is_empty() })))
+    // The token itself never leaves halOS again.
+    app.web(|w| Json(json!({ "hf_token_set": !w.hf_token.is_empty(), "hf_account": w.hf_account })))
 }
 
 #[derive(Deserialize)]
@@ -883,22 +889,30 @@ pub async fn change_settings(
     _: Admin,
     Body(b): Body<Settings>,
 ) -> Answer<Json<Value>> {
-    if let Some(t) = b.hf_token {
-        let t = t.trim().to_owned();
-        let plain = |t: &str| -> Result<()> {
-            ensure!(
-                t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-                "a Hugging Face token has only letters, digits and _"
-            );
-            Ok(())
+    blocking(move || {
+        let Some(t) = b.hf_token else {
+            return Ok(Json(json!({})));
         };
-        plain(&t).map_err(bad)?;
+        let t = t.trim().to_owned();
+        if !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return refuse(
+                StatusCode::BAD_REQUEST,
+                "A Hugging Face token has only letters, digits and _.",
+            );
+        }
+        let account = if t.is_empty() {
+            None
+        } else {
+            let hub = crate::hub::Hub::new(&app.env.hugging_face, Some(t.clone()));
+            Some(hub.account().map_err(bad)?)
+        };
         app.change_web(|w| {
             w.hf_token = t;
-            Ok(())
-        })?;
-    }
-    Ok(Json(json!({})))
+            w.hf_account = account;
+            Ok(Json(json!({})))
+        })
+    })
+    .await
 }
 
 pub fn token(app: &Arc<App>) -> Option<String> {

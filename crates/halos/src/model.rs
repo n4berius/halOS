@@ -121,6 +121,9 @@ pub fn agent() -> ureq::Agent {
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .user_agent("halos")
+        // Hugging Face sends some requests on to another address of its own, which wants the token
+        // too. The hosts that store the files never get it.
+        .redirect_auth_headers(ureq::config::RedirectAuthHeaders::SameHost)
         .build()
         .into()
 }
@@ -364,6 +367,34 @@ mod tests {
         assert!(log[0].starts_with("GET /a/b/resolve/c0ffee/sub/f.bin "));
         assert!(log[1].to_lowercase().contains("range: bytes=10-"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_token_stays_with_the_site_it_is_for() {
+        let (store, stored) = server();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://localhost:{}/f", l.local_addr().unwrap().port());
+        let asked = std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let head: Vec<String> = BufReader::new(s.try_clone().unwrap())
+                .lines()
+                .map(|l| l.unwrap().to_lowercase())
+                .take_while(|l| !l.is_empty())
+                .collect();
+            write!(s, "HTTP/1.1 302 Found\r\nLocation: {store}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            head.join("\n")
+        });
+        let answer = agent()
+            .get(&site)
+            .header("Authorization", "Bearer hf_secret")
+            .call();
+        assert!(answer.is_ok(), "{answer:?}");
+        assert!(asked.join().unwrap().contains("hf_secret"));
+        let stored = stored.lock().unwrap();
+        assert!(
+            stored.len() == 1 && !stored[0].contains("hf_secret"),
+            "{stored:?}"
+        );
     }
 
     #[test]

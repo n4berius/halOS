@@ -256,6 +256,30 @@ async function main() {
       if (!MOCK) { const r = await program(secret); check(r.status === 401, 'A revoked key: ' + r.status + ', expected 401') }
     })
 
+    await step('A Hugging Face token: a wrong one is refused, a right one shows its account', async () => {
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('link', { name: 'Add your token' }).click()
+      await visible(page.getByRole('heading', { name: 'Hugging Face token' }))
+      await page.getByLabel('Token', { exact: true }).fill('hf_wrong')
+      await button(page, 'Check and save').click()
+      await visible(page.getByText(/doesn't accept this token/))
+      await shot('hf-refused')
+      await page.getByLabel('Token', { exact: true }).fill('hf_stranger')
+      await button(page, 'Check and save').click()
+      await visible(page.getByText('tester', { exact: true }))
+      await visible(page.getByText(/one of the type Read/))
+      await shot('hf-saved')
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('searchbox').fill('johnlockejrr/Qwen3.8-Flash-Next-HGN')
+      await button(page, 'Search').click()
+      await visible(page.getByRole('link', { name: 'huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN' }))
+      await shot('hf-terms')
+      await page.goto(base + '/#/credentials/huggingface')
+      await button(page, 'Remove').click()
+      await at.dialogOk(page, 'Remove').click()
+      await visible(button(page, 'Check and save'))
+    })
+
     await step('Add a user and sign in as them', async () => {
       await at.tab(page, 'Users').click()
       await at.addUser(page).click()
