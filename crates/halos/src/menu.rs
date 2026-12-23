@@ -110,7 +110,12 @@ pub fn show() -> Result<()> {
         let shown = addresses();
         match shown.as_slice() {
             [] => println!("  Not connected to a network. Plug in a cable, or choose 1."),
-            a => println!("  Address: {}", a.join(", ")),
+            a => {
+                println!("  Address: {}", a.join(", "));
+                if let Some(name) = network::local_name() {
+                    println!("  Or open http://{name} in a browser on the same network.");
+                }
+            }
         }
         if let Some(s) = &net {
             println!("  halOS runs here without being installed on this machine.");
