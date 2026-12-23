@@ -237,6 +237,19 @@ async function main() {
       })
     }
 
+    if (own) await step('A million tokens: the note, the memory, and back', async () => {
+      await page.goto(base + '/#/engines/halogen/settings')
+      const row = at.setting(page, 'HALOGEN_CTX')
+      await at.settingInput(row).selectOption('1048576')
+      await visible(row.getByText(/YaRN/))
+      await sleep(800)
+      await shot('million-tokens')
+      await button(page, 'Discard').click()
+      await row.getByText(/YaRN/).waitFor({ state: 'detached' })
+      await at.setting(page, 'HALOGEN_CACHE_DIR').scrollIntoViewIfNeeded()
+      await shot('disk-cache')
+    })
+
     await step('Turn the IOMMU off later, then not after all', async () => {
       await page.goto(base + '/#/engines/halogen/hardware')
       const card = page.getByRole('button', { name: /IOMMU off/ })

@@ -57,6 +57,14 @@
         {
           "value": "262144",
           "label": "262,144 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        },
+        {
+          "value": "1048576",
+          "label": "1,048,576 tokens"
         }
       ]
     },
@@ -394,7 +402,8 @@
     "compact": "HALOGEN_KV8",
     "batch": "HALOGEN_MAX_TOK",
     "images": "HALOGEN_VISION_TOWER",
-    "reserve": "HALOGEN_HOST_RESERVE_GIB"
+    "reserve": "HALOGEN_HOST_RESERVE_GIB",
+    "stretch": "HALOGEN_ROPE_YARN"
   },
   "models": [
     {
@@ -416,6 +425,10 @@
         "work_small_gib": 8,
         "reserve_gib": 20,
         "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 1048576
       },
       "speed": "100 tokens a second",
       "tags": [
@@ -483,6 +496,10 @@
         "work_small_gib": 8.2,
         "reserve_gib": 19,
         "slots": 8
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
       },
       "speed": "161 tokens a second",
       "tags": [

@@ -157,6 +157,7 @@ function Row({ s, value, changed, set }: { s: Setting; value: string | undefined
       <div>
         <div class="r" style={{ gap: '4px 10px' }}><b>{s.label}</b>{changed ? <Chip kind="in2">Changed</Chip> : value !== undefined && value !== s.default && <Chip>Not the default</Chip>}</div>
         <p class="mut sm">{s.help}</p>
+        {s.note && Number(v || 1) > s.note.above && <p class={s.note.above ? 'note wa sm' : 'sm'}>{s.note.text}</p>}
         <div class="r" style={{ gap: '0 14px' }}><span class="mono mut">{s.key}</span>{value !== undefined && value !== s.default && <button type="button" class="b link" onClick={() => set(s.default)}>Use the default ({label(s, s.default)})</button>}</div>
       </div>
       <div class="c tight">

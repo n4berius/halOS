@@ -366,6 +366,7 @@ mod tests {
             format: Default::default(),
             memory: None,
             speed: String::new(),
+            reach: None,
             tags: vec![],
             files: vec![ModelFile {
                 path: "sub/f.bin".into(),

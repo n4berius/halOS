@@ -294,6 +294,9 @@ class Test:
         step("Keep conversations over a restart, then turn it off")
         d = a.api("GET", "/engines/halogen")["config"]
         used = lambda: a.api("GET", "/models")["disk"]["cache"]
+        if self.model["id"] == "qwen3.8-27b":
+            e = a.api("PUT", "/engines/halogen/config", {**d, "values": {"HALOGEN_CTX": "524288"}}, expect=400)["error"]
+            check("at most 262144" in e, f"this model can't: {e}")
         for on in ("1", "0"):
             t = int(time.time())
             a.api("PUT", "/engines/halogen/config", {**d, "values": {**d["values"], "HALOGEN_CACHE_DIR": on, "HALOGEN_CACHE_DISK_GIB": "32"}})
@@ -445,6 +448,13 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": first["id"]})
         self.running(after=t)
+        d = a.api("GET", "/engines/halogen")
+        s = next(s for s in d["settings"] if s["key"] == "HALOGEN_CTX")
+        check(s["max"] == 1048576 and s["choices"][-1]["value"] == "1048576" and s["note"]["above"] == 262144, f"a model of this family can be stretched: {s}")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", {**d["config"], "values": {"HALOGEN_CTX": "1048576"}})
+        self.running(after=t)
+        check("HALOGEN_ROPE_YARN=4" in a.api("GET", "/engines/halogen/command")["text"].replace("'", ""), "a million tokens need YaRN here")
         later = self.finish(a.api("POST", f"/models/{first['id']}/update", {"at": int(time.time()) + 3600})["job"])
         check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
         u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
