@@ -1,0 +1,74 @@
+import { useState } from 'preact/hooks'
+import { del, post, put, type Key, type Role, type User } from '../api'
+import { tokens } from '../format'
+import { ask, say, useGet } from '../store'
+import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
+import { KeyTable, NewKey } from './keys'
+
+export function Credentials({ sub }: { sub: string[] }) {
+  const tab = ['users', 'keys', 'tokens'].includes(sub[0]) ? sub[0] : 'users'
+  return (
+    <>
+      <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens']]} />
+      {tab === 'users' ? <Users /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
+    </>
+  )
+}
+
+function Users() {
+  const { data, error, reload } = useGet<User[]>('/users')
+  const [edit, setEdit] = useState<User | 'new' | null>(null)
+  if (!data) return <Wait error={error} retry={reload} />
+  const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out and their API keys stop working. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
+  return (
+    <section class="pn c">
+      <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
+      <div class="tw"><table class="t cards">
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Tokens this month</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+        <tbody>{data.map((u) => (
+          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td>
+            <td><div class="r nw"><button type="button" class="b" aria-label={'Change ' + u.name} onClick={() => setEdit(u)}>Change</button>{!u.main && <button type="button" class="b d" aria-label={'Remove ' + u.name} onClick={() => remove(u)}>Remove</button>}</div></td></tr>
+        ))}</tbody>
+      </table></div>
+      {edit && <UserForm user={edit === 'new' ? null : edit} close={() => setEdit(null)} saved={reload} />}
+    </section>
+  )
+}
+
+function UserForm({ user, close, saved }: { user: User | null; close: () => void; saved: () => void }) {
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState<Role>(user?.role ?? 'user')
+  return (
+    <Dialog title={user ? 'Change ' + user.name : 'Add a user'} close={close}>
+      <Form ok={user ? 'Save' : 'Add user'} busy="Saving" onCancel={close} run={async () => {
+        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && { password }), ...(role !== user.role && { role }) })
+        else await post('/users', { name: name.trim(), password, role })
+        say(user ? 'Saved' : name.trim() + ' can sign in now')
+        saved()
+        close()
+      }}>
+        {!user && <Field label="Name" value={name} set={setName} placeholder="alex" focus />}
+        <Field label={user ? 'New password' : 'Password'} type="password" value={password} set={setPassword} auto="new-password" min={8} required={!user} help={user ? 'Leave it empty to keep the current one.' : 'At least 8 characters. They can change it after they sign in.'} />
+        {!user?.main && <label class="f">Role<select class="in" value={role} onChange={(e) => setRole(e.currentTarget.value as Role)}><option value="user">User</option><option value="admin">Admin</option></select></label>}
+      </Form>
+    </Dialog>
+  )
+}
+
+function Keys({ kind }: { kind: Key['kind'] }) {
+  const { data, error, reload } = useGet<Key[]>('/keys')
+  const users = useGet<User[]>(kind === 'user' ? '/users' : null)
+  const [adding, setAdding] = useState(false)
+  if (!data) return <Wait error={error} retry={reload} />
+  return (
+    <section class="pn c">
+      <div class="r">
+        <p class="mut grow">{kind === 'user' ? 'One key for each app or device. Use counts toward the person who owns the key.' : 'Use one token for a whole LLM proxy, such as LiteLLM, that already manages its own users. halOS counts all its use together.'}</p>
+        <button type="button" class="b p" onClick={() => setAdding(true)}>{kind === 'user' ? 'Create an API key' : 'Create a service token'}</button>
+      </div>
+      <KeyTable keys={data.filter((k) => k.kind === kind)} kind={kind} changed={reload} />
+      {adding && <NewKey kind={kind} users={users.data ?? []} close={() => setAdding(false)} made={reload} />}
+    </section>
+  )
+}

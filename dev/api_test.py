@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Walks the first-preview path through halosd's HTTP API, without a browser.
+
+  dev/api_test.py                     starts dev/run.sh on free ports, tests, stops it
+  dev/api_test.py --more              also: gated and unusable repositories, a dropped connection, a small machine's limits
+  dev/api_test.py --base http://127.0.0.1:8080 --hf http://127.0.0.1:18090
+                                      tests a fresh halOS that already runs (no password set yet)
+  --model ID                          the recommended model to download (default: the smallest that fits)
+
+It stops at the first failure, and exits 0 only when every step passed.
+"""
+import argparse
+import http.cookiejar
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+PASSWORD = "correct horse battery"
+
+
+class Client:
+    """One person's browser: keeps its own cookies. key= sends an API key and no cookie."""
+
+    def __init__(self, base):
+        self.base = base
+        self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
+
+    def raw(self, method, path, body=None, headers=None, timeout=60):
+        data = None if body is None else json.dumps(body).encode()
+        r = urllib.request.Request(self.base + path, data, {**({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
+        try:
+            return self.open(r, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            return e
+
+    def api(self, method, path, body=None, expect=200):
+        r = self.raw(method, "/api" + path, body)
+        text = r.read().decode()
+        ok = r.status // 100 == 2 if expect == 200 else r.status in (expect if isinstance(expect, tuple) else (expect,))
+        check(ok, f"{method} /api{path} answered {r.status}, expected {expect}: {text[:400]}")
+        try:
+            d = json.loads(text or "{}")
+        except ValueError:
+            check(False, f"{method} /api{path} did not answer JSON: {text[:200]}")
+        if r.status >= 400:
+            check(isinstance(d.get("error"), str) and d["error"], f"{method} /api{path}: an error needs {{error: sentence}}, got {text[:200]}")
+        return d
+
+
+class Failed(Exception):
+    pass
+
+
+def check(ok, message):
+    if not ok:
+        raise Failed(message)
+
+
+def wait(what, test, seconds=60, every=0.25):
+    end, last = time.time() + seconds, None
+    while time.time() < end:
+        last = test()
+        if last:
+            return last
+        time.sleep(every)
+    raise Failed(f"waited {seconds} s for {what}")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Run:
+    """dev/run.sh on free ports, with its output kept for when something fails."""
+
+    def __init__(self, **env):
+        port, hf = free_port(), free_port()
+        self.base, self.hf, self.lines = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{hf}", []
+        defaults = {"FAKE_LOAD_S": "3", "FAKE_PULL_S": "2"}
+        self.p = subprocess.Popen([os.path.join(HERE, "run.sh")], env={**defaults, **os.environ, "HALOS_LISTEN": f"127.0.0.1:{port}", "FAKE_HF_PORT": str(hf), **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.ready = threading.Event()
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.p.stdout:
+            self.lines.append(line)
+            if "run.sh: ready at " in line:
+                self.ready.set()
+
+    def start(self):
+        while not self.ready.wait(0.2):
+            if self.p.poll() is not None:
+                time.sleep(0.2)
+                raise Failed("run.sh stopped:\n" + "".join(self.lines[-40:]))
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.send_signal(signal.SIGTERM)
+            try:
+                self.p.wait(30)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+
+step_no = 0
+
+
+def step(name):
+    global step_no
+    step_no += 1
+    print(f"{step_no:3}. {name}", flush=True)
+
+
+def stream(c, body, headers=None):
+    """A streamed chat: (pieces of the answer, pieces of the thinking, seconds from first to last piece)."""
+    r = c.raw("POST", "/v1/chat/completions", {**body, "stream": True}, headers)
+    if r.status != 200:  # not check(): its message would read the stream before the test does
+        raise Failed(f"chat answered {r.status}: {r.read()[:300]}")
+    check("text/event-stream" in r.headers.get("Content-Type", ""), "a streamed chat needs Content-Type text/event-stream")
+    text, thinking, first, last, done = [], [], None, None, False
+    for line in r:
+        line = line.decode().strip()
+        if not line.startswith("data:"):
+            continue
+        if line == "data: [DONE]":
+            done = True
+            break
+        d = json.loads(line[5:])
+        delta = (d.get("choices") or [{}])[0].get("delta", {})
+        for k, to in (("content", text), ("reasoning_content", thinking)):
+            if delta.get(k):
+                to.append(delta[k])
+                last = time.time()
+                first = first or last
+    check(done, "the stream ended without [DONE]")
+    return text, thinking, (last or 0) - (first or 0)
+
+
+class Test:
+    def __init__(self, base, hf, model):
+        self.base, self.hf, self.want = base, hf, model
+        self.admin = Client(base)
+        self.site = Client(hf) if hf else None
+
+    def fake(self, **settings):
+        """Changes and reads the Hugging Face stand-in's settings and counters."""
+        if not self.site:
+            return None
+        r = self.site.raw("POST", "/_fake", settings) if settings else self.site.raw("GET", "/_fake")
+        return json.loads(r.read())
+
+    def job(self, id_):
+        o = self.admin.api("GET", "/overview")
+        return next((j for j in o["jobs"] if j["id"] == id_), None) or check(False, f"job {id_} is not in the overview")
+
+    def engine(self):
+        return self.admin.api("GET", "/overview")["engines"][0]
+
+    def running(self, seconds=90, after=None):
+        """Waits until the engine runs (since a time after `after`), and returns the states seen."""
+        seen = []
+
+        def test():
+            e = self.engine()
+            if not seen or seen[-1] != e["state"]:
+                seen.append(e["state"])
+            check(e["state"] != "failed", "the engine failed: " + e["message"])
+            return e["state"] == "running" and (after is None or (e["since"] or 0) >= after)
+        wait("the engine to run", test, seconds)
+        return seen
+
+    def finish(self, id_, seconds=180):
+        def test():
+            j = self.job(id_)
+            check(j["state"] not in ("failed", "cancelled"), f"the download ended as {j['state']}: {j['message']}")
+            return j["state"] == "done" and j
+        return wait("the download to finish", test, seconds)
+
+    def setup(self):
+        a = self.admin
+        step("First run: set the halos_admin password")
+        s = a.api("GET", "/session")
+        check(s["state"] == "setup", f"a fresh halOS must be in state setup, this one is {s['state']}")
+        a.api("GET", "/overview", expect=401)
+        a.api("POST", "/setup", {"password": "short"}, expect=(400, 422))
+        s = a.api("POST", "/setup", {"password": PASSWORD})
+        check(s["state"] == "ready" and s["user"] == {"name": "halos_admin", "role": "admin"}, f"setup answered {s}")
+        check(a.api("GET", "/session")["state"] == "ready", "the cookie from setup does not sign in")
+        Client(self.base).api("POST", "/setup", {"password": "another password"}, expect=(400, 401, 403, 404, 409))
+        step("Overview and system")
+        e = self.engine()
+        check(e["state"] == "not_set_up" and e["model"] is None, f"the engine starts as {e['state']}")
+        y = a.api("GET", "/system")
+        check(y["memory_gib"] in (64, 128, 192) and y["disk"]["free"] > 0, f"system: {y}")
+
+    def download(self):
+        a = self.admin
+        step("Recommended models")
+        m = a.api("GET", "/models")
+        check(m["recommended"], "nothing is recommended")
+        check(sum(x["best"] for x in m["recommended"]) == 1, "one model should be the best match")
+        for x in m["recommended"]:
+            seg = sum(s["gib"] for s in x["estimate"]["segments"])
+            check(abs(seg - x["estimate"]["total_gib"]) < 1 or x["estimate"]["verdict"] == "too_big", f"{x['id']}: the memory segments add up to {seg}, not {x['estimate']['total_gib']}")
+        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native"]
+        pick = next((x for x in m["recommended"] if x["id"] == self.want), None) if self.want else min(fits, key=lambda x: x["download"], default=None)
+        check(pick, f"no model to test with; recommended: {[x['id'] for x in m['recommended']]}")
+        step(f"Download {pick['name']}")
+        self.fake(rate=6_000_000)
+        before = self.fake()
+        job = a.api("POST", "/models/download", {"catalog": pick["id"]})["job"]
+        j = wait("progress", lambda: (x := self.job(job))["state"] == "running" and x["done"] > 0 and x["rate"] > 0 and x["total"] > x["done"] and x, 30)
+        check(next(x for x in a.api("GET", "/models")["recommended"] if x["id"] == pick["id"])["state"] == "downloading", "the catalog does not say downloading")
+        step("Pause it")
+        a.api("POST", f"/jobs/{job}/pause")
+        wait("the pause", lambda: self.job(job)["state"] == "paused", 10)
+        time.sleep(0.5)
+        d1 = self.job(job)["done"]
+        time.sleep(1.5)
+        p = self.job(job)
+        check(p["done"] == d1 and p["rate"] == 0, f"a paused download still moves: {d1}, then {p['done']} at {p['rate']} B/s")
+        check(p["done"] >= j["done"] * 0.5, f"pausing lost what was already here: {j['done']} before, {p['done']} after")
+        step("Resume it, to the end")
+        self.fake(rate=0)
+        a.api("POST", f"/jobs/{job}/resume")
+        done = self.finish(job)
+        check(done["done"] == done["total"] > 0, f"done {done['done']} of {done['total']}")
+        if before:
+            after = self.fake()
+            check(after["stats"]["resumed"] > before["stats"]["resumed"], "no request with a Range came after the pause: it started again from zero")
+        m = a.api("GET", "/models")
+        self.model = next((x for x in m["installed"] if x["id"] == done.get("model")), None)
+        check(self.model, f"job.model is {done.get('model')!r}, which is not among the installed: {[x['id'] for x in m['installed']]}")
+        check(self.model["engine"] == "halogen" and self.model["size"] > 0 and not self.model["in_use"], f"installed: {self.model}")
+        check(m["disk"]["models"] > 0, "disk.models is 0")
+
+    def use(self):
+        a = self.admin
+        step("Use it, and wait until it runs")
+        a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
+        seen = self.running()
+        print("     states: " + ", ".join(seen))
+        check("starting" in seen, f"never saw it starting: {seen}")
+        e = self.engine()
+        check(e["model"]["id"] == self.model["id"] and e["model_name"], f"engine: {e}")
+        self.name = e["model_name"]
+        check(next(x for x in a.api("GET", "/models")["installed"] if x["id"] == self.model["id"])["in_use"], "the model is not marked in use")
+
+    def chat(self):
+        step("Chat, streamed, with the session cookie")
+        text, _, spread = stream(self.admin, {"model": self.name, "messages": [{"role": "user", "content": "Hello there"}]})
+        check(len(text) > 10 and spread > 0.2, f"the answer came in {len(text)} pieces over {spread:.2f} s: it is not streamed through")
+        check(self.name in "".join(text), f"the answer does not name {self.name}: {''.join(text)[:200]}")
+        step("Metrics move")
+        n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
+        check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+
+    def change(self):
+        a = self.admin
+        step("Change a setting and apply it")
+        d = a.api("GET", "/engines/halogen")
+        s = next((s for s in d["settings"] if s["key"] == "HALOGEN_KV_SLOTS"), None)
+        check(s, f"no HALOGEN_KV_SLOTS among the settings: {[s['key'] for s in d['settings']]}")
+        now = d["config"]["values"].get("HALOGEN_KV_SLOTS", s["default"])
+        new = "2" if now != "2" else "4"
+        config = {**d["config"], "values": {**d["config"]["values"], "HALOGEN_KV_SLOTS": new}}
+        est = a.api("POST", "/engines/halogen/estimate", config)
+        check(est["verdict"] in ("fits", "tight", "too_big") and est["segments"], f"estimate: {est}")
+        t = int(time.time())
+        r = a.api("PUT", "/engines/halogen/config", config)
+        check(r.get("restarted") is True, f"the engine ran, so it must say restarted: {r}")
+        self.running(after=t)
+        command = a.api("GET", "/engines/halogen/command")["text"]
+        check(re.search(r"HALOGEN_KV_SLOTS=['\"]?" + new, command), f"the container command lacks HALOGEN_KV_SLOTS={new}:\n{command}")
+        text = "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "settings"}]})[0])
+        check(f"HALOGEN_KV_SLOTS={new}" in text and f"{new} slots" in text, f"the engine did not start with {new} slots: {text[:600]}")
+        check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
+        check(self.engine()["state"] == "running", "the engine is not running after the restart")
+
+    def keys(self):
+        a, nobody = self.admin, Client(self.base)
+        ask = {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 20}
+        code = lambda headers=None: nobody.raw("POST", "/v1/chat/completions", ask, headers).status
+        step("API key: create it, use it, and be refused without it")
+        r = a.api("POST", "/keys", {"name": "test app", "kind": "user"})
+        secret, key = r["secret"], r["key"]
+        check(secret.startswith("hal_") and len(secret) > 20 and secret not in json.dumps(a.api("GET", "/keys")), "the secret must start with hal_ and be shown once")
+        bearer = {"Authorization": "Bearer " + secret}
+        check((c := code()) == 401, f"without a key /v1 answered {c}, not 401")
+        check((c := code({"Authorization": "Bearer hal_wrong"})) == 401, f"with a wrong key /v1 answered {c}, not 401")
+        r = nobody.raw("POST", "/v1/chat/completions", ask, bearer)
+        d = json.loads(r.read())
+        check(r.status == 200 and d["choices"][0]["message"] and d["usage"]["completion_tokens"] == 20, f"with the key: {r.status} {d}")
+        check((c := code({"x-api-key": secret})) == 200, f"with x-api-key: {c}")
+        r = nobody.raw("GET", "/v1/models", headers=bearer)
+        check(r.status == 200 and json.loads(r.read())["data"][0]["id"] == self.name, "/v1/models with the key")
+        wait("the key's use to be counted", lambda: next(k for k in a.api("GET", "/keys") if k["id"] == key["id"])["tokens_month"] and True, 10)
+        check(nobody.raw("GET", "/api/users", headers=bearer).status in (401, 403), "an API key must not open the admin API")
+        step("Service token for metrics only")
+        r = a.api("POST", "/keys", {"name": "prometheus", "kind": "service", "scope": "metrics"})
+        m = nobody.raw("GET", "/metrics", headers={"Authorization": "Bearer " + r["secret"]})
+        text = m.read().decode()
+        check(m.status == 200 and re.search(r"^[a-z_:]+(\{.*\})? [0-9.eE+-]+$", text, re.M), f"/metrics: {m.status} {text[:200]}")
+        check((c := code({"Authorization": "Bearer " + r["secret"]})) in (401, 403), f"a metrics token may not chat, got {c}")
+        check(nobody.raw("GET", "/metrics").status in (401, 403), "/metrics must need a token")
+        step("Revoke the key")
+        a.api("DELETE", f"/keys/{key['id']}")
+        check((c := code(bearer)) == 401, f"a revoked key answered {c}, not 401")
+
+    def users(self):
+        a = self.admin
+        step("Add a user and sign in as them")
+        a.api("POST", "/users", {"name": "sam", "password": "sams long password", "role": "user"})
+        a.api("POST", "/users", {"name": "sam", "password": "sams long password", "role": "user"}, expect=(400, 409, 422))
+        sam = Client(self.base)
+        sam.api("POST", "/login", {"name": "sam", "password": "wrong password"}, expect=(400, 401, 403))
+        s = sam.api("POST", "/login", {"name": "sam", "password": "sams long password"})
+        check(s["user"] == {"name": "sam", "role": "user"}, f"login: {s}")
+        o = sam.api("GET", "/overview")
+        check(o["jobs"] == [] and o["alerts"] == [] and o["engines"], "a user sees engines, and no jobs or alerts")
+        for method, path in (("GET", "/engines/halogen"), ("GET", "/users"), ("GET", "/models"), ("GET", "/system"), ("POST", "/engines/halogen/stop")):
+            sam.api(method, path, {} if method == "POST" else None, expect=403)
+        sam.api("POST", "/keys", {"name": "x", "kind": "service", "scope": "all"}, expect=(400, 403))
+        check(stream(sam, {"model": self.name, "messages": [{"role": "user", "content": "Hi"}]})[0], "a user can chat")
+        secret = sam.api("POST", "/keys", {"name": "laptop", "kind": "user"})["secret"]
+        check([k["name"] for k in sam.api("GET", "/keys")] == ["laptop"], "a user sees only their own keys")
+        check(wait("their use", lambda: sam.api("GET", "/usage/me")["tokens_month"], 10) > 0, "usage")
+        sam.api("POST", "/me/password", {"current": "sams long password", "password": "a new long password"})
+        Client(self.base).api("POST", "/login", {"name": "sam", "password": "a new long password"})
+        a.api("DELETE", "/users/halos_admin", expect=(400, 403, 409, 422))
+        a.api("DELETE", "/users/sam")
+        sam.api("GET", "/overview", expect=401)
+        check(Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + secret}).status == 401, "a removed user's key still works")
+
+    def stop(self):
+        a = self.admin
+        step("Stop and start the engine, sign out")
+        a.api("POST", "/engines/halogen/stop")
+        wait("the stop", lambda: self.engine()["state"] == "stopped", 30)
+        r = a.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Hi"}]})
+        check(r.status in (502, 503), f"/v1 with the engine stopped answered {r.status}, not 503")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        a.api("POST", "/logout")
+        check(a.api("GET", "/session")["state"] == "signed_out", "still signed in after logout")
+        a.api("GET", "/overview", expect=401)
+        a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+
+    def more(self):
+        a = self.admin
+        repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
+        step("Search, and a repository no engine can run")
+        hits = {h["repo"]: h for h in a.api("GET", "/models/search?source=huggingface&q=qwen4")["results"]}
+        check(hits["peonist-ai/halogen-qwen4-35b-a3b-ht4"]["runs"] and not hits["Qwen/Qwen4-35B-A3B"]["runs"], f"search: {hits}")
+        i = repo("Qwen/Qwen4-35B-A3B")
+        check(i["engine"] is None and not i["variants"] and i["note"], f"safetensors: {i}")
+        i = repo("peonist-ai/halogen-qwen3.8-flash-next")
+        check(len(i["variants"]) == 2 and len(i["files"]) >= 13, f"two versions and every page of the file list expected: {[v['name'] for v in i['variants']]}, {len(i['files'])} files")
+        step("A gated repository, without and with a token")
+        gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
+        body = {"source": "huggingface", "repo": gated}
+        r = a.raw("POST", "/api/models/download", body)
+        d = json.loads(r.read())
+        if r.status < 400:  # refused at once, or as a failed job
+            j = wait("the refusal", lambda: (x := self.job(d["job"]))["state"] == "failed" and x, 20)
+            check(j["message"], "a failed download needs a message")
+        a.api("PUT", "/settings", {"hf_token": "hf_test"})
+        check(a.api("GET", "/settings")["hf_token_set"], "the token is not saved")
+        self.finish(a.api("POST", "/models/download", body)["job"])
+        step("A connection dropped halfway")
+        self.fake(fail_every=2)
+        before = self.fake()["stats"]["dropped"]
+        self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5"})["job"])
+        check(self.fake(fail_every=0)["stats"]["dropped"] > before, "the stand-in dropped nothing, so this tested nothing")
+        step("Delete a model")
+        gone = next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
+        a.api("DELETE", f"/models/{gone['id']}")
+        check(gone["id"] not in [m["id"] for m in a.api("GET", "/models")["installed"]], "it is still listed")
+        step("A setting the engine refuses is reported")
+        d = a.api("GET", "/engines/halogen")
+        t = int(time.time())
+        bad = {**d["config"], "extra": {**d["config"]["extra"], "HALOGEN_AGENT_GUARD": "nonsense"}}
+        a.api("PUT", "/engines/halogen/config", bad)
+        e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
+        check(e["message"], "a failed engine needs a message")
+        print("     it says: " + e["message"][:200])
+        a.api("PUT", "/engines/halogen/config", d["config"])
+        if self.engine()["state"] in ("failed", "stopped"):
+            a.api("POST", "/engines/halogen/start")
+        self.running(after=t)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base")
+    p.add_argument("--hf", help="the Hugging Face stand-in's address, to change its speed and read its counters")
+    p.add_argument("--model")
+    p.add_argument("--more", action="store_true")
+    o = p.parse_args()
+    run, code = None, 1
+    try:
+        if not o.base:
+            run = Run()
+            run.start()
+        t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
+            part()
+        print("Every step passed.")
+        code = 0
+    except Failed as e:
+        print(f"FAILED: {e}", file=sys.stderr)
+    except (KeyError, TypeError, IndexError, StopIteration, OSError, ValueError) as e:
+        import traceback
+        traceback.print_exc()
+        print(f"FAILED: an answer without what the contract promises, or no answer: {e!r}", file=sys.stderr)
+    finally:
+        if run:
+            if code and run.lines:
+                print("---- the last output of run.sh ----\n" + "".join(run.lines[-30:]), file=sys.stderr)
+            run.stop()
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

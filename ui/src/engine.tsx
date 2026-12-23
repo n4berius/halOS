@@ -1,0 +1,60 @@
+// Engine actions and the status panel, shared by the dashboard, the engine pages and the chat.
+import { post, type EngineSummary, type InstalledModel } from './api'
+import { bytes } from './format'
+import { activeJobs, ask, go, refresh, useStore } from './store'
+import { Bar, Btn, left, part } from './ui'
+
+export const start = async (e: EngineSummary) => { await post(`/engines/${e.id}/start`); await refresh() }
+export const restart = (e: EngineSummary) => ask({
+  title: 'Restart ' + e.name + '?', text: 'Replies being written now stop. The model takes a few minutes to load again.', ok: 'Restart',
+  run: async () => { await post(`/engines/${e.id}/restart`); await refresh() },
+})
+export const stop = (e: EngineSummary) => ask({
+  title: 'Stop ' + e.name + '?', text: 'Chat and every connected app stop working until you start it again.', ok: 'Stop', danger: true,
+  run: async () => { await post(`/engines/${e.id}/stop`); await refresh() },
+})
+const switchTo = async (m: { id: string; engine: string | null }) => {
+  await post(`/engines/${m.engine ?? 'halogen'}/use`, { model: m.id })
+  await refresh()
+  go('/dashboard')
+}
+// Picks a model and goes to the dashboard, where the start can be followed. Asks first when it would interrupt someone.
+export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine'>, now: EngineSummary | null) {
+  if (!now?.model) return switchTo(m)
+  ask({
+    title: 'Switch to ' + m.name + '?',
+    text: (now.state === 'running' || now.state === 'starting' ? now.name + ' restarts, so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
+    ok: 'Switch', run: () => switchTo(m),
+  })
+}
+
+export const StartStop = ({ e, primary }: { e: EngineSummary; primary?: boolean }) =>
+  e.state === 'not_set_up' ? <a class="b p" href="#/models">Choose a model</a>
+    : e.state === 'stopped' || e.state === 'failed' ? <Btn kind={primary ? 'p' : ''} busy="Starting" run={() => start(e)}>{e.state === 'failed' ? 'Try again' : 'Start'}</Btn>
+      : <Btn run={() => stop(e)}>{e.state === 'running' ? 'Stop' : 'Cancel start'}</Btn>
+
+// What is happening while an engine starts, or why it did not.
+export function Progress({ e }: { e: EngineSummary }) {
+  const { overview } = useStore()
+  if (e.state === 'installing') {
+    const j = activeJobs(overview).find((x) => x.kind === 'image')
+    return (
+      <div class="c tight" role="status">
+        <b>Step 1 of 2: getting the {e.name} engine</b>
+        <Bar part={j ? part(j) : null} label="Engine download" />
+        <p class="mut sm">{j?.total ? `${bytes(j.done)} of ${bytes(j.total)}. ${left(j)}` : e.message || 'This only happens the first time and after an update.'}</p>
+      </div>
+    )
+  }
+  if (e.state === 'starting') {
+    return (
+      <div class="c tight" role="status">
+        <b>Loading the model into memory</b>
+        <Bar part={null} label="Loading the model" />
+        <p class="mut sm">{e.message || 'This can take a few minutes for a large model.'} You can leave this page.</p>
+      </div>
+    )
+  }
+  if (e.state === 'failed') return <div class="note er" role="alert"><b>{e.name} did not start.</b> {e.message}</div>
+  return null
+}

@@ -1,0 +1,292 @@
+#!/usr/bin/env node
+// Walks the first-preview path in a real browser, on top of dev/run.sh and its stand-ins.
+//
+//   node dev/e2e.cjs            starts dev/run.sh on free ports, tests, stops it
+//
+//   E2E_BASE=http://127.0.0.1:8080   use a fresh halOS that already runs (no password set yet)
+//   E2E_HF=http://127.0.0.1:18090    its Hugging Face stand-in, to slow the download down and speed it up
+//   E2E_MOCK=1                       it is the UI's own mock (npm run dev:mock): leave out what the mock doesn't do
+//   E2E_MODEL="Qwen3.8-27B"          the recommended model to download (default: the best match)
+//   E2E_SHOTS=DIR                    a picture after every step (default: only when a step fails, in /tmp/halos-e2e)
+//   E2E_HEADED=1                     show the browser
+'use strict'
+const { chromium } = require('playwright')
+const { spawn } = require('child_process')
+const fs = require('fs')
+const net = require('net')
+const path = require('path')
+
+const PASSWORD = 'correct horse battery'
+const USER = { name: 'sam', password: 'sams long password' }
+const SETTING = 'HALOGEN_KV_SLOTS' // the setting that is changed
+const SHOTS = process.env.E2E_SHOTS || '/tmp/halos-e2e'
+const MOCK = process.env.E2E_MOCK === '1'
+
+// ---- Every selector, in one place. p is the page. -------------------------------------------------
+const button = (p, name) => p.getByRole('button', { name, exact: typeof name === 'string' })
+const dialog = (p) => p.getByRole('dialog')
+const at = {
+  // First run and sign-in
+  welcome: (p) => p.getByRole('heading', { name: 'Welcome to halOS' }),
+  signInTitle: (p) => p.getByRole('heading', { name: 'Sign in' }),
+  name: (p) => p.getByLabel('Name', { exact: true }),
+  password: (p) => p.getByLabel(/^Password(?! again)/),
+  passwordAgain: (p) => p.getByLabel('Password again'),
+  finishSetup: (p) => button(p, 'Save and continue'),
+  signIn: (p) => button(p, 'Sign in'),
+  account: (p) => button(p, 'Account'),
+  signOut: (p) => button(p, 'Sign out'),
+  // Frame
+  nav: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }),
+  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).getByRole('link'),
+  title: (p, name) => p.getByRole('heading', { level: 1, name, exact: true }),
+  tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
+  // Models: a card is a section with the model's name as its heading
+  card: (p, name) => p.locator('section').filter({ has: p.getByRole('heading', { level: 2, name, exact: true }) }),
+  bestCard: (p) => p.locator('section').filter({ hasText: 'Best match' }).filter({ has: p.getByRole('button', { name: /^Download/ }) }),
+  cardName: (card) => card.getByRole('heading', { level: 2 }),
+  download: (card) => card.getByRole('button', { name: /^Download/ }),
+  pause: (card) => card.getByRole('button', { name: 'Pause' }),
+  resume: (card) => card.getByRole('button', { name: 'Resume' }),
+  progress: (card) => card.getByRole('progressbar'),
+  finished: (card) => card.getByText('Finished', { exact: true }),
+  useModel: (card) => card.getByRole('button', { name: /^Use/ }),
+  // Engine
+  engineState: (p, state) => p.locator('main .ch').getByText(state, { exact: true }).first(),
+  engineLink: (p) => p.locator('a[href^="#/engines/"], button').filter({ hasText: /^(Settings|Open settings|Tune.*)$/ }).first(),
+  setting: (p, key) => p.locator('.set').filter({ hasText: key }),
+  settingInput: (row) => row.locator('select, input').first(),
+  apply: (p) => button(p, 'Restart and apply'),
+  unsaved: (p) => p.getByRole('region', { name: 'Unsaved changes' }),
+  command: (p) => p.locator('section').filter({ has: p.getByRole('heading', { name: 'The container halOS runs' }) }).locator('pre'),
+  // Chat
+  message: (p) => p.getByLabel('Your message'),
+  send: (p) => button(p, 'Send'),
+  replies: (p) => p.locator('.msg.bot'),
+  reply: (p) => p.locator('.msg.bot').last(),
+  replyDone: (p) => p.locator('.msg.bot').last().getByText(/tokens per second/),
+  // Credentials
+  createKey: (p) => button(p, 'Create an API key'),
+  dialogName: (p) => dialog(p).getByLabel('Name', { exact: true }),
+  dialogPassword: (p) => dialog(p).getByLabel(/^Password/),
+  dialogOk: (p, name) => dialog(p).getByRole('button', { name, exact: true }),
+  secret: (p) => dialog(p).locator('code'),
+  secretDone: (p) => dialog(p).getByRole('button', { name: 'I saved it' }),
+  row: (p, name) => p.getByRole('row').filter({ has: p.getByRole('rowheader', { name, exact: true }) }),
+  revoke: (row) => row.getByRole('button', { name: /^Revoke/ }),
+  addUser: (p) => button(p, 'Add a user'),
+}
+
+// ---- Small helpers ----
+const check = (ok, message) => { if (!ok) throw new Error(message) }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function until(what, seconds, test) {
+  const end = Date.now() + seconds * 1000
+  for (;;) {
+    const v = await test()
+    if (v) return v
+    if (Date.now() > end) throw new Error(`Waited ${seconds} s for ${what}`)
+    await sleep(200)
+  }
+}
+const visible = (locator, seconds = 10) => locator.waitFor({ state: 'visible', timeout: seconds * 1000 })
+const freePort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().on('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)) })
+})
+
+async function startAll() {
+  const [port, hf] = [await freePort(), await freePort()]
+  const lines = []
+  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, HALOS_LISTEN: '127.0.0.1:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
+  await new Promise((resolve, reject) => {
+    const read = (d) => { lines.push(String(d)); if (lines.join('').includes('run.sh: ready at ')) resolve() }
+    p.stdout.on('data', read)
+    p.stderr.on('data', read)
+    p.on('exit', (code) => reject(new Error(`run.sh stopped (${code}):\n` + lines.join('').slice(-4000))))
+  })
+  const stop = () => new Promise((resolve) => { if (p.exitCode !== null) return resolve(); p.on('exit', resolve); p.kill('SIGTERM'); setTimeout(() => { p.kill('SIGKILL'); resolve() }, 30000).unref() })
+  return { base: 'http://127.0.0.1:' + port, hf: 'http://127.0.0.1:' + hf, stop, log: () => lines.join('').slice(-4000) }
+}
+
+async function main() {
+  const own = process.env.E2E_BASE ? null : await startAll()
+  const base = process.env.E2E_BASE || own.base
+  const hf = process.env.E2E_HF || own?.hf
+  const speed = async (rate) => { if (hf) await fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify({ rate }) }) }
+  let browser, page, n = 0, code = 1
+  const problems = []
+  const watch = (p) => {
+    p.on('pageerror', (e) => problems.push('page error: ' + e.message))
+    p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) problems.push('console: ' + m.text()) })
+  }
+  const shot = async (name) => { fs.mkdirSync(SHOTS, { recursive: true }); const f = path.join(SHOTS, name + '.png'); await page.screenshot({ path: f, fullPage: true }).catch(() => {}); return f }
+  const step = async (name, run) => {
+    console.log(String(++n).padStart(3) + '. ' + name)
+    await run()
+    if (process.env.E2E_SHOTS) await shot(String(n).padStart(2, '0') + '-' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 50))
+  }
+  // A program that talks to /v1, with a key or without. It is not the browser, so it has no cookie.
+  const program = async (key) => {
+    const r = await fetch(base + '/v1/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', ...(key && { authorization: 'Bearer ' + key }) }, body: JSON.stringify({ messages: [{ role: 'user', content: 'Hi from an app' }], max_tokens: 200 }) })
+    return { status: r.status, body: await r.json().catch(() => ({})) }
+  }
+
+  try {
+    browser = await chromium.launch({ headless: process.env.E2E_HEADED !== '1' })
+    page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+    page.setDefaultTimeout(10000)
+    watch(page)
+    let model = process.env.E2E_MODEL, secret
+
+    await step('Set the halos_admin password', async () => {
+      await page.goto(base)
+      await visible(at.welcome(page), 15)
+      await at.password(page).fill(PASSWORD)
+      await at.passwordAgain(page).fill(PASSWORD)
+      await at.finishSetup(page).click()
+      await visible(at.title(page, 'Dashboard'))
+    })
+
+    await step('Download a recommended model and see progress', async () => {
+      await speed(5000000)
+      await at.nav(page, 'Models').click()
+      await visible(at.title(page, 'Models'))
+      const card = model ? at.card(page, model) : at.bestCard(page)
+      await visible(card)
+      model = (await at.cardName(card).innerText()).trim()
+      console.log('     ' + model)
+      await at.download(card).click()
+      const job = at.card(page, model)
+      await visible(at.progress(job))
+      const now = async () => Number(await at.progress(job).getAttribute('aria-valuenow'))
+      const first = await now()
+      await until('the progress to move', 15, async () => await now() > first)
+    })
+
+    await step('Pause and resume it', async () => {
+      const job = at.card(page, model)
+      const now = async () => Number(await at.progress(job).getAttribute('aria-valuenow'))
+      await at.pause(job).click()
+      await visible(at.resume(job))
+      await sleep(2500) // one round of the page's own updates, so a late one can't count as movement
+      const before = await now()
+      check(before < 100, 'The download finished before it could be paused. Slow it down with E2E_HF or FAKE_HF_RATE.')
+      await sleep(2500)
+      check(await now() === before, `A paused download still moves: ${before}%, then ${await now()}%`)
+      await speed(0)
+      await at.resume(job).click()
+      await visible(at.finished(job), 120)
+    })
+
+    await step('Use it and wait for Running', async () => {
+      await at.useModel(at.card(page, model)).click()
+      await visible(at.engineState(page, /^(Installing|Starting)$/))
+      await visible(at.engineState(page, 'Running'), 90)
+    })
+
+    const chat = async (text) => {
+      await at.nav(page, 'Chat').click()
+      await at.message(page).fill(text)
+      const before = await at.replies(page).count() // an earlier reply in the same chat is already done
+      await at.send(page).click()
+      await until('the new reply', 10, async () => await at.replies(page).count() > before)
+      // Streamed: the reply must be seen growing before it is done.
+      const sizes = new Set()
+      await until('the reply', 60, async () => { sizes.add((await at.reply(page).innerText().catch(() => '')).length); return await at.replyDone(page).isVisible() })
+      check(sizes.size > 3, 'The reply came in one piece: it is not streamed')
+      return at.reply(page).innerText()
+    }
+    await step('Chat, and see the answer stream in', async () => {
+      const reply = await chat('Hello there')
+      check(reply.length > 40, 'The reply is too short: ' + reply)
+    })
+
+    let value
+    await step('Change a setting and apply it', async () => {
+      await at.nav(page, 'Engines').click()
+      await at.engineLink(page).click()
+      const row = at.setting(page, SETTING)
+      await visible(row)
+      const input = at.settingInput(row)
+      value = (await input.inputValue()) === '2' ? '4' : '2'
+      if (await input.evaluate((e) => e.tagName) === 'SELECT') await input.selectOption(value)
+      else await input.fill(value)
+      await visible(at.unsaved(page))
+      await at.apply(page).click()
+      await visible(at.engineState(page, /^(Installing|Starting)$/))
+      await visible(at.engineState(page, 'Running'), 90)
+      check(await at.settingInput(at.setting(page, SETTING)).inputValue() === value, 'The page went back to the old value')
+    })
+    if (!MOCK) {
+      await step('The container runs with the new value', async () => {
+        await at.tab(page, /^Log/).click()
+        await until('the container command', 10, async () => (await at.command(page).innerText().catch(() => '')).includes(SETTING))
+        const text = await at.command(page).innerText()
+        check(new RegExp(SETTING + `=['"]?` + value).test(text), `The command lacks ${SETTING}=${value}:\n${text}`)
+        const reply = await chat('Please show your settings')
+        check(reply.includes(`${SETTING}=${value}`), 'The engine itself reports other settings: ' + reply)
+      })
+    }
+
+    await step('Create an API key', async () => {
+      await at.nav(page, 'Credentials').click()
+      await at.tab(page, 'API keys').click()
+      await at.createKey(page).click()
+      await at.dialogName(page).fill('test app')
+      await at.dialogOk(page, 'Create').click()
+      await visible(at.secret(page))
+      secret = (await at.secret(page).innerText()).trim()
+      check(/^hal_\S{16,}$/.test(secret), 'The secret looks wrong: ' + secret.slice(0, 8) + '…')
+      await at.secretDone(page).click()
+      await visible(at.row(page, 'test app'))
+      check(!(await page.content()).includes(secret), 'The secret is still on the page')
+    })
+    if (!MOCK) {
+      await step('Call /v1/chat/completions with the key, and without', async () => {
+        const good = await program(secret)
+        check(good.status === 200 && good.body.choices?.[0]?.message?.content, `With the key: ${good.status} ${JSON.stringify(good.body).slice(0, 300)}`)
+        const none = await program()
+        check(none.status === 401, 'Without a key: ' + none.status + ', expected 401')
+      })
+    }
+    await step('Revoke the key', async () => {
+      await at.revoke(at.row(page, 'test app')).click()
+      await at.dialogOk(page, 'Revoke').click()
+      await at.row(page, 'test app').waitFor({ state: 'detached' })
+      if (!MOCK) { const r = await program(secret); check(r.status === 401, 'A revoked key: ' + r.status + ', expected 401') }
+    })
+
+    await step('Add a user and sign in as them', async () => {
+      await at.tab(page, 'Users').click()
+      await at.addUser(page).click()
+      await at.dialogName(page).fill(USER.name)
+      await at.dialogPassword(page).fill(USER.password)
+      await at.dialogOk(page, 'Add user').click()
+      await visible(at.row(page, USER.name))
+      await at.account(page).click()
+      await at.signOut(page).click()
+      await visible(at.signInTitle(page))
+      await at.name(page).fill(USER.name)
+      await at.password(page).fill(USER.password)
+      await at.signIn(page).click()
+      await visible(at.nav(page, 'My access'))
+      const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
+      check(pages.join() === 'Chat,My access', 'A user should see only Chat and My access, and sees: ' + pages.join(', '))
+      await chat('Hello, I am Sam')
+    })
+
+    check(!problems.length, 'The browser reported:\n' + problems.join('\n'))
+    console.log('Every step passed.')
+    code = 0
+  } catch (e) {
+    console.error('FAILED: ' + e.message)
+    if (problems.length) console.error('The browser reported:\n' + problems.join('\n'))
+    if (page) console.error('Picture: ' + await shot('failed'))
+    if (own) console.error('---- the last output of run.sh ----\n' + own.log())
+  } finally {
+    await browser?.close()
+    await own?.stop()
+  }
+  process.exit(code)
+}
+main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })

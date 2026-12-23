@@ -20,7 +20,16 @@ ok "the system follows the halOS image" "bootc status | grep ghcr.io/n4berius/ha
 ok "updates can be downloaded without starting them" "bootc upgrade --help | grep -e --download-only && bootc upgrade --help | grep -e --from-downloaded"
 ok "a restart can wait for a time" "halos engine restart '2099-01-01 03:00' && systemctl is-active halos-engine-later.timer && systemctl disable --now halos-engine-later.timer"
 ok "a time in the past is refused" "! halos engine restart '2020-01-01 03:00'"
-[ ! -e /usr/bin/halosd ] || ok "the web service runs" "systemctl is-active halosd"
+web() { # path, more arguments for curl
+  curl -sf -m 20 -b /tmp/cookies -c /tmp/cookies -H 'content-type: application/json' "http://127.0.0.1$1" "${@:2}"
+}
+export -f web
+ok "the web service runs" "systemctl is-active halosd"
+ok "the web pages are there" "web / | grep '<title>halOS'"
+ok "the network can reach them" "firewall-cmd --query-service=http"
+ok "a wrong password is refused on the web" "! web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"not the password\"}'"
+ok "halos_admin signs in on the web" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
+ok "the web lists Halogen" "web /api/overview | jq -e '.engines[] | select(.id == \"halogen\")'"
 
 case "$stage" in
   first)
@@ -40,6 +49,7 @@ case "$stage" in
     ok "the engine stops" "halos engine stop"
     ok "the settings can be locked" "umount /var/lib/halos/secure && cryptsetup close halos-secure && systemd-cryptenroll --wipe-slot=tpm2 /dev/disk/by-partlabel/halos-secure"
     ok "settings can't be read while locked" "! halos key"
+    ok "the web asks for the recovery key" "web /api/session | grep '\"locked\"'"
     ok "a wrong recovery key is refused" "! tr c b < /tmp/key | halos vault unlock"
     ok "the recovery key unlocks" "tr -d - < /tmp/key | halos vault unlock"
     ok "the engine starts again" "halos engine start whoami"
@@ -55,6 +65,9 @@ for _ in $(seq 60); do
   sleep 3
 done
 ok "the engine is running" "halos engine status | grep 'is running on port'"
+sleep 5 # the web service looks every two seconds
+ok "the web says so too" "web /api/overview | jq -e '.engines[] | select(.id == \"whoami\") | .state == \"running\"'"
+ok "requests reach the engine through the web service" "web /v1/test | grep -x 'Name: two'"
 ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 

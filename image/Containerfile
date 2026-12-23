@@ -1,6 +1,7 @@
 # The halOS system image. Built by scripts/build.sh, which passes the versions in versions.env.
 ARG FEDORA_BOOTC_IMAGE
 ARG RUST_IMAGE
+ARG NODE_IMAGE
 
 FROM ${RUST_IMAGE} AS build
 WORKDIR /src
@@ -10,6 +11,13 @@ COPY engines engines
 RUN cargo build --release --locked --workspace && \
     mkdir /out && for p in halos halosd; do if [ -e target/release/$p ]; then cp target/release/$p /out/; fi; done && \
     for e in engines/*.json; do /out/halos engine check "$e"; done
+
+FROM ${NODE_IMAGE} AS ui
+WORKDIR /src
+COPY ui/package.json ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY ui ./
+RUN npm run build
 
 FROM ${FEDORA_BOOTC_IMAGE} AS os
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
@@ -36,6 +44,7 @@ RUN set -eu; \
 
 COPY image/files/ /
 COPY --from=build /out/ /usr/bin/
+COPY --from=ui /src/dist /usr/share/halos/ui
 COPY engines/*.json /usr/share/halos/engines/
 COPY LICENSE /usr/share/licenses/halos/
 # The web service brings its own unit file, in crates/halosd/dist/.

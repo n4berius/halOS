@@ -1,0 +1,141 @@
+// What the whole page shares: the session, the overview that is polled, messages and dialogs.
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
+import { ApiError, get, type EngineSummary, type Job, type Overview, type Session } from './api'
+
+export interface Ask {
+  title: string
+  text: string
+  ok: string
+  danger?: boolean
+  run: () => Promise<unknown>
+}
+interface Toast { id: number; text: string; error: boolean }
+interface State {
+  session: Session | null
+  overview: Overview | null
+  lost: boolean // the server does not answer
+  ask: Ask | null
+  toasts: Toast[]
+  power: 'restart' | 'shutdown' | null
+}
+export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null }
+
+const subs = new Set<() => void>()
+export function set(patch: Partial<State>) {
+  Object.assign(state, patch)
+  subs.forEach((f) => f())
+}
+export function useStore(): State {
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  useLayoutEffect(() => {
+    const f = () => redraw(undefined as never)
+    subs.add(f)
+    return () => { subs.delete(f) }
+  }, [])
+  return state
+}
+
+let toastId = 0
+export function say(text: string, error = false) {
+  const id = ++toastId
+  set({ toasts: [...state.toasts.filter((t) => t.text !== text), { id, text, error }].slice(-3) })
+  if (!error) setTimeout(() => dismiss(id), 4000)
+}
+export const dismiss = (id: number) => set({ toasts: state.toasts.filter((t) => t.id !== id) })
+export const ask = (a: Ask) => set({ ask: a })
+
+// Turns any error into a sentence. A 401 leads back to sign-in.
+export function explain(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 401 && state.session?.state === 'ready') signedOut()
+    return e.message
+  }
+  return e instanceof Error ? e.message : String(e)
+}
+export function signedOut() {
+  if (!state.session) return
+  set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null })
+}
+export function setSession(session: Session) {
+  set({ session })
+  if (session.state === 'ready') refresh()
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined
+let polling = false
+export async function refresh() {
+  if (polling || state.session?.state !== 'ready' || state.power) return
+  polling = true
+  clearTimeout(timer)
+  try {
+    const o = await get<Overview>('/overview')
+    if (state.session?.state === 'ready') {
+      const before = state.overview?.jobs ?? []
+      set({ overview: o, lost: false })
+      for (const j of o.jobs) {
+        const was = before.find((b) => b.id === j.id)
+        if (was?.state !== 'running') continue
+        if (j.state === 'done') say(j.title + ' has finished')
+        if (j.state === 'failed') say(j.title + ' did not finish. ' + j.message, true)
+      }
+    }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) signedOut()
+    else set({ lost: true })
+  } finally {
+    polling = false
+    clearTimeout(timer)
+    if (!document.hidden) timer = setTimeout(refresh, 2000)
+  }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
+
+export const theEngine = (o = state.overview): EngineSummary | null => o?.engines[0] ?? null
+export const activeJobs = (o = state.overview): Job[] => (o?.jobs ?? []).filter((j) => j.state === 'running' || j.state === 'paused')
+export const isAdmin = () => state.session?.user?.role === 'admin'
+
+// Loads a GET route. Keeps the last answer while it loads again. `watch` reloads it when it changes.
+export function useGet<T>(path: string | null, watch: unknown = '', everyMs = 0) {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [tick, reload] = useReducer((n: number) => n + 1, 0)
+  const last = useRef('')
+  useEffect(() => {
+    if (!path) return
+    let live = true
+    let t: ReturnType<typeof setTimeout>
+    const same = last.current.split('?')[0] === path.split('?')[0]
+    last.current = path
+    if (!same) setData(null)
+    const load = async () => {
+      if (!document.hidden) {
+        setLoading(true)
+        try {
+          const d = await get<T>(path)
+          if (live) { setData(d); setError('') }
+        } catch (e) {
+          if (live) setError(explain(e))
+        }
+        if (live) setLoading(false)
+      }
+      if (live && everyMs) t = setTimeout(load, everyMs)
+    }
+    load()
+    return () => { live = false; clearTimeout(t) }
+  }, [path, watch, tick, everyMs])
+  return { data, error, loading, reload: () => reload(undefined as never) }
+}
+
+// ---- Address in the bar: #/models/downloads -> ['models', 'downloads'] ----
+export const route = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
+export const go = (path: string) => { location.hash = '#' + path }
+export function useRoute() {
+  const [r, setR] = useState(route)
+  useEffect(() => {
+    const f = () => setR(route())
+    addEventListener('hashchange', f)
+    return () => removeEventListener('hashchange', f)
+  }, [])
+  return r
+}

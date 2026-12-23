@@ -1,0 +1,52 @@
+// Creating, showing once and revoking API keys and service tokens.
+import { useState } from 'preact/hooks'
+import { del, post, type Key, type User } from '../api'
+import { ago, tokens } from '../format'
+import { ask, isAdmin } from '../store'
+import { Copy, Dialog, Field, Form } from '../ui'
+
+export const SCOPES: Record<Key['scope'], string> = { all: 'Models and metrics', models: 'Models only', metrics: 'Metrics only' }
+
+export function NewKey({ kind, users, close, made }: { kind: Key['kind']; users?: User[]; close: () => void; made: () => void }) {
+  const [name, setName] = useState('')
+  const [owner, setOwner] = useState('')
+  const [scope, setScope] = useState<Key['scope']>('models')
+  const [secret, setSecret] = useState('')
+  const word = kind === 'user' ? 'API key' : 'service token'
+  if (secret) return (
+    <Dialog title={'Copy your ' + word + ' now'} close={close}>
+      <p class="mut">This is the only time halOS shows it. If you lose it, revoke it and create another one.</p>
+      <code class="mono box">{secret}</code>
+      <div class="r end"><Copy text={secret} /><button type="button" class="b p" onClick={close}>I saved it</button></div>
+    </Dialog>
+  )
+  return (
+    <Dialog title={kind === 'user' ? 'Create an API key' : 'Create a service token'} close={close}>
+      <p class="mut">{kind === 'user' ? 'Give it the name of the app or device that will use it.' : 'For a proxy or another service, not for a person.'}</p>
+      <Form ok="Create" onCancel={close} run={async () => {
+        const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }) })
+        setSecret(r.secret)
+        made()
+      }}>
+        <Field label="Name" value={name} set={setName} placeholder={kind === 'user' ? 'Office laptop' : 'LiteLLM proxy'} focus />
+        {kind === 'user' && users && <label class="f">Owner<select class="in" value={owner} onChange={(e) => setOwner(e.currentTarget.value)}><option value="">Me</option>{users.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}</select><span class="mut sm">Use counts toward this person.</span></label>}
+        {kind === 'service' && <label class="f">Can use<select class="in" value={scope} onChange={(e) => setScope(e.currentTarget.value as Key['scope'])}>{(['models', 'metrics', 'all'] as const).map((x) => <option key={x} value={x}>{SCOPES[x]}</option>)}</select></label>}
+      </Form>
+    </Dialog>
+  )
+}
+
+export function KeyTable({ keys, kind, changed }: { keys: Key[]; kind: Key['kind']; changed: () => void }) {
+  const service = kind === 'service'
+  const owners = isAdmin() && !service
+  if (!keys.length) return <p class="mut">{service ? 'No service tokens yet.' : 'No API keys yet. Create one for each app or device you want to connect.'}</p>
+  return (
+    <div class="tw"><table class="t cards">
+      <thead><tr><th scope="col">Name</th>{owners && <th scope="col">Owner</th>}{service && <th scope="col">Can use</th>}<th scope="col">{service ? 'Token' : 'Key'}</th><th scope="col">Tokens this month</th><th scope="col">Last used</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+      <tbody>{keys.map((k) => (
+        <tr key={k.id}><th scope="row">{k.name}</th>{owners && <td data-l="Owner">{k.owner}</td>}{service && <td data-l="Can use">{SCOPES[k.scope]}</td>}<td data-l={service ? 'Token' : 'Key'}><span class="mono">{k.hint}</span></td><td data-l="Tokens this month">{tokens(k.tokens_month)}</td><td data-l="Last used">{ago(k.last_used)}</td>
+          <td><button type="button" class="b d" aria-label={'Revoke ' + k.name} onClick={() => ask({ title: 'Revoke ' + k.name + '?', text: 'Anything that uses it stops working right away. This cannot be undone.', ok: 'Revoke', danger: true, run: async () => { await del('/keys/' + encodeURIComponent(k.id)); changed() } })}>Revoke</button></td></tr>
+      ))}</tbody>
+    </table></div>
+  )
+}

@@ -2,12 +2,14 @@
 
 An operating system that turns an AMD Strix Halo machine into an LLM server, managed from a browser.
 
-**Early work.** The web UI is still being built, and nothing here has been tried on real hardware yet.
+**Early work.** Nothing here has been tried on real hardware yet.
 
 ## What it does today
 
 - Installs from a USB drive. It asks for a disk and a password for `halos_admin`.
 - Encrypts settings and keys. The machine's TPM unlocks them at every start. A recovery key does if the TPM can't.
+- Is managed from a browser: pick a recommended model, download it, start it, chat with it and change its settings.
+- Gives apps one address and their own API keys, for each user or for a proxy.
 - Runs engines in locked-down Podman containers without internet access. The first is [Halogen](https://github.com/peonist-ai/halogen-flash-server).
 - Downloads only the models you pick, and checks every file.
 - Reinstalls without losing models or settings.
@@ -19,16 +21,9 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 Download `halos-usb-image` from a finished [Image run](https://github.com/n4berius/halOS/actions/workflows/image.yml), write it to a USB drive and start the machine from it. **The disk you choose is erased.**
 
-Until the web UI is there, sign in over SSH as `halos_admin`:
+The display shows the machine's address. Open it in a browser and sign in as `halos_admin`. Apps use `http://<address>/v1` with a key from Credentials.
 
-```
-sudo halos vault recovery-key                      # keep this somewhere safe
-halos model list
-sudo halos model pull halogen qwen3.8-27b
-sudo halos engine model halogen qwen3.8-27b
-sudo halos engine start halogen
-sudo halos key                                     # the API key for http://<address>:8731/v1
-```
+Everything also works over SSH: see `sudo halos help`.
 
 ## Engines
 
@@ -39,9 +34,16 @@ Each engine is one file in [`engines/`](engines/): its container, devices, setti
 | Folder | What |
 |---|---|
 | `crates/halos` | The `halos` program: engines, models, encryption, display menu |
+| `crates/halosd` | The service behind the web UI, and the model API for apps |
+| `ui/` | The web pages |
+| `dev/` | Stand-ins for the engine, Podman and Hugging Face, and tests that use them |
 | `engines/` | One file per engine |
 | `image/` | The system image, on Fedora bootc |
 | `installer/` | The USB installer |
 | `tests/vm/` | Installs, restarts and reinstalls in a virtual machine |
 
 The version is in `Cargo.toml`. The image and installer build on what [halos-flash](https://github.com/n4berius/halos-flash) (MIT) proved.
+
+## Working on the web UI
+
+`dev/run.sh` starts the service with stand-ins, so it needs no AMD GPU: build the pages first with `npm ci && npm run build` in `ui/`. `dev/api_test.py --more` and `node dev/e2e.cjs` go through everything.
