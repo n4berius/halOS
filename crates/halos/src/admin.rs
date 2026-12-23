@@ -9,6 +9,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 
+use crate::live;
 use crate::system::{self, ADMIN, SECURE, run_with_input};
 use crate::vault::{self, State};
 
@@ -51,26 +52,33 @@ pub fn set_password(new: &str) -> Result<()> {
         Some(format!("{ADMIN}:{new}\n").as_bytes()),
     )
     .context("the password couldn't be changed")?;
-    sync()
+    match hash()? {
+        Some(now) if system::is_mounted(SECURE) => keep(&now),
+        _ => Ok(()),
+    }
 }
 
-/// Brings the account and the encrypted area together. The account's own password wins.
+fn keep(hash: &str) -> Result<()> {
+    system::write_file(&kept(), hash.as_bytes(), 0o600)
+}
+
+/// Brings the account and the encrypted area together once that is open. On an installed system the
+/// account's own password wins. A live start has one that any visitor may have chosen, so there the
+/// kept one does: it belongs to the owner of the settings.
 pub fn sync() -> Result<()> {
     if !system::is_mounted(SECURE) {
         return Ok(());
     }
     let saved = fs::read_to_string(kept()).ok();
     match (hash()?, saved) {
-        (Some(now), saved) if saved.as_ref() != Some(&now) => {
-            system::write_file(&kept(), now.as_bytes(), 0o600)
-        }
-        (None, Some(saved)) => {
+        (now, Some(saved)) if now.is_none() || live::is_live() => {
             run_with_input(
                 Command::new("chpasswd").arg("--encrypted"),
                 Some(format!("{ADMIN}:{saved}\n").as_bytes()),
             )?;
             Ok(())
         }
+        (Some(now), saved) if saved.as_ref() != Some(&now) => keep(&now),
         _ => Ok(()),
     }
 }
