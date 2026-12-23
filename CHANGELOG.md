@@ -10,7 +10,8 @@
 - Saves a settings backup to your SMB or NFS share every day or every week, locked with a password you choose. It warns if one fails.
 - Shows in Chat how full the model's context is, how fast it writes, and the tokens in and out of the conversation.
 - Fits phones: Chat keeps the message box above the keyboard, and only the messages scroll.
-- Sorts the System page into tabs, and has a button to report an issue.
+- Sorts the System page into tabs.
+- Has a logo, and a button to report an issue.
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
 - Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
 - Copies models you already have from an SMB or NFS share, under Models. It checks them like a download and only reads from the share.
