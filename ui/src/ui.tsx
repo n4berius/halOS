@@ -37,7 +37,7 @@ export function Btn(p: Kids & {
 }
 
 // A form that keeps its error next to the button. `run` throws to show one.
-export function Form(p: Kids & { run: () => Promise<unknown>; ok: string; busy?: string; disabled?: boolean; danger?: boolean; onCancel?: () => void }) {
+export function Form(p: Kids & { run: () => Promise<unknown>; ok: string; busy?: string; disabled?: boolean; danger?: boolean; onCancel?: () => void; cancel?: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const live = useRef(true)
@@ -55,7 +55,7 @@ export function Form(p: Kids & { run: () => Promise<unknown>; ok: string; busy?:
       {p.children}
       {error && <p class="err" role="alert">{error}</p>}
       <div class={'r' + (p.onCancel ? ' end' : '')}>
-        {p.onCancel && <button type="button" class="b" disabled={busy} onClick={p.onCancel}>Cancel</button>}
+        {p.onCancel && <button type="button" class="b" disabled={busy} onClick={p.onCancel}>{p.cancel ?? 'Cancel'}</button>}
         <button class={'b ' + (p.danger ? 'd' : 'p')} disabled={busy || p.disabled}>{busy && <span class="spin" />}{busy ? p.busy ?? 'Working' : p.ok}</button>
       </div>
     </form>

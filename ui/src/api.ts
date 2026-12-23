@@ -139,13 +139,14 @@ export interface Estimate {
   fix: Record<string, string> | null // values to merge into Config.values so that it fits
 }
 
-// ---- Started from the network (admin) ----
+// ---- Started without being installed, from the network or a USB drive (admin) ----
 // GET  /api/live -> Live
 // GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
 // POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, password?} -> {}
 //   exactly one of keep (only where has is "halos") and erase; password is for the installed halos_admin
 export type Live = { live: false } | {
   live: true
+  install: boolean // started to install halOS, so that comes first
   in_memory: boolean // a restart loses models and settings
   disk: string | null // where they are otherwise
   job: { state: 'none' | 'running' | 'done' | 'failed'; what: 'keep' | 'install' | null; log: string[] }
