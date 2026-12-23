@@ -51,16 +51,16 @@ esac
 # After a restart, the engine starts by itself. Before that, the TPM opened the settings with the
 # key that the recovery gave it.
 for _ in $(seq 60); do
-  if halos engine status | grep 'is running' > /dev/null; then break; fi
+  if halos engine status | grep 'is running on port' > /dev/null; then break; fi
   sleep 3
 done
-ok "the engine is running" "halos engine status | grep 'is running'"
+ok "the engine is running" "halos engine status | grep 'is running on port'"
 ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
 if [ "$failed" = 1 ]; then
   echo "--- journal"
-  journalctl -b --no-pager -p warning | tail -n 60
+  journalctl -b --no-pager -p warning | grep -v CPUID | tail -n 60
   journalctl -b --no-pager -u 'halos*' | tail -n 40
   journalctl -b --no-pager _UID=970 | tail -n 60
   journalctl -b --no-pager | grep -i 'avc.*denied' | tail -n 20
