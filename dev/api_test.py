@@ -426,6 +426,31 @@ class Test:
         self.running(after=t)
 
 
+def from_the_network():
+    """A start from the network, with drives to install on. It needs its own halosd."""
+    run = Run(HALOS_FAKE_LIVE="1")
+    try:
+        run.start()
+        t = Test(run.base, run.hf, None)
+        t.setup()
+        a = t.admin
+        step("Keep the settings on a drive, then install, from a network start")
+        check(a.api("GET", "/live")["in_memory"], "it should say that a restart loses everything")
+        check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
+        check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
+        drive = {"disk": "nvme0n1", "keep": False, "erase": True}
+        for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install"}, {**drive, "what": "install", "password": "short"}):
+            a.api("POST", "/live/begin", body, expect=400)
+        done = lambda what: lambda: (j := a.api("GET", "/live")["job"])["state"] == "done" and j["what"] == what
+        a.api("POST", "/live/begin", {**drive, "what": "keep"})
+        wait("the move", done("keep"), 20)
+        check(a.api("GET", "/live")["disk"] == "nvme0n1", "the settings should be on the drive")
+        a.api("POST", "/live/begin", {**drive, "what": "install", "password": "long enough"})
+        wait("the install", done("install"), 20)
+    finally:
+        run.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base")
@@ -441,6 +466,8 @@ def main():
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
         for part in (t.setup, t.download, t.use, t.chat, t.change, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
             part()
+        if o.more and not o.base:
+            from_the_network()
         print("Every step passed.")
         code = 0
     except Failed as e:

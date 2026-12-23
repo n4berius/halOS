@@ -13,6 +13,7 @@ import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
 import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
+import { LivePanel } from './pages/live'
 import { ModelsPage } from './pages/models'
 import { MyAccess } from './pages/access'
 import { Reporting } from './pages/reporting'
@@ -90,6 +91,7 @@ function Frame() {
       </nav>
       <main class="main">
         <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools /></div>
+        {isAdmin() && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}

@@ -22,8 +22,16 @@ pub struct Recovery {
     making: Mutex<()>,
 }
 
+/// Not while everything is in memory, after a start from the network.
+fn encrypted(app: &App) -> bool {
+    std::path::Path::new(vault::DEVICE).exists() && !crate::live::in_memory(app)
+}
+
 /// None where there are no encrypted settings, or when halOS can't tell.
 pub fn made(app: &App) -> Option<bool> {
+    if app.env.fake_live {
+        return None;
+    }
     let mut made = lock(&app.recovery.made);
     if let Some((at, yes)) = *made
         && (app.env.dev() || at.elapsed() < Duration::from_secs(600))
@@ -32,7 +40,7 @@ pub fn made(app: &App) -> Option<bool> {
     }
     let yes = if app.env.dev() {
         false
-    } else if matches!(vault::state(), vault::State::Missing) {
+    } else if !encrypted(app) {
         return None;
     } else {
         match vault::has_recovery_key() {
@@ -56,7 +64,7 @@ pub async fn make(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         let _one = lock(&app.recovery.making);
         let key = if app.env.dev() {
             ["cbdefghi"; 8].join("-")
-        } else if matches!(vault::state(), vault::State::Missing) {
+        } else if !encrypted(&app) {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 "This machine has no encrypted settings, so it needs no recovery key.",

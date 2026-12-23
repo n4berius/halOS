@@ -139,6 +139,19 @@ export interface Estimate {
   fix: Record<string, string> | null // values to merge into Config.values so that it fits
 }
 
+// ---- Started from the network (admin) ----
+// GET  /api/live -> Live
+// GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
+// POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, password?} -> {}
+//   exactly one of keep (only where has is "halos") and erase; password is for the installed halos_admin
+export type Live = { live: false } | {
+  live: true
+  in_memory: boolean // a restart loses models and settings
+  disk: string | null // where they are otherwise
+  job: { state: 'none' | 'running' | 'done' | 'failed'; what: 'keep' | 'install' | null; log: string[] }
+}
+export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' }
+
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
 
@@ -147,6 +160,7 @@ export interface Estimate {
 // POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
 // POST /api/updates/{id}/cancel -> {}         no restart at that time; the download stays
 export interface Updates {
+  live: boolean // started from the network, so halOS itself has no updates
   checked: number | null
   items: Update[]
 }

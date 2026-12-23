@@ -169,7 +169,7 @@ fn list(app: &App) -> Value {
         }
         all.push(r);
     }
-    json!({ "checked": *lock(&app.updates.checked), "items": all })
+    json!({ "checked": *lock(&app.updates.checked), "items": all, "live": crate::live::is_live(app) })
 }
 
 fn download_engine(app: &Shared, id: &str) -> Result<()> {

@@ -15,7 +15,7 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, jobs, loom, machine, models, recovery, updates};
+use crate::{auth, engines, jobs, live, loom, machine, models, recovery, updates};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -83,6 +83,8 @@ pub struct Env {
     pub fake_memory: Option<u64>,
     /// The Hugging Face stand-in has small files with other hashes: read them from there.
     pub fake_files: bool,
+    /// Pretend to run from the network.
+    pub fake_live: bool,
     pub ui: PathBuf,
 }
 
@@ -109,6 +111,7 @@ impl Env {
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
+            fake_live: var("HALOS_FAKE_LIVE").is_some(),
             ui,
         }
     }
@@ -136,6 +139,7 @@ pub struct App {
     pub updates: updates::Updates,
     pub programs: loom::Programs,
     pub recovery: recovery::Recovery,
+    pub live: live::Pretend,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -154,6 +158,7 @@ impl App {
             updates: Default::default(),
             programs: Default::default(),
             recovery: Default::default(),
+            live: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),

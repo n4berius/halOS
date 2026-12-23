@@ -13,10 +13,10 @@ export function UpdatesPanel({ only }: { only?: string }) {
   const { data, error, reload } = useGet<Updates>('/updates', '', 3000)
   const [open, setOpen] = useState<Update | null>(null)
   if (!data) return <Wait error={error} retry={reload} />
-  const items = data.items.filter((u) => !only || u.id === only)
+  const items = data.items.filter((u) => (!only || u.id === only) && !(u.id === 'halos' && data.live))
   return (
     <section class="pn c">
-      <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} Nothing installs by itself.</p></div>
+      <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} {data.live ? 'halOS itself is new at each start from the network.' : 'Nothing installs by itself.'}</p></div>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check now</Btn></div>
       <div class="rows">
         {items.map((u) => {

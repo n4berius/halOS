@@ -390,7 +390,7 @@ fn alerts(app: &App) -> Vec<Value> {
         );
     }
     let (total, free) = models::space(&app.env.models);
-    if total > 0 && free < 20 << 30 && !app.env.dev() {
+    if total > 0 && free < 20 << 30 && !app.env.dev() && !crate::live::in_memory(app) {
         add(
             "disk-low".into(),
             "warning",

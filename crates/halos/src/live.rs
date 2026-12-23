@@ -337,6 +337,7 @@ fn begin(what: &str, r: &Request) -> Result<()> {
     ensure!(job().state != JobState::Running, "one is running already");
     let _ = run(Command::new("systemctl").args(["stop", JOB]));
     let _ = run(Command::new("systemctl").args(["reset-failed", JOB]));
+    system::write_file(&Path::new(RUN).join(JOB), what.as_bytes(), 0o600)?;
     let file = Path::new(RUN).join("answers");
     system::write_file(&file, answers(r)?.as_bytes(), 0o600)?;
     run(Command::new("systemd-run")
@@ -359,6 +360,8 @@ pub enum JobState {
 #[derive(Debug, Serialize)]
 pub struct Job {
     pub state: JobState,
+    /// "keep" or "install".
+    pub what: Option<String>,
     /// What it said last.
     pub log: Vec<String>,
 }
@@ -376,6 +379,7 @@ pub fn job() -> Job {
         .unwrap_or_default();
     Job {
         state,
+        what: fs::read_to_string(Path::new(RUN).join(JOB)).ok(),
         log: log.lines().map(str::to_owned).collect(),
     }
 }

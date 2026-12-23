@@ -166,11 +166,12 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), addresses: ['http://192.168.1.40', 'http://halos.local'] }
   if (r === 'POST /system/power') return {}
+  if (r === 'GET /live') return { live: false }
   if (r === 'GET /recovery-key') return { made: false }
   if (r === 'POST /recovery-key') return { key: Array(8).fill('cbdefghi').join('-') }
   if (r === 'GET /updates' || r === 'POST /updates/check') {
     const one = (id: string, name: string, version: string, available: string | null) => ({ id, name, version, available, downloaded: null, previous: null, notes_url: 'https://github.com/n4berius/halOS/releases', restart_at: null, busy: false, message: '' })
-    return { checked: now(), items: [one('halos', 'halOS', '0.1.0', null), one('halogen', 'Halogen Flash Server', w.engine.version, '0.25.0')] }
+    return { live: false, checked: now(), items: [one('halos', 'halOS', '0.1.0', null), one('halogen', 'Halogen Flash Server', w.engine.version, '0.25.0')] }
   }
   if (/^POST \/updates\//.test(r)) return {}
   if (r === 'GET /models/makers') return { makers: [{ maker: 'Quat3rnion', models: [{ repo: 'Quat3rnion/Sample-abliterated-HGN', downloads: 88, updated: '2026-12-14', runs: true, gated: false, refusals_removed: true }] }] }

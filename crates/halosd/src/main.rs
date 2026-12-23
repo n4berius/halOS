@@ -7,6 +7,7 @@ mod estimate;
 mod gateway;
 mod hub;
 mod jobs;
+mod live;
 mod loom;
 mod machine;
 mod models;
@@ -75,6 +76,9 @@ fn routes(app: Shared) -> Router {
         .route("/keys/{id}", delete(auth::remove_key))
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
+        .route("/live", get(live::get))
+        .route("/live/disks", get(live::disks))
+        .route("/live/begin", post(live::begin))
         .route("/overview", get(machine::overview))
         .route("/system", get(machine::system))
         .route("/system/power", post(machine::power))
