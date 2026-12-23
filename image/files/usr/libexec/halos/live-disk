@@ -48,10 +48,12 @@ if [ "$what" = install ]; then
   mkfs.vfat -F 32 "$(part 1)" > /dev/null
   mkfs.xfs -q -f "$(part 2)"
   mkfs.xfs -q -f "$(part 3)"
+  # The new partitions can still be on their way to udev. With the types named, mount guesses nothing.
+  udevadm settle
   mkdir "$root"
-  mount "$(part 3)" "$root"
-  mkdir "$root/boot"; mount "$(part 2)" "$root/boot"
-  mkdir "$root/boot/efi"; mount "$(part 1)" "$root/boot/efi"
+  mount -t xfs "$(part 3)" "$root"
+  mkdir "$root/boot"; mount -t xfs "$(part 2)" "$root/boot"
+  mkdir "$root/boot/efi"; mount -t vfat "$(part 1)" "$root/boot/efi"
   args=()
   for k in $kargs; do args+=(--karg "$k"); done
   # Started by systemd itself: from a script in a service, as here, SELinux doesn't give bootc the
