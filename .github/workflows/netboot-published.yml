@@ -1,0 +1,30 @@
+name: Netboot, published
+# Starts halOS in a virtual machine from the public address that people use.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/netboot-published.yml"]
+
+permissions: {}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
+          sudo apt-get update -q
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass
+          sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
+          sudo chmod 666 /dev/kvm
+      - name: Start it, also with Secure Boot
+        run: mkdir empty && tests/netboot/run.sh empty test-output https://github.com/${{ github.repository }}/releases/download/edge
