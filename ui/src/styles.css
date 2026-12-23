@@ -187,7 +187,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 .main:has(.chat) { padding-bottom: 0; }
 
 /* The chat panel beside every page. app.tsx only draws it on wide screens. */
-.dock { width: var(--dock); flex: none; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--pn); border-left: 1px solid var(--ln); }
+.dock { flex: none; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--pn); border-left: 1px solid var(--ln); }
 .dock > header { display: flex; align-items: center; gap: 4px; padding: 14px 12px 14px 22px; border-bottom: 1px solid var(--ln); }
 .dock > header .b { border-color: transparent; padding: 0 10px; } .dock > header .b:hover { border-color: var(--ctl); }
 .dock .chat { max-width: none; min-height: 0; gap: 0; }

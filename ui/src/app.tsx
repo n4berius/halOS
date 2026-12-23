@@ -119,8 +119,9 @@ function useDock(allowed: boolean) {
 }
 
 function Dock({ d }: { d: ReturnType<typeof useDock> }) {
+  // Its width is set here too: the message box measures itself before --dock is set.
   return (
-    <aside class="dock" aria-label="Chat">
+    <aside class="dock" aria-label="Chat" style={{ width: d.px + 'px' }}>
       <div class="grip" role="separator" tabIndex={0} aria-orientation="vertical" aria-label="Width of the chat panel" aria-valuenow={d.px} aria-valuemin={380} aria-valuemax={limit(Infinity)}
         onPointerDown={(e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId) }}
         onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) d.size(document.documentElement.clientWidth - e.clientX) }}
