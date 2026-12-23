@@ -4,8 +4,8 @@ Starts halOS on a machine without installing it. The machine needs a network cab
 
 ## Start it
 
-1. Start the machine from [netboot.xyz](https://netboot.xyz/downloads), from a USB drive or your network. With Secure Boot on, use its Secure Boot download.
-2. Choose **Utilities**, then **Set custom menu**, and type this address:
+1. Start the machine from [netboot.xyz](https://netboot.xyz/downloads), from a USB drive or your network. With Secure Boot on, use its [signed USB image](https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz-sb.img).
+2. Choose **Utilities (UEFI)**, then **Set custom menu**, and type this address:
 
    ```
    https://github.com/n4berius/halOS/releases/download/edge
