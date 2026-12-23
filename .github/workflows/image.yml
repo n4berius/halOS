@@ -83,13 +83,15 @@ jobs:
       # Only what passed the test above. Installed machines follow the tag "edge", which moves only
       # with a release.
       - name: Publish the system image
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/release-')
         env:
           TOKEN: ${{ github.token }}
         run: |
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # As it is, so that a machine installed from this USB image isn't offered it as an update.
-          for tag in main "$version-${GITHUB_SHA::7}"; do
+          tags=("$version-${GITHUB_SHA::7}")
+          [ "$GITHUB_REF" != refs/heads/main ] || tags+=(main)
+          for tag in "${tags[@]}"; do
             skopeo copy --preserve-digests oci:output/image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done

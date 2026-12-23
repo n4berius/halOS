@@ -1,6 +1,6 @@
 # What's new
 
-## 0.0.5
+## 0.0.6
 
 - Uses the whole width of a large screen, with a chat beside every page that you can hide.
 - Answers at http://halos.local, so you don't need to look up its address.
@@ -10,7 +10,8 @@
 - Saves a settings backup to your SMB or NFS share every day or every week, locked with a password you choose. It warns if one fails.
 - Shows in Chat how full the model's context is, how fast it writes, and the tokens in and out of the conversation.
 - Fits phones: Chat keeps the message box above the keyboard, and only the messages scroll.
-- Sorts the System page into tabs, and has a button to report an issue.
+- Sorts the System page into tabs.
+- Has a logo, and a button to report an issue.
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
 - Is called halOS in the machine's own start menu too if it was installed before 0.0.4. That said Fedora.
 - Shows when a downloaded model has a newer version on Hugging Face or in the Loom catalog. You choose when to update, only the changed files download, and you can go back.
