@@ -1,8 +1,8 @@
 //! Turns the IOMMU off, for an engine that uses only the GPU.
 //!
 //! The IOMMU decides which memory a device may reach. Halogen measured 13 to 16% faster reading of
-//! prompts without it, on one Strix Halo. The NPU needs it, and it keeps a device in a USB4 or PCIe
-//! port out of the machine's memory. So it is on unless the user chooses otherwise.
+//! prompts without it, on one Strix Halo. The NPU needs it, and it keeps a device in a USB4 port out
+//! of the machine's memory. (With iommu=pt, built-in devices and PCIe cards reach all of it anyway.) So it is on unless the user chooses otherwise.
 //!
 //! bootc keeps the choice as a kernel argument of its own source, which later versions inherit. A
 //! change makes a second copy of the system with other arguments. The copy before it stays in the
