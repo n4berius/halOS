@@ -65,6 +65,9 @@ sign_in() {
   ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
 }
 add_key() { ok "an API key can be made" "web keys '{\"name\":\"$1\",\"kind\":\"user\"}' | jq -e .secret"; }
+# The firmware's own start menu, without the names halOS had there.
+entries() { efibootmgr | grep -E '^Boot(Order|[0-9A-F]{4})' | sed -E 's/ (Fedora|halOS)\t/ this\t/'; }
+export -f entries
 kept() {
   ok "it runs version $how" "halos version | grep -xF 'halOS $how'"
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
@@ -84,6 +87,7 @@ case "$stage" in
     registry
     engine
     ok "a recovery key can be made" "halos vault recovery-key"
+    entries > /var/lib/halos/entries
     sign_in
     add_key before
     ;;
@@ -98,6 +102,8 @@ case "$stage" in
     add_key after
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
     ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
+    ok "the firmware's menu says halOS instead of Fedora" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]{4}\*? halOS' && ! efibootmgr | grep Fedora"
+    ok "it has the same entries in the same order" "entries | diff /var/lib/halos/entries -"
     ok "the start menu names the new one" "grep -hF 'title halOS $how' /boot/loader/entries/*.conf"
     ;;
   return)

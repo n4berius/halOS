@@ -3,6 +3,7 @@
 ## 0.0.5
 
 - Can turn the IOMMU off for faster reading of prompts, if you don't use the NPU. Halogen measured 13 to 16% on one machine. It takes a restart, and the start menu has the way back.
+- Is called halOS in the machine's own start menu too if it was installed before 0.0.4. That said Fedora.
 - Starts the engine without the NPU's models if the NPU isn't available, instead of not at all.
 
 ## 0.0.4

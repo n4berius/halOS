@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, live, model, power, unit, vault};
+use crate::{config, firmware, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -312,6 +312,11 @@ pub fn boot() -> Result<()> {
         && let Err(e) = start_menu()
     {
         eprintln!("the start menu couldn't be set up: {e:#}");
+    }
+    if !live::is_live()
+        && let Err(e) = firmware::name_entry()
+    {
+        eprintln!("the machine's own start menu couldn't be changed: {e:#}");
     }
     // Balanced until the settings can be read. Not having modes is no reason to fail a start.
     let mode = config::load().map(|c| c.power_mode).unwrap_or_default();
