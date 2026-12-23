@@ -7,8 +7,7 @@
 # firmware's measurements: updates would lock it. It protects a disk taken out of the machine.
 set -uo pipefail
 secure="$1" models="$2" keep="$3"
-# Not on the console when halOS runs from the network: its display shows the menu.
-say() { echo "halOS: $*" | if [ -n "${HALOS_LIVE:-}" ]; then cat; else tee /dev/console; fi; }
+say() { echo "$*"; }
 fail() { say "$*"; exit 1; }
 
 if [ "$keep" != yes ] || [ -z "$(blkid -p -s TYPE -o value "$models")" ]; then

@@ -1,11 +1,12 @@
 #!/bin/bash
-# Installs halOS from its USB image in a virtual machine with Secure Boot and a TPM, restarts it,
-# then reinstalls it keeping the data. Usage: tests/vm/install.sh <iso> <new folder for the logs>
+# Installs halOS from its USB image in a virtual machine with Secure Boot, a TPM and no internet:
+# by answering the questions on its display, on a disk that an old system keeps busy, then from the web UI. Sets it up on the first visit,
+# restarts it, then reinstalls it from the web UI, keeping the data. Usage: tests/vm/install.sh <USB image> <new folder for the logs>
 set -euo pipefail
-iso="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
+usb="$(realpath "$1")"; mkdir "$2"; out="$(realpath "$2")"
 here="$(cd "$(dirname "$0")" && pwd)"
 password='vm test password'
-mkdir "$out/tpm" "$out/answers"
+mkdir "$out/tpm"
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$out/vars.fd"
 qemu-img create -q -f qcow2 "$out/disk.qcow2" 200G
 python3 "$here/engine.py" "$out/whoami.json"
@@ -19,7 +20,7 @@ vm() { # name of the serial log, more arguments...
     -drive "if=pflash,format=raw,unit=1,file=$out/vars.fd" \
     -drive "file=$out/disk.qcow2,if=virtio,discard=unmap" \
     -chardev "socket,id=tpm,path=$out/tpm/sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
-    -nic user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080 \
+    -nic "user,model=virtio-net-pci,restrict=${offline:-off},hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080" \
     -vga virtio -display none -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
   qemu=$!
 }
@@ -38,28 +39,106 @@ wait_off() { # seconds, name of the serial log
 opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=5 -o PubkeyAuthentication=no)
 remote() { sshpass -p "$password" ssh "${opts[@]}" -p 2222 halos_admin@127.0.0.1 "$@"; }
 
-install() { # name, keep
-  echo "=== $1 (keep=$2)"
-  printf '%s\n' disk=vda "password=$password" "keep=$2" finish=poweroff > "$out/answers/answers"
-  genisoimage -quiet -V HALOS_ANSWERS -o "$out/$1.iso" "$out/answers"
-  # A boot index goes before the installed system's own boot entry; "-boot d" doesn't.
-  vm "$1" -drive "file=$iso,if=none,id=usb,media=cdrom,readonly=on" -device ide-cd,drive=usb,bootindex=0 \
-    -drive "file=$out/$1.iso,format=raw,if=virtio,readonly=on"
-  python3 "$here/grub-pick.py" "$out/$1.monitor" "$out/$1.log" || { shot "$1"; tail -n 60 "$out/$1.log"; exit 1; }
-  wait_off 1500 "$1"
-  grep -a 'Keeping\|Installing on\|halOS: ' "$out/$1.log" || true
+root() { remote "echo '$password' | sudo -S -p '' $*"; }
+signed_in() { # name of the serial log
+  for _ in $(seq 60); do
+    if remote true 2> /dev/null; then return; fi
+    sleep 5
+  done
+  shot "$1"; tail -n 60 "$out/$1.log"
+  echo "halos_admin couldn't sign in" >&2
+  return 1
+}
+from_usb() { # name of the serial log, more arguments...
+  local log="$1"; shift
+  echo "=== $log"
+  offline=on vm "$log" -drive "file=$usb,format=raw,if=none,id=usb,readonly=on" -device qemu-xhci \
+    -device usb-storage,drive=usb,bootindex=0 "$@"
+}
+# Reading the display needs a sign-in. The machine's firmware, which QEMU plays, sets a password.
+with_password() {
+  from_usb "$1" -smbios "type=11,value=io.systemd.credential:halos.admin-password=$password"
+  signed_in "$1"
+}
+send() { sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$@" halos_admin@127.0.0.1:/tmp/; }
+# What another system leaves on a disk, which the next start then switches on by itself.
+old_system() {
+  with_password "$1"
+  send "$here/old-system.sh"
+  root bash /tmp/old-system.sh make
+  root systemctl poweroff || true
+  wait_off 180 "$1"
+}
+on_display() {
+  with_password "$1"
+  send "$here/old-system.sh"
+  root bash /tmp/old-system.sh use
+  PASSWORD="$password" python3 "$here/display.py" "$out/$1.monitor" || { shot "$1"; exit 1; }
+  root systemctl poweroff || true
+  wait_off 180 "$1"
+}
+web() { # path, JSON to send
+  curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' \
+    "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"}
+}
+answers() { # name of the serial log
+  for _ in $(seq 60); do
+    if web session > /dev/null 2>&1; then return; fi
+    sleep 5
+  done
+  echo "FAIL  the web UI never answered" >&2; shot "$1"; exit 1
+}
+refused() { # why nobody can sign in with SSH yet
+  if remote true 2> /dev/null; then echo "FAIL  SSH lets halos_admin in $1" >&2; exit 1; fi
+  echo "ok    SSH refuses halos_admin $1"
+}
+# As a person would who has only a browser: nobody gave this machine a password.
+in_browser() { # name of the serial log, keep, erase
+  from_usb "$1"
+  rm -f "$out/cookies"
+  answers "$1"
+  web session | jq -e '.state == "ready"' > /dev/null || { echo "FAIL  trying halOS asks for a password: $(web session)" >&2; exit 1; }
+  echo "ok    trying halOS asks for no password"
+  refused "without a password"
+  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3}" > /dev/null
+  local said state=running
+  for _ in $(seq 120); do
+    said="$(web live || true)"; state="$(jq -r .job.state <<< "$said" || true)"
+    case "$state" in done | failed) break ;; esac
+    sleep 5
+  done
+  [ "$state" = "done" ] || { echo "FAIL  the install from the web UI: $said" >&2; shot "$1"; exit 1; }
+  echo "ok    the web UI installs"
+  python3 -c 'import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.send(b"system_powerdown\n"); time.sleep(1)' "$out/$1.monitor"
+  wait_off 180 "$1"
+}
+first_visit() { # name of the serial log
+  echo "=== $1"
+  vm "$1"
+  rm -f "$out/cookies"
+  answers "$1"
+  web session | jq -e '.state == "setup"' > /dev/null || { echo "FAIL  the first visit doesn't ask for a password: $(web session)" >&2; exit 1; }
+  refused "before the first visit"
+  web setup "{\"password\": \"$password\"}" > /dev/null
+  if web setup '{"password": "another password"}' > /dev/null 2>&1; then echo "FAIL  a second visitor can set the password" >&2; exit 1; fi
+  signed_in "$1"
+  echo "ok    the first visit sets the password, once"
+  root systemctl poweroff || true
+  wait_off 180 "$1"
 }
 check() { # stage
   echo "=== $1"
   vm "$1"
-  for _ in $(seq 60); do
-    if remote true 2> /dev/null; then break; fi
-    sleep 5
-  done
+  signed_in "$1"
   shot "$1"
-  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
+  send "$here/check.sh" "$out/whoami.json" \
     || { echo "halos_admin couldn't sign in" >&2; tail -n 60 "$out/$1.log"; exit 1; }
-  remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $1"
+  root bash /tmp/check.sh "$1"
+  # GRUB draws its menu on the serial port too.
+  sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$out/$1.log" | grep -a 'halOS [0-9.]* (ostree:0)' > /dev/null \
+    || { echo "FAIL  the start menu doesn't show halOS" >&2; head -c 6000 "$out/$1.log"; exit 1; }
+  echo "ok    the start menu shows halOS"
   # From outside, through the firewall.
   curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
     || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }
@@ -67,13 +146,28 @@ check() { # stage
   ! curl -s -m 10 http://127.0.0.1:18081/ > /dev/null \
     || { echo "FAIL  the engine can be reached over the network" >&2; exit 1; }
   echo "ok    the network reaches the web UI, and not the engine"
-  remote "echo '$password' | sudo -S -p '' systemctl poweroff" || true
+  root systemctl poweroff || true
   wait_off 180 "$1"
 }
 
-install install no
+iommu() { # stage
+  echo "=== iommu-$1"
+  vm "iommu-$1"
+  signed_in "iommu-$1"
+  send "$here/iommu.sh"
+  root bash /tmp/iommu.sh "$1"
+  root systemctl poweroff || true
+  wait_off 180 "iommu-$1"
+}
+old_system old-system
+on_display install-display
+in_browser install false true
+first_visit setup
 check first
 check restarted
-install reinstall yes
+# The password isn't set again after this: it comes back with the settings.
+in_browser reinstall true false
 check reinstalled
+if grep -q AuthenticAMD /proc/cpuinfo; then iommu change; iommu off; iommu on
+else echo "skip  turning the IOMMU off: this machine has no AMD processor"; fi
 echo "All of it works."

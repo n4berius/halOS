@@ -1,5 +1,5 @@
-//! halOS started without being installed, from the network or a USB drive: whether settings survive a restart, and moving them or halOS
-//! itself onto a drive.
+//! halOS started without being installed, from the network or a USB drive: whether settings survive
+//! a restart, and moving them or halOS itself onto a drive.
 
 use std::sync::Mutex;
 
@@ -135,12 +135,6 @@ pub async fn begin(
                 );
             }
         };
-        if install && b.request.password.chars().count() < 8 {
-            return refuse(
-                StatusCode::BAD_REQUEST,
-                "Use at least 8 characters for the password.",
-            );
-        }
         if b.request.keep == b.request.erase {
             return refuse(
                 StatusCode::BAD_REQUEST,

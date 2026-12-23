@@ -54,6 +54,8 @@ export function explain(e: unknown): string {
 }
 export function signedOut() {
   if (!state.session) return
+  // Someone chose a password meanwhile, or halOS started again: ask it anew.
+  if (state.session.open) return location.reload()
   set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null })
 }
 export function setSession(session: Session) {

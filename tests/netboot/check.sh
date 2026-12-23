@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure|replace|replaced [web]
+# For an update and the way back: check.sh fresh|before|update|after|return|again [version]
 # Functions that only run inside ok look unused. The number depends on the version.
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
@@ -33,7 +34,8 @@ answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
 ok "the display shows the menu" "systemctl is-active halos-menu"
-if [[ "$stage" != installed && "$stage" != replaced ]]; then
+case "$stage" in installed | replaced | before | update | after | return | again) live="" ;; *) live=yes ;; esac
+if [ -n "$live" ]; then
   ok "it knows it isn't installed" "halos live | jq -e .live"
   ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
   echo "Memory before anything is downloaded or picked:"; free -m
@@ -54,10 +56,61 @@ its_own() {
   ok "it runs from its own disk" "halos live | jq -e '.live | not'"
   ok "the installer's kernel arguments arrived" "grep -qw iommu=pt /proc/cmdline"
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
+  ok "the start menu waits and names halOS" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h '^title halOS [0-9]' /boot/loader/entries/*.conf"
+  ok "the firmware's list has halOS" "efibootmgr | grep -E '^Boot[0-9A-F]+\*? halOS'"
   ok "it is called halos" "hostname | grep -x halos"
   ok "the settings opened by themselves" "halos vault status | grep -x open"
 }
+sign_in() {
+  ok "halos_admin signs in on the web" "web login '{\"name\":\"halos_admin\",\"password\":\"vm-test-password\"}'"
+}
+add_key() { ok "an API key can be made" "web keys '{\"name\":\"$1\",\"kind\":\"user\"}' | jq -e .secret"; }
+kept() {
+  ok "it runs version $how" "halos version | grep -xF 'halOS $how'"
+  ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
+  ok "the settings opened by themselves" "halos vault status | grep -x open"
+  ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
+  sign_in
+  ok "the API key from before the update is there" "web keys | jq -e 'any(.name == \"before\")'"
+}
+row='.items[] | select(.id == \"halos\")'
 case "$stage" in
+  # An update as people do it, on the web page.
+  fresh)
+    registry
+    web_install false true
+    ;;
+  before)
+    registry
+    engine
+    ok "a recovery key can be made" "halos vault recovery-key"
+    sign_in
+    add_key before
+    ;;
+  update)
+    sign_in
+    ok "the web page offers version $how" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
+    ok "the update starts" "web updates/halos/install '{}'"
+    exit "$failed"
+    ;;
+  after)
+    kept
+    add_key after
+    ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
+    ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
+    ok "the start menu names the new one" "grep -hF 'title halOS $how' /boot/loader/entries/*.conf"
+    ;;
+  return)
+    sign_in
+    echo "The machine goes back now."
+    web updates/halos/back '{}'
+    exit "$failed"
+    ;;
+  again)
+    kept
+    ok "the API key from after the update is there" "web keys | jq -e 'any(.name == \"after\")'"
+    ok "the web page offers the update again" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available != null or .downloaded != null\""
+    ;;
   memory)
     ok "everything is in memory" "halos live | jq -e '.in_memory and .disk == null'"
     ok "the empty disk is found" "halos live disks | jq -e 'length == 1 and .[0].name == \"vda\" and .[0].has == \"nothing\"'"
@@ -65,7 +118,7 @@ case "$stage" in
     engine
     answers disk=vda keep=no erase=no
     ok "a disk isn't erased without a yes" "! halos live keep /run/halos/answers && [ -z \"\$(wipefs -n --noheadings /dev/vda)\" ]"
-    answers disk=vda keep=no erase=no password=vm-test-password
+    answers disk=vda keep=no erase=no
     ok "nor for an install" "! halos live install /run/halos/answers && [ -z \"\$(wipefs -n --noheadings /dev/vda)\" ]"
     ;;
   secure)
@@ -92,7 +145,7 @@ case "$stage" in
     registry
     if [ "$how" = web ]; then web_install true false; else
       # In a service, as the display's menu is. That gets other rights from SELinux than a sign-in.
-      answers disk=vda keep=yes password=vm-test-password
+      answers disk=vda keep=yes
       ok "halOS installs itself" "systemd-run -q --wait --pipe halos live install /run/halos/answers"
     fi
     ok "no file system of it stays mounted" "! lsblk -nro MOUNTPOINTS /dev/vda3 | grep ."

@@ -9,11 +9,12 @@ export type Role = 'admin' | 'user'
 export interface Session {
   // setup: halos_admin has no password yet. locked: the encrypted settings need the recovery key first
   state: 'setup' | 'locked' | 'signed_out' | 'ready'
+  open: boolean // halOS isn't installed and has no password: everybody is signed in as halos_admin
   version: string
   hostname: string
   user?: { name: string; role: Role }
 }
-// POST /api/setup {password}            -> Session   first run only, signs halos_admin in
+// POST /api/setup {password}            -> Session   only while halos_admin has no password, signs in
 // POST /api/login {name, password}      -> Session
 // POST /api/unlock {key}                -> Session   only while locked
 // POST /api/logout                      -> {}
@@ -142,8 +143,8 @@ export interface Estimate {
 // ---- Started without being installed, from the network or a USB drive (admin) ----
 // GET  /api/live -> Live
 // GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
-// POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, password?} -> {}
-//   exactly one of keep (only where has is "halos") and erase; password is for the installed halos_admin
+// POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase} -> {}
+//   exactly one of keep (only where has is "halos") and erase
 export type Live = { live: false } | {
   live: true
   install: boolean // started to install halOS, so that comes first
