@@ -74,6 +74,15 @@ kept() {
   sign_in
   ok "the API key from before the update is there" "web keys | jq -e 'any(.name == \"before\")'"
 }
+# A model of the user's whose maker removed the refusals, as 0.0.4 kept one: with that in its name.
+no_refusals() {
+  mkdir -p /var/lib/halos/secure/models
+  jq '[.models[0] | .id = "mine" | .name = "Mine (refusals removed)" | .tags = ["Refusals removed"]]' /tmp/whoami.json \
+    > /var/lib/halos/secure/models/whoami.json
+  ok "a model without refusals downloads" "halos model pull whoami mine"
+  ok "it runs" "halos engine model whoami mine && halos engine set whoami WHOAMI_NAME=two && halos engine start whoami"
+}
+mine="any(.engines[]; .id == \\\"whoami\\\" and .model.id == \\\"mine\\\" and"
 row='.items[] | select(.id == \"halos\")'
 case "$stage" in
   # An update as people do it, on the web page.
@@ -87,6 +96,7 @@ case "$stage" in
     ok "a recovery key can be made" "halos vault recovery-key"
     sign_in
     add_key before
+    no_refusals
     ;;
   update)
     sign_in
@@ -97,6 +107,13 @@ case "$stage" in
   after)
     kept
     add_key after
+    # It started by itself after the update. Somebody who starts it has to accept the warning.
+    ok "the model without refusals still runs" "for _ in \$(seq 40); do halos engine status | grep 'is running' && exit; sleep 3; done; exit 1"
+    ok "it has its maker's name and the warning" "web overview | tee /dev/stderr | jq -e \"$mine .model.name == \\\"Mine\\\" and .model.refusals_removed and (.model.accepted | not))\""
+    ok "it stops" "web engines/whoami/stop '{}'"
+    ok "it doesn't start before the warning is accepted" "! web engines/whoami/start '{}' && ! halos engine status | grep 'is running'"
+    ok "the warning can be accepted" "web models/accept '{\"repo\":\"$(jq -r '.models[0].repo' /tmp/whoami.json)\"}'"
+    ok "then it starts" "web engines/whoami/start '{}'"
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
     ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
     ok "the start menu names the new one" "grep -hF 'title halOS $how' /boot/loader/entries/*.conf"
@@ -109,6 +126,7 @@ case "$stage" in
     ;;
   again)
     kept
+    ok "the model without refusals is still the one in use" "web overview | tee /dev/stderr | jq -e \"$mine true)\""
     ok "the API key from after the update is there" "web keys | jq -e 'any(.name == \"after\")'"
     ok "the web page offers the update again" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available != null or .downloaded != null\""
     ;;
