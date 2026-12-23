@@ -202,6 +202,8 @@ function Find({ free }: { free: number }) {
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
   const [direct, setDirect] = useState<string | null>(null)
+  // An empty box brings the community makers back.
+  const type = (text: string) => { setQ(text); if (!text) { setHits(null); setDirect(null); setError('') } }
   const search = async (e: Event) => {
     e.preventDefault()
     const text = q.trim()
@@ -218,7 +220,7 @@ function Find({ free }: { free: number }) {
     <>
       <p class="mut lead">Search Hugging Face, the largest collection of open models. You see the ones an engine on this machine can run.</p>
       <form class="r" onSubmit={search}>
-        <input class="in grow" style={{ width: 'auto' }} type="search" aria-label="Search models" placeholder="Search by name, or paste owner/name" value={q} onInput={(e) => setQ(e.currentTarget.value)} />
+        <input class="in grow" style={{ width: 'auto' }} type="search" aria-label="Search models" placeholder="Search by name, or paste owner/name" value={q} onInput={(e) => type(e.currentTarget.value)} />
         <button class="b p" disabled={searching || !q.trim()}>{searching && <span class="spin" />}{searching ? 'Searching' : 'Search'}</button>
       </form>
       {error && <p class="err" role="alert"><Links text={error} /></p>}

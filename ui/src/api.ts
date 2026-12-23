@@ -212,7 +212,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
-// POST /api/backup/restore {password, file} -> {missing: {id, name}[]}   models to get with /models/download {catalog: id}
+// POST /api/backup/restore {password, file} -> {missing: MissingModel[]}   models to get with /models/download {catalog: id}
 
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
@@ -315,6 +315,7 @@ export interface ShareFolder {
   note: string // why there are none, if there is a reason
 }
 export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
 // POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
 
 // POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428

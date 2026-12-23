@@ -174,7 +174,7 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     }
 
     let mut conf = c.config;
-    let mut missing: BTreeMap<String, String> = BTreeMap::new();
+    let mut missing: BTreeMap<String, Model> = BTreeMap::new();
     let mut start = conf.active.take();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
@@ -184,12 +184,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         for m in wanted.into_iter().filter_map(|id| e.any_model(id).ok()) {
             if !models::installed(app, &e, m) {
                 ready = false;
-                missing.insert(m.id.clone(), m.name.clone());
+                missing.insert(m.id.clone(), m.clone());
             }
         }
         for m in added_models(&app.env.secure, &e.id) {
             if !models::installed(app, &e, &m) {
-                missing.insert(m.id, m.name);
+                missing.insert(m.id.clone(), m);
             }
         }
         if !ready && start.as_deref() == Some(e.id.as_str()) {
@@ -219,8 +219,11 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         engines::launch(app, &id)?;
     }
     let missing: Vec<_> = missing
-        .into_iter()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .into_values()
+        .map(|m| {
+            let removed = m.refusals_removed();
+            json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed })
+        })
         .collect();
     Ok(json!({ "missing": missing }))
 }

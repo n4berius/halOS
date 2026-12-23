@@ -466,6 +466,8 @@ async function main() {
       await shot('search-all')
       await button(page, 'Hide them').click()
       check(await others.count() === 0, 'They should be hidden again')
+      await page.getByRole('searchbox').fill('')
+      await visible(page.getByRole('heading', { name: 'From community makers' }))
     })
 
     const WARNING = 'WARNING: This model has had its refusals removed'

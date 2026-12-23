@@ -182,7 +182,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /backup/auto') return { share: 'a1', share_name: 'backups on nas.local', folder: 'halos', weekly: false, keep: 14, last: now() - 30000, error: '' }
   if (/^\w+ \/backup\/auto/.test(r)) return {}
   if (r === 'POST /backup') return { halos_backup: 1 }
-  if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model' }] }
+  if (r === 'POST /backup/restore') return { missing: [{ id: 'sample', name: 'Sample model', repo: 'sample/model', refusals_removed: false }] }
   if (r === 'GET /recovery-key') return { made: false }
   if (r === 'POST /recovery-key') return { key: Array(8).fill('cbdefghi').join('-') }
   if (r === 'GET /updates' || r === 'POST /updates/check') {
