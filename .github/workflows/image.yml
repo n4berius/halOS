@@ -33,6 +33,9 @@ jobs:
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -57,7 +60,9 @@ jobs:
         run: |
           sudo -E scripts/build.sh iso
           sudo chown -R "$USER" output
-          sudo podman system prune -af > /dev/null
+          # The system image stays, to be published once the test has passed.
+          sudo podman images -q --filter reference='*halos-installer*' | xargs -r sudo podman rmi -f > /dev/null
+          sudo podman image prune -f > /dev/null
           ls -lh output; df -h /
       - name: Install, restart and reinstall in a virtual machine
         run: tests/vm/install.sh output/halos.iso test-output
@@ -76,3 +81,13 @@ jobs:
           path: output/halos.iso
           compression-level: 0
           retention-days: 14
+      # What installed machines and network starts download. Only what passed the test above.
+      - name: Publish the system image
+        if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          sudo podman push ghcr.io/n4berius/halos:edge
+          sudo podman push ghcr.io/n4berius/halos:edge "ghcr.io/n4berius/halos:$version-${GITHUB_SHA::7}"
