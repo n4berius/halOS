@@ -22,6 +22,9 @@ pub struct Engine {
     pub licence_url: String,
     #[serde(default)]
     pub docs_url: String,
+    /// What changed in this version, for people to read.
+    #[serde(default)]
+    pub notes_url: String,
     /// The port the engine's API answers on, inside the container and on the machine.
     pub port: u16,
     pub health: Health,
@@ -49,6 +52,26 @@ pub struct Engine {
     #[serde(default)]
     pub model_required: bool,
     #[serde(default)]
+    pub models: Vec<Model>,
+    /// Small models that can run on the NPU while the main model runs on the GPU. Picking one or
+    /// more is what turns the NPU on.
+    #[serde(default)]
+    pub npu: Option<Npu>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Npu {
+    pub about: String,
+    pub devices: Vec<String>,
+    /// The variable that takes the picked models, with commas between them.
+    pub models_env: String,
+    /// The picked ones for somebody who only wants it to work.
+    #[serde(default)]
+    pub suggested: Vec<String>,
+    /// Strix Halo can hang when the GPU and the NPU work together while this clock changes.
+    #[serde(default)]
+    pub hold_fabric_clock: bool,
     pub models: Vec<Model>,
 }
 
@@ -109,6 +132,9 @@ pub struct Model {
     /// Better starting settings for machines with less memory.
     #[serde(default)]
     pub memory_defaults: Vec<MemoryDefaults>,
+    /// Other models whose files this one uses too. Only for NPU models.
+    #[serde(default)]
+    pub needs: Vec<String>,
     pub files: Vec<ModelFile>,
 }
 
@@ -158,6 +184,13 @@ fn is_line(s: &str) -> bool {
     !s.chars().any(char::is_control)
 }
 
+fn is_device(s: &str) -> bool {
+    s.starts_with("/dev/")
+        && !s.contains("..")
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/_-".contains(c))
+}
+
 /// Text systemd and Podman read as it stands, with nothing to escape.
 fn is_plain_word(s: &str) -> bool {
     !s.is_empty()
@@ -204,13 +237,7 @@ impl Engine {
             "bad health path"
         );
         for d in &self.devices {
-            ensure!(
-                d.starts_with("/dev/")
-                    && !d.contains("..")
-                    && d.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || "/_-".contains(c)),
-                "bad device {d:?}"
-            );
+            ensure!(is_device(d), "bad device {d:?}");
         }
         ensure!(
             self.command.iter().all(|a| is_plain_word(a)),
@@ -254,8 +281,23 @@ impl Engine {
             );
         }
 
+        if let Some(npu) = &self.npu {
+            ensure!(
+                is_env_name(&npu.models_env) && !self.env.contains_key(&npu.models_env),
+                "bad NPU variable"
+            );
+            ensure!(npu.devices.iter().all(|d| is_device(d)), "bad NPU device");
+            for id in npu
+                .suggested
+                .iter()
+                .chain(npu.models.iter().flat_map(|m| &m.needs))
+            {
+                self.npu_model(id)?;
+            }
+        }
+
         let mut ids = BTreeSet::new();
-        for m in &self.models {
+        for m in self.all_models() {
             m.check(self).with_context(|| format!("model {:?}", m.id))?;
             ensure!(ids.insert(&m.id), "model {} is there twice", m.id);
         }
@@ -271,6 +313,43 @@ impl Engine {
             .iter()
             .find(|s| s.env == env)
             .with_context(|| format!("{} has no setting {env}", self.name))
+    }
+
+    pub fn all_models(&self) -> impl Iterator<Item = &Model> {
+        self.models
+            .iter()
+            .chain(self.npu.iter().flat_map(|n| &n.models))
+    }
+
+    pub fn npu_model(&self, id: &str) -> Result<&Model> {
+        self.npu
+            .iter()
+            .flat_map(|n| &n.models)
+            .find(|m| m.id == id)
+            .with_context(|| format!("{} has no NPU model {id}", self.name))
+    }
+
+    pub fn any_model(&self, id: &str) -> Result<&Model> {
+        self.model(id)
+            .or_else(|e| self.npu_model(id).map_err(|_| e))
+    }
+
+    pub fn is_npu_model(&self, id: &str) -> bool {
+        self.npu_model(id).is_ok()
+    }
+
+    /// The picked NPU models and the ones whose files they use.
+    pub fn npu_files_for(&self, picked: &[String]) -> Result<Vec<&Model>> {
+        let mut all: Vec<&Model> = Vec::new();
+        for id in picked {
+            let m = self.npu_model(id)?;
+            for n in std::iter::once(m.id.as_str()).chain(m.needs.iter().map(String::as_str)) {
+                if !all.iter().any(|x| x.id == n) {
+                    all.push(self.npu_model(n)?);
+                }
+            }
+        }
+        Ok(all)
     }
 
     pub fn model(&self, id: &str) -> Result<&Model> {

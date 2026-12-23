@@ -8,14 +8,19 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
-use crate::engine::{Model, ModelFile};
+use crate::engine::{Engine, Model, ModelFile};
 use crate::system::{MODELS, hex};
 
 pub const HUGGING_FACE: &str = "https://huggingface.co";
 const TRIES: u32 = 8;
 
-pub fn folder(model: &Model) -> PathBuf {
-    Path::new(MODELS).join(&model.id)
+/// NPU models share one folder, which the engine sees as /models/npu.
+pub fn folder(engine: &Engine, model: &Model) -> PathBuf {
+    if engine.is_npu_model(&model.id) {
+        Path::new(MODELS).join("npu").join(&model.id)
+    } else {
+        Path::new(MODELS).join(&model.id)
+    }
 }
 
 /// The commit a finished download came from. Written last, so a half-finished one never counts.
@@ -23,8 +28,8 @@ fn marker(dir: &Path) -> PathBuf {
     dir.join(".halos-complete")
 }
 
-pub fn is_downloaded(model: &Model) -> bool {
-    fs::read_to_string(marker(&folder(model))).is_ok_and(|r| r.trim() == model.revision)
+pub fn is_downloaded(engine: &Engine, model: &Model) -> bool {
+    fs::read_to_string(marker(&folder(engine, model))).is_ok_and(|r| r.trim() == model.revision)
 }
 
 fn free_bytes(path: &Path) -> Result<u64> {
@@ -54,8 +59,14 @@ fn bytes_in(dir: &Path) -> u64 {
         .sum()
 }
 
-pub fn pull(model: &Model, base: &str) -> Result<()> {
-    pull_into(model, base, &folder(model))
+pub fn pull(engine: &Engine, model: &Model, base: &str) -> Result<()> {
+    for id in &model.needs {
+        let other = engine.npu_model(id)?;
+        if !is_downloaded(engine, other) {
+            pull_into(other, base, &folder(engine, other))?;
+        }
+    }
+    pull_into(model, base, &folder(engine, model))
 }
 
 fn pull_into(model: &Model, base: &str, dir: &Path) -> Result<()> {
@@ -255,6 +266,7 @@ mod tests {
             revision: "c0ffee".into(),
             env: Default::default(),
             memory_defaults: vec![],
+            needs: vec![],
             files: vec![ModelFile {
                 path: "sub/f.bin".into(),
                 sha256: sha256.into(),

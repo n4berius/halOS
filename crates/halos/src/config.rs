@@ -26,6 +26,9 @@ pub struct Config {
 pub struct Choice {
     #[serde(default)]
     pub model: Option<String>,
+    /// Small models beside it on the NPU. Empty: the NPU is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npu_models: Vec<String>,
     #[serde(default)]
     pub settings: BTreeMap<String, String>,
 }

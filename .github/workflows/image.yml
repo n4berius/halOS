@@ -37,9 +37,12 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - name: Install the test tools
+        timeout-minutes: 10
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf genisoimage swtpm swtpm-tools sshpass
+          sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage swtpm swtpm-tools sshpass
           # Ubuntu's profile for the TPM emulator allows only libvirt's folders.
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm

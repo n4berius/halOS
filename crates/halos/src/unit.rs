@@ -39,6 +39,13 @@ pub fn variables(
             env.insert(k.clone(), v.replace("{dir}", &format!("/models/{}", m.id)));
         }
     }
+    if let Some(npu) = engine
+        .npu
+        .as_ref()
+        .filter(|_| !choice.npu_models.is_empty())
+    {
+        env.insert(npu.models_env.clone(), choice.npu_models.join(","));
+    }
     env.extend(engine.env.clone());
     if let Some(k) = &engine.api_key_env {
         env.insert(k.clone(), api_key.to_owned());
@@ -51,7 +58,12 @@ pub fn env_file(env: &BTreeMap<String, String>) -> String {
     env.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
 }
 
-pub fn quadlet(engine: &Engine, model: Option<&Model>, env_path: &str) -> Result<String> {
+pub fn quadlet(
+    engine: &Engine,
+    model: Option<&Model>,
+    choice: &Choice,
+    env_path: &str,
+) -> Result<String> {
     // Without an API key anybody on the network could use the engine, so it stays on this machine.
     let bind = if engine.api_key_env.is_some() {
         ""
@@ -89,10 +101,11 @@ pub fn quadlet(engine: &Engine, model: Option<&Model>, env_path: &str) -> Result
             writeln!(u, "Volume={w}")?;
         }
     }
-    for d in &engine.devices {
+    let devices = devices(engine, choice);
+    for d in &devices {
         writeln!(u, "AddDevice={d}")?;
     }
-    if !engine.devices.is_empty() {
+    if !devices.is_empty() {
         u += "PodmanArgs=--group-add=keep-groups\n";
     }
     if engine.host_ipc {
@@ -103,6 +116,9 @@ pub fn quadlet(engine: &Engine, model: Option<&Model>, env_path: &str) -> Result
     }
     if let Some(m) = model {
         writeln!(u, "Volume={MODELS}/{id}:/models/{id}:ro,z", id = m.id)?;
+    }
+    if !choice.npu_models.is_empty() {
+        writeln!(u, "Volume={MODELS}/npu:/models/npu:ro,z")?;
     }
     if !engine.command.is_empty() {
         writeln!(u, "Exec={}", engine.command.join(" "))?;
@@ -115,6 +131,17 @@ pub fn quadlet(engine: &Engine, model: Option<&Model>, env_path: &str) -> Result
         u += "LimitMEMLOCK=infinity\n";
     }
     Ok(u)
+}
+
+/// What the engine needs from the machine, with the NPU when the user turned it on.
+pub fn devices(engine: &Engine, choice: &Choice) -> Vec<String> {
+    let npu = engine.npu.iter().filter(|_| !choice.npu_models.is_empty());
+    engine
+        .devices
+        .iter()
+        .chain(npu.flat_map(|n| &n.devices))
+        .cloned()
+        .collect()
 }
 
 /// The model the user picked, if the engine needs one.
@@ -141,6 +168,7 @@ mod tests {
     fn choice(model: &str, settings: &[(&str, &str)]) -> Choice {
         Choice {
             model: Some(model.into()),
+            npu_models: vec![],
             settings: settings
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -179,7 +207,13 @@ mod tests {
     #[test]
     fn the_container_is_closed_in() {
         let e = halogen();
-        let u = quadlet(&e, Some(&e.models[0]), "/run/halos/engine/env").unwrap();
+        let u = quadlet(
+            &e,
+            Some(&e.models[0]),
+            &Choice::default(),
+            "/run/halos/engine/env",
+        )
+        .unwrap();
         for want in [
             "ReadOnly=true",
             "DropCapability=all",
@@ -198,7 +232,26 @@ mod tests {
     fn an_engine_without_a_key_stays_on_this_machine() {
         let mut e = halogen();
         e.api_key_env = None;
-        let u = quadlet(&e, None, "/e").unwrap();
+        let u = quadlet(&e, None, &Choice::default(), "/e").unwrap();
         assert!(u.contains("PublishPort=127.0.0.1:8731:8731\n"));
+    }
+
+    #[test]
+    fn npu_models_turn_the_npu_on() {
+        let e = halogen();
+        let mut c = choice("qwen3.8-27b", &[]);
+        let m = chosen_model(&e, &c).unwrap();
+        assert!(!quadlet(&e, m, &c, "/e").unwrap().contains("accel"));
+        assert!(
+            !variables(&e, m, &c, "k", 128)
+                .unwrap()
+                .contains_key("HALOGEN_NPU_MODELS")
+        );
+        c.npu_models = e.npu.as_ref().unwrap().suggested.clone();
+        let u = quadlet(&e, m, &c, "/e").unwrap();
+        assert!(u.contains("AddDevice=/dev/accel/accel0\n"));
+        assert!(u.contains("Volume=/var/lib/halos/models/npu:/models/npu:ro,z\n"));
+        let env = variables(&e, m, &c, "k", 128).unwrap();
+        assert!(env["HALOGEN_NPU_MODELS"].contains("decider-0.8b,"));
     }
 }

@@ -57,18 +57,18 @@ pub fn start(id: &str) -> Result<()> {
     let mut conf = config::load()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
     let m = unit::chosen_model(&e, &choice)?;
-    if let Some(m) = m {
+    for m in m.into_iter().chain(e.npu_files_for(&choice.npu_models)?) {
         ensure!(
-            model::is_downloaded(m),
+            model::is_downloaded(&e, m),
             "{} isn't downloaded yet. Download it with: sudo halos model pull {id} {}",
             m.name,
             m.id
         );
     }
-    for d in &e.devices {
+    for d in unit::devices(&e, &choice) {
         ensure!(
-            Path::new(d).exists(),
-            "{} can't run here: this machine has no {d}, which it needs for the GPU",
+            Path::new(&d).exists(),
+            "{} can't run here: this machine has no {d}, which it needs",
             e.name
         );
     }
@@ -78,8 +78,10 @@ pub fn start(id: &str) -> Result<()> {
     }
     let env = unit::variables(&e, m, &choice, &conf.api_key, system::memory_gib())?;
 
-    stop_running()?;
     install(&e)?;
+    stop_running()?;
+    let npu_on = !choice.npu_models.is_empty();
+    fabric_clock(npu_on && e.npu.as_ref().is_some_and(|n| n.hold_fabric_clock))?;
     // In memory, because it holds the API key. Podman reads it as the engine account.
     let env_path = Path::new(RUN).join("engine/env");
     system::write_file(&env_path, unit::env_file(&env).as_bytes(), 0o400)?;
@@ -87,7 +89,7 @@ pub fn start(id: &str) -> Result<()> {
     for dir in [RUN, &format!("{RUN}/engine")] {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o711))?;
     }
-    let quadlet = unit::quadlet(&e, m, &env_path.to_string_lossy())?;
+    let quadlet = unit::quadlet(&e, m, &choice, &env_path.to_string_lossy())?;
     system::write_file(
         &Path::new(QUADLETS).join(format!("{}.container", unit::NAME)),
         quadlet.as_bytes(),
@@ -153,6 +155,65 @@ fn wait_until_healthy(e: &Engine) -> Result<()> {
         e.name,
         e.health.timeout_s / 60
     )
+}
+
+/// Holds the clock between the GPU, the NPU and memory at its top speed, or lets it go. AMD's driver
+/// lists the speeds slowest first.
+fn fabric_clock(hold: bool) -> Result<()> {
+    let mut held = false;
+    for card in fs::read_dir("/sys/class/drm")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let device = card.path().join("device");
+        let (level, speeds) = (
+            device.join("power_dpm_force_performance_level"),
+            device.join("pp_dpm_fclk"),
+        );
+        if !card.file_name().to_string_lossy().starts_with("card") || !speeds.exists() {
+            continue;
+        }
+        if !hold {
+            if fs::read_to_string(&level)?.trim() == "manual" {
+                fs::write(&level, "auto")?;
+            }
+            continue;
+        }
+        let text = fs::read_to_string(&speeds)?;
+        let top = top_speed(&text).context("the GPU lists no clock speeds")?;
+        fs::write(&level, "manual")?;
+        fs::write(&speeds, top)?;
+        let end = Instant::now() + Duration::from_secs(30);
+        while !at_top_speed(&fs::read_to_string(&speeds)?) {
+            ensure!(
+                Instant::now() < end,
+                "the GPU's fabric clock can't be held, which the NPU needs. Turn the NPU off, or \
+                 install the newest firmware from the machine's maker"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        held = true;
+    }
+    ensure!(
+        held || !hold,
+        "this GPU's fabric clock can't be held, which the NPU needs"
+    );
+    Ok(())
+}
+
+fn top_speed(speeds: &str) -> Option<&str> {
+    speeds
+        .trim()
+        .lines()
+        .last()?
+        .split_once(':')
+        .map(|l| l.0.trim())
+}
+
+/// The speed in use has a star. Only the last one may.
+fn at_top_speed(speeds: &str) -> bool {
+    speeds.matches('*').count() == 1 && speeds.trim().ends_with('*')
 }
 
 fn stop_running() -> Result<()> {
@@ -225,6 +286,13 @@ fn mount_models() -> Result<()> {
     Ok(())
 }
 
+/// Restarts the running engine, with its newest version and settings.
+pub fn restart() -> Result<()> {
+    crate::update::cancel(crate::update::Job::Engine)?;
+    let active = config::load()?.active.context("no engine is running")?;
+    start(&active)
+}
+
 /// Later at every start: starts the engine the user had running.
 pub fn autostart() -> Result<()> {
     match config::load()?.active {
@@ -233,5 +301,20 @@ pub fn autostart() -> Result<()> {
             println!("No engine is set to start");
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_top_speed_is_the_last_one() {
+        let low = "0: 1000Mhz *\n1: 1500Mhz\n2: 2000Mhz \n";
+        assert_eq!(top_speed(low), Some("2"));
+        assert!(!at_top_speed(low));
+        assert!(at_top_speed("0: 1000Mhz\n1: 2000Mhz *\n"));
+        assert!(!at_top_speed("0: 1000Mhz *\n1: 2000Mhz *\n"));
+        assert_eq!(top_speed(""), None);
     }
 }

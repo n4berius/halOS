@@ -7,4 +7,5 @@ pub mod model;
 pub mod run;
 pub mod system;
 pub mod unit;
+pub mod update;
 pub mod vault;

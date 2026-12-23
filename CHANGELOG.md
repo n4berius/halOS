@@ -1,0 +1,10 @@
+# What's new
+
+## 0.0.1
+
+The first version.
+
+- Installs from a USB drive, and reinstalls without losing models or settings.
+- Encrypts settings and keys. The machine unlocks them by itself; a recovery key does if it can't.
+- Runs Halogen 0.24.0 on the GPU, with small helper models on the NPU if you pick them.
+- Downloads updates first and restarts when you say.

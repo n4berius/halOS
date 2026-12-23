@@ -2,7 +2,7 @@
 //!
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
-use halos::{config, engine, menu, model, run, system, vault};
+use halos::{config, engine, menu, model, run, system, update, vault};
 
 use std::process::ExitCode;
 
@@ -13,12 +13,16 @@ halos runs AI engines on this machine. Most commands need sudo.
 
   halos engine list                      the engines, and what each can be set to
   halos engine model <engine> <model>    pick the model an engine runs
+  halos engine npu <engine> <model>...   run small models on the NPU too, or off
   halos engine set <engine> NAME=value   change a setting (NAME= goes back to the default)
   halos engine start <engine>            install the engine if needed, and start it
   halos engine stop | status | logs
   halos engine add <file>                add an engine, or a newer version of one, from its file
   halos model list                       the models, and which fit this machine
   halos model pull <engine> <model>      download a model
+  halos update                           the version, and whether there is a newer one
+  halos update download                  download it, and change nothing yet
+  halos update apply ['2026-12-24 03:00']   restart into it, now or at a time
   halos key                              show the API key apps use
   halos vault status                     whether the encrypted settings are open
   halos vault recovery-key               make a recovery key, and show it once
@@ -55,7 +59,10 @@ fn command(args: &[&str]) -> Result<()> {
         }
         // Runs as the engine account, which owns the models. See "model pull".
         ["model", "fetch", engine, model] => {
-            return model::pull(run::find(engine)?.model(model)?, model::HUGGING_FACE);
+            return run::find(engine).and_then(|e| {
+                let m = e.any_model(model)?;
+                model::pull(&e, m, model::HUGGING_FACE)
+            });
         }
         _ => system::require_root()?,
     }
@@ -67,6 +74,34 @@ fn command(args: &[&str]) -> Result<()> {
             c.engines.entry(e.id.clone()).or_default().model = Some(m.id.clone());
             config::save(&c)?;
             println!("{} will run {} the next time it starts", e.name, m.name);
+        }
+        ["engine", "npu", id, picked @ ..] if !picked.is_empty() => {
+            let e = run::find(id)?;
+            let picked: Vec<String> = match picked {
+                ["off"] => vec![],
+                _ => picked.iter().map(|m| m.to_string()).collect(),
+            };
+            e.npu_files_for(&picked)?;
+            let mut c = config::load()?;
+            c.engines.entry(e.id.clone()).or_default().npu_models = picked;
+            config::save(&c)?;
+            println!("Saved. It takes effect the next time {} starts", e.name);
+        }
+        ["update"] => print!("{}", update::status(true)?.describe()),
+        ["update", "download"] => {
+            update::download()?;
+            println!("Downloaded. Restart into it with: sudo halos update apply");
+        }
+        ["update", "apply"] => update::apply()?,
+        ["update", "apply", when] => {
+            update::schedule(update::Job::System, when)?;
+            println!("The machine restarts into the update at {when}");
+        }
+        ["update", "cancel"] => update::cancel(update::Job::System)?,
+        ["engine", "restart"] => run::restart()?,
+        ["engine", "restart", when] => {
+            update::schedule(update::Job::Engine, when)?;
+            println!("The engine restarts at {when}");
         }
         ["engine", "set", id, changes @ ..] if !changes.is_empty() => {
             let e = run::find(id)?;
@@ -99,7 +134,7 @@ fn command(args: &[&str]) -> Result<()> {
         ["engine", "logs"] => run::logs()?,
         ["engine", "autostart"] => run::autostart()?,
         ["model", "pull", engine, model] => {
-            run::find(engine)?.model(model)?;
+            run::find(engine)?.any_model(model)?;
             ensure!(
                 system::is_mounted(system::MODELS),
                 "the models disk isn't mounted"
@@ -166,13 +201,15 @@ fn engine_list() -> Result<()> {
 fn model_list() -> Result<()> {
     let memory = system::memory_gib();
     for e in engine::load_all(&system::engine_dirs()) {
-        for m in &e.models {
-            let fit = if memory >= m.min_memory_gib {
+        for m in e.all_models() {
+            let fit = if e.is_npu_model(&m.id) {
+                "for the NPU"
+            } else if memory >= m.min_memory_gib {
                 "fits this machine"
             } else {
                 "needs more memory than this machine has"
             };
-            let here = if model::is_downloaded(m) {
+            let here = if model::is_downloaded(&e, m) {
                 ", downloaded"
             } else {
                 ""
