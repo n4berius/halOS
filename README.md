@@ -13,7 +13,7 @@ An operating system that turns an AMD Strix Halo machine into an LLM server, man
 - Runs engines in locked-down Podman containers without internet access. The first is [Halogen](https://github.com/peonist-ai/halogen-flash-server).
 - Downloads only the models you pick, and checks every file.
 - Reinstalls without losing models or settings.
-- Runs [straight from the network](netboot/README.md) through netboot.xyz, without being installed.
+- Runs [straight from the network](netboot/README.md) through netboot.xyz, or from a USB drive, without being installed.
 - Sends an email when something needs you.
 - Gets a free certificate from Let's Encrypt for HTTPS and renews it, through your DNS provider or over port 80.
 - Saves all settings in one file, locked with a password.

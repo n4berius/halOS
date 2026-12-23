@@ -80,7 +80,7 @@ fn parse(json: &str) -> Result<Status> {
 pub fn download() -> Result<()> {
     ensure!(
         !live::is_live(),
-        "halOS runs from the network here. Restart the machine to get the newest version"
+        "halOS isn't installed here. Start it from the network again, or from a newer USB drive, to get the newest version"
     );
     run(Command::new("bootc").args(["upgrade", "--download-only"]))?;
     Ok(())

@@ -15,6 +15,7 @@
 - Has HTTPS with a free certificate from Let's Encrypt, which renews by itself: through Cloudflare, Porkbun, Namecheap, Hetzner, DigitalOcean, deSEC or DuckDNS, or over port 80.
 - Saves all settings, users and API keys in one file, locked with a password, and restores them.
 - Runs from the network through netboot.xyz without being installed, and installs from there.
+- A USB image does the same without a network, also on machines whose Secure Boot trusts only Microsoft's 2023 key.
 - When it runs from the network, says so on every page, and can keep models and settings on a drive or install halOS from the browser.
 
 ## 0.0.1

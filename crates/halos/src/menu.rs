@@ -95,7 +95,7 @@ pub fn show() -> Result<()> {
             a => println!("  Address: {}", a.join(", ")),
         }
         if let Some(s) = &net {
-            println!("  halOS runs from the network. It isn't installed on this machine.");
+            println!("  halOS runs here without being installed on this machine.");
             match &s.disk {
                 None => println!("  Models and settings are in memory. A restart loses them."),
                 Some(d) => println!("  Models and settings are on the disk {d}."),
