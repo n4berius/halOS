@@ -18,7 +18,7 @@ goto ${halos_choice}
 set halos_live halos.install
 :run
 imgfree
-kernel ${halos_base}/vmlinuz initrd=initrd.img root=live:${halos_base}/rootfs.squashfs halos.sha256=@SHA256@ halos.live ${halos_live} rd.neednet=1 ip=dhcp BOOTIF=${netX/mac} rd.live.overlay.overlayfs=1 rd.auto=0 rd.shell=0 systemd.hostname=halos iommu=pt quiet ${halos_args} || goto failed
+kernel ${halos_base}/vmlinuz initrd=initrd.img root=live:${halos_base}/rootfs.squashfs halos.sha256=@SHA256@ halos.live ${halos_live} rd.neednet=1 ip=dhcp BOOTIF=${netX/mac} rd.overlay=1 systemd.mask=bootloader-update.service rd.auto=0 rd.shell=0 systemd.hostname=halos iommu=pt quiet ${halos_args} || goto failed
 initrd --name initrd.img ${halos_base}/initrd.img || goto failed
 # Fedora's own signed loader, which Secure Boot needs. It does nothing when Secure Boot is off.
 shim ${halos_base}/shimx64.efi ||

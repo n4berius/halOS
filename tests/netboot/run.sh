@@ -22,6 +22,7 @@ printf '%s\n' '#!ipxe' 'set custom_url http://10.0.2.2:8000' 'set menu custom-ur
 
 python3 -m http.server -d "$files" 8000 > "$out/http.log" 2>&1 &
 web=$!
+failed=""
 trap 'kill "${qemu:-}" "$web" 2> /dev/null || true' EXIT
 
 vm() { # name of the logs, firmware, its settings, more arguments...
@@ -55,7 +56,7 @@ check() { # name of the logs, stage
   local start=$SECONDS
   for _ in $(seq 90); do
     kill -0 "$qemu" 2> /dev/null || break
-    ! grep -q 'Freezing execution\|Kernel panic' "$out/$1.log" || break
+    ! grep -qs 'Freezing execution\|Kernel panic' "$out/$1.log" || break
     if remote true 2> /dev/null; then break; fi
     sleep 4
   done
@@ -63,7 +64,8 @@ check() { # name of the logs, stage
   sleep 5; shot "$1"
   sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
     || { echo "halos_admin couldn't sign in" >&2; tail -n 100 "$out/$1.log"; tail -n 5 "$out/http.log"; exit 1; }
-  remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2"
+  # Later stages say more about a failure, so they still run.
+  remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
   shot "$1"
   curl -sf -m 10 http://127.0.0.1:18080/ | grep -x 'Name: two' > /dev/null \
     || { echo "FAIL  the engine can't be reached over the network" >&2; exit 1; }
@@ -97,4 +99,5 @@ S
 vm secure OVMF_CODE_4M.secboot.fd OVMF_VARS_4M.ms.fd -boot n \
   -nic "user,model=virtio-net-pci,tftp=$(dirname "$shim"),bootfile=$(basename "$shim"),$ports"
 check secure secure; off secure
+[ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
 echo "All of it works."
