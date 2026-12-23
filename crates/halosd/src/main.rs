@@ -7,8 +7,10 @@ mod estimate;
 mod gateway;
 mod hub;
 mod jobs;
+mod loom;
 mod machine;
 mod models;
+mod updates;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -74,12 +76,21 @@ fn routes(app: Shared) -> Router {
         .route("/overview", get(machine::overview))
         .route("/system", get(machine::system))
         .route("/system/power", post(machine::power))
+        .route(
+            "/power",
+            get(updates::power_modes).put(updates::set_power_mode),
+        )
+        .route("/updates", get(updates::get))
+        .route("/updates/check", post(updates::check))
+        .route("/updates/{id}/install", post(updates::install))
+        .route("/updates/{id}/cancel", post(updates::cancel))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
         .route("/models/search", get(models::search))
+        .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
         .route("/models/{id}", delete(models::remove))
@@ -89,7 +100,6 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/use", post(engines::use_model))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
-        .route("/engines/{id}/versions", get(engines::versions))
         .route("/engines/{id}/{action}", post(engines::act))
         .fallback(|| async {
             Fail(
@@ -177,6 +187,7 @@ async fn main() -> Result<()> {
     .await?;
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
+        updates::due(a);
         // Unlocked at the display since the last look: go on with the downloads.
         static OPEN: AtomicBool = AtomicBool::new(true);
         let open = a.env.open();
@@ -184,7 +195,20 @@ async fn main() -> Result<()> {
             jobs::load(a);
         }
     });
-    every(&app, Duration::from_secs(5), |a| machine::sample(a));
+    every(&app, Duration::from_secs(5), |a| {
+        machine::sample(a);
+        updates::note_power(a);
+    });
+    every(&app, Duration::from_secs(12 * 3600), |a| {
+        // Not at once: the network may not be up yet.
+        let wait = if a.env.dev() { 1 } else { 45 };
+        std::thread::sleep(Duration::from_secs(wait));
+        for r in [updates::look(a), loom::look(a)] {
+            if let Err(e) = r {
+                eprintln!("halosd: {e:#}");
+            }
+        }
+    });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(30), |a| a.tidy());
 

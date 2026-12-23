@@ -13,7 +13,6 @@ base="${HALOS_BASE:-$FEDORA_BOOTC_IMAGE}"
 if [ "$step" = image ] || [ "$step" = all ]; then
   podman build -t "$TARGET" -f image/Containerfile \
     --build-arg "FEDORA_BOOTC_IMAGE=$base" --build-arg "RUST_IMAGE=$RUST_IMAGE" --build-arg "NODE_IMAGE=$NODE_IMAGE" \
-    --build-arg "CRUN_PIN_URL=$CRUN_PIN_URL" --build-arg "CRUN_PIN_SHA256=$CRUN_PIN_SHA256" \
     --label "org.opencontainers.image.version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" \
     --label org.opencontainers.image.source=https://github.com/n4berius/halOS .
 fi

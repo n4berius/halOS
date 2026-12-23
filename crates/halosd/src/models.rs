@@ -104,6 +104,29 @@ fn list(app: &Shared) -> Answer<Value> {
             }));
         }
     }
+    for p in app.programs.all() {
+        let Some(e) = app
+            .engines()
+            .into_iter()
+            .find(|e| crate::hub::checkpoint_env(e).is_some())
+        else {
+            break;
+        };
+        let m = &p.model;
+        let here = e.model(&m.id).is_ok_and(|x| installed(app, &e, x));
+        let used = conf.engines.get(&e.id).and_then(|c| c.model.as_deref()) == Some(&m.id);
+        let state = match (here, used) {
+            (true, true) => "in_use",
+            (true, false) => "installed",
+            _ if app.jobs.downloading(&m.id) => "downloading",
+            _ => "available",
+        };
+        recommended.push(json!({
+            "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
+            "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
+            "estimate": estimate(&e, Some(m), &Choice::default(), memory), "state": state,
+        }));
+    }
     // The engine file has them best first; those that don't fit this machine go last.
     recommended.sort_by_key(|m| match m["estimate"]["verdict"].as_str() {
         Some("fits") => 0,
@@ -143,7 +166,26 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
     blocking(move || {
         only_hugging_face(q.source.as_deref())?;
         let found = hub(&app).search(&app.engines(), &q.q.unwrap_or_default());
-        found.map(Json).map_err(bad)
+        found.map(|r| Json(json!({ "results": r }))).map_err(bad)
+    })
+    .await
+}
+
+/// Makers of models for Halogen that halOS points to.
+const MAKERS: [&str; 2] = ["johnlockejrr", "Quat3rnion"];
+
+pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let (hub, engines) = (hub(&app), app.engines());
+        let programs = app.programs.all();
+        let mut all = Vec::new();
+        for m in MAKERS {
+            let mut models = hub.by(&engines, m).map_err(bad)?;
+            // Weights of a Loom program don't run alone. The program is under Recommended.
+            models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
+            all.push(json!({ "maker": m, "models": models }));
+        }
+        Ok(Json(json!({ "makers": all })))
     })
     .await
 }
@@ -195,7 +237,15 @@ pub struct Download {
 
 pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Download>) -> Json_ {
     blocking(move || {
-        let (what, title) = if let Some(id) = b.catalog {
+        let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
+        let (what, title) = if let Some(p) = program {
+            (
+                What::Loom {
+                    program: p.model.id,
+                },
+                p.model.name,
+            )
+        } else if let Some(id) = b.catalog {
             let found = app
                 .engines()
                 .into_iter()

@@ -383,6 +383,26 @@ class Test:
         before = self.fake()["stats"]["dropped"]
         self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht5"})["job"])
         check(self.fake(fail_every=0)["stats"]["dropped"] > before, "the stand-in dropped nothing, so this tested nothing")
+        step("Community makers and the Loom catalog, with their labels")
+        made = {m["maker"]: m["models"] for m in a.api("GET", "/models/makers")["makers"]}
+        check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
+        hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
+        check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
+        loom = lambda: {m["name"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
+        name = "NemoChonk Nano (refusals removed)"
+        m = wait("the Loom catalog", lambda: loom().get(name), 20)
+        check("Refusals removed" in m["tags"] and "NemoChonk Nano" in loom(), f"loom: {loom()}")
+        self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
+        check(loom()[name]["state"] == "installed", "the Loom program is not installed")
+        before = self.engine()["model"]["id"]
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": m["id"]})
+        self.running(after=t)
+        e = self.engine()
+        check(e["model"]["name"] == name and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
         step("Delete a model")
         gone = next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         a.api("DELETE", f"/models/{gone['id']}")

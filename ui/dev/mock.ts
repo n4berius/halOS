@@ -148,7 +148,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /overview') return {
     engines: [summary()], now: null,
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
-    alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'You can change to it on the Version tab.', link: '/engines/halogen/version' }].filter((a) => !w.dismissed.includes(a.id)) : [],
+    alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
@@ -166,6 +166,14 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), addresses: ['http://192.168.1.40', 'http://halos.local'] }
   if (r === 'POST /system/power') return {}
+  if (r === 'GET /updates' || r === 'POST /updates/check') {
+    const one = (id: string, name: string, version: string, available: string | null) => ({ id, name, version, available, downloaded: null, previous: null, notes_url: 'https://github.com/n4berius/halOS/releases', restart_at: null, busy: false, message: '' })
+    return { checked: now(), items: [one('halos', 'halOS', '0.1.0', null), one('halogen', 'Halogen Flash Server', w.engine.version, '0.25.0')] }
+  }
+  if (/^POST \/updates\//.test(r)) return {}
+  if (r === 'GET /models/makers') return { makers: [{ maker: 'Quat3rnion', models: [{ repo: 'Quat3rnion/Sample-abliterated-HGN', downloads: 88, updated: '2026-12-14', runs: true, gated: false, refusals_removed: true }] }] }
+  if (r === 'GET /power') return { mode: 'balanced', watts: 41, modes: [['low-power', 'Quiet', 50], ['balanced', 'Balanced', 100], ['performance', 'Performance', null]].map(([id, name, w]) => ({ id, name, text: 'Sample text.', recommended: id === 'balanced', limit_watts: null, measured_watts: w })) }
+  if (r === 'PUT /power') return {}
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /users') return w.users
@@ -189,8 +197,6 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     if (sub === 'POST/stop') { Object.assign(w.engine, { state: 'stopped', message: '', since: null }); return {} }
     if (sub === 'GET/logs') return { text: w.engine.state === 'not_set_up' ? '' : Array.from({ length: 40 }, (_, i) => `serve_api: prompt ${30828 + i * 40} (${30803 + i * 40} cached, 99.9%), prefill 0.38s (25 new) | pool 30976/524288`).join('\n') + '\nhalogen: ' + w.engine.state }
     if (sub === 'GET/command') return { text: 'podman run --name halos-halogen \\\n  --device /dev/kfd --device /dev/dri \\\n  -v /var/lib/halos/models:/models \\\n  -e HALOGEN_CHECKPOINT=/models/' + w.config.model + ' \\\n  ghcr.io/peonist-ai/halogen-flash-server:' + w.engine.version }
-    if (sub === 'GET/versions') return { current: w.engine.version, recommended: '0.24.1', available: ['0.25.0', '0.24.1', '0.24.0', '0.23.2'] }
-    if (sub === 'PUT/version') { w.engine.version = b.version; w.image = false; start(); return {} }
   }
   if (r === 'GET /models') return {
     disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)) })),

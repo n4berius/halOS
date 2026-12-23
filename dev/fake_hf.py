@@ -251,7 +251,25 @@ def build():
         "README.md": readme(lid, "apache-2.0", "Qwen/Qwen3-4B", "A Loom package with its weights inside."), "tokenizer.json": q3["tokenizer/tokenizer.json"],
         "model.json": loom_card(lid, {"model": {"files": [{"path": "parameter/Qwen3-4B-Q4_K_M.gguf", "format": "gguf"}]}}),
         "parameter/Qwen3-4B-Q4_K_M.gguf": Big("qwen3-4b", 20 * MB, b"GGUF\x03\0\0\0"), **loom_program()}, 210, ["loom", "text-generation", "license:apache-2.0"]))
+    # The Loom catalog: programs on GitHub (served under /gh), weights in two versions here.
+    for name in ("NemoChonk-Halogen-Loom", "NemoChonk-abliterated-Halogen-Loom"):
+        repos.append(Repo("Quat3rnion/" + name, {"parameter/io.safetensors": Big(name + "io", 14 * MB), "parameter/vision.safetensors": Big(name + "v", 4 * MB)}, 88, ["loom"]))
     return {r.id: r for r in repos}
+
+
+GH_COMMIT = hashlib.sha1(b"textiles").hexdigest()
+
+
+def textiles():
+    q3 = tokenizer("qwen3")
+    origin = lambda n: {"kind": "hf", "repository": "Quat3rnion/" + n, "revision": hashlib.sha1(("Quat3rnion/" + n).encode()).hexdigest()}
+    card = {"schema_version": 1, "model": {"id": "Quat3rnion/nemochonk", "name": "NemoChonk Nano"},
+            "origins": {"prepared": origin("NemoChonk-Halogen-Loom"), "prepared_abliterated": origin("NemoChonk-abliterated-Halogen-Loom")},
+            "variants": {"native": {"services": {"chat": {"parameters": {"model": {"origin": "@prepared/", "files": [{"path": "parameter/io.safetensors"}]}, "vision": {"origin": "@prepared/", "files": [{"path": "parameter/vision.safetensors"}]}}}}}},
+            "presets": {"chat": {"service": "chat", "variant": "native", "execution": {"rows": 4}}}}
+    base = "programs/Quat3rnion/nemochonk/"
+    return {"README.md": Text("# textiles"), base + "model.json": Text(js(card)), base + "README.md": Text("x"), base + "packing/prep.py": Text("x"),
+            base + "tokenizer.json": q3["tokenizer/tokenizer.json"], **{base + p: f for p, f in loom_program().items()}}
 
 
 # ---- Server ------------------------------------------------------------------------------------
@@ -324,6 +342,14 @@ class Handler(BaseHTTPRequestHandler):
         p = [unquote(x) for x in u.path.strip("/").split("/")]
         if p == ["_fake"]:
             return self.control()
+        if p[0] == "gh":
+            files = textiles()
+            if p[-1] == "main":
+                return self.send_json(200, {"sha": GH_COMMIT})
+            if "trees" in p:
+                return self.send_json(200, {"tree": [{"path": k, "mode": "100644", "type": "blob", "size": f.size} for k, f in files.items()]})
+            f = files.get("/".join(p[4:]))
+            return self.send_data(200, f.data, "text/plain") if f and p[3] == GH_COMMIT else self.fail(404, "Not Found")
         if p == ["api", "models"]:
             return self.search(q)
         if p[:2] == ["api", "whoami-v2"]:

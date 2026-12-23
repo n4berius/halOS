@@ -1,0 +1,89 @@
+// Updates of halOS and the engines, and the performance modes.
+import { useState } from 'preact/hooks'
+import { post, put, type PowerModes, type Update, type Updates } from '../api'
+import { refresh, say, useGet } from '../store'
+import { Btn, Chip, Dialog, Form, Wait } from '../ui'
+
+const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+// What a datetime-local field takes: this browser's time, without a zone.
+const local = (t: Date) => new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+const tonight = () => { const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(3, 0, 0, 0); return local(t) }
+
+export function UpdatesPanel({ only }: { only?: string }) {
+  const { data, error, reload } = useGet<Updates>('/updates', '', 3000)
+  const [open, setOpen] = useState<Update | null>(null)
+  if (!data) return <Wait error={error} retry={reload} />
+  const items = data.items.filter((u) => !only || u.id === only)
+  return (
+    <section class="pn c">
+      <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} Nothing installs by itself.</p></div>
+        <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check now</Btn></div>
+      <div class="rows">
+        {items.map((u) => {
+          const next = u.available ?? u.downloaded
+          return (
+            <div key={u.id} class="r">
+              <div class="grow">
+                <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{u.available ? next + ' is out' : next + ' is ready'}</Chip> : <Chip kind="ok">Up to date</Chip>}</div>
+                {u.restart_at && <p class="sm">Restarts into it {day(u.restart_at)}.</p>}
+                {u.busy ? <p class="mut sm"><span class="spin" /> Downloading. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
+              </div>
+              {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}
+              {u.restart_at && <Btn label={'Cancel the restart of ' + u.name} run={async () => { await post(`/updates/${u.id}/cancel`); reload() }}>Cancel restart</Btn>}
+              {next && !u.busy && <button type="button" class="b p" aria-label={'Update ' + u.name} onClick={() => setOpen(u)}>{u.restart_at ? 'Change' : 'Update'}</button>}
+            </div>
+          )
+        })}
+      </div>
+      {open && <Install u={open} close={() => setOpen(null)} done={reload} />}
+    </section>
+  )
+}
+
+function Install({ u, close, done }: { u: Update; close: () => void; done: () => void }) {
+  const [later, setLater] = useState(false)
+  const [at, setAt] = useState(tonight)
+  const next = u.available ?? u.downloaded
+  const system = u.id === 'halos'
+  const run = async () => {
+    await post(`/updates/${u.id}/install`, later ? { at: Math.floor(new Date(at).getTime() / 1000) } : {})
+    close()
+    done()
+    await refresh()
+    say(later ? 'halOS downloads it now and restarts at the time you chose' : 'Update started')
+  }
+  return (
+    <Dialog title={`Update ${u.name} to ${next}`} close={close}>
+      <p class="mut">{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}</p>
+      <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
+        <div>
+          <label class="radio"><input type="radio" name="when" checked={!later} onChange={() => setLater(false)} /><span class="fill">Restart as soon as it is downloaded</span></label>
+          <label class="radio"><input type="radio" name="when" checked={later} onChange={() => setLater(true)} /><span class="fill">Restart at a time I choose</span></label>
+        </div>
+        {later && <label class="c" style={{ gap: '6px' }}><b>Restart at</b><input class="in" type="datetime-local" required min={local(new Date())} value={at} onInput={(e) => setAt(e.currentTarget.value)} /></label>}
+      </Form>
+    </Dialog>
+  )
+}
+
+export function PowerPanel() {
+  const { data, error, reload } = useGet<PowerModes>('/power', '', 5000)
+  if (!data) return <Wait error={error} retry={reload} />
+  const watts = (m: PowerModes['modes'][0]) => m.limit_watts ? `Up to ${Math.round(m.limit_watts)} W` : m.measured_watts ? `Up to ${Math.round(m.measured_watts)} W measured here` : 'Not measured yet'
+  return (
+    <section class="pn c">
+      <div><h2>Performance mode</h2><p class="mut sm">How much power the whole machine may use. It changes at once, without a restart.{data.watts ? ` Now using ${Math.round(data.watts)} W.` : ''}</p></div>
+      {data.modes.length ? (
+        <div style={{ display: 'grid', gap: '12px', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
+          {data.modes.map((m) => (
+            <button key={m.id} type="button" class="pick" aria-pressed={data.mode === m.id} onClick={() => put('/power', { mode: m.id }).then(() => { reload(); say(m.name + ' mode is on') }, (e) => say(e.message, true))}>
+              <span class="r"><b>{m.name}</b>{m.recommended && <Chip kind="ok">Recommended</Chip>}</span>
+              <span class="mut sm">{m.text}</span>
+              <b class="sm">{watts(m)}</b>
+            </button>
+          ))}
+        </div>
+      ) : <p class="mut">This machine doesn’t let the system choose. Its own setup screen may have a power setting.</p>}
+    </section>
+  )
+}

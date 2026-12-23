@@ -42,7 +42,9 @@ install() { # name, keep
   echo "=== $1 (keep=$2)"
   printf '%s\n' disk=vda "password=$password" "keep=$2" finish=poweroff > "$out/answers/answers"
   genisoimage -quiet -V HALOS_ANSWERS -o "$out/$1.iso" "$out/answers"
-  vm "$1" -cdrom "$iso" -boot d -drive "file=$out/$1.iso,format=raw,if=virtio,readonly=on"
+  # A boot index goes before the installed system's own boot entry; "-boot d" doesn't.
+  vm "$1" -drive "file=$iso,if=none,id=usb,media=cdrom,readonly=on" -device ide-cd,drive=usb,bootindex=0 \
+    -drive "file=$out/$1.iso,format=raw,if=virtio,readonly=on"
   python3 "$here/grub-pick.py" "$out/$1.monitor" "$out/$1.log" || { shot "$1"; tail -n 60 "$out/$1.log"; exit 1; }
   wait_off 1500 "$1"
 }

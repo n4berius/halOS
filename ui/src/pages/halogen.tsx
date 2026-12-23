@@ -6,6 +6,7 @@ import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch } from './models'
+import { UpdatesPanel } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
 
@@ -102,7 +103,7 @@ export function Halogen({ sub }: { sub: string[] }) {
         model={<ModelRow detail={data} installed={models.data?.installed ?? []} />} />}
       {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} />}
       {tab === 'loom' && <Loom loom={loom} rows={rows(visible.filter((s) => s.only === 'loom'))} models={models.data} detail={data} />}
-      {tab === 'version' && <Version detail={data} />}
+      {tab === 'version' && <UpdatesPanel only={data.id} />}
       {tab === 'log' && <Log id={id} body={now.state + now.version} />}
 
       {dirty && (
@@ -261,27 +262,6 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
       {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b><p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
       {loom ? rows.length > 0 && <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Loom settings</h2>{rows}</section>
         : <p class="mut">Loom settings show here while a Loom model is in use.</p>}
-    </>
-  )
-}
-
-function Version({ detail }: { detail: EngineDetail }) {
-  const { data, error, reload } = useGet<{ current: string; recommended: string; available: string[] }>(`/engines/${detail.id}/versions`, detail.version)
-  const [pick, setPick] = useState('')
-  if (!data) return <Wait error={error} retry={reload} />
-  const change = (v: string) => ask({ title: `Change to version ${v}?`, text: `halOS downloads it and restarts ${detail.name}. Your settings and models stay, and you can come back to version ${data.current} here.`, ok: 'Change version', run: async () => { await put(`/engines/${detail.id}/version`, { version: v }); setPick(''); await refresh(); reload() } })
-  const latest = data.current === data.recommended
-  return (
-    <>
-      <section class="pn r">
-        <div class="grow"><div class="r"><h2>Version {data.current}</h2>{latest && <Chip kind="ok">Recommended</Chip>}</div><p class="mut" style={{ marginTop: '4px' }}>{latest ? 'You have the version that works best with this halOS.' : `Version ${data.recommended} works best with this halOS.`}</p></div>
-        {!latest && <button type="button" class="b p" onClick={() => change(data.recommended)}>Change to {data.recommended}</button>}
-      </section>
-      <section class="pn c">
-        <div><h2>Use another version</h2><p class="mut" style={{ marginTop: '4px' }}>Useful when an update causes trouble. Versions other than the recommended one may not know every setting on this page.</p></div>
-        <div class="r"><select class="in" style={{ width: 'auto', flex: '0 1 280px' }} aria-label="Version" value={pick} onChange={(e) => setPick(e.currentTarget.value)}><option value="">Choose a version</option>{data.available.filter((v) => v !== data.current).map((v) => <option key={v} value={v}>{v}{v === data.recommended ? ' (recommended)' : ''}</option>)}</select>
-          <button type="button" class="b" disabled={!pick} onClick={() => change(pick)}>Change version</button></div>
-      </section>
     </>
   )
 }

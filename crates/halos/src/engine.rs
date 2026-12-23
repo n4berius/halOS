@@ -237,6 +237,9 @@ pub struct Source {
     pub repo: String,
     pub revision: String,
     pub path: String,
+    /// On GitHub instead of Hugging Face.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub github: bool,
 }
 
 fn is_name(s: &str) -> bool {

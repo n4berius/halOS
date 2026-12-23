@@ -32,6 +32,8 @@ use crate::models::hub;
 pub enum What {
     /// A model of an engine file.
     Known { engine: String, model: String },
+    /// A program of the Loom catalog.
+    Loom { program: String },
     /// Something else from Hugging Face. No files: the first version that runs.
     Repo { repo: String, files: Vec<String> },
 }
@@ -226,8 +228,8 @@ impl Jobs {
             return Ok(j.id.clone());
         }
         let j = Arc::new(Job::new(random_hex(6)?, "model", Some(what.clone()), title));
-        if let What::Known { model, .. } = what {
-            lock(&j.info).model = Some(model);
+        if let What::Known { model: id, .. } | What::Loom { program: id } = what {
+            lock(&j.info).model = Some(id);
         }
         lock(&self.all).push(j.clone());
         save(app)?;
@@ -271,7 +273,7 @@ pub fn load(app: &Shared) {
             let mut i = lock(&j.info);
             i.model = match (&s.plan, s.what) {
                 (Some(p), _) => p.models.last().map(|m| m.id.clone()),
-                (None, What::Known { model, .. }) => Some(model),
+                (None, What::Known { model: id, .. } | What::Loom { program: id }) => Some(id),
                 _ => None,
             };
             i.plan = s.plan;
@@ -388,6 +390,20 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
                 .collect::<Result<_>>()?;
             all.push(m.clone());
             (e.id.clone(), all, false)
+        }
+        What::Loom { program } => {
+            let p = app
+                .programs
+                .find(program)
+                .context("this program isn't in the catalog any more")?;
+            let env = crate::hub::checkpoint_env;
+            let e = app.engines().into_iter().find(|e| env(e).is_some());
+            return Ok(Plan {
+                engine: e.context("no engine here runs Loom programs")?.id.clone(),
+                models: vec![crate::loom::ready(app, &p)?],
+                added: true,
+                total: p.size,
+            });
         }
         What::Repo { repo, files } => {
             let t = hub.tree(repo, None)?;
@@ -522,9 +538,19 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         let _ = fs::remove_file(marker(&dir));
         for (n, f) in m.files.iter().enumerate() {
             j.set("running", format!("File {} of {}", n + 1, m.files.len()));
-            let url = model::url(&app.env.hugging_face, m, f);
+            // The Hugging Face token is only for Hugging Face.
+            let (url, token) = match &f.from {
+                Some(s) if s.github => (
+                    format!(
+                        "{}/{}/{}/{}",
+                        app.env.github_raw, s.repo, s.revision, s.path
+                    ),
+                    None,
+                ),
+                _ => (model::url(&app.env.hugging_face, m, f), token.as_deref()),
+            };
             let to = dir.join(&f.path);
-            if let Err(err) = fetch(&agent, &url, token.as_deref(), f, &to, j) {
+            if let Err(err) = fetch(&agent, &url, token, f, &to, j) {
                 return Err(match err.downcast::<ureq::Error>() {
                     Ok(u) => hub.explain(u, &m.repo),
                     Err(other) => other.context(f.path.clone()),
