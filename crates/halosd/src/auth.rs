@@ -45,6 +45,8 @@ pub struct Web {
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
     pub dismissed: Vec<String>,
+    /// The most each performance mode was seen to use.
+    pub peak_watts: BTreeMap<String, f64>,
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
 }

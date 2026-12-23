@@ -61,6 +61,8 @@ pub struct Runtime {
     /// Why the last start failed, by engine.
     failed: Mutex<Option<(String, String)>>,
     pub live: Mutex<Live>,
+    /// (engine, version) of the container that is there now.
+    version: Mutex<Option<(String, String)>>,
     /// Held by whoever starts or stops the container.
     turn: Mutex<()>,
 }
@@ -207,8 +209,31 @@ pub fn watch(app: &App) {
     };
     if live.seen == Seen::Running {
         *lock(&app.engine.failed) = None;
+        if !same {
+            *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
+        }
+    } else if live.seen == Seen::Nothing {
+        *lock(&app.engine.version) = None;
     }
     *lock(&app.engine.live) = live;
+}
+
+/// Tells by the image which version runs: the newest file, or the one it came with.
+fn image_version(app: &App, e: &Engine) -> String {
+    let digest = run(podman(app).args(["inspect", "--format", "{{.ImageDigest}}", unit::NAME]));
+    let digest = digest.unwrap_or_default().trim().to_owned();
+    if !digest.is_empty() && !e.image.ends_with(&digest) {
+        let older = app
+            .env
+            .engine_dirs
+            .iter()
+            .flat_map(|d| halos::engine::load_all(std::slice::from_ref(d)))
+            .find(|x| x.id == e.id && x.image.ends_with(&digest));
+        if let Some(o) = older {
+            return o.version;
+        }
+    }
+    e.version.clone()
 }
 
 // ---- Starting and stopping -------------------------------------------------------------------------
@@ -291,7 +316,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
             "installing",
             format!("Downloading {} {}", e.name, e.version),
         );
-        pull(app, &e, op)?;
+        pull(app, &e, &op.cancelled)?;
     }
     if op.cancelled.load(Ordering::Relaxed) {
         bail!("cancelled");
@@ -317,7 +342,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
 }
 
 /// Downloads the container image, shown among the downloads.
-fn pull(app: &Shared, e: &Engine, op: &Op) -> Result<()> {
+pub fn pull(app: &Shared, e: &Engine, cancelled: &AtomicBool) -> Result<()> {
     let job = app.jobs.image(&format!("{} {}", e.name, e.version));
     let result = (|| {
         let mut child = podman(app)
@@ -338,7 +363,7 @@ fn pull(app: &Shared, e: &Engine, op: &Op) -> Result<()> {
             if let Some(s) = child.try_wait()? {
                 break s;
             }
-            if op.cancelled.load(Ordering::Relaxed) {
+            if cancelled.load(Ordering::Relaxed) {
                 let _ = child.kill();
                 let _ = child.wait();
                 bail!("cancelled");
@@ -355,7 +380,7 @@ fn pull(app: &Shared, e: &Engine, op: &Op) -> Result<()> {
         Ok(())
     })();
     app.jobs
-        .image_done(&job, &result, op.cancelled.load(Ordering::Relaxed));
+        .image_done(&job, &result, cancelled.load(Ordering::Relaxed));
     result
 }
 
@@ -518,6 +543,14 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         },
         since: live.since.filter(|_| running),
     }
+}
+
+/// The version whose container runs now. A newer one may wait for a restart.
+pub fn running_version(app: &App, id: &str) -> Option<String> {
+    lock(&app.engine.version)
+        .clone()
+        .filter(|v| v.0 == id)
+        .map(|v| v.1)
 }
 
 /// The engine that answers requests, if one does.
@@ -878,14 +911,6 @@ fn quoted(v: &str) -> String {
     } else {
         format!("'{}'", v.replace('\'', "'\\''"))
     }
-}
-
-pub async fn versions(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
-    let e = app.engine(&id).map_err(bad)?;
-    Ok(Json(
-        json!({ "current": e.version, "recommended": e.version, "available": [e.version],
-                    "notes_url": e.notes_url }),
-    ))
 }
 
 /// At the start of the service: nothing is known yet, so look before the first page asks.

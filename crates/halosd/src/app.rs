@@ -15,7 +15,7 @@ use halos::engine::{self, Engine};
 use halos::{config, run, system};
 use serde_json::json;
 
-use crate::{auth, engines, jobs, machine, models};
+use crate::{auth, engines, jobs, machine, models, updates};
 
 /// An answer that isn't a success, with a sentence for the user.
 #[derive(Debug)]
@@ -87,10 +87,7 @@ pub struct Env {
 impl Env {
     pub fn read() -> Env {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-        let engine_dirs = match var("HALOS_ENGINES_DIR") {
-            Some(d) => vec![d.into()],
-            None => system::engine_dirs(),
-        };
+        let secure: PathBuf = var("HALOS_STATE_DIR").map_or(system::SECURE.into(), Into::into);
         let ui = var("HALOS_UI_DIR").map(PathBuf::from).unwrap_or_else(|| {
             let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/dist");
             if var("HALOS_PODMAN").is_some() {
@@ -100,9 +97,9 @@ impl Env {
             }
         });
         Env {
-            secure: var("HALOS_STATE_DIR").map_or(system::SECURE.into(), Into::into),
+            engine_dirs: updates::engine_dirs(&secure),
+            secure,
             models: var("HALOS_MODELS_DIR").map_or(system::MODELS.into(), Into::into),
-            engine_dirs,
             podman: var("HALOS_PODMAN"),
             hugging_face: var("HALOS_HF_ENDPOINT")
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
@@ -132,6 +129,7 @@ pub struct App {
     pub jobs: jobs::Jobs,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
+    pub updates: updates::Updates,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -147,6 +145,7 @@ impl App {
             jobs: Default::default(),
             engine: Default::default(),
             machine: Default::default(),
+            updates: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),

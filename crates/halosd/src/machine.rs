@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::{self, Admin, Role, Someone};
 use crate::estimate::installed_gib;
-use crate::{Body, Shared, engines, models};
+use crate::{Body, Shared, engines, models, updates};
 
 /// One reading. A value the machine doesn't give is null.
 #[derive(Debug, Default, Clone, Serialize)]
@@ -369,6 +369,15 @@ fn alerts(app: &App) -> Vec<Value> {
                 &format!("/engines/{}/log", e.id),
             );
         }
+    }
+    for (id, name, version) in updates::news(app) {
+        add(
+            format!("update-{id}-{version}"),
+            "info",
+            format!("{name} {version} is out"),
+            "See what's new and choose when to restart.".into(),
+            "/system",
+        );
     }
     let (total, free) = models::space(&app.env.models);
     if total > 0 && free < 20 << 30 && !app.env.dev() {

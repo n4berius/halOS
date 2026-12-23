@@ -3,6 +3,7 @@ import { duration } from '../format'
 import { ask, set, useGet } from '../store'
 import { Chip, Wait } from '../ui'
 import { Account } from './account'
+import { PowerPanel, UpdatesPanel } from './updates'
 
 export function SystemPage() {
   const { data: s, error, reload } = useGet<System>('/system', '', 60000)
@@ -38,6 +39,8 @@ export function SystemPage() {
           </section>
         </div>
       ) : <Wait error={error} retry={reload} />}
+      <UpdatesPanel />
+      <PowerPanel />
       <div class="g2">
         <section class="pn c"><h2>Change your password</h2><Account /></section>
         <section class="pn c">

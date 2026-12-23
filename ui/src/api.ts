@@ -91,8 +91,6 @@ export interface System {
 // POST /api/engines/{id}/start | stop | restart -> {}
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
-// GET  /api/engines/{id}/versions         -> {current, recommended, available: string[]}
-// PUT  /api/engines/{id}/version {version} -> {}           downloads that version and restarts on it
 export interface Config {
   model: string | null // InstalledModel.id
   values: Record<string, string> // by Setting.key; a key left out means "default"
@@ -139,6 +137,33 @@ export interface Estimate {
   verdict: 'fits' | 'tight' | 'too_big'
   text: string // one sentence
   fix: Record<string, string> | null // values to merge into Config.values so that it fits
+}
+
+// ---- Updates and power (admin) ----
+// GET  /api/updates -> Updates                POST /api/updates/check -> Updates   asks the internet
+// POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
+// POST /api/updates/{id}/cancel -> {}         no restart at that time; the download stays
+export interface Updates {
+  checked: number | null
+  items: Update[]
+}
+export interface Update {
+  id: string // "halos" or an engine's id
+  name: string
+  version: string // the one that runs
+  available: string | null
+  downloaded: string | null // waits for a restart
+  previous: string | null
+  notes_url: string
+  restart_at: number | null
+  busy: boolean
+  message: string
+}
+// GET /api/power -> PowerModes     PUT /api/power {mode} -> {}   at once, without a restart
+export interface PowerModes {
+  modes: { id: string; name: string; text: string; recommended: boolean; limit_watts: number | null; measured_watts: number | null }[] // empty: the machine has none
+  mode: string | null
+  watts: number | null
 }
 
 // ---- Models (admin) ----

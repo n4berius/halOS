@@ -9,4 +9,5 @@ The first version.
 - Encrypts settings and keys. The machine unlocks them by itself; a recovery key does if it can't.
 - Runs Halogen 0.24.0 on the GPU, with small helper models on the NPU if you pick them.
 - Downloads updates first and restarts when you say.
+- Updates halOS and engines from the browser: read what is new, then restart now or at a time you pick.
 - Has performance modes: low power, balanced and performance, where the machine offers them.
