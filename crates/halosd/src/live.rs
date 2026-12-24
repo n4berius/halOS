@@ -62,7 +62,7 @@ fn job(app: &App) -> Job {
             JobState::Running
         },
         what: Some(what),
-        log: vec!["Working on the drive.".into()],
+        log: vec!["Preparing the drive.".into()],
     }
 }
 

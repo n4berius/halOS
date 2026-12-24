@@ -67,6 +67,8 @@ if [ -e /dev/tpmrm0 ]; then
 else
   # Not through say: the key must not reach the install log.
   recovery="$(systemd-cryptenroll --unlock-key-file="$key" --recovery-key "$secure")" || fail "No recovery key could be made."
+  # For who started this in a browser: the page shows this line.
+  say "This machine has no TPM. Go to the machine's display: it shows the recovery key, and waits until someone presses Enter."
   chvt 8 || true
   printf '\n%s\n%s\n\n  %s\n\n%s ' \
     "  This machine has no TPM, so it asks for this recovery key after every restart." \

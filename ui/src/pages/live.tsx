@@ -31,10 +31,13 @@ export function InstallPage() {
 }
 
 function Working({ job }: { job: Job }) {
+  // What the work said last. It also says when it waits for someone at the machine's display.
+  const last = job.log.filter((l) => l.trim()).at(-1)
   return (
     <section class="pn c" role="status">
       <h2>{job.what === 'install' ? 'Installing halOS' : 'Moving models and settings to the drive'}</h2>
       <Bar part={null} label="Working on the drive" />
+      {last && <p class="sm">{last}</p>}
       <p class="mut lead">{job.what === 'install' ? 'This takes a few minutes. Leave the machine on.' : 'Chat and connected apps stop for a moment, and this page may reconnect. Leave the machine on.'} If a screen is connected, look at it: a machine without a TPM chip shows its recovery key there and waits until someone presses Enter.</p>
     </section>
   )
