@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::estimate::{default_value, estimate};
+use crate::estimate::{default_value, estimate_here};
 use crate::models;
 use crate::{Body, Shared};
 
@@ -835,7 +835,7 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     out["settings"] = json!(settings);
     out["modes"] = json!(modes);
     out["npu_models"] = json!(npu);
-    out["estimate"] = estimate(&e, m, &c, memory);
+    out["estimate"] = estimate_here(app, &e, m, &c);
     Ok(out)
 }
 
@@ -857,7 +857,7 @@ pub async fn estimate_route(
         let e = app.engine(&id).map_err(bad)?;
         let c = choice(&e, w).map_err(bad)?;
         let m = c.model.as_deref().and_then(|m| e.model(m).ok());
-        Ok(Json(estimate(&e, m, &c, app.memory_gib())))
+        Ok(Json(estimate_here(&app, &e, m, &c)))
     })
     .await
 }
@@ -935,7 +935,7 @@ pub async fn use_model(
         };
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        let est = estimate(&e, Some(m), &c, app.memory_gib());
+        let est = estimate_here(&app, &e, Some(m), &c);
         if m.format == Format::Native
             && let Some(fix) = est["fix"].as_object()
         {

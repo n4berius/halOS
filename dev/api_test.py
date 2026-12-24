@@ -273,6 +273,10 @@ class Test:
         step("Metrics move")
         n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
         check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+        own = self.admin.api("GET", "/overview")["own"]
+        check(own and 1e6 < own[0]["memory"] < 500e6 and 0 <= own[0]["cpu"] <= 100, f"what halOS uses: {own}")
+        parts = {s["name"]: s["gib"] for s in self.admin.api("GET", "/engines/halogen")["estimate"]["segments"]}
+        check(0 < parts["halOS"] < 0.5 and "System reserve" in parts, f"the memory bar: {parts}")
         step("Speed test")
         # The last reading may still count the chat before.
         wait("the test to start", lambda: self.admin.raw("POST", "/api/speed", {}).status == 200, 20)
@@ -423,6 +427,7 @@ class Test:
         check(ask(sam).status == 200, "without a limit")
         step("What it cost here, and what it would have cost elsewhere")
         sam.api("GET", "/costs", expect=403)
+        check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")
         a.api("POST", "/costs/prices")
         c = a.api("GET", "/costs?range=all")
         m = next(x for x in c["models"] if x["id"] == a.api("GET", "/overview")["engines"][0]["model"]["id"])

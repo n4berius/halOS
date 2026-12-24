@@ -13,6 +13,11 @@ export function tokens(n: number): string {
   if (n >= 1e6) return num(n / 1e6, 1) + ' million'
   return num(n)
 }
+/** Money. Small amounts keep two digits that say something. */
+export function money(n: number, currency: string): string {
+  const digits = !n || Math.abs(n) >= 1 ? 2 : Math.min(6, Math.max(2, 1 - Math.floor(Math.log10(Math.abs(n)))))
+  try { return n.toLocaleString('en-US', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: digits }) } catch { return num(n, digits) + ' ' + currency }
+}
 const plural = (n: number, w: string) => n + ' ' + w + (n === 1 ? '' : 's')
 export function duration(s: number): string {
   if (s < 60) return 'less than a minute'

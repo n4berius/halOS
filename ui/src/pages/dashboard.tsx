@@ -2,9 +2,10 @@ import type { EngineDetail, EngineSummary, History, InstalledModel, Models } fro
 import { Alerts } from '../app'
 import { CHARTS, Chart, historyOf } from '../charts'
 import { Progress, StartStop, use } from '../engine'
-import { bytes, duration } from '../format'
+import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, Wait, left, part } from '../ui'
+import { CostPanel } from './costs'
 import { Tally } from './usage'
 
 export function Dashboard() {
@@ -24,11 +25,28 @@ export function Dashboard() {
           <a class="b" href="#/credentials/keys">Create an API key</a>
         </section>
       <Tally />
+      <CostPanel />
       <Chart def={CHARTS.engine[0]} data={metrics.data} />
       <Chart def={CHARTS.system[0]} data={metrics.data} />
       {/* Memory, power and temperature, where there is room for them. */}
       {[3, 4, 5].map((i) => <div key={i} class="more"><Chart def={CHARTS.system[i]} data={metrics.data} /></div>)}
     </div>
+  )
+}
+
+/** What halOS takes for itself. It is a part of the memory bar above. */
+function Own() {
+  const { overview } = useStore()
+  const parts = overview?.own ?? []
+  if (!parts.length) return null
+  const all = parts.reduce((a, p) => ({ memory: a.memory + p.memory, cpu: a.cpu + p.cpu }), { memory: 0, cpu: 0 })
+  const cpu = (n: number) => (n > 0 && n < 0.1 ? 'under 0.1' : num(n, 1)) + '%'
+  return (
+    <details>
+      <summary>halOS itself uses {bytes(all.memory)} of memory and {cpu(all.cpu)} of the processor</summary>
+      <dl class="own">{parts.map((p) => <div key={p.name}><dt>{p.name}</dt><dd>{bytes(p.memory)}, {cpu(p.cpu)}</dd></div>)}</dl>
+      <p class="mut sm">Measured now, without the engine.</p>
+    </details>
   )
 }
 
@@ -52,6 +70,7 @@ function Status({ e }: { e: EngineSummary }) {
       {data && data.estimate.segments.length > 0 && <>
         <div class="r"><h3>Memory for this model</h3><Fit est={data.estimate} /></div>
         <MemoryMap est={data.estimate} height={64} legend="big" />
+        <Own />
       </>}
     </section>
   )

@@ -25,6 +25,7 @@ mod mail;
 mod models;
 mod network;
 mod newer;
+mod own;
 mod recovery;
 mod shares;
 mod speed;
@@ -346,6 +347,7 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(5), |a| {
         machine::sample(a);
+        own::sample(a);
         updates::note_power(a);
     });
     every(&app, Duration::from_secs(10 * 60), |a| health::look(a));

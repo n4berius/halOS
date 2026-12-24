@@ -381,7 +381,7 @@ pub async fn get(
         let sensor = halos::power::status().watts.is_some() || app.env.dev();
         Ok(Json(json!({
             "settings": s, "since": spent.since, "models": models,
-            "power_since": spent.power_since, "energy": spent.energy, "sensor": sensor,
+            "power_since": spent.power_since, "energy": spent.energy, "sensor": sensor, "days": spent.by_day,
             "list": { "at": list.at, "models": list.models.len(), "error": *lock(&app.costs.error) },
         })))
     })

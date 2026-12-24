@@ -387,6 +387,16 @@ pub struct Spent {
     pub models: Vec<(Named, Sum)>,
     pub power_since: Option<u64>,
     pub energy: Energy,
+    pub by_day: Vec<Day>,
+}
+
+#[derive(Serialize)]
+pub struct Day {
+    /// Since 1970, in UTC.
+    day: u64,
+    energy: Energy,
+    /// By model. An empty id: from before halOS noted it.
+    models: BTreeMap<String, Sum>,
 }
 
 pub fn spent(app: &App, days: Option<u64>) -> Result<Spent> {
@@ -399,6 +409,28 @@ pub fn spent(app: &App, days: Option<u64>) -> Result<Spent> {
                 energy.add(*e);
             }
         }
+        let today = at / DAY_S;
+        let first = (today + 1).saturating_sub(days.unwrap_or(30));
+        let by_day = (first..=today)
+            .map(|day| {
+                let mut left = t.total.days.get(&day).copied().unwrap_or_default();
+                let mut models = BTreeMap::new();
+                for (id, m) in &t.models {
+                    if let Some(s) = m.used.days.get(&day) {
+                        left = left.less(*s);
+                        models.insert(id.clone(), *s);
+                    }
+                }
+                if left.requests > 0 {
+                    models.insert(String::new(), left);
+                }
+                Day {
+                    day,
+                    energy: t.power.days.get(&day).copied().unwrap_or_default(),
+                    models,
+                }
+            })
+            .collect();
         let models = t.models.values();
         let s = Spent {
             since: t.since,
@@ -408,6 +440,7 @@ pub fn spent(app: &App, days: Option<u64>) -> Result<Spent> {
                 .collect(),
             power_since: t.power.since,
             energy,
+            by_day,
         };
         (s, false)
     })

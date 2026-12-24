@@ -2,7 +2,7 @@
 :root {
   --bg: #f1f2f0; --pn: #fff; --ink: #15171b; --mut: #5a5f69; --ln: #dcded9; --ctl: #868b95;
   --halo: #2456e6; --ac: #1f4ad6; --acs: #e6ecff; --btn: #1f4ad6; --btnh: #1839ac;
-  --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --fr: #e3e5e1;
+  --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --s6: #c9356f; --fr: #e3e5e1;
   --ok: #0b6b2b; --okb: #dcf3e2; --wa: #7a4a00; --wab: #fdecc8; --er: #a81f22; --erb: #fde2e1;
   --side: #15171b; --side-hover: #25282e; --side-text: #c4c8d0; --code: #15171b; --code-text: #dfe2e8;
   --gap: 16px; --gap-page: 22px; --pad: 22px; --radius: 12px; --radius-s: 8px; --tap: 44px;
@@ -12,7 +12,7 @@
 :root.dark {
   --bg: #101114; --pn: #1b1d21; --ink: #eef0f3; --mut: #a7adb8; --ln: #32353c; --ctl: #868b95;
   --halo: #7d9bff; --ac: #8ba8ff; --acs: #232d4d;
-  --s1: #4b7bff; --s5: #6d737e; --fr: #2b2e34;
+  --s1: #4b7bff; --s5: #6d737e; --s6: #e0588c; --fr: #2b2e34;
   --ok: #7fdc98; --okb: #17351f; --wa: #ffcf7a; --wab: #3d2d0d; --er: #ff9d99; --erb: #451b1c;
   color-scheme: dark;
 }
@@ -133,7 +133,7 @@ input[type="file"].in { padding: 8px; }
 .bar.any div { width: 35% !important; animation: slide 1.6s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .map { display: flex; gap: 2px; border-radius: 10px; overflow: hidden; }
-.map > div { min-width: 2px; }
+.map > div { min-width: 3px; }
 .key { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 
 .tw { overflow-x: auto; position: relative; }
@@ -149,6 +149,10 @@ input[type="file"].in { padding: 8px; }
 .tally > :first-child { grid-column: 1 / -1; }
 .tally dt { color: var(--mut); }
 .tally dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.own { margin: 4px 0; display: grid; gap: 6px; }
+.own > div { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: space-between; }
+.own dd { margin: 0; font-variant-numeric: tabular-nums; }
+.tally p { margin: 2px 0 0; }
 .tally dd.big { font-size: clamp(28px, 3vw, 40px); }
 .narrow { display: none; }
 .narrow span { flex: none; }

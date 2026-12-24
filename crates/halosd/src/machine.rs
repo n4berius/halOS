@@ -629,6 +629,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
+            "own": if admin { crate::own::parts(&app) } else { vec![] },
             "restarting": halos::update::restarting(),
             "version": env!("CARGO_PKG_VERSION"),
         })))
