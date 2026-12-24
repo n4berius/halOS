@@ -68,6 +68,8 @@ pub struct Web {
     /// When each person last signed in here.
     pub last_login: BTreeMap<String, u64>,
     pub autosave: Option<crate::autosave::Plan>,
+    /// Whether security patches of halOS install by themselves, at night.
+    pub auto_patches: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -143,6 +143,7 @@ fn routes(app: Shared) -> Router {
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
+        .route("/updates/patches", put(updates::set_patches))
         .route("/updates/{id}/install", post(updates::install))
         .route("/updates/{id}/back", post(updates::back))
         .route("/updates/{id}/cancel", post(updates::cancel))
@@ -355,7 +356,12 @@ async fn main() -> Result<()> {
         // Not at once: the network may not be up yet.
         let wait = if a.env.dev() { 1 } else { 45 };
         std::thread::sleep(Duration::from_secs(wait));
-        for r in [updates::look(a), loom::look(a), newer::look(a)] {
+        for r in [
+            updates::look(a),
+            updates::install_patch(a),
+            loom::look(a),
+            newer::look(a),
+        ] {
             if let Err(e) = r {
                 eprintln!("halosd: {e:#}");
             }

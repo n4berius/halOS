@@ -453,11 +453,20 @@ pub fn alerts(app: &App) -> Vec<Value> {
         }
     }
     for (id, name, version) in updates::news(app) {
+        let patch = id == "halos" && updates::is_patch(&version, halos::version());
         add(
             format!("update-{id}-{version}"),
             "info",
-            format!("{name} {version} is out"),
-            "See what's new and choose when to restart.".into(),
+            if patch {
+                format!("Security patch {version} is out")
+            } else {
+                format!("{name} {version} is out")
+            },
+            if patch {
+                "It brings Fedora's security fixes to halOS, and changes nothing else.".into()
+            } else {
+                "See what's new and choose when to restart.".into()
+            },
             "/system/updates",
         );
     }
