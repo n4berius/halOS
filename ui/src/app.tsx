@@ -3,7 +3,7 @@ import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, theEngine, useGet, useRoute, useStore } from './store'
 import { useTheme } from './theme'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
 import { Account } from './pages/account'
@@ -141,7 +141,8 @@ function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
-  const pages = isAdmin() ? ADMIN : USER
+  // Only an admin can switch models, so a user gets Music & sounds while one that makes audio is chosen.
+  const pages = isAdmin() ? ADMIN : USER.filter((p) => p !== SOUNDS || theEngine(s.overview)?.model?.makes)
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name

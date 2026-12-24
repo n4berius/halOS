@@ -134,7 +134,6 @@ export function Sounds() {
   return (
     <>
       {!makes && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it.</p>}
-      {!makes && !isAdmin() && <section class="pn c"><p>No model for music or sound effects is running. Ask an admin to switch to one.</p></section>}
       {makes && !ready && <section class="pn c">
         <h2>{e!.model!.name} isn’t ready</h2>
         {['installing', 'starting'].includes(e!.state) ? <Progress e={e!} /> : <p class="mut">{e!.message || 'The engine is stopped.'} {isAdmin() && <a href="#/engines">Open Engines</a>}</p>}
