@@ -4,7 +4,7 @@ import { api, get, type EngineSummary, type Models, type SavedChat } from '../ap
 import { Progress, start, use, wakeTime } from '../engine'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
-import { activeJobs, ask, explain, go, isAdmin, say, signedOut, theEngine, useGet, useStore } from '../store'
+import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Copy, RemovedBanner, Wait, left, part } from '../ui'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
@@ -31,12 +31,16 @@ const redraw = () => { if (!queued) { queued = true; setTimeout(() => { queued =
 
 // A message being written stays when the page loads again, as it does after an update of halOS.
 const KEPT = 'unsent'
-addEventListener('pagehide', () => {
+function keepUnsent() {
   if (!talk.draft && !talk.images.length) return
   const { owner, id, draft, images } = talk
   try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images })) }
   catch { try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images: [] })) } catch { /* private window */ } }
-})
+}
+addEventListener('pagehide', keepUnsent)
+// Signing out ends the reply being written and takes the conversation off the page, also when the chat isn't on
+// screen: the next person at this tab must not get it. A message being written waits for its writer.
+leaving.add(() => { keepUnsent(); clear(); talk.draft = ''; talk.images = []; talk.owner = '' })
 async function unsent(owner: string) {
   let kept: { owner: string; id: string; draft: string; images: string[] }
   try { kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); sessionStorage.removeItem(KEPT) } catch { return }
@@ -114,7 +118,11 @@ async function answer(model: string, earlier = NONE) {
     if (!me.text && !me.thinking) me.error = 'The model sent an empty reply.'
   } catch (e) {
     if (abort.signal.aborted) me.stopped = true
-    else me.error = e instanceof TypeError ? 'The connection to halOS was lost.' : (e as Error).message
+    else {
+      me.error = e instanceof TypeError ? 'The connection to halOS was lost.' : (e as Error).message
+      // Nobody reads the rest, so the engine can stop writing it.
+      abort.abort()
+    }
   }
   if (!me.count && earlier !== NONE) me.count = { ...earlier, used: 0 }
   if (talk.abort === abort) talk.abort = null
@@ -129,7 +137,7 @@ const deleted = new Set<string>()
 
 /** A reply can end after another chat was opened, this one was deleted, or someone else signed in. */
 async function save(c: { id: string; owner: string; list: Message[] }) {
-  if (deleted.has(c.id) || c.owner !== talk.owner) return
+  if (deleted.has(c.id) || c.owner !== talk.owner || c.owner !== state.session?.user?.name) return
   const first = c.list[0]
   try {
     await api('PUT', '/chats/' + c.id, { title: first.text.replace(/\s+/g, ' ').slice(0, 80) || 'A picture', messages: c.list })

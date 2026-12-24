@@ -258,6 +258,30 @@ async function main() {
       await button(page, 'Back to chat').click()
     })
 
+    if (!MOCK) await step('A reply that breaks off is ended at the engine too, and a chat that can\'t be saved says why', async () => {
+      // An engine that writes a few words, then an error, and never closes the connection.
+      await page.evaluate(() => {
+        const real = window.fetch
+        window.fetch = (url, how) => {
+          if (!String(url).startsWith('/v1/')) return real(url, how)
+          window.ended = false
+          how.signal.addEventListener('abort', () => { window.ended = true })
+          const line = (d) => new TextEncoder().encode('data: ' + JSON.stringify(d) + '\n\n')
+          return Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(line({ choices: [{ delta: { content: 'Half a' } }] })); c.enqueue(line({ error: { message: 'The engine ran out of memory.' } })) } })))
+        }
+      })
+      const refuse = (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":"That is too much to send at once."}' }) : r.continue()
+      await page.route('**/api/chats/*', refuse)
+      await at.message(page).fill('Break off')
+      await at.send(page).click()
+      await visible(at.reply(page).getByText('The engine ran out of memory.'))
+      await until('the page to end the reply at the engine', 5, () => page.evaluate(() => window.ended))
+      await visible(page.getByRole('alert').filter({ hasText: 'This chat isn’t saved. That is too much to send at once.' }))
+      await page.unroute('**/api/chats/*', refuse)
+      await page.reload() // the real engine again
+      await visible(at.message(page))
+    })
+
     await step('On a phone: the message box stays above the keyboard, and only the messages scroll', async () => {
       const size = page.viewportSize()
       await page.setViewportSize({ width: 360, height: 740 })
@@ -659,6 +683,45 @@ async function main() {
       check(pages.join() === 'Chat,Connect an app,My access', 'A user should see only Chat, Connect an app and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
       if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
+    })
+
+    if (!MOCK) await step('Sign out in the middle of a reply: it ends, and the next person doesn\'t get the chat', async () => {
+      // An engine that goes on writing until the test says so.
+      await page.evaluate(() => {
+        const real = window.fetch
+        window.fetch = (url, how) => {
+          if (!String(url).startsWith('/v1/')) return real(url, how)
+          window.reply = how.signal
+          const line = new TextEncoder().encode('data: ' + JSON.stringify({ choices: [{ delta: { content: 'And then ' } }] }) + '\n\n')
+          return Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(line); window.finish = () => { try { c.enqueue(line); c.close() } catch { /* ended by the page */ } } } })))
+        }
+      })
+      await at.message(page).fill('Tell me more')
+      await at.send(page).click()
+      await visible(at.reply(page).getByText('And then'))
+      // On another page, where the chat isn't on screen, so only signing out can end it.
+      await at.nav(page, 'My access').click()
+      await at.account(page).click()
+      await at.signOut(page).click()
+      await visible(at.signIn(page)) // not the title: My access has a heading with these words too
+      await until('the reply to end with its reader\'s session', 5, () => page.evaluate(() => window.reply.aborted))
+      await page.goto(base + '/#/dashboard')
+      await at.name(page).fill('halos_admin')
+      await at.password(page).fill(PASSWORD)
+      await at.signIn(page).click()
+      await visible(at.title(page, 'Dashboard'))
+      // The end of the reply is when the page would save the chat, now for the one who is signed in.
+      const saved = []
+      const see = (r) => { if (r.method() === 'PUT' && r.url().includes('/api/chats/')) saved.push(r.url()) }
+      page.on('request', see)
+      await page.evaluate(() => { window.finish(); return fetch('/api/overview').then(() => new Promise((r) => setTimeout(r, 300))) })
+      page.off('request', see)
+      const chats = await page.evaluate(() => fetch('/api/chats').then((r) => r.json()))
+      check(!saved.length && !chats.some((c) => c.title === 'Hello, I am Sam'), 'Sam\'s chat is now among the admin\'s: ' + JSON.stringify(chats))
+      await page.reload() // the real engine again
+      await at.nav(page, 'Chat').click()
+      await visible(at.message(page))
+      check(await page.locator('.msg').count() === 0, 'The admin sees what Sam wrote')
     })
 
     if (own) {
