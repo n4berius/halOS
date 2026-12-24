@@ -21,9 +21,9 @@ on:
 
 permissions: {}
 
-# A newer patch takes the place of one that still waits for its approval.
+# A newer patch that passed takes the place of one that still waits for its approval.
 concurrency:
-  group: release-${{ github.event_name == 'workflow_run' && 'patch' || github.run_id }}
+  group: release-${{ github.event.workflow_run.conclusion == 'success' && 'patch' || github.run_id }}
   cancel-in-progress: true
 
 env:
