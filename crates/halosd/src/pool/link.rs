@@ -23,7 +23,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::server::TlsStream;
 
-use super::{Lead, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock, tls};
+use super::{
+    Lead, NAME_HEADER, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock, tidy_name,
+    tls,
+};
 use crate::app::{Answer, App, Fail, blocking, refuse};
 use crate::{Body, Shared};
 
@@ -276,6 +279,29 @@ async fn only_lead(
         );
     }
     *lock(&app.pool.moved) = None;
+    let name = req
+        .headers()
+        .get(NAME_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(tidy_name)
+        .filter(|n| !n.is_empty() && *n != lead.name);
+    if let Some(name) = name
+        && app.env.open()
+    {
+        let done = app.clone();
+        let saved = blocking(move || {
+            change(&done, |k| {
+                if let Some(l) = k.lead.as_mut().filter(|l| l.cert == lead.cert) {
+                    l.name = name;
+                }
+                Ok(())
+            })
+        })
+        .await;
+        if let Err(e) = saved {
+            eprintln!("halosd: can't write down the lead's new name: {}", e.1);
+        }
+    }
     req.extensions_mut().insert(FromLead);
     Ok(next.run(req).await)
 }

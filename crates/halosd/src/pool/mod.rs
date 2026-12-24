@@ -13,7 +13,7 @@ mod tls;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -71,7 +71,13 @@ struct Worker {
     id: String,
     name: String,
     address: String,
+    /// The IP address it last answered at, for when its name stops working.
+    #[serde(default)]
+    last_ip: Option<SocketAddr>,
 }
+
+/// The lead says its name with each look, so that a worker shows it after a rename.
+const NAME_HEADER: &str = "x-halos-name";
 
 /// The most different models one worker is counted under, between two starts of halOS.
 const MODELS: usize = 50;
@@ -310,14 +316,68 @@ async fn small(mut r: reqwest::Response) -> Result<Vec<u8>> {
     Ok(all)
 }
 
-async fn ask_status(client: &reqwest::Client, address: &str) -> Result<Status> {
+/// The status, and the IP address that gave it.
+async fn ask_status(
+    client: &reqwest::Client,
+    address: &str,
+) -> Result<(Status, Option<SocketAddr>)> {
     let r = client
         .get(format!("{}/link/status", base(address)))
+        .header(NAME_HEADER, crate::machine::hostname())
         .timeout(Duration::from_secs(4))
         .send()
         .await?
         .error_for_status()?;
-    Ok(serde_json::from_slice(&small(r).await?)?)
+    let from = r.remote_addr();
+    Ok((serde_json::from_slice(&small(r).await?)?, from))
+}
+
+/// A machine's name, as far as it may be shown and written down.
+fn tidy_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
+        .take(63)
+        .collect()
+}
+
+/// The new address of a machine that was added by its own name ("halos-2" or "halos-2.local") and
+/// is now called something else. None: the address isn't such a name, or the name is unchanged.
+fn renamed(address: &str, now: &str) -> Option<String> {
+    let (host, port) = address.rsplit_once(':')?;
+    let local = host.strip_suffix(".local");
+    let name = local.unwrap_or(host);
+    if now.is_empty() || name.contains(['.', ':', '[']) || name.eq_ignore_ascii_case(now) {
+        return None;
+    }
+    let end = if local.is_some() { ".local" } else { "" };
+    Some(format!("{now}{end}:{port}"))
+}
+
+/// Asks a worker how it is. A rename changes its name at once, so when its address stops answering
+/// it is also asked at the IP address it last had. Only its own certificate is accepted there.
+async fn find(client: &reqwest::Client, w: &Worker) -> Option<(Status, Worker)> {
+    let mut now = w.clone();
+    let (status, from) = match ask_status(client, &w.address).await {
+        Ok((status, from)) => (cleaned(status), from),
+        Err(_) => {
+            let ip = w.last_ip?;
+            let (status, from) = ask_status(client, &ip.to_string()).await.ok()?;
+            let status = cleaned(status);
+            // Same name as before: the address is kept, and tried again next time.
+            let new = renamed(&w.address, &tidy_name(&status.hostname))?;
+            now.address = match ask_status(client, &new).await {
+                Ok(_) => new,
+                Err(_) => ip.to_string(),
+            };
+            (status, from)
+        }
+    };
+    let name = tidy_name(&status.hostname);
+    if !name.is_empty() {
+        now.name = name;
+    }
+    now.last_ip = from.or(now.last_ip);
+    Some((status, now))
 }
 
 /// A worker is trusted with prompts, but not with what the lead writes down.
@@ -344,7 +404,29 @@ async fn look_at(app: Shared, w: Worker) {
     let Ok(client) = client_for(&app, &w) else {
         return;
     };
-    let status = ask_status(&client, &w.address).await.ok().map(cleaned);
+    let found = find(&client, &w).await;
+    if let Some((_, now)) = &found
+        && (&now.name, &now.address, now.last_ip) != (&w.name, &w.address, w.last_ip)
+        && app.env.open()
+    {
+        let (done, was, now) = (app.clone(), w.clone(), now.clone());
+        let saved = blocking(move || {
+            change(&done, |k| {
+                // Not if its address was changed in the meantime.
+                for old in k.workers.iter_mut() {
+                    if old.id == was.id && old.address == was.address {
+                        *old = now.clone();
+                    }
+                }
+                Ok(())
+            })
+        })
+        .await;
+        if let Err(e) = saved {
+            eprintln!("halosd: can't write down a worker's new name: {}", e.1);
+        }
+    }
+    let status = found.map(|(status, _)| status);
     let burnt = {
         let mut seen = lock(&app.pool.seen);
         let Some(s) = seen.get_mut(&w.id) else {
@@ -577,17 +659,12 @@ async fn pair(app: &Shared, address: &str, typed: &str) -> Answer<Worker> {
     {
         return Err(wrong());
     }
-    let name: String = v["name"]
-        .as_str()
-        .unwrap_or("worker")
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
-        .take(63)
-        .collect();
+    let name = tidy_name(v["name"].as_str().unwrap_or("worker"));
     Ok(Worker {
         id: worker_cert,
         name,
         address: address.into(),
+        last_ip: None,
     })
 }
 
@@ -738,6 +815,7 @@ pub async fn move_worker(
         return refuse(StatusCode::BAD_REQUEST, "Give the other machine's address.");
     };
     w.address = to;
+    w.last_ip = None;
     let client = client_for(&app, &w)?;
     if ask_status(&client, &w.address).await.is_err() {
         return refuse(StatusCode::BAD_REQUEST, "That worker doesn't answer there.");
@@ -748,6 +826,7 @@ pub async fn move_worker(
         change(&done, |k| {
             for old in k.workers.iter_mut().filter(|o| o.id == moved.id) {
                 old.address = moved.address.clone();
+                old.last_ip = None;
             }
             Ok(())
         })
@@ -824,6 +903,21 @@ fn worker_models(app: &App) -> BTreeMap<String, ()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_machine_s_own_name_follows_a_rename() {
+        let to = |address: &str| renamed(address, "attic");
+        assert_eq!(
+            to("halos-2.local:8737").as_deref(),
+            Some("attic.local:8737")
+        );
+        assert_eq!(to("halos-2:9000").as_deref(), Some("attic:9000"));
+        assert_eq!(to("Attic.local:8737"), None);
+        assert_eq!(to("192.168.1.20:8737"), None);
+        assert_eq!(to("[fd00::2]:8737"), None);
+        assert_eq!(to("gpu.example.com:8737"), None);
+        assert_eq!(renamed("halos-2.local:8737", ""), None);
+    }
 
     #[test]
     fn an_address_is_a_host_and_maybe_a_port() {

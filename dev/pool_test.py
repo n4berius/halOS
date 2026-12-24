@@ -9,6 +9,7 @@ It stops at the first failure, and exits 0 only when every step passed.
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -65,7 +66,8 @@ def main():
         engines_on(free_port(), os.path.join(tmp, "engines"))
         worker_env = {"HALOS_DEV_DIR": os.path.join(tmp, "worker"), "HALOS_LISTEN_LINK": f"127.0.0.1:{link}", "HALOS_ENGINES_DIR": os.path.join(tmp, "engines")}
         step("Start two halOS")
-        lr = Run(HALOS_LISTEN_LINK=f"127.0.0.1:{free_port()}")
+        lead_env = {"HALOS_DEV_DIR": os.path.join(tmp, "lead"), "HALOS_LISTEN_LINK": f"127.0.0.1:{free_port()}"}
+        lr = Run(**lead_env)
         runs.append(lr)
         wr = Run(**worker_env)
         runs.append(wr)
@@ -160,6 +162,7 @@ def main():
         with open(kept) as f:
             d = json.load(f)
         d["lead"]["address"] = "127.0.0.9"
+        d["lead"]["name"] = "an-old-name"
         with open(kept, "w") as f:
             json.dump(d, f)
         wr = Run(**worker_env)
@@ -172,6 +175,7 @@ def main():
         worker.api("POST", "/pool/allow", {"address": "10.0.0.1"}, expect=409)
         worker.api("POST", "/pool/allow", {"address": moved["new_address"]})
         wait("the lead to get through", lambda: lead.api("GET", "/pool")["workers"][0]["online"], 30)
+        wait("the lead's name", lambda: worker.api("GET", "/pool")["works_for"] == socket.gethostname(), 30)
 
         lead.api("POST", on(f"engines/{pick['engine']}/start"), {})
         wait("its model", lambda: lead.api("GET", "/pool")["workers"][0]["state"] == "running", 90)
@@ -179,6 +183,23 @@ def main():
         step("A new address for the worker is taken only if the worker answers there")
         lead.api("PUT", f"/pool/workers/{id_}", {"address": f"127.0.0.1:{free_port()}"}, expect=400)
         lead.api("PUT", f"/pool/workers/{id_}", {"address": address})
+
+        step("A worker that was renamed is found at the address it last had")
+        lr.stop()
+        kept = os.path.join(tmp, "lead", "state", "link.json")
+        with open(kept) as f:
+            d = json.load(f)
+        check(d["workers"][0]["last_ip"] == address, f"the lead wrote down {d['workers'][0]}")
+        d["workers"][0].update(name="an-old-name", address=f"an-old-name.local:{link}")
+        with open(kept, "w") as f:
+            json.dump(d, f)
+        lr = Run(**lead_env)
+        runs.append(lr)
+        lr.start()
+        lead = Client(lr.base)
+        lead.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+        found = wait("the worker", lambda: (x := lead.api("GET", "/pool")["workers"][0])["online"] and x, 60)
+        check(found["name"] == socket.gethostname() and "an-old-name" not in found["address"], f"{found}")
 
         step("It leaves, with its password")
         worker.api("POST", "/pool/leave", {"password": "not this one"}, expect=(400, 401, 403))
