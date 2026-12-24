@@ -11,10 +11,12 @@ const again = async () => setSession(await get<Session>('/session'))
 const STATES: Record<string, string> = { running: 'Ready', asleep: 'Asleep', starting: 'Starting', installing: 'Installing', stopped: 'Stopped', failed: 'Failed', not_set_up: 'Not set up' }
 
 export function MachinesPage() {
+  const { overview } = useStore()
   const { data, error, reload } = useGet<Pool>('/pool', '', 3000)
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState('')
   if (!data) return <Wait error={error} retry={reload} />
+  const engine = (id: string | null) => overview?.engines.find((e) => e.id === id)?.name ?? id
   const managed = data.workers.find((w) => w.id === open)
   return (
     <div class="flow">
@@ -22,17 +24,17 @@ export function MachinesPage() {
         <div class="r"><h2 class="fill">Workers</h2><button type="button" class="b p" onClick={() => setAdding(true)}>Add a machine</button></div>
         <p class="mut">Apps and chat keep using this machine's address. A request goes to a machine that runs the model it asks for.</p>
       <p class="note">For advanced use: every prompt and reply passes through this machine, which can cost a little bandwidth. Giving each machine a fixed address in your router keeps them linked.</p>
-        {!data.workers.length ? <p class="mut">No workers yet.</p> : <ul class="rows">
-          {data.workers.map((w) => <li key={w.id} class="r">
+        {!data.workers.length ? <p class="mut">No workers yet.</p> : <div class="rows">
+          {data.workers.map((w) => <div key={w.id} class="r">
             <div class="fill">
               <b>{w.name}</b> <span class="mut sm">{w.address}</span>
-              <div>{w.model ? w.model + ' · ' + w.engine : 'No model yet'}</div>
+              <div>{w.model ? w.model + ' · ' + engine(w.engine) : 'No model yet'}</div>
               <div class="mut sm">{!w.online ? 'Its model is not available until it is back' : [w.requests ? w.requests + ' requests now' : 'idle', w.watts != null && Math.round(w.watts) + ' W', 'halOS ' + w.version].filter(Boolean).join(' · ')}</div>
             </div>
             {!w.online ? <Chip kind="er">No answer</Chip> : w.needs_update ? <Chip kind="wa">Needs an update</Chip> : <Chip kind={w.state === 'running' ? 'ok' : ''}>{STATES[w.state] ?? w.state}</Chip>}
             <button type="button" class="b" aria-label={'Manage ' + w.name} onClick={() => setOpen(w.id)}>Manage</button>
-          </li>)}
-        </ul>}
+          </div>)}
+        </div>}
       </section>
       {adding && <Add close={() => setAdding(false)} added={reload} />}
       {managed && <Manage w={managed} close={() => setOpen('')} removed={async () => { setOpen(''); await reload() }} />}
@@ -78,20 +80,20 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
       {p.w.online && (!models ? <Wait error={error} retry={reload} /> : <>
         <h3>Models on {p.w.name}</h3>
         {!models.installed.some((m) => m.kind === 'main') && <p class="mut">None yet.</p>}
-        <ul class="rows">
-          {models.installed.filter((m) => m.kind === 'main').map((m) => <li key={m.id} class="r">
+        <div class="rows">
+          {models.installed.filter((m) => m.kind === 'main').map((m) => <div key={m.id} class="r">
             <span class="fill">{m.name} <span class="mut sm">{bytes(m.size)}</span></span>
             {m.in_use ? <Chip kind="ok">Chosen</Chip> : m.engine && <Btn label={'Use ' + m.name} run={() => use(m.engine!, m.id)}>Use</Btn>}
             {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + ' on ' + p.w.name + '?', text: `This frees ${bytes(m.size)}.`, ok: 'Delete', danger: true, run: async () => { await del(on('models/' + encodeURIComponent(m.id))); await reload() } })}>Delete</button>}
-          </li>)}
-        </ul>
+          </div>)}
+        </div>
         <h3>Download</h3>
-        <ul class="rows">
-          {models.recommended.filter((m) => m.state === 'available' || m.state === 'downloading').map((m) => <li key={m.id} class="r">
+        <div class="rows">
+          {models.recommended.filter((m) => m.state === 'available' || m.state === 'downloading').map((m) => <div key={m.id} class="r">
             <span class="fill">{m.name} <span class="mut sm">{bytes(m.download)}</span></span>
             {m.state === 'downloading' ? <Chip kind="in2">Downloading</Chip> : m.terms ? <span class="mut sm">Accept its terms on that machine</span> : <Btn label={'Download ' + m.name} run={() => fetch(m.id, m.repo, m.refusals_removed)}>Download</Btn>}
-          </li>)}
-        </ul>
+          </div>)}
+        </div>
         {p.w.engine && <div class="r">
           {p.w.state === 'stopped' || p.w.state === 'failed'
             ? <Btn run={() => post(on(`engines/${p.w.engine}/start`))}>Start the engine</Btn>
