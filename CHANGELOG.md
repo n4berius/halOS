@@ -11,6 +11,7 @@
 - Limits from before stay as they are. After going back to an older version, a weekly limit holds there as about the same amount for a month, without the 5 hours.
 - Tests your machine with one button, under System, Self-test: chat, power readings, drives, sleep and sound. It says in plain words what works, puts everything back, and gives you the result to copy.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
+- Dresses up a little on a few days of the year, such as New Year: the logo's halo, a greeting, and some snow or confetti in the menu. Turn it off under Account.
 
 ## 0.0.9
 

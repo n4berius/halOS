@@ -713,6 +713,23 @@ async function main() {
       await shot('refusals-dashboard')
     })
 
+    await step('Seasonal touches: there on New Year, gone with the switch, and none on another day', async () => {
+      const other = await (await browser.newContext({ storageState: await page.context().storageState() })).newPage()
+      await other.clock.setFixedTime(new Date(2027, 0, 1, 12))
+      await other.goto(base + '/#/dashboard')
+      await visible(other.getByText('Happy New Year'))
+      await button(other, 'Account').click()
+      await other.getByRole('switch', { name: 'Seasonal touches' }).click()
+      await other.getByText('Happy New Year').waitFor({ state: 'detached' })
+      check(await other.locator('.fall').count() === 0, 'Something still falls')
+      await other.getByRole('switch', { name: 'Seasonal touches' }).click()
+      await visible(other.getByText('Happy New Year'))
+      await other.clock.setFixedTime(new Date(2027, 6, 1, 12))
+      await other.reload()
+      await visible(button(other, 'Account'))
+      check(await other.locator('.fall, .greet').count() === 0, 'An ordinary day is dressed up')
+      await other.context().close()
+    })
     await step('Add a user and sign in as them', async () => {
       await page.goto(base + '/#/credentials/users')
       await at.addUser(page).click()
