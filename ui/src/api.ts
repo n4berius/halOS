@@ -405,7 +405,8 @@ export interface User {
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
-// PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}
+// PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)
+// A person can have 50 keys: then POST answers 409.
 // Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota
 export interface Limit { tokens: number; every: 'day' | 'month' | 'total' }
 export interface UsedLimit extends Limit { used: number; resets: number | null /* when it starts again */ }
@@ -420,6 +421,7 @@ export interface Key {
   last_used: number | null
   expires: number | null // null: never
   limit: UsedLimit | null
+  limit_by_admin: boolean // an admin chose the limit: only an admin can revoke the key
   tokens_month: number
 }
 // GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
@@ -546,12 +548,12 @@ export interface History {
 
 import { checked } from './path'
 
-export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message) }
 // halosd changes something for a signed-in browser only when the request has this header: pages of
 // other sites can't send it. Everything but GET needs it, under /api and, with the cookie, under /v1.
 export const OWN = { 'x-halos': '1' }
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message) }
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   // A path that could lead elsewhere is never asked for. It counts as a place halOS doesn't have.

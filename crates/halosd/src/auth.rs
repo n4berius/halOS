@@ -24,8 +24,8 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
 use crate::factors::{self, Factors};
-use crate::usage::Limit;
 use crate::tries::{self, Turn};
+use crate::usage::Limit;
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
@@ -33,6 +33,8 @@ const COOKIE: &str = "halos_session";
 const SESSION_S: u64 = 30 * 86400;
 /// Sign-ins without a password that are kept.
 const MOST_OPEN: usize = 200;
+/// Keys one person can have.
+const MOST_KEYS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -114,6 +116,14 @@ pub struct Key {
     pub expires: Option<u64>,
     #[serde(default)]
     pub limit: Option<Limit>,
+    /// An admin chose the limit, so the key's owner can't get rid of it with the key. Keys from
+    /// before halOS kept this count as an admin's.
+    #[serde(default = "yes")]
+    pub limit_by_admin: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -836,7 +846,9 @@ pub async fn login(
                 }
             },
         );
-    }
+    };
+    // Wrong codes have a count of their own. See factors::code_is.
+    turn.right();
     let code = b.code.unwrap_or_default();
     let (a, name) = (app.clone(), b.name.clone());
     if blocking(move || Ok(factors::read(&a, &name)?.wants_code())).await? {
@@ -850,9 +862,7 @@ pub async fn login(
                 "That code isn't right. Each one works once and for about a minute.",
             );
         }
-    };
-    // Wrong codes have a count of their own. See factors::code_is.
-    turn.right();
+    }
     blocking(move || sign_in(&app, &b.name)).await
 }
 
@@ -872,14 +882,6 @@ pub struct Unlock {
     key: String,
 }
 
-pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
-    blocking(move || {
-        let mut turn = unlock_turn(&UNLOCKING, Instant::now())?;
-        let opened = open_with(&app, &b.key);
-        *turn = Some(Instant::now());
-        opened
-    })
-    .await
 /// How long after one try of a recovery key the next may come.
 const UNLOCK_EVERY: Duration = Duration::from_secs(2);
 /// Held during a try, with the time the last one ended.
@@ -906,6 +908,23 @@ fn unlock_turn(
     }
 }
 
+pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
+    blocking(move || {
+        let mut turn = unlock_turn(&UNLOCKING, Instant::now())?;
+        let opened = open_with(&app, &b.key);
+        *turn = Some(Instant::now());
+        opened
+    })
+    .await
+}
+
+fn open_with(app: &Arc<App>, key: &str) -> Answer<Json<Value>> {
+    if !app.env.open() {
+        halos::vault::open_with_key(key).map_err(bad)?;
+    }
+    crate::jobs::load(app);
+    crate::https::load(app)?;
+    Ok(Json(session_json(app, None)))
 }
 
 fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
@@ -918,15 +937,6 @@ fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
     app.change_web(|w| {
         if name == ADMIN {
             w.admin = Some(hash);
-fn open_with(app: &Arc<App>, key: &str) -> Answer<Json<Value>> {
-    if !app.env.open() {
-        halos::vault::open_with_key(key).map_err(bad)?;
-    }
-    crate::jobs::load(app);
-    crate::https::load(app)?;
-    Ok(Json(session_json(app, None)))
-}
-
         } else if let Some(u) = w.users.get_mut(name) {
             u.password = hash;
         } else {
@@ -1068,6 +1078,13 @@ pub async fn change_user(
                 "The main admin always stays an admin.",
             );
         }
+        // It is the machine's own password too, for its display and SSH.
+        if name == ADMIN && b.password.is_some() {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "Only halos_admin can change its own password, on its own page or at the machine's display.",
+            );
+        }
         if let Some(Some(l)) = &b.limit {
             l.check()?;
         }
@@ -1141,16 +1158,10 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
     };
     json!({
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
-        // It is the machine's own password too, for its display and SSH.
-        if name == ADMIN && b.password.is_some() {
-            return refuse(
-                StatusCode::FORBIDDEN,
-                "Only halos_admin can change its own password, on its own page or at the machine's display.",
-            );
-        }
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
         "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit),
+        "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
 }
 
@@ -1230,12 +1241,22 @@ pub async fn add_key(
         last_used: None,
         expires: b.expires,
         limit: b.limit,
+        limit_by_admin: me.role == Role::Admin,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 format!("There is no user {}.", key.owner),
+            );
+        }
+        if w.keys.iter().filter(|k| k.owner == key.owner).count() >= MOST_KEYS {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} has {MOST_KEYS} keys already. Revoke one that isn't used any more first.",
+                    key.owner
+                ),
             );
         }
         w.keys.push(key.clone());
@@ -1266,6 +1287,7 @@ pub async fn change_key(
             return refuse(StatusCode::NOT_FOUND, "That key was removed already.");
         };
         k.limit = b.limit;
+        k.limit_by_admin = true;
         Ok(Json(json!({})))
     })
 }
@@ -1276,12 +1298,19 @@ pub async fn remove_key(
     Path(id): Path<String>,
 ) -> Answer<Json<Value>> {
     app.change_web(|w| {
-        let before = w.keys.len();
-        w.keys
-            .retain(|k| k.id != id || (me.role != Role::Admin && k.owner != me.name));
-        if w.keys.len() == before {
+        let admin = me.role == Role::Admin;
+        let mine = |k: &&Key| k.id == id && (admin || k.owner == me.name);
+        let Some(k) = w.keys.iter().find(mine) else {
             return refuse(StatusCode::NOT_FOUND, "That key is gone already.");
+        };
+        // Or a new key without the limit would take its place.
+        if !admin && k.limit.is_some() && k.limit_by_admin {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "An admin put a limit on this key, so only an admin can revoke it. Ask one of them.",
+            );
         }
+        w.keys.retain(|k| k.id != id);
         w.usage.remove(&format!("key:{id}"));
         Ok(())
     })?;
@@ -1374,6 +1403,19 @@ mod tests {
     }
 
     #[test]
+    fn a_recovery_key_is_tried_one_at_a_time_with_a_pause() {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+        let start = Instant::now();
+        let mut first = unlock_turn(&LAST, start).ok().unwrap();
+        let busy = unlock_turn(&LAST, start).err().unwrap();
+        assert_eq!(busy.0, StatusCode::TOO_MANY_REQUESTS);
+        *first = Some(start);
+        drop(first);
+        assert!(unlock_turn(&LAST, start + Duration::from_secs(1)).is_err());
+        assert!(unlock_turn(&LAST, start + UNLOCK_EVERY).is_ok());
+    }
+
+    #[test]
     fn a_website_cannot_pose_as_a_halos_without_a_password() {
         let from = |host: &str| {
             let mut m = HeaderMap::new();
@@ -1397,17 +1439,12 @@ mod tests {
             assert!(!from(bad), "{bad}");
         }
     }
-}
-    #[test]
-    fn a_recovery_key_is_tried_one_at_a_time_with_a_pause() {
-        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-        let start = Instant::now();
-        let mut first = unlock_turn(&LAST, start).ok().unwrap();
-        let busy = unlock_turn(&LAST, start).err().unwrap();
-        assert_eq!(busy.0, StatusCode::TOO_MANY_REQUESTS);
-        *first = Some(start);
-        drop(first);
-        assert!(unlock_turn(&LAST, start + Duration::from_secs(1)).is_err());
-        assert!(unlock_turn(&LAST, start + UNLOCK_EVERY).is_ok());
-    }
 
+    #[test]
+    fn a_key_from_before_keeps_its_limit() {
+        let old = r#"{"id":"a","name":"n","kind":"user","owner":"sam","scope":"models","hint":"h",
+            "hash":"x","created":1,"last_used":null,"limit":{"every":"day","tokens":5}}"#;
+        let k: Key = serde_json::from_str(old).unwrap();
+        assert!(k.limit.is_some() && k.limit_by_admin);
+    }
+}
