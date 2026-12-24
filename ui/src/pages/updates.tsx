@@ -1,6 +1,7 @@
 // Updates of halOS and the engines, and the performance modes.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type PowerModes, type Update, type Updates } from '../api'
+import { web } from '../format'
 import { ask, refresh, say, useGet } from '../store'
 import { Btn, Chip, Dialog, Form, Toggle, Wait } from '../ui'
 
@@ -35,7 +36,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
                 {u.restart_at && <p class="sm">Restarts into it {day(u.restart_at)}.</p>}
                 {u.busy ? <p class="mut sm"><span class="spin" /> {u.message}. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
               </div>
-              {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}
+              {web(u.notes_url) && <a href={web(u.notes_url)} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}
               {u.restart_at && <Btn label={'Cancel the restart of ' + u.name} run={async () => { await post(`/updates/${u.id}/cancel`); reload() }}>Cancel restart</Btn>}
               {u.previous && !u.busy && <button type="button" class="b" aria-label={`Go back to ${u.name} ${u.previous}`} onClick={() => ask({
                 title: `Go back to ${u.name} ${u.previous}?`,
@@ -89,7 +90,7 @@ function Install({ u, close, done }: { u: Update; close: () => void; done: () =>
   }
   return (
     <Dialog title={`Update ${u.name} to ${next}`} close={close}>
-      <p class="mut">{u.patch && 'It brings Fedora’s security fixes and changes nothing else in halOS. '}{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}</p>
+      <p class="mut">{u.patch && 'It brings Fedora’s security fixes and changes nothing else in halOS. '}{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {web(u.notes_url) && <a href={web(u.notes_url)} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}</p>
       <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
         <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} />
       </Form>

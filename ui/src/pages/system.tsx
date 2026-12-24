@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
-import { duration } from '../format'
+import { duration, web } from '../format'
 import { ask, refresh, set, useGet, useStore } from '../store'
 import { Btn, Chip, Copy, Dialog, Tabs, Wait } from '../ui'
 import { Account } from './account'
@@ -68,7 +68,7 @@ function About({ s }: { s: System }) {
             ['Version', s.version],
             ['Name', s.hostname],
             ['Running for', duration(s.uptime_s)],
-            ['Addresses', s.addresses.length ? s.addresses.map((a) => <div key={a}><a href={a}>{a}</a></div>) : 'Not on a network'],
+            ['Addresses', s.addresses.length ? s.addresses.map((a) => <div key={a}><a href={web(a)}>{a}</a></div>) : 'Not on a network'],
           ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
         </dl>
       </section>

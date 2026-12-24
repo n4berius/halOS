@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { canUsePasskeys, signInWithPasskey } from '../passkey'
 import { get, post, type Session } from '../api'
 import { Brand } from '../app'
+import { web } from '../format'
 import { go, setSession, useStore } from '../store'
 import { Btn, Field, Form } from '../ui'
 
@@ -49,7 +50,7 @@ function SignIn() {
       {setup && <p class="mut">Choose a password for the main admin, <b>halos_admin</b>. You sign in with it here, and it is also the password at the machine itself.</p>}
       {!setup && at && (location.origin.startsWith(at)
         ? canUsePasskeys() && <Btn kind="p" busy="Waiting for the browser" run={async () => setSession(await signInWithPasskey())}>Sign in with a passkey</Btn>
-        : <p class="note sm">To sign in with a passkey, open halOS at <a href={at}>{at}</a>.</p>)}
+        : <p class="note sm">To sign in with a passkey, open halOS at <a href={web(at)}>{at}</a>.</p>)}
       <Form key={session!.state} ok={setup ? 'Save and continue' : 'Sign in'} busy={setup ? 'Saving' : 'Signing in'} run={run}>
         {setup
           ? <input type="text" name="username" autocomplete="username" value="halos_admin" readOnly hidden />

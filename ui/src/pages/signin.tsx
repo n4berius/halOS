@@ -1,6 +1,7 @@
 // How you sign in: passkeys, and codes from an authenticator app. On the System page and on My access.
 import { useState } from 'preact/hooks'
 import { post, type Factors, type NewTotp, type Passkey } from '../api'
+import { web } from '../format'
 import { canUsePasskeys, createPasskey } from '../passkey'
 import { isAdmin, say, useGet, useStore } from '../store'
 import { Chip, Copy, Dialog, Field, Form, Wait } from '../ui'
@@ -26,7 +27,7 @@ export function SignInPanel() {
           <div class="r"><h3>Passkeys</h3>{works && <Chip kind="ok">On</Chip>}</div>
           <p class="mut sm lead">Sign in with your fingerprint, face or PIN, or a security key. {works ? 'This page doesn’t take your password any more.' : 'Once you have one, this page doesn’t take your password any more.'}{main && ' The menu at the machine and SSH still do.'}</p>
           {!data.https && <p class="sm lead">Passkeys need HTTPS. {isAdmin() ? <a href="#/system/network">Set it up under Network first.</a> : 'Ask an admin to set it up.'}</p>}
-          {data.https && !here && <p class="sm lead">{canUsePasskeys() || !isSecureContext ? <>To add one, open halOS at <a href={data.https}>{data.https}</a>.</> : 'This browser can’t use passkeys.'}</p>}
+          {data.https && !here && <p class="sm lead">{canUsePasskeys() || !isSecureContext ? <>To add one, open halOS at <a href={web(data.https)}>{data.https}</a>.</> : 'This browser can’t use passkeys.'}</p>}
         </div>
         {here && <button type="button" class="b" onClick={() => setOpen('passkey')}>Add a passkey</button>}
       </div>
