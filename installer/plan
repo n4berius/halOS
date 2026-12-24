@@ -177,10 +177,18 @@ S
 fi
 
 # On Strix Halo the GPU may use nearly all memory. Halogen's guide gives 124 of 128 GiB and 62 of
-# 64, which is 31/32. What the system sees is a little less than what is installed.
+# 64, which is 31/32. What the system sees is a little less than what is installed, and much less
+# if the firmware keeps a large part for graphics only. That part counts too, so that the limits
+# still fit after the firmware setting is changed.
 kargs="iommu=pt"
 if lspci -n -d 1002:1586 | grep . > /dev/null; then
-  installed=$(( ($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) / 1048576 + 31) / 32 * 32 ))
+  graphics=0
+  for f in "${HALOS_SYS:-/sys}"/bus/pci/devices/*/mem_info_vram_total; do
+    d="${f%/*}"
+    [ -r "$f" ] && [ "$(cat "$d/vendor") $(cat "$d/device")" = "0x1002 0x1586" ] && graphics="$(cat "$f")"
+  done
+  seen=$(awk '/^MemTotal/ { print $2 }' "${HALOS_MEMINFO:-/proc/meminfo}")
+  installed=$(( ((seen / 1024 + graphics / 1048576) / 1024 + 31) / 32 * 32 ))
   gtt=$(( installed * 1024 * 31 / 32 ))
   kargs+=" amdgpu.gttsize=$gtt ttm.pages_limit=$((gtt * 256))"
 fi

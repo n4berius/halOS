@@ -1,5 +1,10 @@
 # What's new
 
+## 0.0.12
+
+- Gets the memory limits right on machines whose firmware keeps a large part of the memory for graphics, and warns about that setting.
+- A page in halOS's repository about other Strix Halo machines (docs/hardware.md), with a form to report how halOS runs on yours.
+
 ## 0.0.10
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.

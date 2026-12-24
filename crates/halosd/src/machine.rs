@@ -630,7 +630,7 @@ fn system_json(app: &App) -> Value {
     let mut version = gpu_version();
     let mut npu = Path::new("/dev/accel/accel0").exists();
     let usable = app.memory_gib();
-    let mut installed = installed_gib(usable);
+    let mut installed = installed_gib(usable + halos::system::graphics_memory_gib());
     if let Some(m) = app.env.fake_memory {
         (name, chip) = (
             "Pretend Strix Halo".into(),
@@ -768,9 +768,24 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    if let Some((id, title, text)) = set_aside(halos::system::graphics_memory_gib()) {
+        add(id, "warning", title, text, "/system");
+    }
     let dismissed = app.web(|w| w.dismissed.clone()).unwrap_or_default();
     all.retain(|a| !dismissed.iter().any(|d| a["id"] == d.as_str()));
     all
+}
+
+/// What to say when the firmware keeps much of the memory for graphics only, as some machines do
+/// as they are sold. Id, title and text.
+fn set_aside(gib: u64) -> Option<(String, String, String)> {
+    (gib >= 8).then(|| {
+        (
+            format!("graphics-memory-{gib}"),
+            format!("The firmware keeps {gib} GB for graphics only"),
+            "Models can't count on that memory. In the machine's firmware settings, set the graphics memory to the smallest size. It is often called UMA frame buffer or dedicated graphics memory.".into(),
+        )
+    })
 }
 
 fn short_hash(s: &str) -> String {
