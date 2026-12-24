@@ -205,6 +205,11 @@ fn run(app: &App) -> Result<()> {
     .map_err(|e| anyhow::anyhow!(e.1))
 }
 
+/// Whether a test runs now.
+pub fn runs(app: &App) -> bool {
+    lock(&app.speed.step).is_some()
+}
+
 pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
     let results = app.web(|w| w.speed.clone())?;
     Ok(Json(json!({

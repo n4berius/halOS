@@ -57,6 +57,7 @@ export interface Overview {
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
+  own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
 }
@@ -181,7 +182,7 @@ export interface NpuModel {
 }
 export interface Estimate {
   total_gib: number // usable memory
-  segments: { name: string; gib: number }[] // Model, Conversations, Working memory, NPU models, System reserve, Free
+  segments: { name: string; gib: number }[] // Model, Conversations, Working memory, NPU models, halOS (measured), System reserve, Free
   used_gib: number
   verdict: 'fits' | 'tight' | 'too_big'
   text: string // one sentence
@@ -383,7 +384,7 @@ export interface RepoInfo {
 
 // ---- Accounts ----
 // GET  /api/users -> User[]            POST /api/users {name, password, role} -> {}
-// PUT  /api/users/{name} {password?, role?} -> {}     DELETE /api/users/{name} -> {}     (admin)
+// PUT  /api/users/{name} {password?, role?, limit?: Limit | null} -> {}     DELETE /api/users/{name} -> {}     (admin)
 // DELETE /api/users/{name}/factors -> {}   removes their passkeys and authenticator app
 export interface User {
   name: string
@@ -394,10 +395,14 @@ export interface User {
   passkeys: number
   totp: boolean
   last_login: number | null // here in the browser
+  limit: UsedLimit | null // for chats and all their keys together
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
-// POST /api/keys {name, kind, owner?, scope?, expires?} -> {secret, key: Key}   the secret is shown once
-// DELETE /api/keys/{id} -> {}
+// POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
+// PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}
+// Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota
+export interface Limit { tokens: number; every: 'day' | 'month' | 'total' }
+export interface UsedLimit extends Limit { used: number; resets: number | null /* when it starts again */ }
 export interface Key {
   id: string
   name: string
@@ -408,6 +413,7 @@ export interface Key {
   created: number
   last_used: number | null
   expires: number | null // null: never
+  limit: UsedLimit | null
   tokens_month: number
 }
 // GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
@@ -427,7 +433,40 @@ export interface UsageRow {
   requests: number
   last_used: number | null
 }
-// GET /api/usage/me -> {tokens_month, requests_month}
+// GET /api/usage/me -> {tokens_month, requests_month, limit: UsedLimit | null}
+
+// GET /api/costs?range=7d|30d|all -> Costs    PUT /api/costs CostSettings -> {}    (admin)
+// POST /api/costs/prices -> {}   reads the public price list again. halOS does that once a day
+export interface Price { input: number; output: number; cached?: number | null } // US dollars for a million tokens
+export interface CostSettings {
+  currency: string // "USD"
+  per_dollar: number // what a US dollar costs in that currency
+  per_kwh: number | null // in that currency
+  extra_watts: number // the rest of the machine, all the time
+  prices: Record<string, Price> // the admin's own, by model
+}
+export interface Energy { busy_wh: number; busy_s: number; idle_wh: number; idle_s: number } // busy: an answer was being written
+export interface CostModel {
+  id: string // "": from before 0.0.7, when halOS didn't note the model. "helpers": the NPU's models
+  name: string
+  repo: string
+  input: number
+  cached: number // of those, still known to the engine
+  output: number
+  requests: number
+  // like: the model on the list whose price this is, found by its name, by what it was made from, or by its size
+  price: { price: Price; like: string; how: 'yours' | 'same' | 'name' | 'base' | 'size' } | null
+}
+export interface Costs {
+  settings: CostSettings
+  since: number
+  models: CostModel[]
+  power_since: number | null
+  energy: Energy // measured at the chip, so without the rest of the machine
+  sensor: boolean
+  days: { day: number /* since 1970, in UTC */; energy: Energy; models: Record<string, { input: number; output: number; cached: number }> }[]
+  list: { at: number; models: number; error: string }
+}
 
 // ---- Settings (admin) ----
 // GET /api/settings -> Settings    PUT /api/settings Partial<{hf_token: string}> -> {}    (checked with Hugging Face first; "" clears it)
@@ -482,7 +521,17 @@ export interface Score {
   write_tokens: number
 }
 
-// GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
+// GET /api/metrics?range=live|5m|30m|1h|24h|7d|30d&zone=-18000 -> History   (admin) zone: seconds the browser's clock is ahead of UTC
+export interface History {
+  from: number // where the chart starts: at the first reading, if that is later than the range
+  end: number
+  step: number // seconds that each point stands for, at most about 31 of them
+  points: Metrics[] // t is when each starts; one is missing where halOS was off. Speeds without the idle time, replies and queue as the most at once, else the average
+  tops: Metrics[] // the highest in each
+  average: Metrics // over all of it, in the same way
+  highest: Metrics
+  now: Metrics | null
+}
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 
 // ---- The model API, for apps and for the chat page ----

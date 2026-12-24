@@ -1,0 +1,416 @@
+//! Lets an engine that nobody uses sleep: it stops and gives its memory back, and the next request
+//! for the model starts it again. Off until an admin sets a time.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Json;
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use futures_util::{Stream, StreamExt};
+use halos::system;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
+use crate::auth::Admin;
+use crate::{Shared, engines, machine, speed};
+
+/// The longest time that can be set, in minutes: a week.
+const LONGEST: u64 = 7 * 24 * 60;
+/// How often a streamed answer says that it is still coming. Apps and proxies give up on silence.
+const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
+/// A start takes minutes. This is for one that never ends, such as with a download that hangs.
+const PATIENCE: Duration = Duration::from_secs(45 * 60);
+/// The most a request may hold while it waits for the model: a long talk with pictures.
+const LARGEST: usize = 128 << 20;
+
+/// What is known of the engine while it sleeps.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Nap {
+    engine: String,
+    pub model_name: String,
+    pub context: Option<u64>,
+    /// The engine's own answer to /v1/models.
+    models: Value,
+    pub since: u64,
+}
+
+#[derive(Default)]
+struct Now {
+    /// Requests that the engine works on, or that wait for it.
+    inside: usize,
+    last_use: u64,
+    asleep: Option<Nap>,
+    /// Its container is being stopped.
+    stopping: bool,
+    /// Requests may wait for the start that is going on.
+    waking: bool,
+}
+
+#[derive(Default)]
+pub struct Idle {
+    now: Mutex<Now>,
+}
+
+/// A request that keeps the engine awake until it is over.
+pub struct Inside {
+    app: Arc<App>,
+    /// Asking which models there are is no use of them. Apps do it all day.
+    counts: bool,
+}
+
+impl Drop for Inside {
+    fn drop(&mut self) {
+        let mut n = lock(&self.app.idle.now);
+        n.inside -= 1;
+        if self.counts {
+            n.last_use = now();
+        }
+    }
+}
+
+fn is_list(method: &Method, path: &str) -> bool {
+    method == Method::GET && (path == "/v1/models" || path.starts_with("/v1/models/"))
+}
+
+pub fn enter(app: &Shared, method: &Method, path: &str) -> Inside {
+    lock(&app.idle.now).inside += 1;
+    Inside {
+        app: app.clone(),
+        counts: !is_list(method, path),
+    }
+}
+
+/// None while it doesn't sleep.
+pub fn nap(app: &App, engine: &str) -> Option<Nap> {
+    let n = lock(&app.idle.now);
+    n.asleep.clone().filter(|a| a.engine == engine)
+}
+
+pub fn asleep(app: &App) -> bool {
+    lock(&app.idle.now).asleep.is_some()
+}
+
+/// While halOS puts it to sleep, what the container does says nothing.
+pub fn stopping(app: &App) -> bool {
+    lock(&app.idle.now).stopping
+}
+
+/// Not in the encrypted area: after a restart of the machine the engine starts as always, but a
+/// new halosd must know why it doesn't run.
+fn file(app: &App) -> PathBuf {
+    if app.env.dev() {
+        app.env.secure.join("asleep.json")
+    } else {
+        PathBuf::from(system::RUN).join("asleep.json")
+    }
+}
+
+pub fn load(app: &App) {
+    let nap = fs::read(file(app))
+        .ok()
+        .and_then(|t| serde_json::from_slice::<Nap>(&t).ok());
+    let mut n = lock(&app.idle.now);
+    n.last_use = now();
+    n.asleep = nap;
+}
+
+/// It was started or stopped, by whomever.
+pub fn over(app: &App, waking: bool) {
+    let mut n = lock(&app.idle.now);
+    if n.asleep.take().is_some() {
+        let _ = fs::remove_file(file(app));
+        n.waking = waking;
+    }
+    n.last_use = now();
+}
+
+/// The start that requests waited for has ended, well or not.
+pub fn awake(app: &App) {
+    lock(&app.idle.now).waking = false;
+}
+
+/// Puts the engine to sleep once its time is over. Called every few seconds.
+pub fn look(app: &Shared) {
+    let Ok(minutes) = app.web(|w| w.sleep_minutes) else {
+        return;
+    };
+    // While developing nobody waits for minutes.
+    let time = minutes * if app.env.dev() { 1 } else { 60 };
+    let Some((e, _)) = engines::running(app).filter(|_| time > 0) else {
+        return;
+    };
+    if machine::busy(app) || speed::runs(app) {
+        lock(&app.idle.now).last_use = now();
+        return;
+    }
+    let long = |n: &Now| {
+        let from = n.last_use.max(engines::running_since(app).unwrap_or(0));
+        n.inside == 0 && now().saturating_sub(from) >= time
+    };
+    if !long(&lock(&app.idle.now)) {
+        return;
+    }
+    let Some(models) = engines::models_list(app, &e) else {
+        return;
+    };
+    let nap = Nap {
+        engine: e.id.clone(),
+        model_name: engines::name_in(&models).unwrap_or_default(),
+        context: engines::context_in(&models),
+        models,
+        since: now(),
+    };
+    engines::put_to_sleep(app, || {
+        // From here on a request either came before, and it stays awake, or it wakes it.
+        let mut n = lock(&app.idle.now);
+        if !long(&n) {
+            return false;
+        }
+        n.asleep = Some(nap.clone());
+        n.stopping = true;
+        true
+    });
+    let mut n = lock(&app.idle.now);
+    if !std::mem::take(&mut n.stopping) {
+        return;
+    }
+    println!("halosd: {} sleeps after {minutes} minutes", e.name);
+    if n.asleep.is_some() {
+        let text = serde_json::to_vec(&nap).unwrap_or_default();
+        if let Err(err) = system::write_file(&file(app), &text, 0o600) {
+            eprintln!("halosd: can't note that {} sleeps: {err:#}", e.name);
+        }
+    }
+}
+
+/// Answers from what the engine said before it fell asleep. None: this needs the engine.
+pub fn answer(app: &App, method: &Method, path: &str) -> Option<Response> {
+    if !is_list(method, path) {
+        return None;
+    }
+    let models = lock(&app.idle.now).asleep.as_ref()?.models.clone();
+    let Some(id) = path.strip_prefix("/v1/models/") else {
+        return Some(Json(models).into_response());
+    };
+    let one = models["data"]
+        .as_array()
+        .and_then(|d| d.iter().find(|m| m["id"].as_str() == Some(id)));
+    Some(match one {
+        Some(m) => Json(m.clone()).into_response(),
+        None => Fail(StatusCode::NOT_FOUND, "There is no such model.".into()).into_response(),
+    })
+}
+
+/// Whether the engine sleeps or wakes up, so that a request has to wait.
+pub fn must_wait(app: &App) -> bool {
+    let n = lock(&app.idle.now);
+    n.asleep.is_some() || n.waking
+}
+
+/// Wakes the engine if nobody did yet, and waits until it answers.
+pub async fn wake(app: &Shared) -> Answer<()> {
+    let nap = {
+        let mut n = lock(&app.idle.now);
+        let nap = n.asleep.take();
+        n.waking |= nap.is_some();
+        nap
+    };
+    if let Some(nap) = nap {
+        let app = app.clone();
+        blocking(move || {
+            let _ = fs::remove_file(file(&app));
+            println!("halosd: a request wakes {}", nap.engine);
+            engines::launch(&app, &nap.engine).inspect_err(|_| awake(&app))
+        })
+        .await?;
+    }
+    let end = tokio::time::Instant::now() + PATIENCE;
+    while tokio::time::Instant::now() < end {
+        // In this order: it runs before the waking is over.
+        let waking = lock(&app.idle.now).waking;
+        if engines::running(app).is_some() {
+            return Ok(());
+        }
+        if !waking {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let why = engines::why_failed(app).unwrap_or_default();
+    refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("The model slept and couldn't start again. {why}")
+            .trim()
+            .to_owned(),
+    )
+}
+
+/// Reads a request to its end, since a client may not wait long with sending it.
+pub async fn whole(body: Body) -> Answer<Bytes> {
+    axum::body::to_bytes(body, LARGEST).await.map_err(|_| {
+        Fail(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "This is too much to send while the model wakes up. Try again in a few minutes.".into(),
+        )
+    })
+}
+
+pub fn wants_stream(body: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Ask {
+        #[serde(default)]
+        stream: bool,
+    }
+    serde_json::from_slice::<Ask>(body).is_ok_and(|a| a.stream)
+}
+
+/// An error in the middle of a stream, as the API that was asked would send it.
+fn trouble(anthropic: bool, text: &str) -> Bytes {
+    if anthropic {
+        let e = json!({ "type": "error", "error": { "type": "api_error", "message": text } });
+        format!("event: error\ndata: {e}\n\n").into()
+    } else {
+        let e = json!({ "error": { "message": text, "type": "server_error" } });
+        format!("data: {e}\n\n").into()
+    }
+}
+
+async fn error_text(r: Response) -> String {
+    let status = r.status();
+    let body = axum::body::to_bytes(r.into_body(), 1 << 20)
+        .await
+        .unwrap_or_default();
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let said = [&v["error"]["message"], &v["error"], &v["message"]]
+        .iter()
+        .find_map(|t| t.as_str().map(str::to_owned));
+    said.unwrap_or_else(|| format!("The engine refused this ({}).", status.as_u16()))
+}
+
+/// A streamed answer that begins at once and says that it is alive until the model is awake.
+/// Lines that start with a colon are comments, which every reader of such a stream skips.
+pub fn stream(
+    app: Shared,
+    anthropic: bool,
+    then: impl Future<Output = Answer<Response>> + Send + 'static,
+) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, axum::Error>>(16);
+    tokio::spawn(async move {
+        let alive = || Ok(Bytes::from_static(b": waking the model\n\n"));
+        let mut waking = std::pin::pin!(wake(&app));
+        let woke = loop {
+            // It fails once the client has left. The engine wakes up all the same.
+            if tx.send(alive()).await.is_err() {
+                return;
+            }
+            tokio::select! {
+                r = &mut waking => break r,
+                () = tokio::time::sleep(SIGN_OF_LIFE) => {}
+            }
+        };
+        let answer = match woke {
+            Ok(()) => then.await,
+            Err(e) => Err(e),
+        };
+        let text = match answer {
+            Ok(r) if r.status().is_success() => {
+                let mut parts = r.into_body().into_data_stream();
+                while let Some(p) = parts.next().await {
+                    if tx.send(p).await.is_err() {
+                        return;
+                    }
+                }
+                return;
+            }
+            Ok(r) => error_text(r).await,
+            Err(e) => e.1,
+        };
+        let _ = tx.send(Ok(trouble(anthropic, &text))).await;
+    });
+    let mut r = Response::new(Body::from_stream(receive(rx)));
+    let h = r.headers_mut();
+    let mut set = |k, v| h.insert(k, HeaderValue::from_static(v));
+    set(header::CONTENT_TYPE, "text/event-stream");
+    set(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; sandbox",
+    );
+    set(header::HeaderName::from_static("x-accel-buffering"), "no");
+    r
+}
+
+fn receive<T>(rx: tokio::sync::mpsc::Receiver<T>) -> impl Stream<Item = T> {
+    futures_util::stream::unfold(rx, |mut rx| async { rx.recv().await.map(|x| (x, rx)) })
+}
+
+// ---- Routes ----
+
+pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+    app.web(|w| Json(json!({ "minutes": w.sleep_minutes })))
+}
+
+#[derive(Deserialize)]
+pub struct Set {
+    minutes: u64,
+}
+
+pub async fn set(
+    State(app): State<Shared>,
+    _: Admin,
+    crate::Body(b): crate::Body<Set>,
+) -> Answer<Json<Value>> {
+    if b.minutes > LONGEST {
+        return refuse(StatusCode::BAD_REQUEST, "Choose a week at most.");
+    }
+    app.change_web(|w| {
+        w.sleep_minutes = b.minutes;
+        Ok(())
+    })?;
+    // The time counts from now, so that the page doesn't lose the model it shows.
+    lock(&app.idle.now).last_use = now();
+    Ok(Json(json!({})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_of_models_wakes_nobody() {
+        assert!(is_list(&Method::GET, "/v1/models"));
+        assert!(is_list(&Method::GET, "/v1/models/a"));
+        assert!(!is_list(&Method::GET, "/v1/modelsx"));
+        assert!(!is_list(&Method::POST, "/v1/models"));
+    }
+
+    #[test]
+    fn streams_are_told_from_other_requests() {
+        assert!(wants_stream(
+            br#"{"model":"a","stream":true,"messages":[]}"#
+        ));
+        for no in [
+            &b"{\"stream\":false}"[..],
+            b"{}",
+            b"",
+            b"--boundary",
+            b"[1]",
+        ] {
+            assert!(!wants_stream(no));
+        }
+    }
+
+    #[test]
+    fn trouble_reads_like_the_api_that_was_asked() {
+        let t = |a| String::from_utf8(trouble(a, "No \"x\"").to_vec()).unwrap();
+        assert!(t(true).starts_with("event: error\ndata: {"));
+        let line = t(false);
+        let v: Value = serde_json::from_str(line.trim().strip_prefix("data: ").unwrap()).unwrap();
+        assert_eq!(v["error"]["message"], "No \"x\"");
+    }
+}

@@ -2,7 +2,7 @@
 :root {
   --bg: #f1f2f0; --pn: #fff; --ink: #15171b; --mut: #5a5f69; --ln: #dcded9; --ctl: #868b95;
   --halo: #2456e6; --ac: #1f4ad6; --acs: #e6ecff; --btn: #1f4ad6; --btnh: #1839ac;
-  --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --fr: #e3e5e1;
+  --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --s6: #c9356f; --fr: #e3e5e1;
   --ok: #0b6b2b; --okb: #dcf3e2; --wa: #7a4a00; --wab: #fdecc8; --er: #a81f22; --erb: #fde2e1;
   --side: #15171b; --side-hover: #25282e; --side-text: #c4c8d0; --code: #15171b; --code-text: #dfe2e8;
   --gap: 16px; --gap-page: 22px; --pad: 22px; --radius: 12px; --radius-s: 8px; --tap: 44px;
@@ -12,7 +12,7 @@
 :root.dark {
   --bg: #101114; --pn: #1b1d21; --ink: #eef0f3; --mut: #a7adb8; --ln: #32353c; --ctl: #868b95;
   --halo: #7d9bff; --ac: #8ba8ff; --acs: #232d4d;
-  --s1: #4b7bff; --s5: #6d737e; --fr: #2b2e34;
+  --s1: #4b7bff; --s5: #6d737e; --s6: #e0588c; --fr: #2b2e34;
   --ok: #7fdc98; --okb: #17351f; --wa: #ffcf7a; --wab: #3d2d0d; --er: #ff9d99; --erb: #451b1c;
   color-scheme: dark;
 }
@@ -133,7 +133,7 @@ input[type="file"].in { padding: 8px; }
 .bar.any div { width: 35% !important; animation: slide 1.6s ease-in-out infinite; }
 @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 .map { display: flex; gap: 2px; border-radius: 10px; overflow: hidden; }
-.map > div { min-width: 2px; }
+.map > div { min-width: 3px; }
 .key { width: 12px; height: 12px; border-radius: 3px; flex: none; }
 
 .tw { overflow-x: auto; position: relative; }
@@ -149,6 +149,10 @@ input[type="file"].in { padding: 8px; }
 .tally > :first-child { grid-column: 1 / -1; }
 .tally dt { color: var(--mut); }
 .tally dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.own { margin: 4px 0; display: grid; gap: 6px; }
+.own > div { display: flex; flex-wrap: wrap; gap: 2px 14px; justify-content: space-between; }
+.own dd { margin: 0; font-variant-numeric: tabular-nums; }
+.tally p { margin: 2px 0 0; }
 .tally dd.big { font-size: clamp(28px, 3vw, 40px); }
 .narrow { display: none; }
 .narrow span { flex: none; }
@@ -167,11 +171,28 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 
 /* Charts */
 .plot { position: relative; height: 130px; margin-right: 52px; touch-action: pan-y; border-radius: 4px; }
-.plot svg { display: block; width: 100%; height: 130px; overflow: visible; }
+.seg { display: flex; border: 1px solid var(--ln); border-radius: var(--radius-s); overflow: hidden; }
+.seg button { min-width: 60px; min-height: calc(var(--tap) - 2px); padding: 0 12px; border: 0; background: var(--pn); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--ln); }
+.seg button:hover { background: var(--acs); } .seg button[aria-pressed=true] { background: var(--btn); color: #fff; }
+.seg button:focus-visible { outline-offset: -3px; }
+@media (max-width: 640px) { .ranges .seg { width: 100%; } .ranges .seg button { flex: 1; min-width: 0; padding: 0; } }
+.chart { display: flex; flex-direction: column; gap: 12px; }
+.chart .now { font-size: 22px; white-space: nowrap; }
+.chart .keys { gap: 4px 16px; color: var(--mut); margin-top: -4px; }
+.chart .keys span, .plot .tip .key { display: inline-flex; align-items: center; gap: 6px; }
+.chart .key { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.chart .ends { justify-content: space-between; align-items: flex-start; } .chart .ends span { white-space: nowrap; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.plot .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.plot .grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--ln); }
+.plot .band { position: absolute; top: 0; bottom: 0; background: var(--ink); opacity: .1; border-radius: 3px; }
+.plot .slot { position: absolute; bottom: 0; height: 100%; display: flex; align-items: flex-end; gap: 1px; padding: 0 1px; }
+.plot .slot i { flex: 1; min-width: 0; border-radius: 3px 3px 0 0; }
+.plot .dot { position: absolute; width: 6px; height: 6px; margin: 0 0 -3px -3px; border-radius: 50%; pointer-events: none; }
 .plot .tick { position: absolute; left: calc(100% + 8px); transform: translateY(-50%); font-size: 12px; color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.plot .cross { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink); pointer-events: none; }
-.plot .tip { position: absolute; top: 4px; padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--pn); pointer-events: none; white-space: nowrap; z-index: 2; font-size: 14px; line-height: 1.4; }
-.plot .tip div { display: flex; gap: 6px; align-items: center; }
+.plot .tip { position: absolute; bottom: calc(100% + 6px); padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--pn); pointer-events: none; white-space: nowrap; z-index: 2; font-size: 14px; line-height: 1.4; }
+.plot .tip div { display: flex; gap: 6px; align-items: center; } .plot .tip b { margin-left: auto; padding-left: 8px; }
 .lkey { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--mut); background: var(--pn); }
 .plot + .r { margin-right: 52px; }
@@ -267,7 +288,6 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 }
 /* On a phone each table row becomes a small card, with the column name before each value. */
 @media (max-width: 640px) {
-  .plot + .r { flex-wrap: wrap; } .plot + .r .stats { order: 1; width: 100%; }
   .t.cards { min-width: 0; display: block; }
   .narrow { display: flex; }
   .t.cards thead { display: none; }

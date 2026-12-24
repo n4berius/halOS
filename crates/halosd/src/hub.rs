@@ -202,6 +202,21 @@ impl Hub {
         Ok((serde_json::from_str(&text)?, next))
     }
 
+    /// The model that this one was made from. Empty: its page doesn't say.
+    pub fn made_from(&self, repo: &str) -> Result<String> {
+        ensure!(is_repo(repo), "write the model as owner/name");
+        let (info, _) = self.json(&format!("{}/api/models/{repo}", self.base), repo)?;
+        let card = &info["cardData"]["base_model"];
+        let said = card.as_str().or(card[0].as_str());
+        // Such as base_model:quantized:owner/name.
+        let tags = info["tags"].as_array().into_iter().flatten();
+        let tag = tags.filter_map(Value::as_str).find_map(|t| {
+            let rest = t.strip_prefix("base_model:")?;
+            rest.rsplit(':').next()
+        });
+        Ok(said.or(tag).unwrap_or_default().to_owned())
+    }
+
     /// The files of a repository, at the newest commit or a given one.
     pub fn tree(&self, repo: &str, commit: Option<&str>) -> Result<Tree> {
         ensure!(is_repo(repo), "write the model as owner/name");

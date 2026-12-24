@@ -3,17 +3,19 @@
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
+use serde_json::json;
 
 use crate::Shared;
 use crate::app::{Answer, App, Fail, refuse};
 use crate::auth::{Caller, api_caller};
-use crate::engines;
-use crate::usage::Sum;
+use crate::usage::{Named, Sum};
+use crate::{engines, idle};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -51,9 +53,27 @@ fn passed_on(from: &HeaderMap) -> HeaderMap {
         .collect()
 }
 
+/// Stands for the small models on the NPU, which count together.
+pub const HELPERS: &str = "helpers";
+
+/// Who answers a request at this address: the main model writes, helpers do the rest.
+fn answering(app: &App, path: &str) -> Named {
+    let writes = ["chat/", "completions", "messages", "responses"];
+    let rest = path.strip_prefix("/v1/").unwrap_or_default();
+    if writes.iter().any(|w| rest.starts_with(w)) {
+        return engines::chosen(app).unwrap_or_default();
+    }
+    Named {
+        id: HELPERS.into(),
+        name: "Small models on the NPU".into(),
+        ..Default::default()
+    }
+}
+
 struct Count {
     app: Arc<App>,
     who: Caller,
+    model: Named,
     head: Vec<u8>,
     tail: Vec<u8>,
     events: u64,
@@ -75,13 +95,16 @@ impl Count {
 impl Drop for Count {
     fn drop(&mut self) {
         let (input, output) = tokens(&self.head, &self.tail).unwrap_or((0, self.events));
+        let cached = known(&self.head, &self.tail).min(input);
         let requests = 1;
         self.app.count(
             &self.who,
+            &self.model,
             Sum {
                 input,
                 output,
                 requests,
+                cached,
             },
         );
     }
@@ -122,6 +145,14 @@ fn tokens(head: &[u8], tail: &[u8]) -> Option<(u64, u64)> {
     get("predicted_n").map(|p| (sum(&["prompt_n", "cache_n"]), p))
 }
 
+/// Tokens of the prompt that the engine still knew from before.
+fn known(head: &[u8], tail: &[u8]) -> u64 {
+    ["cached_tokens", "cache_read_input_tokens", "cache_n"]
+        .iter()
+        .find_map(|n| last(tail, n).or_else(|| last(head, n)))
+        .unwrap_or(0)
+}
+
 /// Only the model API. A path such as /v1/../metrics would reach the engine's other pages, some of
 /// which halOS alone may read.
 fn engine_address(port: u16, path: &str) -> Answer<reqwest::Url> {
@@ -138,6 +169,13 @@ fn engine_address(port: u16, path: &str) -> Answer<reqwest::Url> {
     ))
 }
 
+/// In the form apps know from OpenAI, so that they show the reason and don't try again.
+fn used_up(f: &Fail) -> Response {
+    let kind = "insufficient_quota";
+    let error = json!({ "error": { "message": f.1, "type": kind, "code": kind } });
+    (f.0, [("x-should-retry", "false")], Json(error)).into_response()
+}
+
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
@@ -146,17 +184,45 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             "This key is only for metrics. Make one for models.",
         );
     }
+    // Asking for the list of models uses none.
+    if req.method() == Method::POST
+        && let Err(f) = crate::usage::allowed(&app, &who)
+    {
+        return Ok(used_up(&f));
+    }
+    // It stays until the answer is over, or the engine would fall asleep in the middle of it.
+    let inside = idle::enter(&app, req.method(), req.uri().path());
+    if !idle::must_wait(&app) {
+        return forward(app, who, req, inside).await;
+    }
+    if let Some(r) = idle::answer(&app, req.method(), req.uri().path()) {
+        return Ok(r);
+    }
+    let (parts, body) = req.into_parts();
+    let body = idle::whole(body).await?;
+    let anthropic = parts.uri.path() == "/v1/messages";
+    let streamed = parts.method == Method::POST && idle::wants_stream(&body);
+    let req = Request::from_parts(parts, Body::from(body));
+    if streamed {
+        let then = forward(app.clone(), who, req, inside);
+        return Ok(idle::stream(app, anthropic, then));
+    }
+    idle::wake(&app).await?;
+    forward(app, who, req, inside).await
+}
+
+async fn forward(app: Shared, who: Caller, req: Request, inside: idle::Inside) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "No engine is running. Start one in halOS first.",
         );
     };
+    let counts = req.method() == Method::POST;
     let (parts, body) = req.into_parts();
-    // Asking for the list of models uses none.
-    let counts = parts.method == Method::POST;
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
+    let model = answering(&app, to.path());
     let mut headers = passed_on(&parts.headers);
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
@@ -183,11 +249,13 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let mut count = (counts && status.is_success()).then(|| Count {
         app: app.clone(),
         who,
+        model,
         head: vec![],
         tail: vec![],
         events: 0,
     });
     let stream = answer.bytes_stream().map(move |b| {
+        let _ = &inside;
         if let (Some(c), Ok(b)) = (&mut count, &b) {
             c.see(b);
         }

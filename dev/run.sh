@@ -39,6 +39,7 @@ export FAKE_PODMAN_DIR=$dir/podman FAKE_NMCLI_FILE=$dir/network.json PATH=$here/
 export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=$root/engines
 export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
 export HALOS_GITHUB_API=$HALOS_HF_ENDPOINT/gh HALOS_GITHUB_RAW=$HALOS_HF_ENDPOINT/gh
+export HALOS_PRICES=$HALOS_HF_ENDPOINT/prices
 export HALOS_ENGINE_FEED=${HALOS_ENGINE_FEED:-$HALOS_HF_ENDPOINT/none}
 # dev/bin/mount finds pretend servers here: DIR/server/folder. The name is tester, the password secret.
 export HALOS_SHARES_DIR=$dir/mounted FAKE_SHARES=${FAKE_SHARES:-$dir/shares}

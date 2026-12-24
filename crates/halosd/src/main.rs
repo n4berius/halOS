@@ -7,6 +7,7 @@ mod autosave;
 mod backup;
 mod chats;
 mod copies;
+mod costs;
 mod dns;
 mod engines;
 mod estimate;
@@ -15,6 +16,7 @@ mod gateway;
 mod health;
 mod https;
 mod hub;
+mod idle;
 mod iommu;
 mod jobs;
 mod live;
@@ -24,6 +26,7 @@ mod mail;
 mod models;
 mod network;
 mod newer;
+mod own;
 mod recovery;
 mod shares;
 mod speed;
@@ -97,13 +100,15 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/costs", get(costs::get).put(costs::set))
+        .route("/costs/prices", post(costs::read_again))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(
             "/users/{name}",
             put(auth::change_user).delete(auth::remove_user),
         )
         .route("/keys", get(auth::keys).post(auth::add_key))
-        .route("/keys/{id}", delete(auth::remove_key))
+        .route("/keys/{id}", put(auth::change_key).delete(auth::remove_key))
         .route("/chats", get(chats::all).delete(chats::remove_all))
         .route(
             "/chats/{id}",
@@ -140,6 +145,7 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/sleep", get(idle::get).put(idle::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
@@ -319,6 +325,7 @@ async fn main() -> Result<()> {
             wait_for_stand_in(&start);
         }
         shares::clean_up();
+        idle::load(&start);
         engines::first_look(&start);
         jobs::load(&start);
         if let Err(e) = https::load(&start) {
@@ -341,11 +348,16 @@ async fn main() -> Result<()> {
     every(&app, Duration::from_secs(30 * 60), |a| {
         machine::save_history(a)
     });
-    every(&app, Duration::from_secs(5), |a| {
+    every(&app, Duration::from_secs(2), |a| {
         machine::sample(a);
+        own::sample(a);
         updates::note_power(a);
     });
     every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
+    every(&app, Duration::from_secs(60 * 60), |a| {
+        std::thread::sleep(Duration::from_secs(90));
+        costs::due(a);
+    });
     every(&app, Duration::from_secs(5 * 60), |a| {
         // First, so that the network has time to come up.
         std::thread::sleep(Duration::from_secs(60));
@@ -374,6 +386,7 @@ async fn main() -> Result<()> {
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
+    every(&app, Duration::from_secs(5), idle::look);
     every(&app, Duration::from_secs(30), |a| {
         a.tidy();
         shares::rest(a);

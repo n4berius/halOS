@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::{self, Admin};
-use crate::estimate::estimate;
+use crate::estimate::estimate_here;
 pub use crate::hub::Tree;
 use crate::hub::{Hub, is_repo};
 use crate::jobs::What;
@@ -65,7 +65,6 @@ pub fn space(path: &std::path::Path) -> (u64, u64) {
 }
 
 fn list(app: &Shared) -> Answer<Value> {
-    let memory = app.memory_gib();
     let conf = app.config()?;
     let mut recommended = Vec::new();
     let mut here = Vec::new();
@@ -108,7 +107,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
                 "refusals_removed": m.refusals_removed(),
-                "best": false, "estimate": estimate(&e, Some(m), &plain, memory), "state": state,
+                "best": false, "estimate": estimate_here(app, &e, Some(m), &plain), "state": state,
             }));
         }
     }
@@ -133,7 +132,7 @@ fn list(app: &Shared) -> Answer<Value> {
             "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
             "refusals_removed": m.refusals_removed(),
-            "estimate": estimate(&e, Some(m), &Choice::default(), memory), "state": state,
+            "estimate": estimate_here(app, &e, Some(m), &Choice::default()), "state": state,
         }));
     }
     // The engine file has them best first; those that don't fit this machine go last.

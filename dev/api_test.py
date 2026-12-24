@@ -273,6 +273,10 @@ class Test:
         step("Metrics move")
         n = wait("a reading", lambda: self.admin.api("GET", "/overview")["now"], 15)
         check(n["memory_used"] is None or n["memory_used"] > 0, f"now: {n}")
+        own = self.admin.api("GET", "/overview")["own"]
+        check(own and 1e6 < own[0]["memory"] < 500e6 and 0 <= own[0]["cpu"] <= 100, f"what halOS uses: {own}")
+        parts = {s["name"]: s["gib"] for s in self.admin.api("GET", "/engines/halogen")["estimate"]["segments"]}
+        check(0 < parts["halOS"] < 0.5 and "System reserve" in parts, f"the memory bar: {parts}")
         step("Speed test")
         # The last reading may still count the chat before.
         wait("the test to start", lambda: self.admin.raw("POST", "/api/speed", {}).status == 200, 20)
@@ -393,6 +397,51 @@ class Test:
         r = models(short["secret"])
         check(r.status == 401 and b"expired" in r.read() and models(secret).status == 200, "an expired key still works, or doesn't say why")
         check(next(x for x in sam.api("GET", "/keys") if x["name"] == "short")["last_used"], "the last use of a key that only listed the models")
+        step("The most tokens a key and a person may use")
+        def ask(who, s=None):
+            r = who.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 8}, headers={"Authorization": "Bearer " + s} if s else None)
+            r.text = r.read()  # it counts once it is read to its end
+            return r
+        small = sam.api("POST", "/keys", {"name": "small", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        check(small["key"]["limit"]["used"] == 0 and ask(sam, small["secret"]).status == 200, "the first answer is within the limit")
+        limit = lambda name="small": next(x for x in sam.api("GET", "/keys") if x["name"] == name)["limit"]
+        l = wait("the use", lambda: (x := limit())["used"] and x, 10)
+        check(l["tokens"] == 5 and l["used"] > 5 and 0 < l["resets"] - time.time() <= 86400 and limit("laptop") is None, f"limit: {l}")
+        r = ask(sam, small["secret"])
+        e = json.loads(r.text)["error"]
+        check(r.status == 429 and e["code"] == "insufficient_quota" and "5 tokens" in e["message"] and r.headers["x-should-retry"] == "false", f"over the limit: {r.status} {e}")
+        check(models(small["secret"]).status == 200 and ask(sam, secret).status == 200, "the list of models and other keys still work")
+        path = "/keys/" + small["key"]["id"]
+        sam.api("PUT", path, {"limit": None}, expect=403)
+        a.api("PUT", path, {"limit": {"tokens": 0, "every": "day"}}, expect=400)
+        a.api("PUT", path, {"limit": {"tokens": 5, "every": "total"}})
+        check(ask(sam, small["secret"]).status == 429, "over the limit for good")
+        a.api("PUT", path, {"limit": None})
+        check(ask(sam, small["secret"]).status == 200, "without a limit")
+        a.api("PUT", "/users/sam", {"limit": {"tokens": 5, "every": "month"}})
+        a.api("PUT", "/users/sam", {"role": "user"})
+        l = sam.api("GET", "/usage/me")["limit"]
+        check(l["tokens"] == 5 and l["used"] > 5 and l["every"] == "month", f"the limit of a person stays when something else changes: {l}")
+        check([ask(sam).status, ask(sam, secret).status] == [429, 429], "a person's limit counts in the browser and for every key")
+        a.api("PUT", "/users/sam", {"limit": None})
+        check(ask(sam).status == 200, "without a limit")
+        step("What it cost here, and what it would have cost elsewhere")
+        sam.api("GET", "/costs", expect=403)
+        check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")
+        a.api("POST", "/costs/prices")
+        c = a.api("GET", "/costs?range=all")
+        m = next(x for x in c["models"] if x["id"] == a.api("GET", "/overview")["engines"][0]["model"]["id"])
+        check(m["requests"] > 3 and m["input"] >= m["cached"] and m["price"]["price"]["output"] > 0 and m["price"]["how"] in ("same", "name", "size", "base"), f"model: {m}")
+        total = usage()["total"]
+        check(sum(x["input"] + x["output"] for x in c["models"]) == total["input"] + total["output"], f"the models should add up: {c['models']} {total}")
+        e = c["energy"]
+        check(e["idle_wh"] > 0 and e["idle_s"] > 0 and c["settings"]["per_kwh"] is None and c["list"]["models"] == 4, f"costs: {c}")
+        mine = {**c["settings"], "currency": "EUR", "per_dollar": 0.9, "per_kwh": 0.14, "extra_watts": 10, "prices": {m["id"]: {"input": 1, "output": 2}}}
+        a.api("PUT", "/costs", mine)
+        c = a.api("GET", "/costs?range=7d")
+        check(c["settings"]["per_kwh"] == 0.14 and next(x for x in c["models"] if x["id"] == m["id"])["price"]["how"] == "yours", f"with own prices: {c}")
+        for bad in ({"currency": "euro"}, {"per_dollar": 0}, {"per_kwh": -1}, {"prices": {"x": {"input": -1, "output": 1}}}):
+            a.api("PUT", "/costs", {**mine, **bad}, expect=400)
         sam.api("POST", "/me/password", {"current": "sams long password", "password": "a new long password"})
         Client(self.base).api("POST", "/login", {"name": "sam", "password": "a new long password"})
         a.api("DELETE", "/users/halos_admin", expect=(400, 403, 409, 422))
@@ -402,6 +451,7 @@ class Test:
         check(a.api("GET", "/chats") == [], "nobody sees another person's chats")
         a.api("GET", chat, expect=404)
         sam.api("GET", "/chats/list", expect=404)
+        t = usage()["total"]
         a.api("DELETE", "/users/sam")
         gone = [x for x in usage()["rows"] if x["removed"]]
         check({x["kind"] for x in gone} == {"user", "key"} and usage()["total"] == t, f"the totals keep what a removed user used: {usage()}")
