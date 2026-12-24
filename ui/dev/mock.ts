@@ -130,7 +130,7 @@ const summary = () => {
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
   const idle = Math.sin(t / 700) > 0.7
-  return { t, gpu_busy: s(60, 38, 1), npu_busy: s(12, 14, 2), cpu_busy: s(14, 9, 3), memory_used: s(96, 3, 9) * 2 ** 30, power_w: s(78, 30, 1), temp_c: s(66, 9, 4), disk_read: s(0.4e9, 0.9e9, 2), net_rx: s(40e6, 38e6, 2), net_tx: s(9e6, 9e6, 3), decode_tps: idle || empty ? null : s(88, 20, 1), prefill_tps: idle || empty ? null : s(1650, 300, 2), requests: empty ? null : Math.round(s(1.6, 2, 2)), queued: empty ? null : Math.round(s(0, 1.2, 2)), pool_used: empty ? null : s(46, 24, 5), cache_hit: idle || empty ? null : s(86, 9, 3) }
+  return { t, gpu_busy: s(60, 38, 1), npu_busy: s(12, 14, 2), cpu_busy: s(14, 9, 3), memory_used: s(96, 3, 9) * 2 ** 30, power_w: s(78, 30, 1), temp_c: s(66, 9, 4), disk_read: s(0.4e9, 0.9e9, 2), net_rx: s(40e6, 38e6, 2), net_tx: s(9e6, 9e6, 3), decode_tps: empty ? null : idle ? 0 : s(88, 20, 1), prefill_tps: empty ? null : idle ? 0 : s(1650, 300, 2), requests: empty ? null : Math.round(s(1.6, 2, 2)), queued: empty ? null : Math.round(s(0, 1.2, 2)), pool_used: empty ? null : s(46, 24, 5), cache_hit: idle || empty ? null : s(86, 9, 3) }
 }
 const disk = () => ({ total: 2000 * GB, free: 2000 * GB - 24 * GB - w.installed.reduce((a, m) => a + m.size, 0), cache: 0, models: w.installed.reduce((a, m) => a + m.size, 0) })
 

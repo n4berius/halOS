@@ -139,6 +139,8 @@ input[type="file"].in { padding: 8px; }
 .tw { overflow-x: auto; position: relative; }
 .t { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0; }
 .t th, .t td { text-align: left; padding: 12px 14px 12px 0; border-bottom: 1px solid var(--ln); vertical-align: middle; overflow-wrap: anywhere; }
+.t.cards th, .t.cards td { overflow-wrap: break-word; }
+.t.cards .mono { white-space: nowrap; }
 .t thead th { font-size: 14px; color: var(--mut); font-weight: 600; padding-top: 0; }
 .t tbody tr:last-child > * { border-bottom: 0; padding-bottom: 0; }
 .t.num td { font-variant-numeric: tabular-nums; }
@@ -287,7 +289,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .ask .pic { padding: 0 12px; } .ask .pic span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 /* On a phone each table row becomes a small card, with the column name before each value. */
-@media (max-width: 640px) {
+@container page (max-width: 760px) {
   .t.cards { min-width: 0; display: block; }
   .narrow { display: flex; }
   .t.cards thead { display: none; }
