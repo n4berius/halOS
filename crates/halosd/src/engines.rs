@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
@@ -22,8 +22,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate};
-use crate::models;
-use crate::{Body, Shared};
+use crate::{Body, Shared, idle, models};
 
 /// What the watcher last saw of the container.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -55,6 +54,8 @@ pub struct Op {
     own: AtomicBool,
     /// "installing" or "starting"
     phase: Mutex<(&'static str, String)>,
+    /// When the model began to load.
+    began: Mutex<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -158,8 +159,8 @@ fn why(app: &App, e: &Engine) -> String {
     format!("{} stopped without saying why.", e.name)
 }
 
-/// The model's name as the engine gives it to apps.
-fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
+/// What the engine answers to apps that ask for its models.
+pub fn models_list(app: &App, e: &Engine) -> Option<Value> {
     let key = app.config().ok()?.api_key;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(5)))
@@ -174,12 +175,23 @@ fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
         .body_mut()
         .read_to_string()
         .ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    let m = &v["data"][0];
-    let context = ["context_length", "max_model_len"]
+    serde_json::from_str(&text).ok()
+}
+
+/// The model's name as apps send it.
+pub fn name_in(models: &Value) -> Option<String> {
+    Some(models["data"][0]["id"].as_str()?.to_owned())
+}
+
+pub fn context_in(models: &Value) -> Option<u64> {
+    ["context_length", "max_model_len"]
         .iter()
-        .find_map(|k| m[k].as_u64());
-    Some((m["id"].as_str()?.to_owned(), context))
+        .find_map(|k| models["data"][0][k].as_u64())
+}
+
+fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
+    let v = models_list(app, e)?;
+    Some((name_in(&v)?, context_in(&v)))
 }
 
 /// Looks at the container again. Called every two seconds, and after each change.
@@ -196,6 +208,10 @@ pub fn watch(app: &App) {
     };
     let before = lock(&app.engine.live).clone();
     let mut seen = is_up(app);
+    if seen == Seen::Ended && idle::asleep(app) {
+        // halOS stopped it, whatever its container made of that.
+        seen = Seen::Nothing;
+    }
     if seen == Seen::Loading && engine_run::healthy(&e) {
         seen = Seen::Running;
     } else if seen == Seen::Nothing && starting_elsewhere(app) {
@@ -228,8 +244,15 @@ pub fn watch(app: &App) {
     if app.engine.round.load(Ordering::SeqCst) != round {
         return;
     }
+    if idle::stopping(app) {
+        return;
+    }
     *kept = live.clone();
     drop(kept);
+    if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
+        // Started without this service, such as for an update at a set time.
+        idle::over(app, false);
+    }
     if live.seen == Seen::Running {
         *lock(&app.engine.failed) = None;
         if !same {
@@ -298,9 +321,11 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
         cancelled: AtomicBool::new(false),
         own: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
+        began: Mutex::new(None),
     });
     let old = lock(&app.engine.op).replace(op.clone());
     *lock(&app.engine.failed) = None;
+    idle::over(app, true);
     let app = app.clone();
     let id = id.to_owned();
     std::thread::spawn(move || {
@@ -314,6 +339,15 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
             let r = start(&app, &id, &op);
             if op.cancelled.load(Ordering::Relaxed) {
                 let _ = stop_container(&app);
+            } else if r.is_ok()
+                && let Some(model) = &choice.model
+                && let Some(began) = *lock(&op.began)
+            {
+                let took = began.elapsed().as_secs().max(1);
+                let _ = app.change_web(|w| {
+                    w.load_seconds.insert(model.clone(), took);
+                    Ok(())
+                });
             }
             r
         })();
@@ -325,6 +359,7 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
                 *lock(&app.engine.failed) = Some((id, sentence(&e)));
             }
             *current = None;
+            idle::awake(&app);
         }
     });
     Ok(())
@@ -343,10 +378,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     if op.cancelled.load(Ordering::Relaxed) {
         bail!("cancelled");
     }
-    say(
-        "starting",
-        "Loading the model. A large one takes a few minutes.".into(),
-    );
+    say("starting", loading(load_seconds(app, id)));
     stop_container(app)?;
     {
         let mut live = lock(&app.engine.live);
@@ -354,6 +386,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
         live.seen = Seen::Loading;
     }
     op.own.store(true, Ordering::Relaxed);
+    *lock(&op.began) = Some(Instant::now());
     if app.env.dev() {
         return start_here(app, &e, op);
     }
@@ -506,6 +539,8 @@ pub fn stop_now(app: &App, id: &str) -> Answer<()> {
         op.cancelled.store(true, Ordering::Relaxed);
     }
     *lock(&app.engine.failed) = None;
+    idle::over(app, false);
+    idle::awake(app);
     let _turn = take_turn(app, None);
     if app.env.dev() {
         stop_container(app)?;
@@ -533,7 +568,53 @@ pub struct Summary {
     images: bool,
     /// The most tokens that one conversation can hold. None while nothing runs, or if it doesn't say.
     context: Option<u64>,
+    /// When it was ready, or fell asleep.
     since: Option<u64>,
+    /// How long this model's last start took.
+    load_seconds: Option<u64>,
+}
+
+/// None: this model wasn't started yet, or by a halOS that didn't measure it.
+fn load_seconds(app: &App, id: &str) -> Option<u64> {
+    let model = app.config().ok()?.engines.get(id)?.model.clone()?;
+    app.web(|w| w.load_seconds.get(&model).copied()).ok()?
+}
+
+fn loading(took: Option<u64>) -> String {
+    match took {
+        Some(s) if s < 90 => format!("Loading the model. The last start took {s} seconds."),
+        Some(s) => format!(
+            "Loading the model. The last start took {} minutes.",
+            (s + 30) / 60
+        ),
+        None => "Loading the model. A large one takes a few minutes.".into(),
+    }
+}
+
+/// Stops the container and keeps the engine active, if `agree` still wants it once no start or stop
+/// can come in between.
+pub fn put_to_sleep(app: &App, agree: impl FnOnce() -> bool) {
+    let Ok(_turn) = app.engine.turn.try_lock() else {
+        return;
+    };
+    if lock(&app.engine.op).is_some() || !agree() {
+        return;
+    }
+    {
+        let mut live = lock(&app.engine.live);
+        app.engine.round.fetch_add(1, Ordering::SeqCst);
+        *live = Live::default();
+    }
+    if let Err(e) = stop_container(app) {
+        // The next look finds it running, and then it isn't asleep.
+        eprintln!("halosd: the engine couldn't be put to sleep: {e:#}");
+    }
+    app.engine.round.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Why the active engine's last start failed.
+pub fn why_failed(app: &App) -> Option<String> {
+    lock(&app.engine.failed).clone().map(|f| f.1)
 }
 
 pub fn summary(app: &App, e: &Engine) -> Summary {
@@ -543,6 +624,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         .and_then(|c| c.model.as_deref())
         .and_then(|id| e.model(id).ok());
     let live = lock(&app.engine.live).clone();
+    let nap = idle::nap(app, &e.id);
     let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
     let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
     let active = conf.active.as_deref() == Some(e.id.as_str());
@@ -563,15 +645,14 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
     } else {
         match live.seen {
             Seen::Running => ("running", String::new()),
-            Seen::Loading => (
-                "starting",
-                "Loading the model. A large one takes a few minutes.".into(),
-            ),
+            Seen::Loading => ("starting", loading(load_seconds(app, &e.id))),
             Seen::Ended => ("failed", live.why.clone()),
+            Seen::Nothing if nap.is_some() => ("asleep", String::new()),
             Seen::Nothing => ("stopped", String::new()),
         }
     };
     let running = state == "running";
+    let nap = nap.filter(|_| state == "asleep");
     let images = model
         .zip(choice)
         .map(|(m, c)| crate::estimate::reads_images(e, m, c, app.memory_gib()));
@@ -587,14 +668,21 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             let accepted = removed && crate::accept::accepted(app, &m.repo).is_ok_and(|a| a.is_some());
             json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed, "accepted": accepted })
         }),
-        model_name: if running {
-            live.model_name
-        } else {
-            String::new()
+        model_name: match &nap {
+            Some(n) => n.model_name.clone(),
+            None if running => live.model_name,
+            None => String::new(),
         },
         images: images.unwrap_or(false),
-        context: live.context.filter(|_| running),
-        since: live.since.filter(|_| running),
+        context: match &nap {
+            Some(n) => n.context,
+            None => live.context.filter(|_| running),
+        },
+        since: match &nap {
+            Some(n) => Some(n.since),
+            None => live.since.filter(|_| running),
+        },
+        load_seconds: load_seconds(app, &e.id),
     }
 }
 

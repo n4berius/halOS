@@ -16,8 +16,8 @@ use halos::{config, run, system};
 use serde_json::json;
 
 use crate::{
-    auth, autosave, chats, engines, health, https, jobs, live, loom, machine, models, recovery,
-    speed, updates,
+    auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, models,
+    recovery, speed, updates,
 };
 
 /// An answer that isn't a success, with a sentence for the user.
@@ -146,6 +146,7 @@ pub struct App {
     pub health: health::Health,
     pub chats: chats::Chats,
     pub autosave: autosave::Autosave,
+    pub idle: idle::Idle,
     pub speed: speed::Speed,
     pub updates: updates::Updates,
     pub programs: loom::Programs,
@@ -176,6 +177,7 @@ impl App {
             health: Default::default(),
             chats: Default::default(),
             autosave: Default::default(),
+            idle: Default::default(),
             speed: Default::default(),
             updates: Default::default(),
             programs: Default::default(),

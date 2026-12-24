@@ -12,8 +12,8 @@ use futures_util::StreamExt;
 use crate::Shared;
 use crate::app::{Answer, App, Fail, refuse};
 use crate::auth::{Caller, api_caller};
-use crate::engines;
 use crate::usage::Sum;
+use crate::{engines, idle};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -146,6 +146,28 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             "This key is only for metrics. Make one for models.",
         );
     }
+    // It stays until the answer is over, or the engine would fall asleep in the middle of it.
+    let inside = idle::enter(&app, req.method(), req.uri().path());
+    if !idle::must_wait(&app) {
+        return forward(app, who, req, inside).await;
+    }
+    if let Some(r) = idle::answer(&app, req.method(), req.uri().path()) {
+        return Ok(r);
+    }
+    let (parts, body) = req.into_parts();
+    let body = idle::whole(body).await?;
+    let anthropic = parts.uri.path() == "/v1/messages";
+    let streamed = parts.method == Method::POST && idle::wants_stream(&body);
+    let req = Request::from_parts(parts, Body::from(body));
+    if streamed {
+        let then = forward(app.clone(), who, req, inside);
+        return Ok(idle::stream(app, anthropic, then));
+    }
+    idle::wake(&app).await?;
+    forward(app, who, req, inside).await
+}
+
+async fn forward(app: Shared, who: Caller, req: Request, inside: idle::Inside) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -188,6 +210,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         events: 0,
     });
     let stream = answer.bytes_stream().map(move |b| {
+        let _ = &inside;
         if let (Some(c), Ok(b)) = (&mut count, &b) {
             c.see(b);
         }
