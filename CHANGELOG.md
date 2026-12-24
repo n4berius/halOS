@@ -1,6 +1,6 @@
 # What's new
 
-## 0.0.11
+## 0.1.1
 
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.

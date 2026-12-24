@@ -38,7 +38,7 @@ pub struct Sum {
     #[serde(default)]
     pub cached: u64,
     /// What it is worth in millionths of a US dollar, at the prices when it was counted. Since
-    /// 0.0.10.
+    /// 0.1.0.
     #[serde(default)]
     pub worth: u64,
 }
@@ -105,11 +105,11 @@ struct Entry {
     /// By the day since 1970, in UTC.
     days: BTreeMap<u64, Sum>,
     last: Option<u64>,
-    /// By the half hour since 1970. Only for people and keys, since 0.0.10.
+    /// By the half hour since 1970. Only for people and keys, since 0.1.0.
     halves: BTreeMap<u64, Amount>,
     /// The 5 hours that began with the first request after the 5 before: since when, and how much.
     five: Option<(u64, Amount)>,
-    /// An admin let the limits start again before their time. Since 0.0.11.
+    /// An admin let the limits start again before their time. Since 0.1.1.
     given: Option<Given>,
 }
 

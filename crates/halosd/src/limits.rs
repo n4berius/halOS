@@ -105,7 +105,7 @@ pub struct Saved(pub Limit);
 struct Stored {
     tokens: u64,
     every: Every,
-    /// Since 0.0.10.
+    /// Since 0.1.0.
     #[serde(default)]
     now: Option<Limit>,
 }
@@ -163,7 +163,7 @@ pub struct Plans {
     /// Where it is midnight then, such as "Europe/Berlin". None until an admin saved a limit: UTC.
     pub zone: Option<String>,
     pub presets: Vec<Preset>,
-    /// Higher presets go ahead when the engine is busy. Since 0.0.11.
+    /// Higher presets go ahead when the engine is busy. Since 0.1.1.
     #[serde(default = "yes")]
     pub priority: bool,
 }
