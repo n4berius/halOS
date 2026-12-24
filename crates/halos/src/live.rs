@@ -6,14 +6,14 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::system::{self, ADMIN, ENGINE_ID, ENGINE_USER, MODELS, RUN, SECURE, run};
-use crate::{admin, config, run as engines, vault};
+use crate::{admin, config, run as engines, ssh, vault};
 
 const ENGINE_HOME: &str = "/var/lib/halos-engine";
 const MODELS_DEVICE: &str = "/dev/disk/by-partlabel/halos-models";
@@ -97,7 +97,7 @@ pub fn disks() -> Result<Vec<Disk>> {
 
 /// Early at every network start.
 pub fn boot() -> Result<()> {
-    let account = make_admin();
+    let account = make_admin().and(make_code());
     let disk = if disk_is_allowed() {
         use_disk()
     } else {
@@ -175,13 +175,43 @@ fn make_admin() -> Result<()> {
         return Ok(());
     }
     run(Command::new("useradd").args(["--create-home", "--groups", "wheel", ADMIN]))?;
-    let given = std::env::var("CREDENTIALS_DIRECTORY")
-        .ok()
-        .and_then(|d| fs::read_to_string(Path::new(&d).join("halos.admin-password")).ok());
-    match given {
-        Some(p) => admin::set_password(p.trim_end()),
+    match given("halos.admin-password") {
+        // Who can give the machine a password this way controls it anyway. They get SSH too.
+        Some(p) => {
+            admin::set_password(&p)?;
+            ssh::set(true)
+        }
         None => Ok(()),
     }
+}
+
+/// What the machine's firmware or start menu handed over for this start.
+fn given(name: &str) -> Option<String> {
+    let dir = std::env::var("CREDENTIALS_DIRECTORY").ok()?;
+    let text = fs::read_to_string(Path::new(&dir).join(name)).ok()?;
+    Some(text.trim_end().to_owned())
+}
+
+fn code_file() -> PathBuf {
+    Path::new(RUN).join("erase-code")
+}
+
+/// A halOS that runs live opens to its whole network without a password. The code shows that whoever
+/// erases a drive from a browser can see this machine's display.
+fn make_code() -> Result<()> {
+    let code = match given("halos.erase-code") {
+        Some(c) => c,
+        None => {
+            let n = u32::from_str_radix(&system::random_hex(4)?, 16)?;
+            format!("{:04}", n % 10_000)
+        }
+    };
+    system::write_file(&code_file(), code.as_bytes(), 0o600)
+}
+
+/// For the display.
+pub fn erase_code() -> Option<String> {
+    fs::read_to_string(code_file()).ok()
 }
 
 fn run_script(what: &str, answers: Option<&str>) -> Result<()> {

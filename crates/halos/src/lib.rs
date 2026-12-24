@@ -11,6 +11,7 @@ pub mod model;
 pub mod network;
 pub mod power;
 pub mod run;
+pub mod ssh;
 pub mod system;
 pub mod unit;
 pub mod update;

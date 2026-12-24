@@ -622,7 +622,9 @@ def from_the_network(saved):
         a.api("POST", "/models/download", {"catalog": m["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
-        drive = {"disk": "nvme0n1", "keep": False, "erase": True}
+        drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "1234"}
+        a.api("POST", "/live/begin", {**drive, "what": "install", "code": "0000"}, expect=403)
+        a.api("PUT", "/ssh", {"on": True}, expect=400)
         for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install", "keep": True}):
             a.api("POST", "/live/begin", body, expect=400)
         done = lambda what: lambda: (j := a.api("GET", "/live")["job"])["state"] == "done" and j["what"] == what

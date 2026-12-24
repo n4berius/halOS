@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
+use sha2::{Digest, Sha256};
 
 use crate::live;
 use crate::system::{self, ADMIN, SECURE, run_with_input};
@@ -28,6 +29,12 @@ fn hash_in(shadow: &str) -> Option<&str> {
 fn hash() -> Result<Option<String>> {
     let shadow = fs::read_to_string(SHADOW).with_context(|| format!("couldn't read {SHADOW}"))?;
     Ok(hash_in(&shadow).map(str::to_owned))
+}
+
+/// Tells one password from the next without giving its hash away. It also changes when the password is
+/// set outside the web UI. None: there is no password.
+pub fn fingerprint() -> Result<Option<String>> {
+    Ok(hash()?.map(|h| system::hex(&Sha256::digest(h.as_bytes()))))
 }
 
 fn kept() -> PathBuf {
@@ -60,6 +67,22 @@ pub fn set_password(new: &str) -> Result<()> {
 
 fn keep(hash: &str) -> Result<()> {
     system::write_file(&kept(), hash.as_bytes(), 0o600)
+}
+
+/// The passkeys and the authenticator app of halos_admin. Those of everybody else are with their
+/// account in the web service's own file, which nothing else may change while that runs.
+pub fn factors_file(secure: &Path) -> PathBuf {
+    secure.join("admin-factors.json")
+}
+
+pub fn has_factors() -> bool {
+    system::is_mounted(SECURE) && factors_file(Path::new(SECURE)).exists()
+}
+
+/// The way back in at the display. The password alone opens the web UI again, and sign-ins that were
+/// made with a passkey end.
+pub fn drop_factors() -> Result<()> {
+    fs::remove_file(factors_file(Path::new(SECURE))).context("they couldn't be removed")
 }
 
 /// Brings the account and the encrypted area together once that is open. On an installed system the

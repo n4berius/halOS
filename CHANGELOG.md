@@ -2,6 +2,12 @@
 
 ## 0.0.6
 
+- Asks for a four digit code from the machine's display before a browser can install halOS and erase a drive. Trying halOS needs no code.
+- Keeps SSH off on new installs until you turn it on, on the System page. Machines that have halOS already keep it on.
+- Signs you in with a passkey: your fingerprint, face, PIN or a security key. It needs HTTPS, and takes the place of the password on the web page. If HTTPS is off or the name changes, the password counts again.
+- Can ask for a code from an authenticator app after the password. There are eight recovery codes for a lost phone.
+- An admin can take both off a user's account, and the menu on the display takes them off halos_admin.
+- **Security:** a new password for halos_admin ends the sign-ins that used the old one. Until someone has chosen a password, only the local network can open halOS.
 - Uses the whole width of a large screen, with a chat beside every page that you can hide.
 - Answers at http://halos.local, so you don't need to look up its address.
 - Warns when an NVMe drive wears out or fails, or when the machine stays too hot.

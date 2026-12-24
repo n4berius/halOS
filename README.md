@@ -52,6 +52,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Measures how fast your model reads and writes.
 - Gets a free HTTPS certificate from Let's Encrypt and renews it, through your DNS provider or over port 80.
 - Saves all settings in one file, locked with a password. It can go to an SMB or NFS share by itself, every day or week.
+- Signs people in with a passkey instead of the password once HTTPS is on, or asks for a code from an authenticator app after the password. Both are optional.
 - Shows a small menu on the display: address, network, password reset, restart.
 
 **Installing**
@@ -62,7 +63,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 
 **Planned, not there yet:** more engines.
 
-The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password.
+The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password and remove its passkeys.
 
 ## Try it
 
@@ -70,7 +71,7 @@ The encryption protects a disk that is removed, sold or returned. It does not pr
 
 Open `http://halos.local` in a browser on the same network, or the address that the display shows, and choose the password for `halos_admin`. Do this soon: until then, anyone on your network can. Apps use `http://<address>/v1` with a key from Credentials.
 
-Everything also works over SSH: see `sudo halos help`.
+Everything also works over SSH, once you turn it on under System: see `sudo halos help`.
 
 ## Engines
 
@@ -96,6 +97,6 @@ The version is in `Cargo.toml`. The image and installer build on what [halos-fla
 
 ## Working on the web UI
 
-`dev/run.sh` starts the service with stand-ins, so it needs no AMD GPU: build the pages first with `npm ci && npm run build` in `ui/`. `dev/api_test.py --more` and `node dev/e2e.cjs` go through everything. `dev/settings_test.py` sends alerts by email and changes the network address. `dev/https_test.py` gets certificates from Let's Encrypt's own test server.
+`dev/run.sh` starts the service with stand-ins, so it needs no AMD GPU: build the pages first with `npm ci && npm run build` in `ui/`. `dev/api_test.py --more` and `node dev/e2e.cjs` go through everything. `dev/settings_test.py` sends alerts by email and changes the network address. `dev/https_test.py` gets certificates from Let's Encrypt's own test server. `node dev/signin_test.cjs` signs in with a passkey and with codes.
 
 `node dev/screenshots.cjs` retakes the pictures in [`docs/ui.md`](docs/ui.md). Run it after a change that shows.

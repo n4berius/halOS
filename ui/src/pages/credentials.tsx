@@ -21,14 +21,15 @@ function Users() {
   const [edit, setEdit] = useState<User | 'new' | null>(null)
   if (!data) return <Wait error={error} retry={reload} />
   const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out and their API keys stop working. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
+  const unlock = (u: User) => ask({ title: 'Remove the passkeys and authenticator app of ' + u.name + '?', text: 'For when they lost their phone or key. They are signed out, and their password alone opens the account again. If they forgot it too, set a new one under Change.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name) + '/factors'); say('Removed'); reload() } })
   return (
     <section class="pn c">
       <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
       <div class="tw"><table class="t cards">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Tokens this month</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Sign-in</th><th scope="col">Tokens this month</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
         <tbody>{data.map((u) => (
-          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td><td data-l="Last sign-in">{ago(u.last_login)}</td>
-            <td><div class="r nw"><button type="button" class="b" aria-label={'Change ' + u.name} onClick={() => setEdit(u)}>Change</button>{!u.main && <button type="button" class="b d" aria-label={'Remove ' + u.name} onClick={() => remove(u)}>Remove</button>}</div></td></tr>
+          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Sign-in">{[u.passkeys > 0 && 'Passkey', u.totp && 'Code'].filter(Boolean).join(', ') || 'Password'}</td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td><td data-l="Last sign-in">{ago(u.last_login)}</td>
+            <td><div class="r nw"><button type="button" class="b" aria-label={'Change ' + u.name} onClick={() => setEdit(u)}>Change</button>{!u.main && (u.passkeys > 0 || u.totp) && <button type="button" class="b" aria-label={'Reset the sign-in of ' + u.name} onClick={() => unlock(u)}>Reset sign-in</button>}{!u.main && <button type="button" class="b d" aria-label={'Remove ' + u.name} onClick={() => remove(u)}>Remove</button>}</div></td></tr>
         ))}</tbody>
       </table></div>
       {edit && <UserForm user={edit === 'new' ? null : edit} close={() => setEdit(null)} saved={reload} />}

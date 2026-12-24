@@ -8,9 +8,11 @@ import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
+import { SignInPanel } from './signin'
+import { SshPanel } from './ssh'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery']]
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
   const { session } = useStore()
@@ -25,16 +27,20 @@ export function SystemPage({ sub }: { sub: string[] }) {
           {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
           <PowerPanel />
           <PowerOff />
-          <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
         </>}
         {tab === 'updates' && <UpdatesPanel />}
         {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
+        {tab === 'signin' && <>
+          <SignInPanel />
+          <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
+          <SshPanel />
+        </>}
         {tab === 'alerts' && <MailPanel />}
         {tab === 'backup' && <>
           <Recovery name={name} />
           <BackupPanel name={name} />
           <AutoBackupPanel />
-          <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password and restart it.</p></section>
+          <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password, remove its passkeys and restart it.</p></section>
         </>}
       </div>
     </>

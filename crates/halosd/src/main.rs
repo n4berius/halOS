@@ -10,6 +10,7 @@ mod copies;
 mod dns;
 mod engines;
 mod estimate;
+mod factors;
 mod gateway;
 mod health;
 mod https;
@@ -26,8 +27,10 @@ mod newer;
 mod recovery;
 mod shares;
 mod speed;
+mod ssh;
 mod updates;
 mod usage;
+mod visitor;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -46,6 +49,7 @@ use tokio::net::TcpListener;
 use tower_http::services::{ServeDir, ServeFile};
 
 use app::{App, Env, Fail};
+use visitor::Visitor;
 
 pub type Shared = Arc<App>;
 
@@ -81,6 +85,16 @@ fn routes(app: Shared) -> Router {
         .route("/logout", post(auth::logout))
         .route("/unlock", post(auth::unlock))
         .route("/me/password", post(auth::my_password))
+        .route("/login/passkey", post(factors::ask_passkey))
+        .route("/login/passkey/finish", post(factors::passkey_login))
+        .route("/me/factors", get(factors::mine))
+        .route("/me/passkeys", post(factors::begin_passkey))
+        .route("/me/passkeys/finish", post(factors::add_passkey))
+        .route("/me/passkeys/{id}/remove", post(factors::remove_passkey))
+        .route("/me/totp", post(factors::begin_totp))
+        .route("/me/totp/finish", post(factors::add_totp))
+        .route("/me/totp/remove", post(factors::remove_totp))
+        .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
         .route("/users", get(auth::users).post(auth::add_user))
@@ -115,6 +129,7 @@ fn routes(app: Shared) -> Router {
         .route("/mail/test", post(mail::send_test))
         .route("/network", get(network::get).put(network::set))
         .route("/network/keep/{code}", post(network::keep))
+        .route("/ssh", get(ssh::get).put(ssh::set))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
         .route("/live/begin", post(live::begin))
@@ -178,6 +193,10 @@ fn routes(app: Shared) -> Router {
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),
         )
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            auth::near_until_password,
+        ))
         .fallback_service(pages)
         .layer(middleware::from_fn(safe_headers))
         .with_state(app)
@@ -361,7 +380,8 @@ async fn main() -> Result<()> {
         }
     }
     let to_https = middleware::from_fn_with_state(app.clone(), https::by_name);
-    let server = axum::serve(l, pages.layer(to_https));
+    let pages = pages.layer(to_https);
+    let server = axum::serve(l, pages.into_make_service_with_connect_info::<Visitor>());
     tokio::select! {
         r = server => r?,
         _ = stopped() => {}

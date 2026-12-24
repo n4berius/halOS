@@ -99,16 +99,17 @@ function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; clo
   const [name, setName] = useState('')
   const [fresh, setFresh] = useState(false)
   const [sure, setSure] = useState(false)
+  const [code, setCode] = useState('')
   const disk = data?.disks.find((d) => d.name === name)
   const erase = !!disk && (disk.has !== 'halos' || fresh)
   const run = async () => {
-    await post('/live/begin', { what, disk: name, keep: !erase, erase })
+    await post('/live/begin', { what, disk: name, keep: !erase, erase, ...(erase && { code }) })
     begun()
   }
   return (
     <>
       {!data ? <Wait error={error} retry={reload} /> : !data.disks.length ? <><p class="mut">halOS found no internal drive of 100 GB or more.</p><div class="r end"><button type="button" class="b" onClick={close}>{cancel ?? 'Close'}</button></div></> : (
-        <Form ok={erase ? what === 'install' ? 'Erase and install' : 'Erase and use' : what === 'install' ? 'Install' : 'Use this drive'} busy="Starting" danger={erase} disabled={!disk || (erase && !sure)} run={run} onCancel={close} cancel={cancel}>
+        <Form ok={erase ? what === 'install' ? 'Erase and install' : 'Erase and use' : what === 'install' ? 'Install' : 'Use this drive'} busy="Starting" danger={erase} disabled={!disk || (erase && (!sure || code.length !== 4))} run={run} onCancel={close} cancel={cancel}>
           <div role="radiogroup" aria-label="Drive">
             {data.disks.map((d) => (
               <label key={d.name} class="radio"><input type="radio" name="disk" checked={d.name === name} onChange={() => { setName(d.name); setFresh(false); setSure(false) }} /><span class="fill"><b>{d.model}</b>, {bytes(d.bytes)}<br /><span class="mut sm">{HAS[d.has]} ({d.name})</span></span></label>
@@ -120,6 +121,7 @@ function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; clo
           </div>}
           {erase && what === 'install' && <p class="mut sm">The installed halOS starts without the models, users and settings you have now.</p>}
           {erase && <label class="radio"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.currentTarget.checked)} /><span class="fill">Erase everything on {disk.model}, {bytes(disk.bytes)}. This can’t be undone.</span></label>}
+          {erase && <label class="c" style={{ gap: '6px' }}><b>Code on the machine’s display</b><input class="in" inputMode="numeric" autoComplete="off" maxLength={4} value={code} onInput={(e) => setCode(e.currentTarget.value.trim())} /><span class="mut sm">Four digits. They show that you are at the machine, so nobody else on your network can erase it.</span></label>}
         </Form>
       )}
     </>

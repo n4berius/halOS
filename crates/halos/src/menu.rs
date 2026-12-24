@@ -124,6 +124,7 @@ pub fn show() -> Result<()> {
                 None => println!("  Models and settings are in memory. A restart loses them."),
                 Some(d) => println!("  Models and settings are on the disk {d}."),
             }
+            show_code();
         }
         let new = admin::needs_setup().unwrap_or(false);
         if new && !shown.is_empty() {
@@ -146,6 +147,10 @@ pub fn show() -> Result<()> {
         if net.is_some() {
             println!("  6  Install halOS on this machine");
         }
+        let factors = admin::has_factors();
+        if factors {
+            println!("  7  Remove the passkeys and authenticator codes of {ADMIN}");
+        }
         let changed = || addresses() != shown || admin::needs_setup().unwrap_or(false) != new;
         let Some(typed) = ask_unless("\n  Type a number and press Enter: ", changed)? else {
             continue;
@@ -160,6 +165,7 @@ pub fn show() -> Result<()> {
             "4" if locked => unlock(),
             "5" if in_memory => live::keep(None).map(|()| "Done.".into()),
             "6" if net.is_some() => install(),
+            "7" if factors => drop_factors(),
             _ => continue,
         };
         match done {
@@ -207,6 +213,12 @@ fn welcome() -> Result<Option<()>> {
     }
 }
 
+fn show_code() {
+    if let Some(c) = live::erase_code() {
+        println!("  To erase a drive from the browser, type this code there: {c}");
+    }
+}
+
 /// Says how to reach the web UI, and follows an install that was started there.
 fn in_browser() -> Result<Option<()>> {
     loop {
@@ -232,6 +244,7 @@ fn in_browser() -> Result<Option<()>> {
                     println!("      http://{a}");
                 }
                 println!("\n  Nothing is erased until you confirm it there.");
+                show_code();
             }
         }
         match ask_unless("\n  Press Enter to go back. ", || look() != shown)? {
@@ -282,7 +295,22 @@ fn password() -> Result<String> {
         bail!("the two didn't match");
     }
     admin::set_password(&new)?;
-    Ok(format!("The {ADMIN} password is changed."))
+    let done = format!("The {ADMIN} password is changed. Browsers have to sign in again.");
+    if admin::has_factors() {
+        println!("\n  {done}");
+        return drop_factors();
+    }
+    Ok(done)
+}
+
+fn drop_factors() -> Result<String> {
+    println!("\n  {ADMIN} has passkeys or an authenticator app for the web page.");
+    println!("  Without them, the password alone opens it.");
+    if ask("  Remove them? Type yes: ")?.as_deref() != Some("yes") {
+        return Ok("They stay.".into());
+    }
+    admin::drop_factors()?;
+    Ok("Removed. The password opens the web page now.".into())
 }
 
 fn install() -> Result<String> {

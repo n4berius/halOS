@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use axum::extract::connect_info::Connected;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
+use axum::serve::IncomingStream;
 use axum::{Json, Router};
 use halos::system::write_file;
 use instant_acme::{
@@ -33,6 +35,7 @@ use tokio_rustls::server::TlsStream;
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::dns::{self, Api, Credentials};
+use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
 /// What is kept, in the encrypted area.
@@ -417,6 +420,12 @@ impl axum::serve::Listener for Tls {
     }
 }
 
+impl Connected<IncomingStream<'_, Tls>> for Visitor {
+    fn connect_info(s: IncomingStream<'_, Tls>) -> Visitor {
+        Visitor::new(*s.remote_addr(), s.io().get_ref().0.local_addr())
+    }
+}
+
 /// Serves the same pages with HTTPS. Without a certificate it only turns visitors away.
 /// Sends who opens a page with http at the name of the certificate to https. The machine's address
 /// stays on http, as a way in when the name or the certificate fails, and so do apps.
@@ -425,6 +434,13 @@ pub async fn by_name(State(app): State<Shared>, req: Request, next: Next) -> Res
         Some(to) => Redirect::temporary(&to).into_response(),
         None => next.run(req).await,
     }
+}
+
+/// The name that browsers can open with HTTPS now. None: HTTPS is off, or its certificate has run out.
+pub fn site(app: &App) -> Option<String> {
+    let named = lock(&app.https.named);
+    let (name, until) = named.as_ref()?;
+    (*until > now() as i64).then(|| name.clone())
 }
 
 fn secure_address(app: &App, req: &Request) -> Option<String> {
@@ -438,9 +454,8 @@ fn secure_address(app: &App, req: &Request) -> Option<String> {
     }
     let host = req.headers().get(header::HOST)?.to_str().ok()?;
     let host = host.split(':').next()?.to_lowercase();
-    let named = lock(&app.https.named);
-    let (name, until) = named.as_ref()?;
-    (host == *name && *until > now() as i64).then(|| format!("https://{name}{path}"))
+    let name = site(app)?;
+    (host == name).then(|| format!("https://{name}{path}"))
 }
 
 /// A browser signed in with https sends that cookie only with https. It has a name of its own, so
@@ -481,6 +496,7 @@ pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
         }
     });
     let pages = pages.layer(middleware::map_response(secure_cookie));
+    let pages = pages.into_make_service_with_connect_info::<Visitor>();
     axum::serve(Tls { ready, address }, pages).await?;
     Ok(())
 }
@@ -517,6 +533,7 @@ fn show(app: &App) -> Answer<Value> {
         "busy": busy, "step": if busy { lock(&app.https.step).clone() } else { String::new() },
         "error": s.error, "url": on.then(|| format!("https://{}", s.certified)),
         "expires": times(&s).map(|t| t.1),
+        "passkeys": crate::factors::accounts_with_passkeys(app)?,
     }))
 }
 

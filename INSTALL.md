@@ -24,7 +24,7 @@ If you want Secure Boot on, use the USB drive.
 2. Write it to a USB drive, for example with [balenaEtcher](https://etcher.balena.io). This erases the USB drive.
 3. Start the machine from it and choose **Install halOS on this machine**.
 4. Choose where to set it up: in a browser, at the address on the display, or with the machine's own keyboard.
-5. Choose the drive and confirm. It takes a few minutes. Then restart, and take the USB drive out.
+5. Choose the drive and confirm. If a drive is erased from a browser, halOS asks for the four digits on the machine's display. It takes a few minutes. Then restart, and take the USB drive out.
 
 ## From the network
 
@@ -38,6 +38,8 @@ The network start gets its own files, so it can be a version behind the latest r
 
 1. Open the address from the display in a browser and choose the password for `halos_admin`. It is for the web page and for the machine itself. Do this soon: until then, anyone on your network can.
 2. Create a recovery key on the **System** page and save it somewhere else. You need it if the machine can't unlock its settings by itself.
+3. If you installed from the network, put the machine's own drive before the network in the firmware's start order. Otherwise whoever controls your network decides what the machine starts.
+4. If you like, sign in with a passkey or add codes from an authenticator app, on the **System** page. Passkeys need HTTPS first. If you lose the phone or the key, choose **Remove the passkeys and authenticator codes** in the menu on the machine's display.
 
 The start menu shows for five seconds. After an update it also has the version before, in case the new one doesn't start.
 

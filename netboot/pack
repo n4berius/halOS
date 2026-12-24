@@ -9,6 +9,8 @@ tree=/out/tree
 rm -rf "$tree"
 cp -a /image "$tree"
 printf '%s\n' "$1" > "$tree/usr/share/halos/image"
+mkdir -p "$tree/etc/halos"
+: > "$tree/etc/halos/ssh-off"
 setfiles -F -r "$tree" "$tree/etc/selinux/targeted/contexts/files/file_contexts" "$tree"
 getfattr -n security.selinux "$tree/usr/lib/systemd/systemd" | grep init_exec_t
 rm -f /out/rootfs.squashfs

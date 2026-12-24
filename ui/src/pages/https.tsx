@@ -9,6 +9,8 @@ export function HttpsPanel() {
   const { data, error, reload } = useGet<Https>('/https', '', soon ? 1500 : 30000)
   const [open, setOpen] = useState(false)
   if (!data) return <Wait error={error} retry={reload} />
+  // Passkeys belong to the name. Without it the password counts again.
+  const back = data.passkeys ? ` ${data.passkeys === 1 ? 'One account signs in with a passkey. It goes' : data.passkeys + ' accounts sign in with a passkey. They go'} back to the password until HTTPS is on again for ${new URL(data.url!).host}.` : ''
   if (data.busy !== soon) setSoon(data.busy)
   const day = data.expires && new Date(data.expires * 1000).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
   return (
@@ -20,7 +22,7 @@ export function HttpsPanel() {
             ? <p class="mut sm lead">Encrypts what you type and read, at <a href={data.url}>{data.url}</a>. The certificate is good until {day} and renews by itself.</p>
             : <p class="mut sm lead">Encrypts what you type and read on your network, with a free certificate from Let’s Encrypt. You need a name from a domain you own, or a free one from DuckDNS.</p>}
         </div>
-        {data.name && <button type="button" class="b" disabled={data.busy} onClick={() => ask({ title: 'Turn off HTTPS?', text: 'The page stays open at the http address. The certificate and the saved key of your DNS provider are deleted.', ok: 'Turn off', danger: true, run: async () => { await del('/https'); reload() } })}>Turn off</button>}
+        {data.name && <button type="button" class="b" disabled={data.busy} onClick={() => ask({ title: 'Turn off HTTPS?', text: 'The page stays open at the http address. The certificate and the saved key of your DNS provider are deleted.' + back, ok: 'Turn off', danger: true, run: async () => { await del('/https'); reload() } })}>Turn off</button>}
         <button type="button" class={'b' + (data.name ? '' : ' p')} disabled={data.busy} onClick={() => setOpen(true)}>{data.name ? 'Change' : 'Set up'}</button>
       </div>
       {data.busy && <div role="status" class="c tight"><Bar part={null} label="Getting the certificate" /><span class="mut sm">{data.step}. This can take a few minutes, and you can leave this page.</span></div>}
@@ -44,6 +46,7 @@ function Setup({ now, close, begun }: { now: Https; close: () => void; begun: ()
     <Dialog title="Set up HTTPS" close={close}>
       <Form ok="Get certificate" busy="Starting" disabled={!by} run={run} onCancel={close}>
         <Field label="Name of this machine" value={name} set={setName} placeholder="halos.example.org" help="At your DNS provider, point this name to this machine’s address on your network." focus />
+        {now.passkeys > 0 && name.trim().toLowerCase() !== now.name && <p class="note wa sm">Passkeys work only for the name they were made for. With a new name, {now.passkeys === 1 ? 'the account that has one goes' : `the ${now.passkeys} accounts that have one go`} back to the password and can add a new passkey.</p>}
         <label class="f">Who manages the domain’s DNS<select class="in" required value={by} onChange={(e) => { setBy(e.currentTarget.value); setKeys({}) }}>
           <option value="" disabled>Choose</option>
           {now.providers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}

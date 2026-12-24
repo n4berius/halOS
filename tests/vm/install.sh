@@ -77,9 +77,9 @@ on_display() {
   root systemctl poweroff || true
   wait_off 180 "$1"
 }
-web() { # path, JSON to send
+web() { # path, JSON to send, method
   curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' \
-    "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"}
+    "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"} ${3:+-X "$3"}
 }
 answers() { # name of the serial log
   for _ in $(seq 60); do
@@ -94,13 +94,17 @@ refused() { # why nobody can sign in with SSH yet
 }
 # As a person would who has only a browser: nobody gave this machine a password.
 in_browser() { # name of the serial log, keep, erase
-  from_usb "$1"
+  from_usb "$1" -smbios "type=11,value=io.systemd.credential:halos.erase-code=4821"
   rm -f "$out/cookies"
   answers "$1"
   web session | jq -e '.state == "ready"' > /dev/null || { echo "FAIL  trying halOS asks for a password: $(web session)" >&2; exit 1; }
   echo "ok    trying halOS asks for no password"
   refused "without a password"
-  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3}" > /dev/null
+  if [ "$3" = true ] && web live/begin '{"what": "install", "disk": "vda", "keep": false, "erase": true, "code": "0000"}' > /dev/null 2>&1; then
+    echo "FAIL  a wrong code erases the disk" >&2; exit 1
+  fi
+  if web ssh '{"on": true}' PUT > /dev/null 2>&1; then echo "FAIL  the web turns SSH on before halOS is installed" >&2; exit 1; fi
+  web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3, \"code\": \"4821\"}" > /dev/null
   local said state=running
   for _ in $(seq 120); do
     said="$(web live || true)"; state="$(jq -r .job.state <<< "$said" || true)"
@@ -122,8 +126,23 @@ first_visit() { # name of the serial log
   refused "before the first visit"
   web setup "{\"password\": \"$password\"}" > /dev/null
   if web setup '{"password": "another password"}' > /dev/null 2>&1; then echo "FAIL  a second visitor can set the password" >&2; exit 1; fi
+  refused "while SSH is off"
+  web ssh '{"on": true}' PUT > /dev/null
   signed_in "$1"
-  echo "ok    the first visit sets the password, once"
+  echo "ok    the first visit sets the password, once, and the web turns SSH on"
+  root systemctl poweroff || true
+  wait_off 180 "$1"
+}
+# A reinstall keeps the password, but starts with SSH off as every new system does.
+ssh_again() { # name of the serial log
+  echo "=== $1"
+  vm "$1"
+  rm -f "$out/cookies"
+  answers "$1"
+  web login "{\"name\": \"halos_admin\", \"password\": \"$password\"}" > /dev/null
+  refused "after the reinstall"
+  web ssh '{"on": true}' PUT > /dev/null
+  signed_in "$1"
   root systemctl poweroff || true
   wait_off 180 "$1"
 }
@@ -179,6 +198,7 @@ check restarted
 shares
 # The password isn't set again after this: it comes back with the settings.
 in_browser reinstall true false
+ssh_again reinstalled-ssh
 check reinstalled
 if grep -q AuthenticAMD /proc/cpuinfo; then iommu change; iommu off; iommu on
 else echo "skip  turning the IOMMU off: this machine has no AMD processor"; fi

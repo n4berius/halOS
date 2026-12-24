@@ -23,7 +23,7 @@ python3 "$here/../vm/engine.py" "$out/whoami.json"
 curl -fsSL --retry 3 -o "$out/tftp/netboot.xyz.efi" https://github.com/netbootxyz/netboot.xyz/releases/latest/download/netboot.xyz.efi
 # netboot.xyz reads this from the local network. It stands for a person choosing Utilities, "Set
 # custom menu", typing the address, and then choosing the custom menu.
-args="console=ttyS0 console=tty0 systemd.set_credential=halos.admin-password:$password"
+args="console=ttyS0 console=tty0 systemd.set_credential=halos.admin-password:$password systemd.set_credential=halos.erase-code:4821"
 printf '%s\n' '#!ipxe' "set custom_url $address" 'set menu custom-url' 'set halos_pick run' \
   "set halos_args $args" > "$out/tftp/local-vars.ipxe"
 
