@@ -232,10 +232,22 @@ const POLICY: &str = "default-src 'self'; img-src 'self' data:; font-src 'self' 
      style-src 'self' 'unsafe-inline'; connect-src 'self' http:; object-src 'none'; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-async fn safe_headers(req: Request, next: Next) -> Response {
-    let path = req.uri().path();
-    let fresh = !path.starts_with("/assets/");
+async fn safe_headers(mut req: Request, next: Next) -> Response {
+    let asset = req.uri().path().starts_with("/assets/");
+    if !asset {
+        // Every file of an installed halOS has the same date, so a page from before an update looks
+        // unchanged by its date and size. Browsers get the page itself each time.
+        for h in [header::IF_NONE_MATCH, header::IF_MODIFIED_SINCE] {
+            req.headers_mut().remove(h);
+        }
+    }
     let mut r = next.run(req).await.into_response();
+    let page = |v: &HeaderValue| v.as_bytes().starts_with(b"text/html");
+    // A file of another version isn't here. The page in its place must not be kept as that file.
+    let missing = asset && r.headers().get(header::CONTENT_TYPE).is_some_and(page);
+    if missing {
+        r = StatusCode::NOT_FOUND.into_response();
+    }
     let h = r.headers_mut();
     if !h.contains_key(header::CONTENT_SECURITY_POLICY) {
         h.insert(
@@ -247,11 +259,16 @@ async fn safe_headers(req: Request, next: Next) -> Response {
     set(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     set(header::X_FRAME_OPTIONS, "DENY");
     set(header::REFERRER_POLICY, "no-referrer");
-    if fresh {
+    if !asset || missing {
+        h.remove(header::ETAG);
+        h.remove(header::LAST_MODIFIED);
         // The page itself changes with an update; its assets have their hash in the name.
-        set(header::CACHE_CONTROL, "no-cache");
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     } else {
-        set(header::CACHE_CONTROL, "public, max-age=31536000, immutable");
+        h.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
     }
     r
 }

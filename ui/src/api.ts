@@ -58,6 +58,7 @@ export interface Overview {
   alerts: Alert[]
   now: Metrics | null
   restarting: boolean // into an update, or back from one
+  version: string // of halOS. Another one than before: this page is of an earlier version
 }
 export type EngineState =
   | 'not_set_up' // no model chosen yet

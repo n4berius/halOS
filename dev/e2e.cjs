@@ -480,6 +480,22 @@ async function main() {
       await page.reload()
     })
 
+    if (!MOCK) await step('An open page loads again after an update, and keeps the message being written', async () => {
+      await page.goto(base + '/#/chat')
+      await page.getByLabel('Your message').fill('Half a thought')
+      await page.evaluate(() => { window.before = true })
+      let answers = 0
+      await page.route('**/api/overview', async (r) => {
+        const answer = await r.fetch()
+        await r.fulfill({ response: answer, json: { ...await answer.json(), ...(!answers++ && { version: '9.9.9' }) } })
+      })
+      await page.waitForFunction(() => !window.before)
+      await page.unroute('**/api/overview')
+      await visible(page.getByLabel('Your message'))
+      check(await page.getByLabel('Your message').inputValue() === 'Half a thought', 'The message is gone')
+      await page.getByLabel('Your message').fill('')
+    })
+
     const WARNING = 'WARNING: This model has had its refusals removed'
     if (!MOCK) await step('Community makers fold, show five first, and scroll', async () => {
       await page.goto(base + '/#/models/find')

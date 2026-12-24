@@ -1,5 +1,9 @@
 # What's new
 
+## 0.0.7
+
+- Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
+
 ## 0.0.6
 
 - Asks for a four digit code from the machine's display before a browser can install halOS and erase a drive. Trying halOS needs no code.
