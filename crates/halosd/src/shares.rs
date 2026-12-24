@@ -102,13 +102,15 @@ impl Share {
                 && !self.folder.chars().any(|c| c.is_control() || c == ','),
             "that folder name doesn't work here"
         );
-        for (what, text) in [
-            ("name", &self.user),
-            ("password", &self.password),
-            ("domain", &self.domain),
+        // mount passes the name and the domain on as they are, where a comma begins another option.
+        // It doubles the commas of a password itself.
+        for (what, text, comma) in [
+            ("name", &self.user, false),
+            ("password", &self.password, true),
+            ("domain", &self.domain, false),
         ] {
             ensure!(
-                !text.chars().any(char::is_control),
+                !text.chars().any(|c| c.is_control() || (c == ',' && !comma)),
                 "the {what} has a character that doesn't work here"
             );
         }
@@ -599,6 +601,16 @@ mod tests {
         assert!(!s.options(Some(Path::new("/run/x")), false).contains("a,b"));
         s.password = "a\nguest".into();
         assert!(s.tidy().is_err());
+        // A comma in the name or the domain would begin another option. A password may have one.
+        for (user, domain) in [
+            ("sam,uid=0", ""),
+            ("sam", "HOME,sec=none"),
+            ("HOME,x\\sam", ""),
+        ] {
+            let mut s = share(Kind::Smb, "nas", "x");
+            (s.user, s.domain, s.password) = (user.into(), domain.into(), "a,b".into());
+            assert!(s.tidy().is_err(), "{user} {domain}");
+        }
     }
 
     #[test]

@@ -83,6 +83,7 @@ pub fn open_with_key(typed: &str) -> Result<()> {
             .context("that recovery key doesn't open the encrypted settings")?;
         }
         mount()?;
+        crate::live::unlocked()?;
     }
     if !has_tpm() {
         println!("This machine has no TPM, so the recovery key is needed after every restart.");

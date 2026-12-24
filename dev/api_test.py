@@ -34,11 +34,13 @@ class Client:
 
     def __init__(self, base):
         self.base = base
+        # halosd changes something for a signed-in browser only with this header, which its page sends.
+        self.own = {"X-Halos": "1"}
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
 
     def raw(self, method, path, body=None, headers=None, timeout=60):
         data = None if body is None else json.dumps(body).encode()
-        r = urllib.request.Request(self.base + path, data, {**({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
+        r = urllib.request.Request(self.base + path, data, {**self.own, **({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
         try:
             return self.open(r, timeout=timeout)
         except urllib.error.HTTPError as e:
@@ -149,6 +151,59 @@ def stream(c, body, headers=None):
     return text, thinking, (last or 0) - (first or 0)
 
 
+def send(base, method, path, body, headers, length=None):
+    """Sends a request on a connection of its own and doesn't read the answer. Whoever closes the socket has left."""
+    host, port = base.split("//")[1].split(":")
+    data = b"" if body is None else json.dumps(body).encode()
+    head = {"Host": f"{host}:{port}", "Content-Type": "application/json", "Content-Length": len(data) if length is None else length, **headers}
+    s = socket.create_connection((host, int(port)), timeout=30)
+    s.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + "".join(f"{k}: {v}\r\n" for k, v in head.items()).encode() + b"\r\n" + data)
+    return s
+
+# Who each address under /api is for, as main.rs's routes() lists them. A new one belongs here too:
+# the test fails until it is.
+ROUTES = {
+    "anyone": """
+    GET /session, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
+    """,
+    "someone": """
+    POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview
+    """,
+    "admin": """
+    DELETE /users/{name}/factors, GET /usage, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
+    PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
+    DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
+    POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
+    GET /speed, POST /speed, DELETE /speed, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
+    POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
+    POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
+    GET /engines/{id}/command, POST /engines/{id}/{action}
+    """,
+}
+
+
+def routes():
+    """(method, path, who) for every route, with a name in place of each {part}."""
+    return [(*r.split(), who) for who, text in ROUTES.items() for r in text.replace("\n", " ").split(",") if r.strip()]
+
+
+def routes_of_halosd():
+    """The same from halosd's source: {"GET /session", ...}."""
+    with open(os.path.join(HERE, "..", "crates", "halosd", "src", "main.rs")) as f:
+        text = f.read()
+    text = text[text.index("fn routes("):text.index("from_fn(same_page)")]
+    found = set()
+    for part in re.split(r"\.route\(\s*", text)[1:]:
+        path = re.match(r'"([^"]+)"', part).group(1)
+        found |= {f"{m.upper()} {path}" for m in re.findall(r"\b(get|post|put|delete)\(", part)}
+    return found
+
+
 class Test:
     def __init__(self, base, hf, model):
         self.base, self.hf, self.want = base, hf, model
@@ -234,11 +289,13 @@ class Test:
         step("Pause it")
         a.api("POST", f"/jobs/{job}/pause")
         wait("the pause", lambda: self.job(job)["state"] == "paused", 10)
-        time.sleep(0.5)
-        d1 = self.job(job)["done"]
-        time.sleep(1.5)
-        p = self.job(job)
-        check(p["done"] == d1 and p["rate"] == 0, f"a paused download still moves: {d1}, then {p['done']} at {p['rate']} B/s")
+        # What was on its way when it paused may still arrive. After that nothing may, for a second and a half.
+        def still():
+            d1 = self.job(job)["done"]
+            time.sleep(1.5)
+            p = self.job(job)
+            return p["done"] == d1 and p["rate"] == 0 and p
+        p = wait("a paused download to stand still", still, 15, every=0)
         check(p["done"] >= j["done"] * 0.5, f"pausing lost what was already here: {j['done']} before, {p['done']} after")
         step("Resume it, to the end")
         self.fake(rate=0)
@@ -391,10 +448,10 @@ class Test:
         login = {x["name"]: x["last_login"] for x in a.api("GET", "/users")}
         check(all(x and abs(x - time.time()) < 600 for x in login.values()), f"last sign-ins: {login}")
         sam.api("POST", "/keys", {"name": "old", "kind": "user", "expires": int(time.time()) - 5}, expect=400)
-        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 3})
+        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 4})
         models = lambda s: Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + s})
         check(short["key"]["expires"] and models(short["secret"]).status == 200, "it works until then")
-        time.sleep(4)
+        wait("the key to expire", lambda: models(short["secret"]).status == 401, 20)
         r = models(short["secret"])
         check(r.status == 401 and b"expired" in r.read() and models(secret).status == 200, "an expired key still works, or doesn't say why")
         check(next(x for x in sam.api("GET", "/keys") if x["name"] == "short")["last_used"], "the last use of a key that only listed the models")
@@ -536,16 +593,169 @@ class Test:
         a.api("GET", "/overview", expect=401)
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
 
+    def fair(self):
+        a, nobody = self.admin, Client(self.base)
+        state = lambda: self.engine()["state"]
+        row = lambda name: next(x for x in a.api("GET", "/usage?range=all")["rows"] if (x["kind"], x["name"]) == ("key", name))
+        step("A client that leaves before the answer is over still pays for its prompt")
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "leaves", "kind": "user"})["secret"]}
+        long = {"model": self.name, "messages": [{"role": "user", "content": "Read all of this. " * 2500}]}
+        size = len(json.dumps(long))
+        s = send(self.base, "POST", "/v1/chat/completions", {**long, "stream": True}, bearer)
+        got = b""
+        while b"data: " not in got:
+            got += s.recv(4096) or check(False, f"the stream ended early: {got[-300:]}")
+        s.close()
+        r = wait("its use to be counted", lambda: (x := row("leaves"))["requests"] == 1 and x, 20)
+        check(size // 8 <= r["input"] <= size and r["output"] < 50, f"a prompt of {size} bytes that was left at its first piece counted as {r}")
+        s = send(self.base, "POST", "/v1/chat/completions", long, bearer)
+        time.sleep(0.5)
+        s.close()
+        r2 = wait("the use of one that never saw an answer", lambda: (x := row("leaves"))["requests"] == 2 and x, 20)
+        check(r2["input"] - r["input"] >= size // 8, f"a prompt that was left before the answer began counted as {r2}, after {r}")
+        whole = json.loads(nobody.raw("POST", "/v1/chat/completions", {**long, "max_tokens": 4}, bearer).read())["usage"]
+        r3 = wait("one that stayed", lambda: (x := row("leaves"))["requests"] == 3 and x, 20)
+        check((r3["input"] - r2["input"], r3["output"] - r2["output"]) == (whole["prompt_tokens"], whole["completion_tokens"]), f"an answer that was read to its end counts as it says: {whole}, {r2} then {r3}")
+        check(abs(r["input"] - whole["prompt_tokens"]) < whole["prompt_tokens"], f"the estimate {r['input']} is far from the {whole['prompt_tokens']} tokens that the engine counted")
+        step("One key gets eight answers at a time")
+        slow = {"model": self.name, "stream": True, "messages": [{"role": "user", "content": "Write a long story."}]}
+        going = [send(self.base, "POST", "/v1/chat/completions", slow, bearer) for _ in range(8)]
+        time.sleep(0.5)
+        r = nobody.raw("POST", "/v1/chat/completions", slow, bearer)
+        e = json.loads(r.read())["error"]
+        check(r.status == 429 and e["code"] == "rate_limit_exceeded" and "at once from this key" in e["message"] and r.headers["Retry-After"], f"the ninth request: {r.status} {e}")
+        r = a.raw("POST", "/v1/chat/completions", slow)
+        check(r.status == 429 and "at once from this account" in json.loads(r.read())["error"]["message"], f"a key's requests are its owner's too: {r.status}")
+        check(nobody.raw("GET", "/v1/models", headers=bearer).status == 429, "the list of models counts as a request too")
+        [s.close() for s in going]
+        ask = lambda: nobody.raw("POST", "/v1/chat/completions", {**slow, "stream": False, "max_tokens": 4}, bearer)
+        wait("room for the next one", lambda: (r := ask()).read() and r.status == 200, 20)
+        step("Whoever has no tokens left doesn't wake the engine, and a waiting request has its limits")
+        small = a.api("POST", "/keys", {"name": "used up", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        used = {"Authorization": "Bearer " + small["secret"]}
+        check(nobody.raw("POST", "/v1/chat/completions", {**slow, "stream": False, "max_tokens": 8}, used).read(), "the first answer is within the limit")
+        wait("the limit to be reached", lambda: next(x for x in a.api("GET", "/keys") if x["name"] == "used up")["limit"]["used"] >= 5, 10)
+        a.api("PUT", "/sleep", {"minutes": 3})
+        wait("the engine to fall asleep", lambda: state() == "asleep", 40)
+        for method, path in (("GET", "/v1/props"), ("DELETE", "/v1/files/none"), ("PUT", "/v1/x"), ("POST", "/v1/chat/completions")):
+            r = nobody.raw(method, path, headers=used)
+            e = json.loads(r.read())["error"]
+            check(r.status == 429 and e["code"] == "insufficient_quota", f"{method} {path} with a key that is used up: {r.status} {e}")
+        check(nobody.raw("GET", "/v1/models", headers=used).status == 200, "the list of models still works")
+        time.sleep(2)
+        check(state() == "asleep", f"a key without tokens woke the engine: {state()}")
+        s = send(self.base, "POST", "/v1/chat/completions", None, bearer, length=33 << 20)
+        answer = s.recv(4096).decode()
+        s.close()
+        check(" 413 " in answer.splitlines()[0] and "too much to send while the model wakes up" in answer, f"33 MiB for a sleeping model: {answer[:300]}")
+        wait("the start that began before the request was read", lambda: state() in ("starting", "running"), 10)
+        a.api("PUT", "/sleep", {"minutes": 0})
+        self.running()
+
+    def accounts(self):
+        a = self.admin
+        step("Every address is only for who it is meant for")
+        listed = {f"{m} {p}" for m, p, _ in routes()}
+        check(listed == routes_of_halosd(), f"ROUTES in this test and routes() in main.rs differ: {sorted(listed ^ routes_of_halosd())}")
+        a.api("POST", "/users", {"name": "kim", "password": "kims long password", "role": "user"})
+        nobody, kim = Client(self.base), Client(self.base)
+        kim.api("POST", "/login", {"name": "kim", "password": "kims long password"})
+        before = a.api("GET", "/users"), a.api("GET", "/overview")["engines"][0]["state"]
+        for method, path, who in routes():
+            path, body = re.sub(r"\{\w+\}", "none", path), None if method in ("GET", "DELETE") else {}
+            if who != "anyone":
+                nobody.api(method, path, body, expect=401)
+            if who == "admin":
+                kim.api(method, path, body, expect=403)
+        check((a.api("GET", "/users"), a.api("GET", "/overview")["engines"][0]["state"]) == before, "something changed all the same")
+
+        step("Only halOS's own page changes something with a sign-in")
+        other = Client(self.base)
+        other.open, other.own = a.open, {}  # the same browser, from a page that isn't halOS's
+        new = {"name": "eve", "password": "eves long password", "role": "admin"}
+        ask = {"model": getattr(self, "name", "none"), "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5}
+        check("own page" in other.api("POST", "/users", new, expect=403)["error"], "the sentence should say why")
+        other.api("POST", "/logout", expect=403)
+        other.api("DELETE", "/chats", expect=403)
+        check(other.raw("POST", "/v1/chat/completions", ask).status == 403, "/v1 with the sign-in and without the header")
+        check(a.raw("POST", "/api/users", new, {"Origin": self.base.rsplit(":", 1)[0] + ":1"}).status == 403, "a page at another port")
+        check(a.raw("POST", "/v1/chat/completions", ask, {"Origin": self.base.rsplit(":", 1)[0] + ":1"}).status == 403, "/v1 from a page at another port")
+        check(other.api("GET", "/session")["state"] == "ready" and "eve" not in [u["name"] for u in other.api("GET", "/users")], "reading still works, and nothing changed")
+        check(a.raw("POST", "/v1/chat/completions", ask).status != 403, "the page's own chat")
+        secret = a.api("POST", "/keys", {"name": "an app", "kind": "user"})
+        app = Client(self.base)
+        app.own = {}
+        check(app.raw("POST", "/v1/chat/completions", ask, {"Authorization": "Bearer " + secret["secret"]}).status not in (401, 403), "an app with a key needs no header")
+        check(other.raw("POST", "/v1/chat/completions", ask, {"Authorization": "Bearer " + secret["secret"], "Origin": "http://other.example"}).status not in (401, 403), "a key from any page")
+        a.api("DELETE", "/keys/" + secret["key"]["id"])
+        # Behind a proxy the page has another name than halosd hears.
+        check(a.raw("PUT", "/api/users/kim", {"limit": None}, {"Origin": "https://ai.example.org"}).status == 200, "behind a proxy")
+
+        step("Only halos_admin changes its own password")
+        a.api("POST", "/users", {"name": "ada", "password": "adas long password", "role": "admin"})
+        ada = Client(self.base)
+        ada.api("POST", "/login", {"name": "ada", "password": "adas long password"})
+        r = ada.api("PUT", "/users/halos_admin", {"password": "a password by ada"}, expect=403)
+        check("halos_admin" in r["error"], f"{r}")
+        ada.api("PUT", "/users/halos_admin", {"limit": {"every": "day", "tokens": 10**9}})
+        ada.api("PUT", "/users/halos_admin", {"limit": None})
+        ada.api("PUT", "/users/kim", {"password": "kims other password"})
+        check(a.api("GET", "/session")["state"] == "ready", "halos_admin should still be signed in")
+        Client(self.base).api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+        a.api("POST", "/me/password", {"current": PASSWORD, "password": PASSWORD})
+        kim.api("POST", "/login", {"name": "kim", "password": "kims other password"})
+
+        step("A person has 50 keys at most, and a key with an admin's limit stays")
+        made = [kim.api("POST", "/keys", {"name": f"key {i}", "kind": "user", **({"limit": {"every": "day", "tokens": 5}} if i == 0 else {})})["key"] for i in range(50)]
+        check("50 keys" in kim.api("POST", "/keys", {"name": "one more", "kind": "user"}, expect=409)["error"], "the sentence should say how many")
+        a.api("POST", "/keys", {"name": "from an admin", "kind": "user", "owner": "kim"}, expect=409)
+        a.api("PUT", "/keys/" + made[1]["id"], {"limit": {"every": "day", "tokens": 5}})
+        mine = {k["id"]: k for k in kim.api("GET", "/keys")}
+        check([mine[k["id"]]["limit_by_admin"] for k in made[:3]] == [False, True, False], "who chose each limit")
+        check("admin" in kim.api("DELETE", "/keys/" + made[1]["id"], expect=403)["error"], "the sentence should say who can")
+        kim.api("DELETE", "/keys/" + made[0]["id"])  # with a limit of kim's own
+        kim.api("DELETE", "/keys/" + made[2]["id"])
+        check(len(kim.api("GET", "/keys")) == 48, "two keys should be gone, and the limited one still here")
+        a.api("DELETE", "/keys/" + made[1]["id"])
+        kim.api("POST", "/keys", {"name": "one more", "kind": "user"})
+
+        step("Wrong passwords wait longer each time, for that account from that address only")
+        t, wrong = time.time(), {"name": "kim", "password": "not kims password"}
+        for _ in range(5):
+            nobody.api("POST", "/login", wrong, expect=401)
+        r = nobody.api("POST", "/login", wrong, expect=429)
+        check("Try again in" in r["error"], f"{r}")
+        nobody.api("POST", "/login", {"name": "kim", "password": "kims other password"}, expect=429)
+        Client(self.base).api("POST", "/login", {"name": "ada", "password": "adas long password"})
+        check(kim.api("GET", "/usage/me") is not None, "who is signed in stays so")
+        s = wait("kim's turn", lambda: (r := nobody.raw("POST", "/api/login", {"name": "kim", "password": "kims other password"})).status == 200 and json.loads(r.read()), 10)
+        check(s["user"]["name"] == "kim" and time.time() - t >= 2, f"{s}")
+        nobody.api("POST", "/login", wrong, expect=401)  # counted from the start again
+        for _ in range(5):
+            kim.api("POST", "/me/password", {"current": "not it", "password": "another password"}, expect=403)
+        kim.api("POST", "/me/password", {"current": "kims other password", "password": "another password"}, expect=429)
+        check(Client(self.base).api("POST", "/login", {"name": "kim", "password": "kims other password"})["state"] == "ready", "signing in has its own count")
+
+        step("A recovery key is tried once in two seconds")
+        codes = [nobody.raw("POST", "/api/unlock", {"key": "x"}).status for _ in range(4)]
+        check(codes[0] == 200 and set(codes[1:]) == {429}, f"unlock answered {codes}")
+        for name in ("kim", "ada"):
+            a.api("DELETE", "/users/" + name)
+
     def more(self):
         a = self.admin
         repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
         step("Search, and a repository no engine can run")
         hits = {h["repo"]: h for h in a.api("GET", "/models/search?source=huggingface&q=qwen4")["results"]}
         check(hits["peonist-ai/halogen-qwen4-35b-a3b-ht4"]["runs"] and not hits["Qwen/Qwen4-35B-A3B"]["runs"], f"search: {hits}")
+        check({h["family"] for r, h in hits.items() if "35b-a3b" in r.lower()} == {"Qwen4-35B-A3B"}, f"families: {hits}")
         i = repo("Qwen/Qwen4-35B-A3B")
         check(i["engine"] is None and not i["variants"] and i["note"], f"safetensors: {i}")
         i = repo("peonist-ai/halogen-qwen3.8-flash-next")
         check(len(i["variants"]) == 2 and len(i["files"]) >= 13, f"two versions and every page of the file list expected: {[v['name'] for v in i['variants']]}, {len(i['files'])} files")
+        # Which version run.sh's model is depends on --model, so ask what is here.
+        mine = [m["repo"] for m in a.api("GET", "/models")["installed"]]
+        check(any(v["here"] for v in i["variants"]) == (i["repo"] in mine) and not all(v["here"] for v in i["variants"]), f"which version is here: {i['variants']}, {mine}")
         step("A gated repository, without and with a token")
         gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
         body = {"source": "huggingface", "repo": gated}
@@ -599,6 +809,8 @@ class Test:
         accept(quiet["repo"])
         self.finish(a.api("POST", "/models/download", quiet)["job"])
         x = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == quiet["repo"])
+        check(x["family"] == "Qwen3.8-Flash-Next" and all(v["here"] for v in repo(quiet["repo"])["variants"]), f"its family, and that it is here: {x}")
+        check(self.job(j["id"])["repo"] == quiet["repo"], "a download names its repository")
         check(x["name"] == "Quiet-Flash-HGN" and x["refusals_removed"] and x["accepted"]["by"] == "halos_admin", f"installed: {x}")
         accept(m["repo"])
         self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
@@ -673,7 +885,8 @@ class Test:
         check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
         u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
         check(u()["restart_at"], "the restart should wait")
-        time.sleep(1.1)
+        # Starts are told apart by their second.
+        wait("the next second", lambda: time.time() >= self.engine()["since"] + 1, 10, every=0.1)
         a.api("DELETE", f"/models/{first['id']}/previous", expect=409)
         a.api("POST", "/updates/halogen/cancel")
         t = int(time.time())
@@ -704,8 +917,11 @@ class Test:
         step("Create a recovery key")
         asks = lambda: any(x["id"] == "recovery-key" for x in a.api("GET", "/overview")["alerts"])
         check(a.api("GET", "/recovery-key")["made"] is False and asks(), "halOS should ask for one")
-        check(len(a.api("POST", "/recovery-key")["key"]) == 71, "it isn't 8 groups of 8 letters")
+        check(len(a.api("POST", "/recovery-key", {})["key"]) == 71, "it isn't 8 groups of 8 letters")
         check(a.api("GET", "/recovery-key")["made"] is True and not asks(), "it still asks for one")
+        a.api("POST", "/recovery-key", {}, expect=403)
+        a.api("POST", "/recovery-key", {"password": "not the password"}, expect=403)
+        check(len(a.api("POST", "/recovery-key", {"password": PASSWORD})["key"]) == 71, "the password should replace it")
         step("Save the settings in a file, change them, and put them back")
         a.api("POST", "/backup", {"password": "short"}, expect=400)
         saved = a.api("POST", "/backup", {"password": "backup password"})
@@ -802,6 +1018,12 @@ def from_the_network(saved):
         check(a.api("GET", "/live")["disk"] == "nvme0n1", "the settings should be on the drive")
         a.api("POST", "/live/begin", {**drive, "what": "install"})
         wait("the install", done("install"), 20)
+        step("An install that keeps what is on a drive needs the code from the display too")
+        kept = {"disk": "nvme1n1", "what": "install", "keep": True, "erase": False}
+        a.api("POST", "/live/begin", kept, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "0000"}, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "1234"})
+        wait("the install", done("install"), 20)
     finally:
         run.stop()
 
@@ -844,7 +1066,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

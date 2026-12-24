@@ -154,8 +154,12 @@ impl Job {
         let total = self.total.load(Ordering::Relaxed);
         let done = (self.done.load(Ordering::Relaxed).max(0) as u64).min(total);
         let rate = if i.state == "running" { self.rate() } else { 0 };
+        let repo = match &self.what {
+            Some(What::Repo { repo, .. }) => Some(repo),
+            _ => i.plan.as_ref().and_then(|p| Some(&p.models.last()?.repo)),
+        };
         json!({ "id": self.id, "kind": self.kind, "copy": matches!(self.what, Some(What::Share { .. })), "title": i.title, "state": i.state, "done": done,
-                "total": total, "rate": rate, "message": i.message, "model": i.model, "updated": i.updated })
+                "total": total, "rate": rate, "message": i.message, "model": i.model, "repo": repo, "updated": i.updated })
     }
 
     /// Bytes per second over the last ten seconds.
@@ -404,6 +408,9 @@ fn clean(app: &Shared, j: &Job) {
     }
 }
 
+/// Folders in the models area that aren't a model's own: the NPU's models are in this one.
+const RESERVED: [&str; 1] = ["npu"];
+
 /// A name for the model's folder that nothing else has.
 pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
     let short = repo.split('/').next_back().unwrap_or(repo);
@@ -424,7 +431,10 @@ pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
         })
         .take(56)
         .collect();
-    let id = id.trim_matches(['-', '.']).to_owned();
+    let id = match id.trim_matches(['-', '.']) {
+        "" => "model".to_owned(),
+        id => id.to_owned(),
+    };
     (1..)
         .map(|n| {
             if n == 1 {
@@ -433,7 +443,7 @@ pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
                 format!("{id}-{n}")
             }
         })
-        .find(|i| e.any_model(i).is_err())
+        .find(|i| !RESERVED.contains(&i.as_str()) && e.any_model(i).is_err())
         .unwrap_or(id)
 }
 
@@ -816,5 +826,10 @@ mod tests {
         assert_eq!(new_id(&e, "Some_One/My Model_HGN", "model"), "my-model-hgn");
         assert_eq!(new_id(&e, "a/B", "x-ht4"), "b-x-ht4");
         assert_eq!(new_id(&e, "a/qwen3.8-27b", "model"), "qwen3.8-27b-2");
+        // Never the folder of the NPU's models, or the models area itself.
+        assert_eq!(new_id(&e, "x/npu", "model"), "npu-2");
+        assert_eq!(new_id(&e, "x/NPU.", "model"), "npu-2");
+        assert_eq!(new_id(&e, "x/...", "model"), "model");
+        assert_eq!(new_id(&e, "x/npu", "ht4"), "npu-ht4");
     }
 }

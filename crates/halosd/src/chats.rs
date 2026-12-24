@@ -8,6 +8,7 @@ use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use halos::model::free_bytes;
 use halos::system::{hex, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,6 +22,10 @@ use crate::{Body, Shared};
 const KEEP: usize = 200;
 /// A chat with its pictures. The settings share this disk.
 pub const LARGEST: usize = 32 << 20;
+/// All chats of one person together. Nothing is deleted for it: the person chooses what goes.
+const TOGETHER: u64 = 256 << 20;
+/// What stays free on the drive with the settings, which need room themselves.
+const SPARE: u64 = 1 << 30;
 
 /// One change at a time, so that a list never misses a chat.
 #[derive(Default)]
@@ -72,6 +77,38 @@ fn file(app: &App, user: &str, id: &str) -> Answer<PathBuf> {
     Ok(folder(app, user).join(format!("{id}.json")))
 }
 
+/// The bytes of the chats in a folder, without the one that is being written again.
+fn held(folder: &std::path::Path, except: &std::path::Path) -> u64 {
+    let Ok(files) = fs::read_dir(folder) else {
+        return 0;
+    };
+    let chats = files.flatten().filter(|f| {
+        let name = f.file_name();
+        f.path() != except && name != "list.json" && name.to_string_lossy().ends_with(".json")
+    });
+    chats
+        .filter_map(|f| f.metadata().ok())
+        .fold(0, |all, m| all.saturating_add(m.len()))
+}
+
+/// Whether a chat of `new` bytes may be saved beside `used` bytes of others, with `free` bytes
+/// left on the drive. None: the drive doesn't say.
+fn room(used: u64, new: u64, free: Option<u64>) -> Answer<()> {
+    if used.saturating_add(new) > TOGETHER {
+        return refuse(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "Your chats have used the 256 MB there is for them. Delete old chats, then this one can be saved.",
+        );
+    }
+    if free.is_some_and(|f| f < SPARE.saturating_add(new)) {
+        return refuse(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "The drive with halOS's settings is nearly full, so this chat can't be saved.",
+        );
+    }
+    Ok(())
+}
+
 /// Everything someone wrote. Also when a name is given to someone new.
 pub fn forget(app: &App, user: &str) {
     let _one = lock(&app.chats.0);
@@ -108,6 +145,8 @@ pub async fn put(
         let title: String = c.title.chars().take(80).collect();
         let text =
             serde_json::to_vec(&json!({ "messages": c.messages })).map_err(anyhow::Error::from)?;
+        let used = held(&folder(&app, &me.name), &path);
+        room(used, text.len() as u64, free_bytes(&app.env.secure).ok())?;
         write_file(&path, &text, 0o600)?;
         let mut all = list(&app, &me.name);
         all.retain(|e| e.id != id);
@@ -156,6 +195,36 @@ pub async fn remove_all(State(app): State<Shared>, Someone(me): Someone) -> Answ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_has_only_so_much_room_for_chats() {
+        let app = crate::idle::test_app("chats");
+        let dir = folder(&app, "sam");
+        fs::create_dir_all(&dir).unwrap();
+        let chat = |n: u8| dir.join(format!("{}.json", hex(&[n; 16])));
+        for n in 0..8 {
+            // Without writing that much.
+            let f = fs::File::create(chat(n)).unwrap();
+            f.set_len(31 << 20).unwrap();
+        }
+        fs::write(dir.join("list.json"), "[]").unwrap();
+        let free = Some(100 << 30);
+        assert_eq!(held(&dir, &chat(99)), 8 * (31 << 20));
+        assert_eq!(held(&dir, &chat(0)), 7 * (31 << 20));
+        assert_eq!(held(&folder(&app, "kim"), &chat(0)), 0);
+        // The ninth doesn't fit, and none of the others goes for it.
+        let e = room(held(&dir, &chat(8)), 31 << 20, free).unwrap_err();
+        assert_eq!(e.0, StatusCode::INSUFFICIENT_STORAGE);
+        assert!(e.1.contains("Delete old chats"), "{}", e.1);
+        assert!((0..8).all(|n| chat(n).exists()));
+        // A smaller one does, and so does one of them written again.
+        assert!(room(held(&dir, &chat(8)), 8 << 20, free).is_ok());
+        assert!(room(held(&dir, &chat(0)), 31 << 20, free).is_ok());
+        // A drive that is nearly full takes none.
+        assert!(room(0, 10, Some(SPARE + 10)).is_ok() && room(0, 10, None).is_ok());
+        let e = room(0, 10, Some(SPARE)).unwrap_err();
+        assert!(e.1.contains("nearly full"), "{}", e.1);
+    }
 
     #[test]
     fn an_id_is_never_a_path() {

@@ -25,7 +25,7 @@ ok "a restart can wait for a time" "halos engine restart '2099-01-01 03:00' && s
 ok "a time in the past is refused" "! halos engine restart '2020-01-01 03:00'"
 # shellcheck disable=SC2317,SC2329  # the checks call it, through "bash -c"
 web() { # path, more arguments for curl
-  curl -sf -m 20 -b /tmp/cookies -c /tmp/cookies -H 'content-type: application/json' "http://127.0.0.1$1" "${@:2}"
+  curl -sf -m 20 -b /tmp/cookies -c /tmp/cookies -H 'content-type: application/json' -H 'x-halos: 1' "http://127.0.0.1$1" "${@:2}"
 }
 export -f web
 # shellcheck disable=SC2317,SC2329
@@ -68,7 +68,7 @@ case "$stage" in
     }
     export -f code
     ok "an authenticator app can be set up" "web /api/me/totp -d '{\"password\": \"vm test password\"}' > /tmp/totp && jq --arg c \"\$(code \$(jq -r .secret /tmp/totp))\" '{id, code: \$c}' /tmp/totp > /tmp/first && web /api/me/totp/finish -d @/tmp/first | jq -e '.recovery | length == 8'"
-    ok "the password alone doesn't sign in then" "curl -sf -m 20 -H 'content-type: application/json' http://127.0.0.1/api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | jq -e '.code_needed'"
+    ok "the password alone doesn't sign in then" "curl -sf -m 20 -H 'content-type: application/json' -H 'x-halos: 1' http://127.0.0.1/api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | jq -e '.code_needed'"
     ok "the display's menu takes it off again" "printf '7\nyes\n\n' | halos menu | grep 'Removed' && ! [ -e /var/lib/halos/secure/admin-factors.json ]"
     ok "the password alone signs in again" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
     ok "an engine can be added" "halos engine add /tmp/whoami.json"

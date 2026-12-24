@@ -1,23 +1,16 @@
 // Light Markdown for chat replies: headings, paragraphs, lists, code, bold, italic and links.
 // It builds elements, never HTML text, so a reply cannot add markup of its own.
 import type { ComponentChildren, JSX } from 'preact'
+import { pieces, type Piece } from './inline'
 import { Copy } from './ui'
 
-function inline(text: string): ComponentChildren[] {
-  const out: ComponentChildren[] = []
-  const re = /`([^`\n]+)`|\*\*(\S(?:.*?\S)?)\*\*|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g
-  let at = 0
-  for (const m of text.matchAll(re)) {
-    if (m.index > at) out.push(text.slice(at, m.index))
-    if (m[1] !== undefined) out.push(<code>{m[1]}</code>)
-    else if (m[2] !== undefined) out.push(<b>{inline(m[2])}</b>)
-    else if (m[3] !== undefined) out.push(<em>{inline(m[3])}</em>)
-    else out.push(<a href={m[5]} target="_blank" rel="noreferrer noopener">{m[4]}</a>)
-    at = m.index + m[0].length
-  }
-  if (at < text.length) out.push(text.slice(at))
-  return out
-}
+const show = (p: Piece): ComponentChildren =>
+  typeof p === 'string' ? p
+    : p.kind === 'code' ? <code>{p.text}</code>
+      : p.kind === 'link' ? <a href={p.to} target="_blank" rel="noreferrer noopener">{p.text}</a>
+        : p.kind === 'bold' ? <b>{p.inside.map(show)}</b>
+          : <em>{p.inside.map(show)}</em>
+const inline = (text: string): ComponentChildren[] => pieces(text).map(show)
 const lines = (l: string[]) => l.flatMap((x, i) => (i ? [<br />, ...inline(x)] : inline(x)))
 
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/

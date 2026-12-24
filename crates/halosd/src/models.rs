@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::{self, Admin};
 use crate::estimate::estimate_here;
+use crate::family::Families;
 pub use crate::hub::Tree;
 use crate::hub::{Hub, is_repo};
 use crate::jobs::What;
@@ -66,6 +67,7 @@ pub fn space(path: &std::path::Path) -> (u64, u64) {
 
 fn list(app: &Shared) -> Answer<Value> {
     let conf = app.config()?;
+    let families = Families::new(app, &app.engines());
     let mut recommended = Vec::new();
     let mut here = Vec::new();
     for e in app.engines() {
@@ -78,10 +80,17 @@ fn list(app: &Shared) -> Answer<Value> {
                 .iter()
                 .any(|a| a.id == m.id);
             if ready {
+                // A file taken from another model says what this one is a version of.
+                let from = m
+                    .files
+                    .iter()
+                    .filter_map(|f| Some(f.from.as_ref()?.repo.as_str()));
+                let names = [m.name.as_str(), &m.repo].into_iter().chain(from);
+                let family = if npu { "" } else { families.find(names) };
                 here.push(json!({
                     "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
-                    "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
+                    "family": family, "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
@@ -209,7 +218,9 @@ fn only_hugging_face(source: Option<&str>) -> Answer<()> {
 pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) -> Json_ {
     blocking(move || {
         only_hugging_face(q.source.as_deref())?;
-        let found = hub(&app).search(&app.engines(), &q.q.unwrap_or_default());
+        let engines = app.engines();
+        let families = Families::new(&app, &engines);
+        let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
         found.map(|r| Json(json!({ "results": r }))).map_err(bad)
     })
     .await
@@ -221,10 +232,11 @@ const MAKERS: [&str; 2] = ["johnlockejrr", "Quat3rnion"];
 pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
     blocking(move || {
         let (hub, engines) = (hub(&app), app.engines());
+        let families = Families::new(&app, &engines);
         let programs = app.programs.all();
         let mut all = Vec::new();
         for m in MAKERS {
-            let mut models = hub.by(&engines, m).map_err(bad)?;
+            let mut models = hub.by(&engines, &families, m).map_err(bad)?;
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
             all.push(json!({ "maker": m, "models": models }));
@@ -251,7 +263,10 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
                 Ok(v) if !v.is_empty() => {
                     let found: Vec<Value> = v
                         .iter()
-                        .map(|v| json!({ "name": v.name, "files": v.files(), "size": v.size }))
+                        .map(|v| {
+                            let here = hub.known(&e, &t, v).filter(|m| installed(&app, &e, m));
+                            json!({ "name": v.name, "files": v.files(), "size": v.size, "here": here.is_some() })
+                        })
                         .collect();
                     return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
                         "size": size, "engine": e.id, "note": "", "refusals_removed": t.refusals_removed })));

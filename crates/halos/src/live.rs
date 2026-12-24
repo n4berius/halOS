@@ -253,10 +253,61 @@ pub fn keep(answers: Option<&str>) -> Result<()> {
         run(Command::new("systemctl").args(["start", "halosd.service"]))?;
     }
     moved?;
+    // The models are there. The settings are only once the disk's encrypted area is open.
+    ensure!(
+        matches!(vault::state(), vault::State::Open),
+        "{}",
+        locked_text(kept, vault::has_tpm())
+    );
     println!("Models and settings are on the disk now, also after a restart.");
     if config::load().is_ok_and(|c| c.active.is_some()) {
         run(Command::new("systemctl").args(["--no-block", "restart", "halos-engine.service"]))?;
     }
+    Ok(())
+}
+
+/// What to do when the models are on the disk and its encrypted area didn't open by itself.
+fn locked_text(kept: bool, tpm: bool) -> String {
+    let models = "The models are on the disk now";
+    let how = "Open halOS in the browser, or use the menu on the machine's display, and type";
+    match (kept, tpm) {
+        (true, _) => format!(
+            "{models}. The settings on it are still locked: this machine can't open them by \
+             itself. {how} the recovery key of that disk."
+        ),
+        (false, false) => format!(
+            "{models}. The settings are not yet: the disk's encrypted area is locked. {how} the \
+             recovery key that the display showed. Until then the settings are in memory only, \
+             and a restart loses them."
+        ),
+        // No recovery key exists yet in this case, so nothing can be typed.
+        (false, true) => format!(
+            "{models}. The settings are not: this machine's TPM didn't open the disk's encrypted \
+             area. They are in memory only, and a restart starts halOS without them."
+        ),
+    }
+}
+
+/// Where the settings from memory wait while the disk's encrypted area is locked.
+fn waiting_settings() -> PathBuf {
+    Path::new(RUN).join("old/secure")
+}
+
+/// After the encrypted area was opened with the recovery key on a network start: the settings
+/// that waited in memory go there, and the move that stopped for the key isn't a failure any more.
+pub fn unlocked() -> Result<()> {
+    if !is_live() {
+        return Ok(());
+    }
+    let aside = waiting_settings();
+    if system::is_mounted(&aside.to_string_lossy()) {
+        run(Command::new("cp")
+            .arg("-a")
+            .arg(aside.join("."))
+            .arg(SECURE))?;
+        run(Command::new("umount").arg(&aside))?;
+    }
+    let _ = run(Command::new("systemctl").args(["reset-failed", JOB]));
     Ok(())
 }
 
@@ -278,9 +329,15 @@ fn move_to_disk(kept: bool) -> Result<()> {
     engines::mount_models()?;
     fs::create_dir_all(Path::new(MODELS).join(ALLOWED))?;
     use_disk()?;
+    let open = matches!(vault::state(), vault::State::Open);
     for (aside, place) in &old {
         // A disk that had halOS already has its own.
         if !kept {
+            // Copied into a locked area's folder, the settings would be hidden once it opens.
+            // They wait where they are until then. See unlocked().
+            if !open && *place == SECURE {
+                continue;
+            }
             run(Command::new("cp").arg("-a").arg(aside.join(".")).arg(place))?;
         }
         run(Command::new("umount").arg(aside))?;
@@ -392,6 +449,20 @@ mod tests {
             "root=x halos.live=0 nohalos.live\n",
             "halos.live"
         ));
+    }
+
+    #[test]
+    fn a_locked_disk_is_not_called_done() {
+        for (kept, tpm) in [(true, true), (true, false), (false, false), (false, true)] {
+            let text = locked_text(kept, tpm);
+            assert!(text.starts_with("The models are on the disk now. The settings"));
+            assert!(!text.contains("settings are on the disk"));
+            // Only where a recovery key exists is one asked for.
+            assert_eq!(text.contains("recovery key"), kept || !tpm, "{text}");
+        }
+        assert!(locked_text(false, false).contains("a restart loses them"));
+        assert!(!locked_text(true, false).contains("a restart"));
+        assert!(waiting_settings().ends_with("old/secure"));
     }
 
     #[test]

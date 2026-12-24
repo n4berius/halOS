@@ -5,7 +5,7 @@ set -uo pipefail
 failed=0
 cookies="$(mktemp)"; trap 'rm -f "$cookies"' EXIT
 api() { # method, path, JSON to send
-  curl -s -m 60 -b "$cookies" -c "$cookies" -X "$1" -H 'Content-Type: application/json' "http://127.0.0.1/api/$2" ${3:+-d "$3"}
+  curl -s -m 60 -b "$cookies" -c "$cookies" -X "$1" -H 'Content-Type: application/json' -H 'x-halos: 1' "http://127.0.0.1/api/$2" ${3:+-d "$3"}
 }
 is() { # description, JSON, jq filter
   if jq -e "$3" <<< "$2" > /dev/null 2>&1; then echo "ok    $1"

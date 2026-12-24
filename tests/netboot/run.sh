@@ -159,6 +159,9 @@ update() {
   local old new
   make_keys
   skopeo copy -q --preserve-digests --dest-tls-verify=false "docker://ghcr.io/n4berius/halos:$FROM" docker://localhost:5000/halos:edge
+  # From 0.0.7 on the older one asks for an approval too, also to install itself. Its real one is by
+  # halOS's own key, which the machines of the test don't trust.
+  approve main
   old="$(version_of --tls-verify=false docker://localhost:5000/halos:edge)"
   new="$(version_of "oci:$files:edge")"
   echo "From $old to $new"
@@ -175,7 +178,6 @@ update() {
   offer_new
   check updated "update $new"; runs updated "$new"; check updated "after $new"
   check updated "return $old"; runs updated "$old"; check updated "again $old"
-  # From here on the machine asks for an approval.
   check updated "update $new"; runs updated "$new"
   offer "$new.1"; check updated "refuse $new"
   offer "$new.2" stranger; check updated "refuse $new"

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -44,11 +44,17 @@ impl Sum {
             cached: self.cached.saturating_sub(o.cached),
         }
     }
+    /// The numbers come from the engine, and one that is wrong must not end the counting.
     pub fn add(&mut self, o: Sum) {
-        self.input += o.input;
-        self.output += o.output;
-        self.requests += o.requests;
-        self.cached += o.cached;
+        self.input = self.input.saturating_add(o.input);
+        self.output = self.output.saturating_add(o.output);
+        self.requests = self.requests.saturating_add(o.requests);
+        self.cached = self.cached.saturating_add(o.cached);
+    }
+
+    /// Tokens read and written together.
+    pub fn tokens(&self) -> u64 {
+        self.input.saturating_add(self.output)
     }
 }
 
@@ -201,7 +207,7 @@ impl Totals {
         };
         let from = |first: u64| {
             let days = e.days.range(first..);
-            days.map(|(_, s)| s.input + s.output).sum()
+            days.fold(0, |all: u64, (_, s)| all.saturating_add(s.tokens()))
         };
         match every {
             Every::Day => (from(today), Some((today + 1) * DAY_S)),
@@ -209,7 +215,7 @@ impl Totals {
                 let first = month_start(today);
                 (from(first), Some(month_start(first + 31) * DAY_S))
             }
-            Every::Total => (e.all.input + e.all.output, None),
+            Every::Total => (e.all.tokens(), None),
         }
     }
 
@@ -265,6 +271,58 @@ impl Totals {
 #[derive(Default)]
 pub struct Usage {
     kept: Mutex<Kept>,
+    /// Requests that are being answered now, by the ids of `Totals::by`.
+    going: Mutex<BTreeMap<String, usize>>,
+}
+
+/// The most requests that one key or one person may have going at once. The engine answers a
+/// few at a time, and the others would only wait in its line.
+const AT_ONCE: usize = 8;
+
+/// A request that is being answered. It counts until this goes.
+pub struct Turn {
+    app: Arc<App>,
+    ids: Vec<String>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut going = lock(&self.app.usage.going);
+        for id in &self.ids {
+            if let Some(n) = going.get_mut(id) {
+                *n -= 1;
+                if *n == 0 {
+                    going.remove(id);
+                }
+            }
+        }
+    }
+}
+
+/// Lets a request in, unless its key or its owner has enough of them going. A key counts for its
+/// owner too, as with tokens.
+pub fn turn(app: &Shared, who: &Caller) -> Answer<Turn> {
+    let mut ids = Vec::new();
+    if let Some(k) = &who.key {
+        ids.push(("key", format!("key:{k}")));
+    }
+    if who.kind != "service" {
+        ids.push(("account", format!("user:{}", who.name)));
+    }
+    let mut going = lock(&app.usage.going);
+    let full = |(_, id): &&(&str, String)| going.get(id).is_some_and(|n| *n >= AT_ONCE);
+    if let Some((what, _)) = ids.iter().find(full) {
+        return refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("Too many requests at once from this {what}. Wait until one of them is over."),
+        );
+    }
+    let ids: Vec<String> = ids.into_iter().map(|i| i.1).collect();
+    for id in &ids {
+        *going.entry(id.clone()).or_default() += 1;
+    }
+    let app = app.clone();
+    Ok(Turn { app, ids })
 }
 
 #[derive(Default)]
@@ -502,7 +560,7 @@ pub fn to_keep(app: &App) -> Result<Totals> {
 /// A backup from this machine is behind what was counted since, so the larger one stays.
 pub fn put_back(app: &App, old: Totals) -> Result<()> {
     with(app, |t| {
-        let sum = |t: &Totals| t.total.all.input + t.total.all.output;
+        let sum = |t: &Totals| t.total.all.tokens();
         let take = sum(&old) > sum(t);
         if take {
             *t = old;
@@ -552,6 +610,39 @@ pub async fn get(State(app): State<Shared>, _: Admin, Query(q): Query<Ask>) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_so_many_requests_of_one_caller_at_once() {
+        let app = crate::idle::test_app("turns");
+        let caller = |name: &str, key: Option<&str>, kind: &str| Caller {
+            name: name.into(),
+            role: crate::auth::Role::User,
+            key: key.map(str::to_owned),
+            kind: kind.into(),
+            scope: String::new(),
+        };
+        let (sam, app_key) = (
+            caller("sam", None, "user"),
+            caller("sam", Some("k1"), "user"),
+        );
+        let mut going: Vec<Turn> = (0..AT_ONCE)
+            .map(|_| turn(&app, &app_key).unwrap())
+            .collect();
+        let e = turn(&app, &app_key).err().unwrap();
+        assert_eq!(e.0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(e.1.contains("this key"), "{}", e.1);
+        // The key's requests are its owner's too, in the browser and with another key.
+        let e = turn(&app, &sam).err().unwrap();
+        assert!(e.1.contains("this account"), "{}", e.1);
+        assert!(turn(&app, &caller("sam", Some("k2"), "user")).is_err());
+        // Others aren't held up, and a service token stands for nobody.
+        assert!(turn(&app, &caller("kim", None, "user")).is_ok());
+        assert!(turn(&app, &caller("sam", Some("s1"), "service")).is_ok());
+        going.pop();
+        going.push(turn(&app, &sam).unwrap());
+        drop(going);
+        assert!(lock(&app.usage.going).is_empty());
+    }
     use crate::auth::Role;
 
     fn who(name: &str, key: Option<&str>, kind: &str) -> Caller {
@@ -562,6 +653,28 @@ mod tests {
             kind: kind.into(),
             scope: "all".into(),
         }
+    }
+
+    #[test]
+    fn a_number_that_is_too_large_doesnt_end_the_counting() {
+        let huge = Sum {
+            input: u64::MAX - 1,
+            output: 5,
+            requests: 1,
+            cached: u64::MAX,
+        };
+        let mut e = Entry::default();
+        e.add(huge, 86400);
+        e.add(huge, 86400);
+        assert_eq!(
+            (e.all.input, e.all.output, e.all.cached),
+            (u64::MAX, 10, u64::MAX)
+        );
+        assert_eq!(e.all.tokens(), u64::MAX);
+        let mut t = Totals::new();
+        t.by.insert("key:k".into(), e);
+        assert_eq!(t.toward("key:k", Every::Day, 86400).0, u64::MAX);
+        assert_eq!(t.toward("key:k", Every::Total, 86400).0, u64::MAX);
     }
 
     #[test]

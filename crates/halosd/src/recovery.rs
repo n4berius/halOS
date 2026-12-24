@@ -10,9 +10,9 @@ use axum::http::StatusCode;
 use halos::vault;
 use serde_json::{Value, json};
 
-use crate::Shared;
 use crate::app::{Answer, App, blocking, lock, refuse};
-use crate::auth::Admin;
+use crate::auth::{Admin, Someone, confirm_password};
+use crate::{Body, Shared};
 
 #[derive(Default)]
 pub struct Recovery {
@@ -59,7 +59,30 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
     blocking(move || Ok(Json(json!({ "made": made(&app) })))).await
 }
 
-pub async fn make(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+#[derive(serde::Deserialize)]
+pub struct Make {
+    #[serde(default)]
+    password: String,
+}
+
+/// A new key ends the one somebody saved, so it takes the password of whoever asks. The first one
+/// ends nothing.
+pub async fn make(
+    State(app): State<Shared>,
+    _: Admin,
+    Someone(me): Someone,
+    Body(b): Body<Make>,
+) -> Answer<Json<Value>> {
+    let a = app.clone();
+    if blocking(move || Ok(made(&a))).await? == Some(true) {
+        if b.password.is_empty() {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "Type your password to replace the recovery key.",
+            );
+        }
+        confirm_password(&app, &me.name, b.password).await?;
+    }
     blocking(move || {
         let _one = lock(&app.recovery.making);
         let key = if app.env.dev() {

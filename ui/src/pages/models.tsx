@@ -1,7 +1,7 @@
 import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
-import { bytes, date, gib, num, plain } from '../format'
+import { bytes, date, gib, num, plain, web } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
@@ -43,11 +43,20 @@ export function ModelsPage({ sub }: { sub: string[] }) {
   return (
     <>
       <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'From a share'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
-      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare free={data?.disk.free ?? Infinity} /> : tab === 'find' ? <Find free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
+      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
+        : tab === 'find' ? <Find free={data.disk.free} here={data.installed} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
     </>
   )
 }
+
+/** Versions of the same model together, in the order of the first of each. What halOS can't place comes last. */
+function byFamily<T extends { family: string }>(all: T[]): [string, T[]][] {
+  const groups = new Map<string, T[]>()
+  for (const m of all) groups.set(m.family, [...(groups.get(m.family) ?? []), m])
+  return [...groups].sort((a, b) => Number(!a[0]) - Number(!b[0]))
+}
+const OTHER = 'Other models'
 
 const installedOf = (m: CatalogModel, all: InstalledModel[]) => all.find((i) => i.id === m.id) ?? all.find((i) => i.repo === m.repo && i.kind === 'main')
 
@@ -97,6 +106,12 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const now = theEngine(overview)
   const d = data.disk
   const [updating, setUpdating] = useState<InstalledModel | null>(null)
+  // The model in use first, and the NPU's helpers last.
+  const main = data.installed.filter((m) => m.kind === 'main')
+  const used = main.find((m) => m.in_use)?.family
+  const groups = byFamily(main).sort((a, b) => Number(b[0] === used) - Number(a[0] === used) || Number(!a[0]) - Number(!b[0]) || a[0].localeCompare(b[0]))
+  const npu = data.installed.filter((m) => m.kind === 'npu')
+  if (npu.length) groups.push(['NPU helpers', npu])
   const path = (m: InstalledModel) => '/models/' + encodeURIComponent(m.id)
   const check = async () => {
     const { found } = await post<{ found: number }>('/models/check')
@@ -110,9 +125,11 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
       {!data.installed.length ? <><p class="mut">No models here yet.</p><a class="b p" href="#/models/recommended">Choose a model</a></> : (
         <div class="tw"><table class="t cards">
           <thead><tr><th scope="col" style={{ width: '42%' }}>Model</th><th scope="col">Size on disk</th><th scope="col">Source</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
-          <tbody>{data.installed.map((m) => (
+          {groups.map(([family, list]) => <tbody key={family}>
+            {groups.length > 1 && <tr class="group"><th scope="rowgroup" colSpan={4}>{family || OTHER} <span class="mut sm">{plain(list.length, family === 'NPU helpers' ? 'helper' : 'model')}</span></th></tr>}
+            {list.map((m) => (
             <tr key={m.id}>
-              <th scope="row">{m.name}{m.update && !m.updating && <> <Chip kind="in2">Newer version</Chip></>}{m.kind === 'npu' && <> <Chip>NPU helper</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}
+              <th scope="row">{m.name}{m.update && !m.updating && <> <Chip kind="in2">Newer version</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}
                 {m.kind === 'main' && m.source !== 'local' && m.repo && <div class="mono mut" style={{ fontWeight: 400 }}>{m.repo}</div>}
                 {m.refusals_removed && <RemovedBanner>{m.accepted && <div class="sm">Accepted by {m.accepted.by} on {date(m.accepted.at)}.</div>}</RemovedBanner>}
                 {m.previous !== null && !m.updating && <div class="r sm" style={{ fontWeight: 400, gap: '4px 14px' }}><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
@@ -125,7 +142,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
                 {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/models/' + encodeURIComponent(m.id)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
               </div></td>
             </tr>
-          ))}</tbody>
+          ))}</tbody>)}
         </table></div>
       )}
       {data.installed.length > 0 && <div class="r"><p class="mut sm grow">halOS looks for newer versions twice a day. Nothing updates by itself.</p><Btn busy="Checking" run={check}>Check for newer versions</Btn></div>}
@@ -147,7 +164,7 @@ function UpdateModel({ m, free, close }: { m: InstalledModel; free: number; clos
   }
   return (
     <Dialog title={'Update ' + m.name} close={close}>
-      <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {changes && <a href={changes} target="_blank" rel="noreferrer">See the changes</a>}</p>
+      <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {web(changes) && <a href={web(changes)} target="_blank" rel="noreferrer">See the changes</a>}</p>
       {download > free ? <><p class="note wa">There is not enough room on the drive. {bytes(free)} is free. Delete a model you no longer use first.</p><div class="r"><button type="button" class="b" onClick={close}>Close</button></div></> : (
         <Form ok={!runs ? 'Download' : at ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
           {runs && <><p>The engine restarts to use it, so replies being written then stop.</p><WhenFields now="Restart as soon as it is downloaded" at={at} set={setAt} /></>}
@@ -199,7 +216,8 @@ function Downloads({ models }: { models: Models | null }) {
 // Accepts "owner/name" and a pasted page address.
 const asRepo = (q: string) => q.trim().replace(/^https?:\/\/(www\.)?huggingface\.co\//, '').split(/[?#]/)[0].match(/^([\w.-]+\/[\w.-]+)(\/(tree|blob|resolve)\/.*)?\/?$/)?.[1] ?? null
 
-function Find({ free }: { free: number }) {
+interface Finding { free: number; here: InstalledModel[] }
+function Find({ free, here }: Finding) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [searching, setSearching] = useState(false)
@@ -221,15 +239,15 @@ function Find({ free }: { free: number }) {
   }
   return (
     <>
-      <p class="mut lead">Search Hugging Face, the largest collection of open models. You see the ones an engine on this machine can run.</p>
+      <p class="mut lead">Search Hugging Face, the largest collection of open models. You see the ones an engine on this machine can run, and not those you already have.</p>
       <form class="r" onSubmit={search}>
         <input class="in grow" style={{ width: 'auto' }} type="search" aria-label="Search models" placeholder="Search by name, or paste owner/name" value={q} onInput={(e) => type(e.currentTarget.value)} />
         <button class="b p" disabled={searching || !q.trim()}>{searching && <span class="spin" />}{searching ? 'Searching' : 'Search'}</button>
       </form>
       {error && <p class="err" role="alert"><Links text={error} /></p>}
-      {direct && <section class="pn c"><h2 class="mono" style={{ fontSize: '16px' }}>{direct}</h2><Repo key={direct} repo={direct} free={free} /></section>}
-      {hits && (hits.length ? <Hits hits={hits} free={free} /> : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
-      {!hits && !direct && <Makers free={free} />}
+      {direct && <section class="pn c"><h2 class="mono" style={{ fontSize: '16px' }}>{direct}</h2><Repo key={direct} repo={direct} free={free} here={here} /></section>}
+      {hits && (hits.length ? <Hits hits={hits} free={free} here={here} /> : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
+      {!hits && !direct && <Makers free={free} here={here} />}
       <WantToken />
     </>
   )
@@ -237,15 +255,17 @@ function Find({ free }: { free: number }) {
 
 export const Tags = ({ tags }: { tags: string[] }) => <>{tags.map((t) => <Chip key={t} kind={t === 'Refusals removed' ? 'er' : ''}>{t}</Chip>)}</>
 
+const sameRepo = (a: string | null | undefined, b: string) => a?.toLowerCase() === b.toLowerCase()
+
 /** What an engine here runs. The rest waits behind a button. */
-function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
+function Hits({ hits, free, here }: { hits: SearchHit[] } & Finding) {
   const [all, setAll] = useState(false)
   const run = hits.filter((h) => h.runs)
   const rest = hits.length - run.length
   const shown = all ? [...run, ...hits.filter((h) => !h.runs)] : run
   return (
     <>
-      {shown.length > 0 && <section class="pn rows" style={{ paddingBlock: '8px 22px' }}><HitRows hits={shown} free={free} /></section>}
+      <Families hits={shown} free={free} here={here} open />
       {rest > 0 && <div class="r">
         <span class="mut grow">{run.length ? `${plain(rest, 'more model')} found that no engine on this machine seems to run.` : 'No engine on this machine seems to run any of the models found.'}</span>
         <button type="button" class="b" aria-pressed={all} onClick={() => setAll(!all)}>{all ? 'Hide them' : 'Show them'}</button>
@@ -254,70 +274,95 @@ function Hits({ hits, free }: { hits: SearchHit[]; free: number }) {
   )
 }
 
-function HitRows({ hits, free }: { hits: SearchHit[]; free: number }) {
-  const [open, setOpen] = useState<string | null>(null)
-  return (
-    <>{hits.map((h, i) => (
-      <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
-        <div class="r">
-          <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{h.repo}</b><div class="mut sm">{plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
-          {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
-          {h.gated && <Chip kind="wa">Needs access</Chip>}
-          {h.runs ? <RunsOn engine={h.engine} /> : <Chip>No engine for it</Chip>}
-          <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : 'See versions'}</button>
-        </div>
-        {open === h.repo && <Repo repo={h.repo} free={free} />}
-      </div>
-    ))}</>
-  )
-}
+const Families = ({ hits, open, ...rest }: { hits: SearchHit[]; open?: boolean } & Finding) =>
+  !hits.length ? null : <div class="pn families">{byFamily(hits).map(([family, list], _, all) => <Family key={family} name={family || (all.length > 1 ? OTHER : 'Models')} hits={list} open={open || all.length === 1} {...rest} />)}</div>
 
 const FIRST = 5
 
-/** One maker: folds away, starts with a few models, and scrolls by itself once all are shown. */
-function Maker({ maker, models, free }: { maker: string; models: SearchHit[]; free: number }) {
-  const [open, setOpen] = useState(true)
+/** Every version of one model: folds away, starts with a few, and scrolls by itself once all are shown. */
+function Family({ name, hits, free, here, open: first }: { name: string; hits: SearchHit[]; open: boolean } & Finding) {
+  const [open, setOpen] = useState(first)
   const [all, setAll] = useState(false)
+  const [mine, setMine] = useState(false)
   const id = useId()
-  const more = models.length - FIRST
+  const have = hits.filter((h) => here.some((m) => sameRepo(m.repo, h.repo)))
+  const fresh = hits.filter((h) => !have.includes(h))
+  const more = fresh.length - FIRST
   return (
-    <section class="pn c">
-      <h3><button type="button" class="fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span aria-hidden="true">{open ? '▾' : '▸'}</span><span class="fill">{maker}</span><span class="mut sm">{plain(models.length, 'model')}</span></button></h3>
+    <section>
+      <h3><button type="button" class="fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span aria-hidden="true">{open ? '▾' : '▸'}</span><span class="fill">{name}</span>
+        <span class="mut sm">{fresh.length > 0 && plain(fresh.length, 'model')}{fresh.length > 0 && have.length > 0 && ', '}{have.length > 0 && have.length + ' on this machine'}</span></button></h3>
       <div id={id} hidden={!open}>
-        <div class={'rows' + (all ? ' scroll' : '')} {...(all && { tabIndex: 0, role: 'region', 'aria-label': 'Models by ' + maker })}><HitRows hits={all ? models : models.slice(0, FIRST)} free={free} /></div>
+        {fresh.length > 0 && <div class={'rows' + (all ? ' scroll' : '')} {...(all && { tabIndex: 0, role: 'region', 'aria-label': 'Versions of ' + name })}><HitRows hits={all ? fresh : fresh.slice(0, FIRST)} free={free} here={here} /></div>}
         {more > 0 && <button type="button" class="b" style={{ marginTop: '14px' }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show ' + more + ' more'}</button>}
+        {have.length > 0 && <div class="c" style={{ marginTop: fresh.length ? '14px' : 0 }}>
+          <div class="r"><span class="mut sm grow">{have.length === 1 ? 'You already have one of these.' : `You already have ${have.length} of these.`} <a href="#/models/installed">On this machine</a></span>
+            <button type="button" class="b s" aria-expanded={mine} aria-label={(mine ? 'Hide' : 'Show') + ' what you have of ' + name} onClick={() => setMine(!mine)}>{mine ? 'Hide' : 'Show'}</button></div>
+          {mine && <div class="rows"><HitRows hits={have} free={free} here={here} /></div>}
+        </div>}
       </div>
     </section>
   )
 }
 
-function Makers({ free }: { free: number }) {
+const UNFINISHED: Partial<Record<Job['state'], string>> = { running: 'Downloading', paused: 'Paused', failed: 'Did not finish' }
+
+function HitRows({ hits, free, here }: { hits: SearchHit[] } & Finding) {
+  const { overview } = useStore()
+  const [open, setOpen] = useState<string | null>(null)
+  return (
+    <>{hits.map((h, i) => {
+      const [maker, name] = h.repo.split('/')
+      const job = modelJobs(overview).find((j) => sameRepo(j.repo, h.repo) && UNFINISHED[j.state])
+      const mine = here.some((m) => sameRepo(m.repo, h.repo))
+      return (
+        <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
+          <div class="r">
+            <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{name}</b><div class="mut sm">by {maker}, {plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
+            {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
+            {h.gated && <Chip kind="wa">Needs access</Chip>}
+            {h.runs ? <RunsOn engine={h.engine} /> : <Chip>No engine for it</Chip>}
+            {job && <a class="b" href="#/models/downloads" aria-label={UNFINISHED[job.state] + ': see the download of ' + h.repo}>{UNFINISHED[job.state]}</a>}
+            <button type="button" class="b" aria-expanded={open === h.repo} aria-label={(open === h.repo ? 'Close ' : mine ? 'Other versions of ' : 'See versions of ') + h.repo} onClick={() => setOpen(open === h.repo ? null : h.repo)}>{open === h.repo ? 'Close' : mine ? 'Other versions' : 'See versions'}</button>
+          </div>
+          {open === h.repo && <Repo repo={h.repo} free={free} here={here} />}
+        </div>
+      )
+    })}</>
+  )
+}
+
+function Makers({ free, here }: Finding) {
   const { data, error } = useGet<{ makers: { maker: string; models: SearchHit[] }[] }>('/models/makers')
-  const found = data?.makers.filter((m) => m.models.length) ?? []
   if (error) return <p class="mut"><Links text={error} /></p>
-  if (!found.length) return null
+  const makers = data?.makers.filter((m) => m.models.length) ?? []
+  if (!makers.length) return null
+  const hits = makers.flatMap((m) => m.models).sort((a, b) => b.downloads - a.downloads)
   return (
     <>
-      <div><h2>From community makers</h2><p class="mut lead">These people publish models for Halogen. halOS hasn’t tested them. “Refusals removed” means the maker changed the model so that it no longer turns requests down, including harmful ones.</p></div>
-      {found.map((m) => <Maker key={m.maker} {...m} free={free} />)}
+      <div><h2>From community makers</h2><p class="mut lead">Models for Halogen by {makers.map((m) => m.maker).join(' and ')}, sorted by the model they are a version of. halOS hasn’t tested them. “Refusals removed” means the maker changed the model so that it no longer turns requests down, including harmful ones.</p></div>
+      <Families hits={hits} free={free} here={here} />
     </>
   )
 }
 const day = (s: string) => { const d = new Date(s); return isNaN(+d) ? s : d.toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' }) }
 
-function Repo({ repo, free }: { repo: string; free: number }) {
-  const { data, error, reload } = useGet<RepoInfo>('/models/repo?source=huggingface&repo=' + encodeURIComponent(repo))
-  const [pick, setPick] = useState(0)
+function Repo({ repo, free, here }: { repo: string } & Finding) {
+  const { data, error, reload } = useGet<RepoInfo>('/models/repo?source=huggingface&repo=' + encodeURIComponent(repo), here.filter((m) => sameRepo(m.repo, repo)).length)
+  const [picked, setPick] = useState<number | null>(null)
   if (error) return <div class="c"><p class="err" role="alert"><Links text={error} /></p><Btn run={reload}>Try again</Btn></div>
   if (!data) return <p class="mut r" role="status"><span class="spin" />Reading the file list</p>
+  // The first that isn't here yet, until somebody picks another.
+  const next = data.variants.findIndex((x) => !x.here)
+  const pick = picked !== null && !data.variants[picked]?.here ? picked : next
   const v = data.variants[pick]
   return (
     <div class="c box">
       {data.refusals_removed && <RemovedBanner />}
       {data.note && <p>{data.note}</p>}
-      {!v ? <p class="mut">{data.engine ? 'There is nothing to download here.' : 'No engine on this machine can run this model.'} It holds {plain(data.files.length, 'file')}, {bytes(data.size)} in total.</p> : <>
+      {!v && data.variants.length ? <p>{data.variants.length > 1 ? 'You already have every version of this model.' : 'You already have this model.'} <a href="#/models/installed">On this machine</a></p> : !v ? <p class="mut">{data.engine ? 'There is nothing to download here.' : 'No engine on this machine can run this model.'} It holds {plain(data.files.length, 'file')}, {bytes(data.size)} in total.</p> : <>
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, padding: '0 0 8px' }}>{data.variants.length > 1 ? 'Choose a version. Smaller ones use less memory and are a little less exact.' : 'Version'}</legend>
-          {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} onChange={() => setPick(i)} /><span class="fill">{x.name}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
+          {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} disabled={x.here} onChange={() => setPick(i)} /><span class="fill">{x.name}{x.here && <> <Chip kind="ok">On this machine</Chip></>}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
         </fieldset>
         {v.size > free ? <p class="note wa">There is not enough room on the drive. {bytes(free)} is free.</p>
           : <Btn kind="p" busy="Starting" run={async () => wanted(data.repo.split('/')[1], data.refusals_removed && data.repo, { source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}
