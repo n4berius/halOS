@@ -76,6 +76,8 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Env {
     pub secure: PathBuf,
     pub models: PathBuf,
+    /// Where more drives for models are mounted.
+    pub drives: PathBuf,
     pub engine_dirs: Vec<PathBuf>,
     /// Set: engines are run with this program directly, not through systemd.
     pub podman: Option<String>,
@@ -107,10 +109,16 @@ impl Env {
                 "/usr/share/halos/ui".into()
             }
         });
+        let models: PathBuf = var("HALOS_MODELS_DIR").map_or(system::MODELS.into(), Into::into);
         Env {
+            drives: if var("HALOS_PODMAN").is_some() {
+                models.with_file_name("drives")
+            } else {
+                halos::drives::DRIVES.into()
+            },
             engine_dirs: updates::engine_dirs(&secure),
             secure,
-            models: var("HALOS_MODELS_DIR").map_or(system::MODELS.into(), Into::into),
+            models,
             podman: var("HALOS_PODMAN"),
             hugging_face: var("HALOS_HF_ENDPOINT")
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
@@ -149,6 +157,8 @@ pub struct App {
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
     pub health: health::Health,
+    /// Held while a drive is added.
+    pub drives: Mutex<()>,
     pub chats: chats::Chats,
     pub autosave: autosave::Autosave,
     pub idle: idle::Idle,
@@ -192,6 +202,7 @@ impl App {
             newer: Default::default(),
             recovery: Default::default(),
             live: Default::default(),
+            drives: Default::default(),
             iommu: Default::default(),
             https: Default::default(),
             mail: Default::default(),

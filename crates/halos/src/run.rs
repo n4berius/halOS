@@ -310,6 +310,10 @@ pub fn boot() -> Result<()> {
         (live::boot(), Ok(()))
     } else {
         let models = mount_models();
+        // Without one of them its models are missing, and the rest runs on.
+        if let Err(e) = crate::drives::mount_all(Path::new(MODELS)) {
+            eprintln!("{e:#}");
+        }
         live::tidy();
         (models, vault::open_with_tpm())
     };

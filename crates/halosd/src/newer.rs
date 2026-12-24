@@ -269,7 +269,8 @@ pub fn reuse(app: &App, e: &Engine, m: &Model) -> Result<()> {
             // Without its note it would be made again.
             let _ = fs::hard_link(crate::convert::note(&old), crate::convert::note(&new));
         }
-        fs::hard_link(&old, &new)?;
+        // Not across two drives: then the file downloads again.
+        let _ = fs::hard_link(&old, &new);
     }
     Ok(())
 }
@@ -298,7 +299,8 @@ pub fn borrow(app: &App, e: &Engine, m: &Model, to: &Path) -> Result<()> {
             });
         if let Some(old) = twin {
             fs::create_dir_all(new.parent().context("no folder")?)?;
-            fs::hard_link(&old, &new)?;
+            // Not across two drives: then the file downloads again.
+            let _ = fs::hard_link(&old, &new);
         }
     }
     Ok(())
@@ -322,7 +324,7 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
         let old = kept(app, &m.id);
         if dir.exists() {
             if old.exists() {
-                fs::remove_dir_all(&old)?;
+                crate::drives::delete(app, &old)?;
             }
             let before = e.any_model(&m.id)?.clone();
             let after = m.clone();
@@ -360,7 +362,7 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
     let m = e.any_model(id)?;
     let (dir, aside) = (folder_in(&app.env.models, e, m), staged(app, id));
     if aside.exists() {
-        fs::remove_dir_all(&aside)?;
+        crate::drives::delete(app, &aside)?;
     }
     fs::create_dir_all(app.env.models.join(NEW))?;
     fs::rename(&dir, &aside)?;
@@ -369,7 +371,7 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
         swap.before.check(e)?;
         add_model(app, e, &swap.before)?;
     }
-    fs::remove_dir_all(&aside)?;
+    crate::drives::delete(app, &aside)?;
     fs::remove_file(swap_file(app, id))?;
     Ok(())
 }
@@ -377,7 +379,7 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
 pub fn forget_previous(app: &App, id: &str) -> Result<()> {
     let old = kept(app, id);
     if old.exists() {
-        fs::remove_dir_all(old)?;
+        crate::drives::delete(app, &old)?;
     }
     let _ = fs::remove_file(swap_file(app, id));
     Ok(())

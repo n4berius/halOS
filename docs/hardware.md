@@ -30,4 +30,4 @@ Last checked against makers' pages, reviews and owners' reports on 2026-12-24. A
 
 **Wi-Fi** doesn't work: halOS needs a network cable.
 
-**Several drives.** halOS uses one drive, the one you choose at the install. It leaves the others alone.
+**Several drives.** halOS goes on the drive you choose at the install and leaves the others alone. Add another one for more models on the **Storage** page, which erases it. Each drive stands alone: if one is missing, only its models are.

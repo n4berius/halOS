@@ -101,7 +101,7 @@ function Choose({ now }: { now: EngineSummary | null }) {
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : here ? <Btn kind="p" busy="Starting" label={'Use ' + m.name} run={() => use(here, now)}>Use</Btn>
-                    : <Btn busy="Starting" disabled={m.download >= data.disk.free} label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await download({ catalog: m.id }) }}>Download {bytes(m.download)}</Btn>}
+                    : <Btn busy="Starting" disabled={m.download >= data.disk.room} label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await download({ catalog: m.id }) }}>Download {bytes(m.download)}</Btn>}
             </div>
             <p class="mut sm">{m.text}</p>
           </div>

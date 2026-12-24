@@ -403,7 +403,7 @@ fn clean(app: &Shared, j: &Job) {
     for m in &p.models {
         let dir = p.folder(app, &e, m);
         if p.update || !is_complete(&dir, m) {
-            let _ = fs::remove_dir_all(dir);
+            let _ = crate::drives::delete(app, &dir);
         }
     }
 }
@@ -648,14 +648,28 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         crate::newer::reuse(app, &e, m)?;
     }
     for m in &plan.models {
-        crate::newer::borrow(app, &e, m, &plan.folder(app, &e, m))?;
+        let dir = plan.folder(app, &e, m);
+        // Its drive isn't here: it comes again, on one that is.
+        halos::drives::forget_missing(&dir)?;
+        // A new model goes where there is the most room. Helper models stay on the first drive.
+        if !plan.update
+            && !e.is_npu_model(&m.id)
+            && !dir.exists()
+            && let Some(drive) = crate::drives::roomiest(app)
+        {
+            halos::drives::place(&dir, &drive)?;
+        }
+        crate::newer::borrow(app, &e, m, &dir)?;
     }
     let have: u64 = plan
         .models
         .iter()
         .map(|m| model::bytes_in(&plan.folder(app, &e, m)))
         .sum();
-    let (need, free) = (plan.total.saturating_sub(have), free_bytes(models)?);
+    // Where the model itself goes. Helper models are small next to it.
+    let place = plan.models.last().map(|m| plan.folder(app, &e, m));
+    let place = place.filter(|p| p.exists()).unwrap_or(models.clone());
+    let (need, free) = (plan.total.saturating_sub(have), free_bytes(&place)?);
     // Converting needs both the published file and the new one for a while.
     let spare: u64 = if plan
         .models
