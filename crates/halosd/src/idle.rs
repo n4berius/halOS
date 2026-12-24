@@ -107,6 +107,11 @@ pub fn asleep(app: &App) -> bool {
     lock(&app.idle.now).asleep.is_some()
 }
 
+/// A request woke it and the start isn't over. It begins a moment after the sleep ends.
+pub fn waking(app: &App) -> bool {
+    lock(&app.idle.now).waking
+}
+
 /// While halOS puts it to sleep, what the container does says nothing.
 pub fn stopping(app: &App) -> bool {
     lock(&app.idle.now).stopping
