@@ -1,6 +1,6 @@
 //! The most a key or a person may use: by the week as a rule, with a smaller amount for any 5 hours
-//! on top. Tokens, or credits: what the tokens would cost in US dollars at the prices of the Costs
-//! page. Nobody pays them. The presets are ready-made limits that an admin can change for everybody
+//! on top. Tokens, or credits: what the tokens would cost in US dollars from an online
+//! service. Nobody pays them. The presets are ready-made limits that an admin can change for everybody
 //! who has them.
 
 use axum::Json;

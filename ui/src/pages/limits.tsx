@@ -3,6 +3,7 @@ import { get, put, type Limit, type Limits, type Plans, type Size, type Unit, ty
 import { moment, num, tokens } from '../format'
 import { isAdmin, say, useGet } from '../store'
 import { Bar, Chip, Form, Wait } from '../ui'
+import { ModelPrices } from './costs'
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const EVERY: [Limit['every'], string][] = [['week', 'Every week (recommended)'], ['day', 'Every day'], ['month', 'Every month'], ['total', 'Never']]
@@ -37,7 +38,7 @@ function Amount({ label, unit, value, set, max, help, required }: { label: strin
 /** What a credit is, with the model that runs as the example. */
 function Credits({ model }: { model: Limits['model'] }) {
   const { input, output } = model.price
-  return <span class="mut sm">Credits only measure use. Nobody pays anything. One credit is what a US dollar buys at the prices on the Costs page{model.name && input > 0 && output > 0 && <>: with {model.name}, about {tokens(CREDIT / input)} tokens read or {tokens(CREDIT / output)} written</>}.{model.name && !model.known && ' This model has no public price, so halOS takes a usual one.'}</span>
+  return <span class="mut sm">Credits only measure use. Nobody pays anything. One credit is what a US dollar buys from an online service{model.name && input > 0 && output > 0 && <>: with {model.name}, about {tokens(CREDIT / input)} tokens read or {tokens(CREDIT / output)} written</>}.{model.name && !model.known && ' This model has no public price, so halOS takes a usual one.'}</span>
 }
 
 export function LimitFields({ form, set, help }: { form: LimitForm; set: (f: LimitForm) => void; help: string }) {
@@ -93,7 +94,7 @@ export function LimitUse({ limit: l }: { limit: UsedLimit | null }) {
 
 export function Presets() {
   const { data, error, reload } = useGet<Limits>('/limits')
-  return data ? <Edit limits={data} saved={reload} /> : <Wait error={error} retry={reload} />
+  return data ? <><Edit limits={data} saved={reload} /><ModelPrices /></> : <Wait error={error} retry={reload} />
 }
 
 type Row = Record<Unit, { week: string; five: string }>
