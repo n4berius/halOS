@@ -1,5 +1,5 @@
-//! What the work done here cost in electricity, and what the same tokens would have cost from an
-//! online service. Prices are public ones, found by the model's name, or the admin's own.
+//! What the machine's electricity cost, and what its tokens would have cost from an online service:
+//! for limits in credits, and for whether the machine paid for itself. Prices are public ones, found by the model's name, or the admin's own.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -39,8 +39,12 @@ pub struct Settings {
     pub per_dollar: f64,
     /// In that currency.
     pub per_kwh: Option<f64>,
-    /// What the rest of the machine uses all the time, beside the chip.
+    /// What the rest of the machine uses all the time, beside the chip. 0: nobody measured it, and
+    /// the page takes a usual number.
     pub extra_watts: f64,
+    /// What the machine cost, in that currency. None: the page doesn't show whether it paid for
+    /// itself.
+    pub paid: Option<f64>,
     /// By the model's id, in US dollars.
     pub prices: BTreeMap<String, Price>,
 }
@@ -52,6 +56,7 @@ impl Default for Settings {
             per_dollar: 1.0,
             per_kwh: None,
             extra_watts: 0.0,
+            paid: None,
             prices: BTreeMap::new(),
         }
     }
@@ -76,6 +81,10 @@ impl Settings {
         ensure!(
             within(self.extra_watts, 2000.0),
             "the rest of the machine can't use that much power"
+        );
+        ensure!(
+            self.paid.is_none_or(|p| p > 0.0 && within(p, 1e9)),
+            "write what the machine cost"
         );
         for p in self.prices.values() {
             ensure!(
@@ -239,6 +248,38 @@ fn find<'a>(list: &'a List, m: &Named) -> Option<(&'a Listed, How)> {
     let names = [Some(&m.repo), Some(&m.name), base];
     let x = names.into_iter().flatten().find_map(|n| by_size(l, n))?;
     Some((x, How::Size))
+}
+
+/// For a model without a price, so that a limit in credits still ends somewhere. About what a model
+/// for a machine like this costs.
+const USUAL: Price = Price {
+    input: 0.2,
+    output: 0.8,
+    cached: None,
+};
+
+/// The admin's price or the closest public one, as on the page. False: there is none, and this is
+/// the usual one.
+pub fn price(app: &App, m: &Named) -> (Price, bool) {
+    if let Ok(Some(p)) = app.web(|w| w.costs.prices.get(&m.id).copied()) {
+        return (p, true);
+    }
+    // No service sells the small models by this kind of token.
+    if m.id == crate::gateway::HELPERS {
+        return (USUAL, false);
+    }
+    match find(&list(app), m) {
+        Some((l, _)) => (l.price, true),
+        None => (USUAL, false),
+    }
+}
+
+/// Millionths of a dollar. A price for a million tokens is that many of them for one.
+pub fn worth(app: &App, m: &Named, s: &usage::Sum) -> u64 {
+    let (p, _) = price(app, m);
+    let cached = s.cached.min(s.input);
+    let read = (s.input - cached) as f64 * p.input + cached as f64 * p.cached.unwrap_or(p.input);
+    (read + s.output as f64 * p.output).round() as u64
 }
 
 // ---- The list --------------------------------------------------------------------------------------

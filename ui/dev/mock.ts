@@ -2,7 +2,7 @@
 // POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { Costs, CostModel, CostSettings, Limit, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
+import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -41,13 +41,23 @@ const world = () => ({
   keys: [] as Key[],
   chats: [] as any[],
   tour: 'done' as 'due' | 'offer' | 'done',
-  costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, prices: {} } as CostSettings,
+  costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, paid: null, prices: {} } as CostSettings,
+  plans: { unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
 })
 let w = world()
 
 const family = (s: string) => ['Qwen3.8-Flash-Next', 'Qwen4-35B-A3B', 'Qwen3.8-27B', 'NemoChonk', 'Flint'].find((f) => s.toLowerCase().includes(f.toLowerCase())) ?? ''
 const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', update: null, updating: false, previous: null, repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', family: family(c.repo + c.name), format: c.format, tags: c.tags, refusals_removed: false, accepted: null, makes: null })
-const used = (l: Limit | null | undefined, n: number): UsedLimit | null => (l ? { ...l, used: n, resets: l.every === 'total' ? null : now() + (l.every === 'day' ? 5 * 3600 : 8 * 86400) } : null)
+const filled = (l: Partial<Limit>): Limit => {
+  const p = w.plans.presets.find((p) => p.name === l.preset)
+  return p ? { unit: w.plans.unit, most: p[w.plans.unit].week, every: 'week', five_hours: p[w.plans.unit].five_hours, preset: p.name } : { unit: 'tokens', most: 0, every: 'week', five_hours: null, preset: null, ...l }
+}
+const RESETS = { day: 5 * 3600, week: 3.2 * 86400, month: 8 * 86400, total: 0 }
+const used = (some: Partial<Limit> | null | undefined, n: number, five = 0): UsedLimit | null => {
+  if (!some) return null
+  const l = filled(some)
+  return { ...l, used: n, resets: l.every === 'total' ? null : now() + RESETS[l.every], five: l.five_hours ? { used: five, resets: five ? now() + 2.4 * 3600 : null } : null }
+}
 function scene(name: string) {
   w = world()
   w.scene = name
@@ -69,12 +79,12 @@ function scene(name: string) {
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
   w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
-  Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ tokens: 2e6, every: 'month' }, 410000) })
+  Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ preset: 'Standard' }, 2.1e6, 410000) })
   const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null, limit_by_admin: false })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
-  w.keys[0].limit = used({ tokens: 200000, every: 'day' }, 143200)
-  w.keys[2].limit = used({ tokens: 1e6, every: 'month' }, 1e6)
+  w.keys[0].limit = used({ most: 2e6, five_hours: 5e5 }, 1432000, 5e5)
+  w.keys[2].limit = used({ preset: 'Max' }, 1e8, 3e6)
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
   if (name === 'failed') Object.assign(w.engine, { state: 'failed', since: null, message: 'The model needs more memory than this machine has free. Lower "Memory for conversations" and try again.' })
 }
@@ -170,6 +180,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   let m: RegExpMatchArray | null
   if (admin && (m = r.match(/^PUT \/keys\/(.+)$/))) { const k = w.keys.find((k) => k.id === m![1])!; k.limit = used(b.limit, k.limit?.used ?? 0); return {} }
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
+  if (r === 'GET /limits') return { plans: w.plans, model: { name: 'Qwen3.8-Flash-Next', price: { input: 0.2, output: 0.8 }, known: true } }
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
@@ -200,6 +211,11 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
       days: Array.from({ length: days }, (_, i) => { const k = none ? 0 : Math.max(0, 1 + Math.sin(i * 1.7)) / 45; return { day: today - days + 1 + i, energy: { busy_wh: 7200 * k, busy_s: 230000 * k, idle_wh: none ? 0 : 280, idle_s: none ? 0 : 74000 }, models: { 'qwen38-flash-next': { input: 53e6 * k, output: 7e6 * k, cached: 30e6 * k } } } }),
       list: { at: now() - 4 * 3600, models: 312, error: '' },
     } satisfies Costs
+  }
+  if (r === 'PUT /limits') {
+    w.plans = b as unknown as Plans
+    for (const x of [...w.users, ...w.keys]) if (x.limit?.preset) x.limit = used({ preset: x.limit.preset }, x.limit.used, x.limit.five?.used)
+    return {}
   }
   if (r === 'PUT /costs') { w.costs = b as unknown as CostSettings; return {} }
   if (r === 'POST /costs/prices') return {}

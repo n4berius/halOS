@@ -4,14 +4,15 @@ import { ago, tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { HuggingFace } from './huggingface'
-import { KeyTable, LimitFields, LimitUse, NewKey, fromForm, toForm } from './keys'
+import { KeyTable, NewKey } from './keys'
+import { LimitFields, LimitUse, Presets, fromForm, toForm } from './limits'
 
 export function Credentials({ sub }: { sub: string[] }) {
-  const tab = ['users', 'keys', 'tokens', 'huggingface'].includes(sub[0]) ? sub[0] : 'users'
+  const tab = ['users', 'keys', 'tokens', 'limits', 'huggingface'].includes(sub[0]) ? sub[0] : 'users'
   return (
     <>
-      <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens'], ['huggingface', 'Hugging Face']]} />
-      {tab === 'users' ? <Users /> : tab === 'huggingface' ? <HuggingFace /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
+      <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens'], ['limits', 'Limits'], ['huggingface', 'Hugging Face']]} />
+      {tab === 'users' ? <Users /> : tab === 'limits' ? <Presets /> : tab === 'huggingface' ? <HuggingFace /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
     </>
   )
 }
@@ -45,7 +46,7 @@ function UserForm({ user, close, saved }: { user: User | null; close: () => void
   return (
     <Dialog title={user ? 'Change ' + user.name : 'Add a user'} close={close}>
       <Form ok={user ? 'Save' : 'Add user'} busy="Saving" onCancel={close} run={async () => {
-        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && !user.main && { password }), ...(role !== user.role && { role }), limit: fromForm(limit) })
+        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && !user.main && { password }), ...(role !== user.role && { role }), limit: await fromForm(limit) })
         else await post('/users', { name: name.trim(), password, role })
         say(user ? 'Saved' : name.trim() + ' can sign in now')
         saved()

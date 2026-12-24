@@ -168,11 +168,11 @@ ROUTES = {
     """,
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
-    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview
     """,
     "admin": """
-    DELETE /users/{name}/factors, GET /usage, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    DELETE /users/{name}/factors, GET /usage, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
@@ -464,7 +464,7 @@ class Test:
         check(small["key"]["limit"]["used"] == 0 and ask(sam, small["secret"]).status == 200, "the first answer is within the limit")
         limit = lambda name="small": next(x for x in sam.api("GET", "/keys") if x["name"] == name)["limit"]
         l = wait("the use", lambda: (x := limit())["used"] and x, 10)
-        check(l["tokens"] == 5 and l["used"] > 5 and 0 < l["resets"] - time.time() <= 86400 and limit("laptop") is None, f"limit: {l}")
+        check(l["most"] == 5 and l["used"] > 5 and 0 < l["resets"] - time.time() <= 86400 and limit("laptop") is None, f"limit: {l}")
         r = ask(sam, small["secret"])
         e = json.loads(r.text)["error"]
         check(r.status == 429 and e["code"] == "insufficient_quota" and "5 tokens" in e["message"] and r.headers["x-should-retry"] == "false", f"over the limit: {r.status} {e}")
@@ -479,10 +479,35 @@ class Test:
         a.api("PUT", "/users/sam", {"limit": {"tokens": 5, "every": "month"}})
         a.api("PUT", "/users/sam", {"role": "user"})
         l = sam.api("GET", "/usage/me")["limit"]
-        check(l["tokens"] == 5 and l["used"] > 5 and l["every"] == "month", f"the limit of a person stays when something else changes: {l}")
+        check(l["most"] == 5 and l["used"] > 5 and l["every"] == "month", f"the limit of a person stays when something else changes: {l}")
         check([ask(sam).status, ask(sam, secret).status] == [429, 429], "a person's limit counts in the browser and for every key")
         a.api("PUT", "/users/sam", {"limit": None})
         check(ask(sam).status == 200, "without a limit")
+        step("Weeks, 5 hours, credits and presets")
+        plans = a.api("GET", "/limits")["plans"]
+        check(plans["zone"] is None and [p["name"] for p in plans["presets"]] == ["Standard", "Pro", "Ultra", "Max"], f"presets: {plans}")
+        sam.api("PUT", "/limits", plans, expect=403)
+        a.api("PUT", "/limits", {**plans, "zone": "Nowhere/Else"}, expect=400)
+        week = {"most": 10**9, "every": "week", "five_hours": 5}
+        a.api("PUT", path, {"limit": {**week, "most": 4}}, expect=400)  # more in 5 hours than in the week
+        a.api("PUT", path, {"limit": week})
+        r = ask(sam, small["secret"])
+        e, wait_s = json.loads(r.text)["error"], int(r.headers["retry-after"])
+        check(r.status == 429 and "these 5 hours" in e["message"] and 0 < wait_s <= 5 * 3600 and abs(e["resets_at"] - time.time() - wait_s) < 5, f"over the 5 hours: {r.status} {e}")
+        a.api("PUT", path, {"limit": {**week, "most": 5}})
+        e = json.loads(ask(sam, small["secret"]).text)["error"]
+        check("this week" in e["message"] and "(UTC time)" in e["message"] and e["resets_at"] % 86400 == 0, f"over the week: {e}")
+        a.api("PUT", path, {"limit": {"unit": "credits", "most": 1, "every": "week"}})
+        check(ask(sam, small["secret"]).status == 429 and limit()["used"] > 1, f"over a millionth of a credit: {limit()}")
+        a.api("PUT", path, {"limit": {"preset": "Gold"}}, expect=400)
+        a.api("PUT", path, {"limit": {"preset": "Pro"}})
+        check(ask(sam, small["secret"]).status == 200 and limit()["most"] == 20_000_000, f"a preset: {limit()}")
+        plans.update(day=2, zone="America/New_York")
+        plans["presets"][1]["tokens"] = {"week": 7, "five_hours": 6}
+        a.api("PUT", "/limits", plans)
+        e = json.loads(ask(sam, small["secret"]).text)["error"]
+        check(limit()["most"] == 7 and "7 tokens" in e["message"] and "Wednesday" in e["message"] and "New York time" in e["message"], f"who has a preset gets its change: {e}")
+        a.api("PUT", path, {"limit": None})
         step("What it cost here, and what it would have cost elsewhere")
         sam.api("GET", "/costs", expect=403)
         check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")
@@ -494,7 +519,7 @@ class Test:
         check(sum(x["input"] + x["output"] for x in c["models"]) == total["input"] + total["output"], f"the models should add up: {c['models']} {total}")
         e = c["energy"]
         check(e["idle_wh"] > 0 and e["idle_s"] > 0 and c["settings"]["per_kwh"] is None and c["list"]["models"] == 4, f"costs: {c}")
-        mine = {**c["settings"], "currency": "EUR", "per_dollar": 0.9, "per_kwh": 0.14, "extra_watts": 10, "prices": {m["id"]: {"input": 1, "output": 2}}}
+        mine = {**c["settings"], "currency": "EUR", "per_dollar": 0.9, "per_kwh": 0.14, "extra_watts": 10, "paid": 2000, "prices": {m["id"]: {"input": 1, "output": 2}}}
         a.api("PUT", "/costs", mine)
         c = a.api("GET", "/costs?range=7d")
         check(c["settings"]["per_kwh"] == 0.14 and next(x for x in c["models"] if x["id"] == m["id"])["price"]["how"] == "yours", f"with own prices: {c}")
