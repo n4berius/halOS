@@ -136,11 +136,11 @@ if [ "$stage" = first ]; then
   ok "the router can give the address again" "web /api/network -X PUT -d \"\$(jq '{device: .name, automatic: true}' /tmp/port)\" | kept && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic)'"
 
   ok "there are two more ports" "spare | tee /tmp/spare | jq -e 'length == 2'"
-  ok "the web combines them" "combine failover | kept && web /api/network | jq -e '.bonds[0] | .connected and .mode == \"failover\" and (.ports | length == 2) and .address != \"\"' && grep -c '^Slave Interface' /proc/net/bonding/bond0 | grep -x 2"
+  ok "the web combines them" "combine failover | kept && web /api/network | jq -e '.bonds[0] | .connected and .mode == \"failover\" and .speed == 10000 and (.ports | length == 2) and .address != \"\"' && grep -c '^Slave Interface' /proc/net/bonding/bond0 | grep -x 2"
   ok "a kept bond is saved" "grep -l type=bond /etc/NetworkManager/system-connections/*"
   ok "and takes them apart" "web /api/network/split -d '{\"bond\": \"bond0\"}' | kept && web /api/network | jq -e '.bonds == [] and all(.ports[]; .bond == null and .connected)' && ! ip link show bond0"
   ok "a change that waits goes back when the web service restarts" "combine speed && sleep 15 && ip link show bond0 && systemctl restart halosd && sleep 20 && ! ip link show bond0 && web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' && web /api/network | jq -e '.bonds == [] and all(.ports[]; .connected) and (.error | test(\"restarted\"))'"
-  ok "a switch without LACP is named" "combine speed | kept && sleep 10 && web /api/network | jq -e '.bonds[0] | .mode == \"speed\" and .no_lacp and .connected'"
+  ok "a switch without LACP is named" "combine speed | kept && sleep 10 && web /api/network | jq -e '.bonds[0] | .mode == \"speed\" and .no_lacp and .connected' || { web /api/network; cat /proc/net/bonding/bond0; false; }"
   # Left like this for the restart: the bond stays, and taking it apart is forgotten.
   ok "a change is left waiting" "web /api/network/split -d '{\"bond\": \"bond0\"}' && sleep 10 && ! ip link show bond0"
 fi

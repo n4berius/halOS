@@ -316,12 +316,13 @@ fn mode_of(bond: &str, all: &[Connection]) -> Result<Mode> {
     Ok(Mode::of(options.trim()))
 }
 
-/// Whether the switch answered to LACP, from the kernel's words about a bond.
+/// Whether the switch didn't answer to LACP, from the kernel's words about a bond. Without an
+/// answer it names a partner of zeros, or no partner at all.
 fn no_partner(kernel: &str) -> bool {
-    kernel
+    !kernel
         .lines()
         .filter_map(|l| l.trim().strip_prefix("Partner Mac Address:"))
-        .any(|mac| mac.trim() == "00:00:00:00:00:00")
+        .any(|mac| mac.trim() != "00:00:00:00:00:00")
 }
 
 pub fn overview() -> Result<Overview> {
@@ -818,9 +819,7 @@ mod tests {
     fn a_switch_without_lacp_is_noticed() {
         assert!(no_partner("\tPartner Mac Address: 00:00:00:00:00:00\n"));
         assert!(!no_partner("\tPartner Mac Address: aa:bb:cc:00:11:22\n"));
-        assert!(!no_partner(
-            "Bonding Mode: fault-tolerance (active-backup)\n"
-        ));
+        assert!(no_partner("bond bond0 has no active aggregator\n"));
         assert_eq!(Mode::of(Mode::Speed.options()), Mode::Speed);
         assert_eq!(Mode::of(Mode::Failover.options()), Mode::Failover);
     }
