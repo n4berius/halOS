@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks'
 import { api, post, type History, type SpeedTest } from '../api'
 import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, historyOf, type Range } from '../charts'
+import { start } from '../engine'
 import { ago, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
@@ -55,7 +56,7 @@ function Speed() {
       <section class="pn c">
         <div class="r">
           <div class="grow"><h2>Speed test</h2><p class="mut lead">Measures how fast this machine reads a long text and writes a reply with the model that runs now. Change one thing at a time, such as the performance mode, and test again to see what it does.</p></div>
-          {!data.step && (e?.state === 'running' ? <Btn kind="p" busy="Starting" run={async () => { await post('/speed'); reload() }}>Start the test</Btn> : <a class="b p" href="#/engines">Start a model first</a>)}
+          {!data.step && (e?.state === 'running' ? <Btn kind="p" busy="Starting" run={async () => { await post('/speed'); reload() }}>Start the test</Btn> : e?.state === 'asleep' ? <Btn kind="p" busy="Waking" run={() => start(e)}>Wake the model first</Btn> : <a class="b p" href="#/engines">Start a model first</a>)}
         </div>
         {data.step && <div class="c tight" role="status"><b>{data.step}</b><Bar part={null} label="Speed test" /><p class="mut sm">This takes a minute or two. Chat and apps are slower until it is done.</p></div>}
         {!data.step && data.error && <p class="err" role="alert">{data.error}</p>}

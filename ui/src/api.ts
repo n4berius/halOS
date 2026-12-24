@@ -67,6 +67,7 @@ export type EngineState =
   | 'installing' // the container image is downloading
   | 'starting' // container runs, model is loading
   | 'running' // answers requests
+  | 'asleep' // stopped because nobody used it; the next request to /v1 starts it and waits
   | 'failed' // see message
 export interface EngineSummary {
   id: string // "halogen"
@@ -80,7 +81,8 @@ export interface EngineSummary {
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
   context: number | null // the most tokens one conversation can hold; null while nothing runs
-  since: number | null
+  since: number | null // running or asleep
+  load_seconds: number | null // how long this model's last start took
 }
 export interface Job {
   id: string
@@ -280,6 +282,7 @@ export interface Update {
   busy: boolean
   message: string
 }
+// GET /api/sleep -> {minutes}      PUT /api/sleep {minutes} -> {}   how long nobody uses the engine before it sleeps. 0: never
 // GET /api/power -> PowerModes     PUT /api/power {mode} -> {}   at once, without a restart
 export interface PowerModes {
   modes: { id: string; name: string; text: string; recommended: boolean; limit_watts: number | null; measured_watts: number | null }[] // empty: the machine has none

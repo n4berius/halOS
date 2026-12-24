@@ -237,6 +237,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 .use dl > div:not(.bar) { display: flex; justify-content: space-between; gap: 12px; }
 .use dd { font-weight: 600; font-variant-numeric: tabular-nums; } .use p + div { margin-top: 8px; }
 .note + .use { margin-top: 6px; }
+.ask > p.mut { margin-bottom: 8px; }
 
 /* The chat panel beside every page. app.tsx only draws it on wide screens. */
 .dock { flex: none; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; background: var(--pn); border-left: 1px solid var(--ln); }

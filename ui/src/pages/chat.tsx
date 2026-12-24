@@ -1,7 +1,7 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { api, get, type EngineSummary, type Models, type SavedChat } from '../api'
-import { Progress, start, use } from '../engine'
+import { Progress, start, use, wakeTime } from '../engine'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, say, signedOut, theEngine, useGet, useStore } from '../store'
@@ -200,7 +200,8 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   useLayoutEffect(() => { const b = box.current; if (b) { b.style.height = 'auto'; b.style.height = b.scrollHeight + 'px' } })
 
   const e = theEngine(overview)
-  const ready = e?.state === 'running'
+  // While it sleeps, a message wakes it. The reply then waits, and the page stays as it is.
+  const ready = e?.state === 'running' || e?.state === 'asleep' || (!!talk.abort && e?.state === 'starting')
   // Ready to type at once, except in the panel, which must not take the focus from the page, and on a touch screen where that would open the keyboard.
   useEffect(() => { if (ready && !inDock && matchMedia('(hover: hover)').matches) box.current?.focus({ preventScroll: true }) }, [ready])
   if (!overview) return <Wait />
@@ -226,13 +227,14 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {e?.model?.refusals_removed && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
         {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
-        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} again={ready && !busy ? again : undefined} />)}
+        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
       {!ready && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {!ready && talk.list.length > 0 && <Use most={null} />}
       {ready && <div class="ask">
         <Use most={e.context} />
+        {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
         <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
           {(e.images || isAdmin()) && <button type="button" class="b pic" onClick={pick}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01" /></svg><span>Picture</span></button>}
@@ -343,12 +345,12 @@ function Steps({ e }: { e: EngineSummary }) {
   )
 }
 
-function Reply({ m, live, last, again }: { m: Message; live: boolean; last: boolean; again?: () => void }) {
+function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; last: boolean; waking: string /* how long that takes */; again?: () => void }) {
   return (
     <div class="msg bot">
       <span class="vh">Reply: </span>
       {m.thinking && <details class="think"><summary>{live && !m.text ? 'Thinking' : 'Show the thinking'}{live && !m.text && <span class="spin" />}</summary><div>{m.thinking}</div></details>}
-      {live && !m.text && !m.thinking && <p class="mut r"><span class="spin" />Reading your message</p>}
+      {live && !m.text && !m.thinking && <p class="mut r"><span class="spin" />{waking ? `Waking the model. This takes ${waking}.` : 'Reading your message'}</p>}
       {m.text && <Markdown text={m.text} />}
       {m.error && <p class="err" role="alert">{m.error}</p>}
       {m.stopped && <p class="mut sm">You stopped this reply.</p>}

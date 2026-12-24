@@ -462,6 +462,65 @@ class Test:
         check(sam.api("GET", "/chats") == [], "a new user gets the chats of an old one with that name")
         a.api("DELETE", "/users/sam")
 
+    def sleep(self):
+        a = self.admin
+        state = lambda: self.engine()["state"]
+        ask = lambda **more: {"model": self.name, "messages": [{"role": "user", "content": "Good morning"}], **more}
+        step("The engine sleeps when nobody uses it, and a request wakes it")
+        a.api("PUT", "/sleep", {"minutes": 10**6}, expect=400)
+        before, models = self.engine(), json.loads(a.raw("GET", "/v1/models").read())
+        check(before["load_seconds"], f"how long the last start took is missing: {before}")
+        # While developing a minute is a second.
+        a.api("PUT", "/sleep", {"minutes": 4})
+        wait("the engine to fall asleep", lambda: state() == "asleep", 30)
+        e = self.engine()
+        check((e["model_name"], e["context"]) == (before["model_name"], before["context"]) and e["since"], f"what a sleeping engine still tells: {e}")
+        check(json.loads(a.raw("GET", "/v1/models").read()) == models, "the list of models while it sleeps")
+        check(json.loads(a.raw("GET", "/v1/models/" + self.name).read())["id"] == self.name and a.raw("GET", "/v1/models/none").status == 404, "one model while it sleeps")
+        time.sleep(3)
+        check(state() == "asleep", "asking for the models must not wake it")
+        check(Client(self.base).raw("POST", "/v1/chat/completions", ask()).status == 401 and state() == "asleep", "a stranger must not wake it")
+        got = {}
+        def plain():
+            r = a.raw("POST", "/v1/chat/completions", ask(max_tokens=5))
+            got["plain"] = r.status, json.loads(r.read())
+        def anthropic():
+            got["anthropic"] = a.raw("POST", "/v1/messages", ask(max_tokens=5, stream=True)).read().decode()
+        others = [threading.Thread(target=f) for f in (plain, anthropic)]
+        [x.start() for x in others]
+        t = time.time()
+        r = a.raw("POST", "/v1/chat/completions", ask(stream=True))
+        first = r.readline()
+        check(r.status == 200 and first.startswith(b":") and time.time() - t < 2, f"a stream must say at once that it is alive: {first}")
+        check(state() == "starting", f"it should be starting: {state()}")
+        rest = r.read().decode()
+        check("data: {" in rest and rest.rstrip().endswith("data: [DONE]"), f"the answer after waking: {rest[-300:]}")
+        [x.join(60) for x in others]
+        check(got["plain"][0] == 200 and got["plain"][1]["choices"], f"a request that isn't streamed waits too: {got['plain']}")
+        check("message_stop" in got["anthropic"] and "event: error" not in got["anthropic"], f"the Anthropic API after waking: {got['anthropic'][-300:]}")
+        step("It doesn't fall asleep in the middle of an answer, and starts and stops as always")
+        a.api("PUT", "/sleep", {"minutes": 1})
+        r = a.raw("POST", "/v1/chat/completions", ask(stream=True, messages=[{"role": "user", "content": "Write a long story. " * 40}]))
+        text = r.read().decode()
+        check(text.rstrip().endswith("data: [DONE]"), f"the answer broke off: {text[-300:]}")
+        wait("it to sleep again", lambda: state() == "asleep", 30)
+        a.api("PUT", "/sleep", {"minutes": 0})
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        time.sleep(7)
+        check(state() == "running", "it fell asleep although that is off")
+        a.api("PUT", "/sleep", {"minutes": 1})
+        wait("it to sleep once more", lambda: state() == "asleep", 30)
+        a.api("POST", "/engines/halogen/stop")
+        check(state() == "stopped", f"stopped while asleep, but it is {state()}")
+        check(a.raw("POST", "/v1/chat/completions", ask()).status == 503, "a stopped engine must not wake")
+        a.api("PUT", "/sleep", {"minutes": 0})
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        for r in ("live", "5m", "1h", "30d"):
+            h = a.api("GET", f"/metrics?range={r}&zone=-18000")
+            check(h["points"] and len(h["points"]) == len(h["tops"]) <= 32 and h["now"] and h["step"] >= 3, f"the chart for {r}: {h}")
+
     def stop(self):
         a = self.admin
         step("Stop and start the engine, sign out")
@@ -727,7 +786,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

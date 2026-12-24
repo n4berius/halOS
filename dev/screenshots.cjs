@@ -35,6 +35,7 @@ const PICTURES = [
   { name: 'engine', page: 'engines/halogen' },
   { name: 'chat', page: 'chat' },
   { name: 'keys', page: 'credentials/keys' },
+  { name: 'connect', page: 'connect/claudecode' },
   { name: 'reporting', page: 'reporting' },
   { name: 'system', page: 'system' },
   { name: 'phone', page: 'dashboard', size: PHONE },

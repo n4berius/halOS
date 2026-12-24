@@ -1,5 +1,5 @@
 // An in-memory stand-in for halosd, for working on the UI without a machine: `npm run dev:mock`.
-// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse"} jumps to a state. Any password works except "wrong".
+// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import type { Costs, CostModel, CostSettings, Limit, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
@@ -33,7 +33,7 @@ const CATALOG: Base[] = [
 ]
 
 const world = () => ({
-  scene: 'first', password: false, user: null as null | { name: string; role: 'admin' | 'user' },
+  scene: 'first', sleep: 0, password: false, user: null as null | { name: string; role: 'admin' | 'user' },
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
@@ -49,6 +49,7 @@ const used = (l: Limit | null | undefined, n: number): UsedLimit | null => (l ? 
 function scene(name: string) {
   w = world()
   w.scene = name
+  w.sleep = name === 'asleep' ? 30 : 0
   if (name === 'first') return
   w.password = true
   w.user = { name: 'halos_admin', role: 'admin' }
@@ -69,6 +70,7 @@ function scene(name: string) {
   Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ tokens: 2e6, every: 'month' }, 410000) })
   const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
+  if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
   w.keys[0].limit = used({ tokens: 200000, every: 'day' }, 143200)
   w.keys[2].limit = used({ tokens: 1e6, every: 'month' }, 1e6)
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
@@ -125,7 +127,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: w.engine.state === 'running' ? 262144 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -168,6 +170,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
+  if (r === 'GET /sleep') return { minutes: w.sleep }
+  if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }
   if (r === 'GET /usage') {
     const part = { '7d': 0.2, '30d': 0.6 }[q.get('range')!] ?? 1
     const row = (kind: UsageRow['kind'], id: string, name: string, owner: string, total: number, last: number | null) => ({ kind, id, name, owner, removed: false, input: Math.round(total * 0.88 * part), output: Math.round(total * 0.12 * part), requests: Math.round((total * part) / 4200), last_used: last })
@@ -290,7 +294,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
 const REPLY = "Here is a short example. **Strix Halo** shares one memory between the processor and the GPU, so:\n\n1. Large models fit without a separate graphics card.\n2. The `HALOGEN_CTX` setting decides how long a conversation can be.\n   - Longer uses more memory.\n\n```python\ndef hello(name: str) -> str:\n    return f\"<b>Hello, {name}</b>\"\n```\n\nThat text is escaped: <img src=x onerror=alert(1)>. Ask me for *more* if you like."
 async function chat(res: ServerResponse) {
   if (w.engine.state !== 'running') { res.statusCode = 503; return res.end(JSON.stringify({ error: { message: 'No engine is running.' } })) }
-  res.setHeader('content-type', 'text/event-stream')
+  if (!res.headersSent) res.setHeader('content-type', 'text/event-stream')
   let open = true
   res.on('close', () => { open = false })
   const out = (delta: object, more: object = {}) => res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }], ...more }) + '\n\n')
@@ -310,7 +314,15 @@ export const mock = (): Plugin => ({
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url!, 'http://x')
       if (url.pathname === '/__mock') { scene((await read(req)).scene); return res.end('{}') }
-      if (url.pathname === '/v1/chat/completions') { await read(req); return chat(res) }
+      if (url.pathname === '/v1/chat/completions') {
+        await read(req)
+        if (w.engine.state === 'asleep') {
+          start()
+          res.writeHead(200, { 'content-type': 'text/event-stream' })
+          while ((w.engine.state as EngineState) !== 'running') { res.write(': waking the model\n\n'); await new Promise((f) => setTimeout(f, 500)) }
+        }
+        return chat(res)
+      }
       if (!url.pathname.startsWith('/api/')) return next()
       res.setHeader('content-type', 'application/json')
       try {

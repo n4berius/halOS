@@ -1,6 +1,6 @@
 // Engine actions and the status panel, shared by the dashboard, the engine pages and the chat.
 import { post, type EngineSummary, type InstalledModel } from './api'
-import { bytes } from './format'
+import { bytes, duration } from './format'
 import { activeJobs, ask, go, refresh, useStore } from './store'
 import { Bar, Btn, left, part } from './ui'
 
@@ -36,9 +36,13 @@ export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine' | 're
   })
 }
 
+/** How long a start takes, as far as halOS knows. */
+export const wakeTime = (e: EngineSummary) => e.load_seconds ? 'about ' + (e.load_seconds < 90 ? e.load_seconds + ' seconds' : duration(e.load_seconds)) : 'a few minutes'
+
 export const StartStop = ({ e, primary }: { e: EngineSummary; primary?: boolean }) =>
   e.state === 'not_set_up' ? <a class="b p" href="#/models">Choose a model</a>
     : e.state === 'stopped' || e.state === 'failed' ? <Btn kind={primary ? 'p' : ''} busy="Starting" run={() => start(e)}>{e.state === 'failed' ? 'Try again' : 'Start'}</Btn>
+      : e.state === 'asleep' ? <><Btn busy="Waking" run={() => start(e)}>Wake up</Btn><Btn run={() => stop(e)}>Stop</Btn></>
       : <Btn run={() => stop(e)}>{e.state === 'running' ? 'Stop' : 'Cancel start'}</Btn>
 
 // What is happening while an engine starts, or why it did not.

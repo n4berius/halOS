@@ -211,7 +211,7 @@ export const Fit = ({ est }: { est: Estimate }) => est.verdict === 'fits' ? <Chi
 
 // ---- Words for states ----
 const STATES: Record<EngineSummary['state'], [string, 'ok' | 'wa' | 'er' | 'in2' | '']> = {
-  not_set_up: ['No model yet', ''], stopped: ['Stopped', ''], installing: ['Installing', 'in2'], starting: ['Starting', 'in2'], running: ['Running', 'ok'], failed: ['Did not start', 'er'],
+  not_set_up: ['No model yet', ''], stopped: ['Stopped', ''], installing: ['Installing', 'in2'], starting: ['Starting', 'in2'], running: ['Running', 'ok'], asleep: ['Asleep', 'in2'], failed: ['Did not start', 'er'],
 }
 export const EngineChip = ({ e }: { e: EngineSummary }) => <Chip kind={STATES[e.state][1]}>{STATES[e.state][0]}</Chip>
 

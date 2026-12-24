@@ -42,13 +42,14 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Turns engine settings into a form that estimates memory use before you apply a change.
 
 **Apps and people**
-- Gives apps one address that speaks the OpenAI and Anthropic APIs.
+- Gives apps one address that speaks the OpenAI and Anthropic APIs, with settings to copy for popular ones.
 - Has users and admins, API keys for each user, and service tokens for a proxy.
 
 **Looking after the machine**
 - Updates halOS and engines from the browser, now or at a time you pick, and goes back if you don't like the result.
 - Charts speed, memory, power and temperature, and exports them to Prometheus.
 - Warns about a drive that is failing, full or worn out, and about heat. By email too, if you like.
+- Lets the engine sleep when nobody uses it, and wakes it on the next request.
 - Measures how fast your model reads and writes.
 - Gets a free HTTPS certificate from Let's Encrypt and renews it, through your DNS provider or over port 80.
 - Saves all settings in one file, locked with a password. It can go to an SMB or NFS share by itself, every day or week.

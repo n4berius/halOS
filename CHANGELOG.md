@@ -2,6 +2,9 @@
 
 ## 0.0.7
 
+- Lets the engine sleep when nobody uses it: after a time you set, it stops and gives its memory back, and the next message or request wakes it. Off until you turn it on, in Halogen's settings.
+- Has a page to connect an app, with settings to copy for Open WebUI, Claude Code, OpenCode, Continue, Cline and Zed, and a key made on the spot.
+- Draws the charts under Reporting as wide bars with a line for the highest values, without gaps. They go from live to the last 30 days.
 - Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
 - Updates from this version on download only the parts that changed. This one still downloads everything once.
 - Security patches: between versions, halOS can get only Fedora's security fixes, with a number such as 0.0.7.1. The Updates page shows them, and a switch there installs them by themselves at night. It is off until you turn it on.

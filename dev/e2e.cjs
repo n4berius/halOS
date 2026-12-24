@@ -301,6 +301,23 @@ async function main() {
       })
     }
 
+    // On a development machine, a minute of doing nothing counts as a second.
+    if (own) await step('Sleep when idle: the engine stops, says so, and a message wakes it', async () => {
+      await page.goto(base + '/#/engines/halogen')
+      const after = page.getByLabel('Sleep when idle')
+      await after.selectOption('15')
+      await visible(at.engineState(page, 'Asleep'), 60)
+      await page.goto(base + '/#/dashboard')
+      await visible(page.getByText(/^Asleep .*The next message or request wakes it/))
+      await shot('asleep')
+      await page.goto(base + '/#/chat')
+      await visible(page.getByText(/^The model is asleep\./))
+      check((await chat('Good morning')).trim(), 'No answer after waking')
+      await page.goto(base + '/#/engines/halogen')
+      await visible(at.engineState(page, 'Running'))
+      await after.selectOption('0')
+      await visible(page.getByText('The engine stays awake'))
+    })
     if (own) await step('A million tokens: the note, the memory, and back', async () => {
       await page.goto(base + '/#/engines/halogen/settings')
       const row = at.setting(page, 'HALOGEN_CTX')
@@ -421,6 +438,27 @@ async function main() {
         await page.setViewportSize({ width: 1280, height: 900 })
       })
     }
+    await step('Connect an app: make a key, and find it in the settings', async () => {
+      await at.nav(page, 'Connect an app').click()
+      await at.tab(page, 'Claude Code').click()
+      const settings = page.locator('main pre')
+      check((await settings.innerText()).includes('YOUR_KEY'), 'The settings must say where the key goes')
+      await button(page, 'Make a key').click()
+      await at.dialogOk(page, 'Create').click()
+      await visible(page.getByText(/^Made now\./))
+      const env = JSON.parse(await settings.innerText()).env
+      check(/^hal_\S{16,}$/.test(env.ANTHROPIC_AUTH_TOKEN), 'The new key is not in the settings')
+      if (!MOCK) {
+        check((await program(env.ANTHROPIC_AUTH_TOKEN)).status === 200, 'The new key does not work')
+        const { data } = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer ' + env.ANTHROPIC_AUTH_TOKEN } }).then((r) => r.json())
+        check(data.some((m) => m.id === env.ANTHROPIC_MODEL), 'The settings name another model: ' + env.ANTHROPIC_MODEL)
+      }
+      await shot('connect')
+      await page.goto(base + '/#/credentials/keys')
+      await visible(at.row(page, 'Claude Code'))
+      check(!(await page.content()).includes(env.ANTHROPIC_AUTH_TOKEN), 'The key is still on the page')
+    })
+
     if (!MOCK) {
       await step('A limit on the key stops it, and more goes on', async () => {
         await page.goto(base + '/#/credentials/keys')
@@ -604,7 +642,7 @@ async function main() {
       await at.signIn(page).click()
       await visible(at.nav(page, 'My access'))
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
-      check(pages.join() === 'Chat,My access', 'A user should see only Chat and My access, and sees: ' + pages.join(', '))
+      check(pages.join() === 'Chat,Connect an app,My access', 'A user should see only Chat, Connect an app and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
       if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })

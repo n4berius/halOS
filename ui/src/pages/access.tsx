@@ -22,6 +22,7 @@ export function MyAccess() {
           <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and one of your keys.</p>
           <CopyLine text={location.origin + '/v1'} />
           {e?.model && <div><div class="r"><b>{e.model.name}</b><EngineChip e={e} /></div><p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p></div>}
+          <a class="b p" href="#/connect">Set up an app</a>
         </section>
         <section class="pn c">
           <h2>Your use this month</h2>

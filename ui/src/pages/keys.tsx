@@ -58,8 +58,8 @@ export function ChangeLimit({ k, close, saved }: { k: Key; close: () => void; sa
   )
 }
 
-export function NewKey({ kind, users, close, made }: { kind: Key['kind']; users?: User[]; close: () => void; made: () => void }) {
-  const [name, setName] = useState('')
+export function NewKey({ kind, users, close, made, name: first = '', got }: { kind: Key['kind']; users?: User[]; close: () => void; made: () => void; name?: string; got?: (secret: string) => void /* takes the secret instead of this dialog */ }) {
+  const [name, setName] = useState(first)
   const [owner, setOwner] = useState('')
   const [scope, setScope] = useState<Key['scope']>('models')
   const [life, setLife] = useState('')
@@ -81,8 +81,9 @@ export function NewKey({ kind, users, close, made }: { kind: Key['kind']; users?
         // A chosen day still counts, up to its end.
         const expires = life === 'day' ? Math.floor(new Date(day + 'T23:59:59').getTime() / 1000) : life ? Math.floor(Date.now() / 1000) + Number(life) * DAY : null
         const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }), ...(expires && { expires }), ...(scope !== 'metrics' && { limit: fromForm(limit) }) })
-        setSecret(r.secret)
         made()
+        if (got) { got(r.secret); return close() }
+        setSecret(r.secret)
       }}>
         <Field label="Name" value={name} set={setName} placeholder={kind === 'user' ? 'Office laptop' : 'LiteLLM proxy'} focus />
         {kind === 'user' && users && <label class="f">Owner<select class="in" value={owner} onChange={(e) => setOwner(e.currentTarget.value)}><option value="">Me</option>{users.map((u) => <option key={u.name} value={u.name}>{u.name}</option>)}</select><span class="mut sm">Use counts toward this person.</span></label>}

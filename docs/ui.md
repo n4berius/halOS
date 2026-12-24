@@ -24,7 +24,7 @@ Pause, resume or stop a download. If one fails, the page says why.
 
 ## Engine settings
 
-Every setting explained, with the name of its variable below. The memory estimate at the top follows your changes.
+Every setting explained, with the name of its variable below. The memory estimate at the top follows your changes. The engine can also sleep when nobody uses it, and wake on the next request.
 
 ![The Engine settings page](images/ui/engine.webp)
 
@@ -40,9 +40,15 @@ Users, a key for each app, service tokens for a proxy, and your Hugging Face tok
 
 ![The Credentials page](images/ui/keys.webp)
 
+## Connect an app
+
+Settings to copy for popular chat and coding apps, with this machine's address, the running model and your key filled in.
+
+![The Connect an app page](images/ui/connect.webp)
+
 ## Reporting
 
-Speed, waiting requests, memory and temperatures for the last hour, day or week, and a speed test. Prometheus can read them too.
+Speed, waiting requests, memory and temperatures from live to the last 30 days, and a speed test. Prometheus can read them too.
 
 ![The Reporting page](images/ui/reporting.webp)
 
