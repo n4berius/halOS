@@ -155,6 +155,12 @@ async function main() {
     watch(page)
     let model = process.env.E2E_MODEL, secret
 
+    await step('An address the page can\'t read doesn\'t leave the window empty', async () => {
+      await page.goto(base + '/#/%E0')
+      await until('something to read', 10, async () => (await page.locator('body').innerText()).trim().length > 20)
+      problems.length = 0 // the page may say in the console what it couldn't read
+    })
+
     await step('Set the halos_admin password', async () => {
       await page.goto(base)
       await visible(at.welcome(page), 15)
