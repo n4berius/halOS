@@ -148,7 +148,7 @@ export function Bars(p: Plot) {
         {tops && dots((s) => s.top, 'var(--s2)')}
         {!some && <div class="empty">No data yet</div>}
         {some && [max, max / 2, 0].map((v, i) => <span key={i} class="tick" style={{ top: i * 50 + '%' }}>{(p.tick ?? show)(v)}</span>)}
-        {h && <div class="tip" style={hx < 50 ? { left: `calc(${hx + 50 / n}% + 8px)` } : { right: `calc(${100 - hx + 50 / n}% + 8px)` }}>
+        {h && <div class="tip" style={hx < 50 ? { left: hx - 50 / n + '%' } : { right: 100 - hx - 50 / n + '%' }}>
           <div>{stretch(h.t, step)}</div>
           {h.v.map((v, k) => <div key={k}>{series.length > 1 && <span class="key" style={{ background: color(k) }} />}{series.length > 1 ? series[k].name : h.top != null ? 'Average' : ''}<b>{v === null || (v === 0 && p.none) ? p.none ?? 'No reading' : show(v)}</b></div>)}
           {h.top != null && <div>Highest<b>{show(h.top)}</b></div>}
