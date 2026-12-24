@@ -1,9 +1,10 @@
 // Creating, showing once and revoking API keys and service tokens.
 import { useState } from 'preact/hooks'
-import { del, post, put, type Key, type Limit, type UsedLimit, type User } from '../api'
+import { del, post, put, type Key, type User } from '../api'
 import { ago, date, duration, tokens } from '../format'
 import { ask, isAdmin } from '../store'
-import { Bar, Chip, Copy, Dialog, Field, Form } from '../ui'
+import { Chip, Copy, Dialog, Field, Form } from '../ui'
+import { LimitFields, LimitUse, fromForm, toForm } from './limits'
 
 export const SCOPES: Record<Key['scope'], string> = { all: 'Models and metrics', models: 'Models only', metrics: 'Metrics only' }
 
@@ -19,40 +20,12 @@ function Expires({ at }: { at: number | null }) {
   return left < 3 * DAY ? <Chip kind="wa">In {duration(left)}</Chip> : <>{date(at)}</>
 }
 
-const EVERY: [string, string][] = [['', 'No limit'], ['day', 'A day'], ['month', 'A month'], ['total', 'Once and for all']]
-export interface LimitForm { every: '' | Limit['every']; tokens: string }
-export const toForm = (l: Limit | null | undefined): LimitForm => ({ every: l?.every ?? '', tokens: l ? String(l.tokens) : '' })
-export const fromForm = (f: LimitForm): Limit | null => (f.every ? { every: f.every, tokens: Math.round(Number(f.tokens)) } : null)
-
-export function LimitFields({ form, set, help }: { form: LimitForm; set: (f: LimitForm) => void; help: string }) {
-  const n = Number(form.tokens)
-  return <>
-    <label class="f">Token limit<select class="in" value={form.every} onChange={(e) => set({ ...form, every: e.currentTarget.value as LimitForm['every'] })}>{EVERY.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select><span class="mut sm">{help}</span></label>
-    {form.every && <label class="f">Most tokens<input class="in" type="number" inputMode="numeric" required min={1} max={1e15} step={1} placeholder="1000000" value={form.tokens} onInput={(e) => set({ ...form, tokens: e.currentTarget.value })} />
-      <span class="mut sm">{n >= 1 ? `${tokens(n)} tokens, about ${tokens(Math.round(n * 0.75))} words. ` : ''}Input and output count together. A chat counts from its start again with every message.</span></label>}
-  </>
-}
-
-/** How much of a limit is used. */
-export function LimitUse({ limit }: { limit: UsedLimit | null }) {
-  if (!limit) return <span class="mut">None</span>
-  const part = limit.used / limit.tokens
-  const when = limit.every === 'day' ? 'today' : limit.every === 'month' ? 'this month' : 'in total'
-  return (
-    <div class="c" style={{ gap: '4px', minWidth: '130px' }}>
-      <span class="sm">{tokens(limit.used)} of {tokens(limit.tokens)} {when}</span>
-      <Bar part={Math.min(1, part)} label={'Used ' + when} />
-      {part >= 1 && <span><Chip kind="er">Used up</Chip>{limit.resets && <span class="mut sm"> Starts again in {duration(limit.resets - Date.now() / 1000)}</span>}</span>}
-    </div>
-  )
-}
-
 export function ChangeLimit({ k, close, saved }: { k: Key; close: () => void; saved: () => void }) {
   const [form, setForm] = useState(toForm(k.limit))
   return (
-    <Dialog title={'Token limit of ' + k.name} close={close}>
-      <Form ok="Save" busy="Saving" onCancel={close} run={async () => { await put('/keys/' + encodeURIComponent(k.id), { limit: fromForm(form) }); saved(); close() }}>
-        <LimitFields form={form} set={setForm} help="When it is reached, the app gets an error that says so. An answer that is being written goes on to its end." />
+    <Dialog title={'Limit of ' + k.name} close={close}>
+      <Form ok="Save" busy="Saving" onCancel={close} run={async () => { await put('/keys/' + encodeURIComponent(k.id), { limit: await fromForm(form) }); saved(); close() }}>
+        <LimitFields form={form} set={setForm} help="When it is used up, the app gets an error that says so. An answer that is being written goes on to its end." />
       </Form>
     </Dialog>
   )
@@ -80,7 +53,7 @@ export function NewKey({ kind, users, close, made, name: first = '', got }: { ki
       <Form ok="Create" onCancel={close} run={async () => {
         // A chosen day still counts, up to its end.
         const expires = life === 'day' ? Math.floor(new Date(day + 'T23:59:59').getTime() / 1000) : life ? Math.floor(Date.now() / 1000) + Number(life) * DAY : null
-        const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }), ...(expires && { expires }), ...(scope !== 'metrics' && { limit: fromForm(limit) }) })
+        const r = await post<{ secret: string }>('/keys', { name: name.trim(), kind, ...(owner && { owner }), ...(kind === 'service' && { scope }), ...(expires && { expires }), ...(scope !== 'metrics' && { limit: await fromForm(limit) }) })
         made()
         if (got) { got(r.secret); return close() }
         setSecret(r.secret)
