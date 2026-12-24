@@ -26,6 +26,8 @@ export function duration(s: number): string {
   return plural(Math.round(s / 86400), 'day')
 }
 export const date = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
+/** A moment within some days: "Mon, 12:00 AM". Later ones get their date. */
+export const moment = (t: number) => new Date(t * 1000).toLocaleString('en-US', { ...(t - Date.now() / 1000 < 6.5 * 86400 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' })
 export function ago(t: number | null): string {
   if (!t) return 'Never'
   const s = Date.now() / 1000 - t

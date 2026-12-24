@@ -78,6 +78,8 @@ h1:focus { outline: none; }
 .g2 { display: grid; gap: 20px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); align-items: start; }
 .g2.even { align-items: stretch; }
 .g3 { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); }
+.g3.four { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
+fieldset.sets { margin: 0; min-width: 0; }
 .grow { flex: 1 1 280px; }
 .fill { flex: 1; }
 .sp { flex: 1 1 auto; }

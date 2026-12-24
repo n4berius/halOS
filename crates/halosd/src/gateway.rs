@@ -15,7 +15,7 @@ use serde_json::json;
 use crate::Shared;
 use crate::app::{Answer, App, Fail, lock, refuse};
 use crate::auth::{Caller, api_caller};
-use crate::usage::{Named, Sum, Turn};
+use crate::usage::{Named, Over, Sum, Turn};
 use crate::{engines, idle};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
@@ -184,6 +184,7 @@ impl Drop for Count {
                 output,
                 requests,
                 cached,
+                worth: 0,
             },
         );
     }
@@ -257,9 +258,16 @@ fn in_their_form(f: &Fail, kind: &str) -> Json<serde_json::Value> {
 }
 
 /// Apps shouldn't try again: it stays so until the limit starts anew.
-fn used_up(f: &Fail) -> Response {
-    let error = in_their_form(f, "insufficient_quota");
-    (f.0, [("x-should-retry", "false")], error).into_response()
+fn used_up(o: &Over) -> Response {
+    let mut error = in_their_form(&o.why, "insufficient_quota");
+    // Seconds since 1970. Null: it stays so until an admin changes it.
+    error.0["error"]["resets_at"] = json!(o.resets);
+    let mut r = (o.why.0, [("x-should-retry", "false")], error).into_response();
+    if let Some(at) = o.resets {
+        let left = at.saturating_sub(crate::app::now()).max(1);
+        r.headers_mut().insert(header::RETRY_AFTER, left.into());
+    }
+    r
 }
 
 /// Apps may try again in a moment.
@@ -301,11 +309,11 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         return Err(crate::not_own_page());
     }
     // Asking for the list of models uses none.
-    let over = || crate::usage::allowed(&app, &who).err();
+    let over = || crate::usage::used_up(&app, &who);
     if req.method() == Method::POST
-        && let Some(f) = over()
+        && let Some(o) = over()?
     {
-        return Ok(used_up(&f));
+        return Ok(used_up(&o));
     }
     let held = Held {
         _turn: match crate::usage::turn(&app, &who) {
@@ -321,8 +329,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         return Ok(r);
     }
     // Whoever has no tokens left doesn't wake the engine either, whatever they ask for.
-    if let Some(f) = over() {
-        return Ok(used_up(&f));
+    if let Some(o) = over()? {
+        return Ok(used_up(&o));
     }
     // The start goes on while the request arrives.
     idle::rouse(&app).await?;
