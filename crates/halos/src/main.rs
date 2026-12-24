@@ -55,7 +55,7 @@ fn command(args: &[&str]) -> Result<()> {
             return Ok(());
         }
         ["version" | "--version"] => {
-            println!("halOS {}", env!("CARGO_PKG_VERSION"));
+            println!("halOS {}", halos::version());
             return Ok(());
         }
         ["engine", "list"] => return engine_list(),

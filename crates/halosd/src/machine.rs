@@ -423,7 +423,7 @@ fn system_json(app: &App) -> Value {
         .and_then(|u| u.parse().ok())
         .unwrap_or(0.0);
     json!({
-        "version": env!("CARGO_PKG_VERSION"), "hostname": hostname(), "uptime_s": uptime as u64,
+        "version": halos::version(), "hostname": hostname(), "uptime_s": uptime as u64,
         "name": name, "chip": chip, "memory_gib": installed, "usable_gib": usable,
         "gpu": { "present": version.is_some(), "name": if version.is_some() { gpu_name } else { String::new() },
                  "supported": version == Some(110501) },

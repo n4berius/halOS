@@ -46,7 +46,7 @@ impl Status {
 pub fn status(ask: bool) -> Result<Status> {
     if live::is_live() {
         return Ok(Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::version().into(),
             ..Status::default()
         });
     }
@@ -72,7 +72,7 @@ fn parse(json: &str) -> Result<Status> {
     let rollback = &s["rollback"]["image"];
     let newer = &s["booted"]["cachedUpdate"];
     Ok(Status {
-        version: version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        version: version(booted).unwrap_or_else(|| crate::version().into()),
         // Another build with the same number would only confuse: the notes of both are the same.
         available: version(newer)
             .filter(|v| version(booted).as_ref() != Some(v))

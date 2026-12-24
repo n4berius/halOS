@@ -56,7 +56,7 @@ fn system_status(app: &App, ask: bool) -> Result<update::Status> {
     let here = *lock(&app.updates.pretend_downloaded);
     let next = || Some("9.9.9".to_owned());
     Ok(update::Status {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: halos::version().into(),
         available: if here { None } else { next() },
         downloaded: if here { next() } else { None },
         previous: Some("0.0.0".into()),
@@ -152,7 +152,7 @@ fn list(app: &App) -> Value {
             all.push(r);
         }
         Err(e) => {
-            let mut r = row(app, HALOS, "halOS", env!("CARGO_PKG_VERSION"));
+            let mut r = row(app, HALOS, "halOS", halos::version());
             r["message"] = json!(sentence(&e));
             all.push(r);
         }

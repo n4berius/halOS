@@ -618,7 +618,7 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
         "open": open_to_all(app),
         // Where a passkey works, if anybody has one.
         "passkey_at": factors::passkeys_at(app),
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": halos::version(),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
     })
