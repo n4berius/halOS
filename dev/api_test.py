@@ -149,6 +149,16 @@ def stream(c, body, headers=None):
     return text, thinking, (last or 0) - (first or 0)
 
 
+def send(base, method, path, body, headers, length=None):
+    """Sends a request on a connection of its own and doesn't read the answer. Whoever closes the socket has left."""
+    host, port = base.split("//")[1].split(":")
+    data = b"" if body is None else json.dumps(body).encode()
+    head = {"Host": f"{host}:{port}", "Content-Type": "application/json", "Content-Length": len(data) if length is None else length, **headers}
+    s = socket.create_connection((host, int(port)), timeout=30)
+    s.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + "".join(f"{k}: {v}\r\n" for k, v in head.items()).encode() + b"\r\n" + data)
+    return s
+
+
 class Test:
     def __init__(self, base, hf, model):
         self.base, self.hf, self.want = base, hf, model
@@ -538,6 +548,65 @@ class Test:
         a.api("GET", "/overview", expect=401)
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
 
+    def fair(self):
+        a, nobody = self.admin, Client(self.base)
+        state = lambda: self.engine()["state"]
+        row = lambda name: next(x for x in a.api("GET", "/usage?range=all")["rows"] if (x["kind"], x["name"]) == ("key", name))
+        step("A client that leaves before the answer is over still pays for its prompt")
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "leaves", "kind": "user"})["secret"]}
+        long = {"model": self.name, "messages": [{"role": "user", "content": "Read all of this. " * 2500}]}
+        size = len(json.dumps(long))
+        s = send(self.base, "POST", "/v1/chat/completions", {**long, "stream": True}, bearer)
+        got = b""
+        while b"data: " not in got:
+            got += s.recv(4096) or check(False, f"the stream ended early: {got[-300:]}")
+        s.close()
+        r = wait("its use to be counted", lambda: (x := row("leaves"))["requests"] == 1 and x, 20)
+        check(size // 8 <= r["input"] <= size and r["output"] < 50, f"a prompt of {size} bytes that was left at its first piece counted as {r}")
+        s = send(self.base, "POST", "/v1/chat/completions", long, bearer)
+        time.sleep(0.5)
+        s.close()
+        r2 = wait("the use of one that never saw an answer", lambda: (x := row("leaves"))["requests"] == 2 and x, 20)
+        check(r2["input"] - r["input"] >= size // 8, f"a prompt that was left before the answer began counted as {r2}, after {r}")
+        whole = json.loads(nobody.raw("POST", "/v1/chat/completions", {**long, "max_tokens": 4}, bearer).read())["usage"]
+        r3 = wait("one that stayed", lambda: (x := row("leaves"))["requests"] == 3 and x, 20)
+        check((r3["input"] - r2["input"], r3["output"] - r2["output"]) == (whole["prompt_tokens"], whole["completion_tokens"]), f"an answer that was read to its end counts as it says: {whole}, {r2} then {r3}")
+        check(abs(r["input"] - whole["prompt_tokens"]) < whole["prompt_tokens"], f"the estimate {r['input']} is far from the {whole['prompt_tokens']} tokens that the engine counted")
+        step("One key gets eight answers at a time")
+        slow = {"model": self.name, "stream": True, "messages": [{"role": "user", "content": "Write a long story."}]}
+        going = [send(self.base, "POST", "/v1/chat/completions", slow, bearer) for _ in range(8)]
+        time.sleep(0.5)
+        r = nobody.raw("POST", "/v1/chat/completions", slow, bearer)
+        e = json.loads(r.read())["error"]
+        check(r.status == 429 and e["code"] == "rate_limit_exceeded" and "at once from this key" in e["message"] and r.headers["Retry-After"], f"the ninth request: {r.status} {e}")
+        r = a.raw("POST", "/v1/chat/completions", slow)
+        check(r.status == 429 and "at once from this account" in json.loads(r.read())["error"]["message"], f"a key's requests are its owner's too: {r.status}")
+        check(nobody.raw("GET", "/v1/models", headers=bearer).status == 429, "the list of models counts as a request too")
+        [s.close() for s in going]
+        ask = lambda: nobody.raw("POST", "/v1/chat/completions", {**slow, "stream": False, "max_tokens": 4}, bearer)
+        wait("room for the next one", lambda: (r := ask()).read() and r.status == 200, 20)
+        step("Whoever has no tokens left doesn't wake the engine, and a waiting request has its limits")
+        small = a.api("POST", "/keys", {"name": "used up", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        used = {"Authorization": "Bearer " + small["secret"]}
+        check(nobody.raw("POST", "/v1/chat/completions", {**slow, "stream": False, "max_tokens": 8}, used).read(), "the first answer is within the limit")
+        wait("the limit to be reached", lambda: next(x for x in a.api("GET", "/keys") if x["name"] == "used up")["limit"]["used"] >= 5, 10)
+        a.api("PUT", "/sleep", {"minutes": 3})
+        wait("the engine to fall asleep", lambda: state() == "asleep", 40)
+        for method, path in (("GET", "/v1/props"), ("DELETE", "/v1/files/none"), ("PUT", "/v1/x"), ("POST", "/v1/chat/completions")):
+            r = nobody.raw(method, path, headers=used)
+            e = json.loads(r.read())["error"]
+            check(r.status == 429 and e["code"] == "insufficient_quota", f"{method} {path} with a key that is used up: {r.status} {e}")
+        check(nobody.raw("GET", "/v1/models", headers=used).status == 200, "the list of models still works")
+        time.sleep(2)
+        check(state() == "asleep", f"a key without tokens woke the engine: {state()}")
+        s = send(self.base, "POST", "/v1/chat/completions", None, bearer, length=33 << 20)
+        answer = s.recv(4096).decode()
+        s.close()
+        check(" 413 " in answer.splitlines()[0] and "too much to send while the model wakes up" in answer, f"33 MiB for a sleeping model: {answer[:300]}")
+        wait("the start that began before the request was read", lambda: state() in ("starting", "running"), 10)
+        a.api("PUT", "/sleep", {"minutes": 0})
+        self.running()
+
     def more(self):
         a = self.admin
         repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
@@ -821,7 +890,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, t.fair, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
