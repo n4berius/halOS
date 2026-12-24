@@ -7,7 +7,7 @@ ok() { # description, shell command
   if out="$(bash -o pipefail -c "$2" 2>&1)"; then echo "ok    $1"; else echo "FAIL  $1: $out"; failed=1; fi
 }
 # The newest release may have no approval yet, as before 0.0.7, and this isn't about that.
-# shellcheck disable=SC2329
+# shellcheck disable=SC2317,SC2329
 look() {
   echo '{"default":[{"type":"insecureAcceptAnything"}]}' > /run/any.json
   unshare --mount sh -c 'mount --bind /run/any.json /etc/containers/policy.json && halos update' > /tmp/said
