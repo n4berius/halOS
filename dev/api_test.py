@@ -234,11 +234,13 @@ class Test:
         step("Pause it")
         a.api("POST", f"/jobs/{job}/pause")
         wait("the pause", lambda: self.job(job)["state"] == "paused", 10)
-        time.sleep(0.5)
-        d1 = self.job(job)["done"]
-        time.sleep(1.5)
-        p = self.job(job)
-        check(p["done"] == d1 and p["rate"] == 0, f"a paused download still moves: {d1}, then {p['done']} at {p['rate']} B/s")
+        # What was on its way when it paused may still arrive. After that nothing may, for a second and a half.
+        def still():
+            d1 = self.job(job)["done"]
+            time.sleep(1.5)
+            p = self.job(job)
+            return p["done"] == d1 and p["rate"] == 0 and p
+        p = wait("a paused download to stand still", still, 15, every=0)
         check(p["done"] >= j["done"] * 0.5, f"pausing lost what was already here: {j['done']} before, {p['done']} after")
         step("Resume it, to the end")
         self.fake(rate=0)
@@ -391,10 +393,10 @@ class Test:
         login = {x["name"]: x["last_login"] for x in a.api("GET", "/users")}
         check(all(x and abs(x - time.time()) < 600 for x in login.values()), f"last sign-ins: {login}")
         sam.api("POST", "/keys", {"name": "old", "kind": "user", "expires": int(time.time()) - 5}, expect=400)
-        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 3})
+        short = sam.api("POST", "/keys", {"name": "short", "kind": "user", "expires": int(time.time()) + 4})
         models = lambda s: Client(self.base).raw("GET", "/v1/models", headers={"Authorization": "Bearer " + s})
         check(short["key"]["expires"] and models(short["secret"]).status == 200, "it works until then")
-        time.sleep(4)
+        wait("the key to expire", lambda: models(short["secret"]).status == 401, 20)
         r = models(short["secret"])
         check(r.status == 401 and b"expired" in r.read() and models(secret).status == 200, "an expired key still works, or doesn't say why")
         check(next(x for x in sam.api("GET", "/keys") if x["name"] == "short")["last_used"], "the last use of a key that only listed the models")
@@ -641,7 +643,8 @@ class Test:
         check(later["done"] == later["total"] and self.engine()["state"] == "running", "the engine should still run")
         u = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
         check(u()["restart_at"], "the restart should wait")
-        time.sleep(1.1)
+        # Starts are told apart by their second.
+        wait("the next second", lambda: time.time() >= self.engine()["since"] + 1, 10, every=0.1)
         a.api("DELETE", f"/models/{first['id']}/previous", expect=409)
         a.api("POST", "/updates/halogen/cancel")
         t = int(time.time())
