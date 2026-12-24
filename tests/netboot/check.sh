@@ -133,6 +133,7 @@ case "$stage" in
     registry
     sign_in
     ok "the web page offers version $how" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
+    [ "$failed" = 0 ] || bootc status --format=json | jq -c '.status | {booted, staged, rollback} | map_values({image, cachedUpdate}?)'
     ok "the update starts" "web updates/halos/install '{}'"
     exit "$failed"
     ;;
