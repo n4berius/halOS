@@ -36,6 +36,8 @@ const RECIPES: [Recipe; 2] = [
         script: "3635022b698854f329c3714048437dc66734f550b04448201c72c1e8f9f79a91",
         files: &[
             ("weights/lm/tokenizer.json", "lm/tokenizer.json", None),
+            // Halogen looks for one at the top of the folder.
+            ("tokenizer.json", "lm/tokenizer.json", None),
             ("weights/lm/model.safetensors", "lm/model.safetensors", None),
             (
                 "weights/lm/loop/weights.safetensors",

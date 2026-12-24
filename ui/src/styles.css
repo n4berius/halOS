@@ -306,3 +306,9 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .bar.any div { animation: none; width: 100% !important; opacity: .5; }
   .spin { animation: none; border-right-color: currentColor; opacity: .6; }
 }
+
+/* Music and sound effects */
+textarea.in { padding: 10px 12px; min-height: var(--tap); resize: vertical; }
+.terms { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clip { overflow-wrap: anywhere; }
+audio { width: 100%; }

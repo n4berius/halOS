@@ -5,6 +5,7 @@ import { bytes, date, gib, num, plain } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
+import { Terms } from './sounds'
 import { WhenFields, seconds } from './updates'
 import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, Segments, Tabs, Wait, left, part } from '../ui'
 
@@ -53,6 +54,7 @@ const installedOf = (m: CatalogModel, all: InstalledModel[]) => all.find((i) => 
 function Recommended({ data }: { data: Models }) {
   const { overview } = useStore()
   const now = theEngine(overview)
+  const [terms, setTerms] = useState<CatalogModel | null>(null)
   return (
     <>
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
@@ -63,11 +65,11 @@ function Recommended({ data }: { data: Models }) {
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
+              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/sounds" class="sm">Use it under Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>
-                    : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id })}>Download</Btn>}
+                    : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id }) }}>Download</Btn>}
             </div>
             {m.refusals_removed && <RemovedBanner />}
             <p class="mut" style={{ maxWidth: '76ch' }}>{m.text}{twins(m, data.recommended) && <> <span class="mono">{m.repo}</span></>}</p>
@@ -83,6 +85,7 @@ function Recommended({ data }: { data: Models }) {
         )
       })}</div>
       {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
+      {terms && <Terms model={terms} close={() => setTerms(null)} />}
       <WantToken />
       <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>
     </>
