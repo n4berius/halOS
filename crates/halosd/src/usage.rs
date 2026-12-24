@@ -18,10 +18,15 @@ use serde_json::{Value, json};
 use crate::Shared;
 use crate::app::{Answer, App, Fail, lock, now, refuse};
 use crate::auth::{Admin, Caller, Web};
+use crate::limits::{Every, Limit, Plans, Saved, Unit};
 
 const DAY_S: u64 = 86400;
 /// Days that are kept apart: a whole month, and the last 7 and 30.
 const DAYS: u64 = 31;
+/// Use is also kept by the half hour for a week, because a week starts at midnight where the admin
+/// is.
+const HALF_S: u64 = 1800;
+const FIVE_S: u64 = 5 * 3600;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sum {
@@ -32,6 +37,10 @@ pub struct Sum {
     /// Those of the input that the engine still knew. Since 0.0.7.
     #[serde(default)]
     pub cached: u64,
+    /// What it is worth in millionths of a US dollar, at the prices when it was counted. Since
+    /// 0.0.10.
+    #[serde(default)]
+    pub worth: u64,
 }
 
 impl Sum {
@@ -42,6 +51,7 @@ impl Sum {
             output: self.output.saturating_sub(o.output),
             requests: self.requests.saturating_sub(o.requests),
             cached: self.cached.saturating_sub(o.cached),
+            worth: self.worth.saturating_sub(o.worth),
         }
     }
     /// The numbers come from the engine, and one that is wrong must not end the counting.
@@ -50,11 +60,37 @@ impl Sum {
         self.output = self.output.saturating_add(o.output);
         self.requests = self.requests.saturating_add(o.requests);
         self.cached = self.cached.saturating_add(o.cached);
+        self.worth = self.worth.saturating_add(o.worth);
     }
 
     /// Tokens read and written together.
     pub fn tokens(&self) -> u64 {
         self.input.saturating_add(self.output)
+    }
+}
+
+/// Tokens, and what they are worth.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Amount(u64, u64);
+
+impl Amount {
+    fn of(s: &Sum) -> Amount {
+        Amount(s.tokens(), s.worth)
+    }
+
+    fn and(self, o: Amount) -> Amount {
+        Amount(self.0.saturating_add(o.0), self.1.saturating_add(o.1))
+    }
+
+    fn max(self, o: Amount) -> Amount {
+        Amount(self.0.max(o.0), self.1.max(o.1))
+    }
+
+    fn by(self, unit: Unit) -> u64 {
+        match unit {
+            Unit::Tokens => self.0,
+            Unit::Credits => self.1,
+        }
     }
 }
 
@@ -65,9 +101,44 @@ struct Entry {
     /// By the day since 1970, in UTC.
     days: BTreeMap<u64, Sum>,
     last: Option<u64>,
+    /// By the half hour since 1970. Only for people and keys, since 0.0.10.
+    halves: BTreeMap<u64, Amount>,
+    /// The 5 hours that began with the first request after the 5 before: since when, and how much.
+    five: Option<(u64, Amount)>,
 }
 
 impl Entry {
+    /// For the limits of a week and of 5 hours.
+    fn recent(&mut self, s: Sum, at: u64) {
+        let s = Amount::of(&s);
+        let half = self.halves.entry(at / HALF_S).or_default();
+        *half = half.and(s);
+        let old = at.saturating_sub(8 * DAY_S) / HALF_S;
+        self.halves.retain(|h, _| *h >= old);
+        let (since, used) = self.five_at(at).unwrap_or((at, Amount::default()));
+        self.five = Some((since, used.and(s)));
+    }
+
+    /// The 5 hours that are going on, if any.
+    fn five_at(&self, at: u64) -> Option<(u64, Amount)> {
+        self.five
+            .filter(|(since, _)| (*since..since + FIVE_S).contains(&at))
+    }
+
+    /// Since a moment of the last week. An older halOS drops the half hours, so whole days count
+    /// when they say more.
+    fn since(&self, from: u64) -> Amount {
+        let halves = self.halves.range(from / HALF_S..).map(|h| *h.1);
+        halves
+            .fold(Amount::default(), Amount::and)
+            .max(self.since_day(from.div_ceil(DAY_S)))
+    }
+
+    fn since_day(&self, first: u64) -> Amount {
+        let days = self.days.range(first..).map(|d| Amount::of(d.1));
+        days.fold(Amount::default(), Amount::and)
+    }
+
     fn add(&mut self, s: Sum, at: u64) {
         self.all.add(s);
         self.days.entry(at / DAY_S).or_default().add(s);
@@ -136,34 +207,6 @@ struct Power {
     days: BTreeMap<u64, Energy>,
 }
 
-/// The most tokens a key or a person may use.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Limit {
-    pub tokens: u64,
-    pub every: Every,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Every {
-    Day,
-    Month,
-    /// Once and for all.
-    Total,
-}
-
-impl Limit {
-    pub fn check(&self) -> Answer<()> {
-        if (1..=1_000_000_000_000_000).contains(&self.tokens) {
-            return Ok(());
-        }
-        refuse(
-            StatusCode::BAD_REQUEST,
-            "Choose a limit of at least one token.",
-        )
-    }
-}
-
 /// The first day of the month that this day is in, both since 1970 and in UTC.
 fn month_start(day: u64) -> u64 {
     // After Howard Hinnant's civil_from_days.
@@ -199,24 +242,32 @@ impl Totals {
         }
     }
 
-    /// Tokens toward a limit, and when they start from nothing again.
-    fn toward(&self, id: &str, every: Every, at: u64) -> (u64, Option<u64>) {
+    /// What counts toward a limit, and when that starts from nothing again.
+    fn toward(&self, id: &str, l: &Limit, plans: &Plans, at: u64) -> (u64, Option<u64>) {
         let today = at / DAY_S;
-        let Some(e) = self.by.get(id) else {
-            return (0, None);
-        };
-        let from = |first: u64| {
-            let days = e.days.range(first..);
-            days.fold(0, |all: u64, (_, s)| all.saturating_add(s.tokens()))
-        };
-        match every {
-            Every::Day => (from(today), Some((today + 1) * DAY_S)),
+        let nothing = Entry::default();
+        let e = self.by.get(id).unwrap_or(&nothing);
+        let (used, resets) = match l.every {
+            Every::Week => {
+                let (first, next) = plans.week(at);
+                (e.since(first), Some(next))
+            }
+            Every::Day => (e.since_day(today), Some((today + 1) * DAY_S)),
             Every::Month => {
                 let first = month_start(today);
-                (from(first), Some(month_start(first + 31) * DAY_S))
+                (e.since_day(first), Some(month_start(first + 31) * DAY_S))
             }
-            Every::Total => (e.all.tokens(), None),
-        }
+            Every::Total => (Amount::of(&e.all), None),
+        };
+        (used.by(l.unit), resets)
+    }
+
+    /// The same for the 5 hours that are going on. No time: the next request begins them.
+    fn in_five(&self, id: &str, unit: Unit, at: u64) -> (u64, Option<u64>) {
+        let five = self.by.get(id).and_then(|e| e.five_at(at));
+        five.map_or((0, None), |(since, used)| {
+            (used.by(unit), Some(since + FIVE_S))
+        })
     }
 
     fn burn(&mut self, e: Energy, at: u64) {
@@ -244,7 +295,9 @@ impl Totals {
             ids.push(format!("{kind}:{k}"));
         }
         for id in ids {
-            self.by.entry(id).or_default().add(s, at);
+            let e = self.by.entry(id).or_default();
+            e.add(s, at);
+            e.recent(s, at);
         }
     }
 
@@ -363,7 +416,8 @@ fn with<T>(app: &App, f: impl FnOnce(&mut Totals) -> (T, bool)) -> Result<T> {
     Ok(out)
 }
 
-pub fn count(app: &App, who: &Caller, model: &Named, s: Sum) {
+pub fn count(app: &App, who: &Caller, model: &Named, mut s: Sum) {
+    s.worth = crate::costs::worth(app, model, &s);
     if let Err(e) = with(app, |t| (t.count(who, model, s, now()), true)) {
         eprintln!("halosd: can't count tokens: {e:#}");
     }
@@ -393,49 +447,87 @@ pub fn burn(app: &App, watts: f64, seconds: f64, busy: bool) {
 }
 
 /// A limit and how much of it is used, for the lists. The id is as in `Totals::by`.
-pub fn limit_json(app: &App, id: &str, limit: Option<Limit>) -> Value {
-    let Some(l) = limit else { return Value::Null };
-    let (used, resets) = with(app, |t| (t.toward(id, l.every, now()), false)).unwrap_or_default();
-    json!({ "tokens": l.tokens, "every": l.every, "used": used, "resets": resets })
+pub fn limit_json(app: &App, id: &str, limit: Option<&Saved>, plans: &Plans) -> Value {
+    let Some(Saved(l)) = limit else {
+        return Value::Null;
+    };
+    let at = now();
+    let read = |t: &mut Totals| {
+        let all = (t.toward(id, l, plans, at), t.in_five(id, l.unit, at));
+        (all, false)
+    };
+    let ((used, resets), five) = with(app, read).unwrap_or_default();
+    json!({ "unit": l.unit, "most": l.most, "every": l.every, "five_hours": l.five_hours,
+            "preset": l.preset, "used": used, "resets": resets,
+            "five": l.five_hours.map(|_| json!({ "used": five.0, "resets": five.1 })) })
 }
 
-/// Whether this key and its owner may use more. An answer that is being written goes on to its end.
-pub fn allowed(app: &App, who: &Caller) -> Answer<()> {
-    let limits = app.web(|w| {
+/// Why a request is refused, and when that is over. None: only an admin can change it.
+pub struct Over {
+    pub why: Fail,
+    pub resets: Option<u64>,
+}
+
+/// A limit that is used up, in words.
+fn over(t: &Totals, what: &str, id: &str, l: &Limit, plans: &Plans, at: u64) -> Option<Over> {
+    let (used, resets) = t.toward(id, l, plans, at);
+    let (in_five, five_ends) = t.in_five(id, l.unit, at);
+    let (most, when, resets) = if used >= l.most {
+        let when = match l.every {
+            Every::Day => " for today",
+            Every::Week => " for this week",
+            Every::Month => " for this month",
+            Every::Total => "",
+        };
+        (l.most, when, resets)
+    } else {
+        let most = l.five_hours.filter(|n| in_five >= *n)?;
+        (most, " for these 5 hours", five_ends)
+    };
+    let next = resets.map_or(String::new(), |r| {
+        format!(" It starts again on {}.", plans.moment(r))
+    });
+    let most = l.amount(most);
+    let why =
+        format!("{what} has used its {most}{when}.{next} An admin can raise the limit in halOS.");
+    Some(Over {
+        why: Fail(StatusCode::TOO_MANY_REQUESTS, why),
+        resets,
+    })
+}
+
+/// The limit that keeps this key or its owner from using more, if one does. An answer that is being
+/// written goes on to its end. Of several, the one that lasts longest is the answer.
+pub fn used_up(app: &App, who: &Caller) -> Answer<Option<Over>> {
+    let (limits, plans) = app.web(|w| {
         let mut all = Vec::new();
-        if let Some(k) = w.keys.iter().find(|k| who.key.as_ref() == Some(&k.id)) {
+        if let Some(k) = w.keys.iter().find(|k| who.key.as_ref() == Some(&k.id))
+            && let Some(l) = &k.limit
+        {
             let kind = if k.kind == "service" {
                 "service"
             } else {
                 "key"
             };
-            all.extend(k.limit.map(|l| ("This key", format!("{kind}:{}", k.id), l)));
+            all.push(("This key", format!("{kind}:{}", k.id), l.clone()));
         }
         if who.kind != "service"
             && let Some(l) = w.limits.get(&who.name)
         {
-            all.push(("This account", format!("user:{}", who.name), *l));
+            all.push(("This account", format!("user:{}", who.name), l.clone()));
         }
-        all
+        (all, w.plans.clone())
     })?;
-    for (what, id, l) in limits {
-        let (used, _) = with(app, |t| (t.toward(&id, l.every, now()), false))?;
-        if used >= l.tokens {
-            let when = match l.every {
-                Every::Day => "for today. It starts again at midnight UTC",
-                Every::Month => "for this month. It starts again on the first of the next month",
-                Every::Total => "for good",
-            };
-            let most = l.tokens;
-            return Err(Fail(
-                StatusCode::TOO_MANY_REQUESTS,
-                format!(
-                    "{what} has used its {most} tokens {when}. An admin can raise the limit in halOS."
-                ),
-            ));
-        }
+    if limits.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+    let at = now();
+    let longest = with(app, |t| {
+        let all = limits.iter();
+        let all = all.filter_map(|(what, id, l)| over(t, what, id, &l.0, &plans, at));
+        (all.max_by_key(|o| o.resets.unwrap_or(u64::MAX)), false)
+    })?;
+    Ok(longest)
 }
 
 /// What the costs are worked out from.
@@ -662,6 +754,7 @@ mod tests {
             output: 5,
             requests: 1,
             cached: u64::MAX,
+            worth: u64::MAX,
         };
         let mut e = Entry::default();
         e.add(huge, 86400);
@@ -673,8 +766,8 @@ mod tests {
         assert_eq!(e.all.tokens(), u64::MAX);
         let mut t = Totals::new();
         t.by.insert("key:k".into(), e);
-        assert_eq!(t.toward("key:k", Every::Day, 86400).0, u64::MAX);
-        assert_eq!(t.toward("key:k", Every::Total, 86400).0, u64::MAX);
+        assert_eq!(toward(&t, "key:k", Every::Day, 86400).0, u64::MAX);
+        assert_eq!(toward(&t, "key:k", Every::Total, 86400).0, u64::MAX);
     }
 
     #[test]
@@ -685,6 +778,7 @@ mod tests {
             output,
             requests: 1,
             cached: 0,
+            worth: 0,
         };
         let m = Named::default();
         let day = 20_000 * DAY_S;
@@ -721,6 +815,79 @@ mod tests {
         assert_eq!(t.total.all.input, 70);
     }
 
+    fn plain(every: Every) -> Limit {
+        Limit {
+            most: 100,
+            every,
+            ..Default::default()
+        }
+    }
+
+    fn toward(t: &Totals, id: &str, every: Every, at: u64) -> (u64, Option<u64>) {
+        t.toward(id, &plain(every), &Plans::default(), at)
+    }
+
+    #[test]
+    fn five_hours_begin_with_a_request_and_never_give_more_than_the_week() {
+        let at = |text: &str| {
+            let t: jiff::Timestamp = text.parse().unwrap();
+            t.as_second() as u64
+        };
+        let mut t = Totals::new();
+        let ask = |t: &mut Totals, n, when: &str| {
+            let s = Sum {
+                input: n,
+                requests: 1,
+                worth: n / 10,
+                ..Default::default()
+            };
+            t.count(&who("sam", None, "user"), &Named::default(), s, at(when));
+        };
+        let l = Limit {
+            five_hours: Some(40),
+            ..plain(Every::Week)
+        };
+        let p = Plans::default();
+        let refused = |t: &Totals, l: &Limit, when: &str| {
+            over(t, "This account", "user:sam", l, &p, at(when))
+        };
+        ask(&mut t, 90, "2026-12-20T23:59:00Z"); // the week before
+        ask(&mut t, 30, "2026-12-21T10:00:00Z");
+        assert!(refused(&t, &l, "2026-12-21T10:01:00Z").is_none());
+        ask(&mut t, 15, "2026-12-21T14:00:00Z");
+        let o = refused(&t, &l, "2026-12-21T14:01:00Z").unwrap();
+        assert_eq!(o.resets, Some(at("2026-12-21T15:00:00Z")));
+        let why = "This account has used its 40 tokens for these 5 hours. It starts again on \
+                   Monday, December 21 at 15:00 (UTC time).";
+        assert!(o.why.1.starts_with(why), "{}", o.why.1);
+        assert!(refused(&t, &l, "2026-12-21T15:00:00Z").is_none());
+        let five = t.in_five("user:sam", Unit::Tokens, at("2026-12-21T15:00:00Z"));
+        assert_eq!(five, (0, None), "the next request begins them");
+        ask(&mut t, 39, "2026-12-22T08:00:00Z");
+        ask(&mut t, 20, "2026-12-22T14:00:00Z");
+        // 104 this week: a fresh 5 hours don't help.
+        let o = refused(&t, &l, "2026-12-23T08:00:00Z").unwrap();
+        assert_eq!(o.resets, Some(at("2026-12-28T00:00:00Z")));
+        let why = "its 100 tokens for this week";
+        assert!(o.why.1.contains(why), "{}", o.why.1);
+        assert!(refused(&t, &l, "2026-12-28T00:00:00Z").is_none());
+        // Credits count apart from tokens: 9 of them by now.
+        let credits = |most| Limit {
+            unit: Unit::Credits,
+            most,
+            ..plain(Every::Week)
+        };
+        assert!(refused(&t, &credits(9), "2026-12-23T08:00:00Z").is_some());
+        assert!(refused(&t, &credits(10), "2026-12-23T08:00:00Z").is_none());
+        // An older halOS drops the half hours. The whole days still count.
+        let e = t.by.get_mut("user:sam").unwrap();
+        e.halves.clear();
+        assert_eq!(e.since(at("2026-12-21T00:00:00Z")).0, 104);
+        assert_eq!(e.since(at("2026-12-21T05:00:00Z")).0, 59);
+        ask(&mut t, 1, "2027-01-20T00:00:00Z");
+        assert_eq!(t.by["user:sam"].halves.len(), 1, "old ones go");
+    }
+
     #[test]
     fn limits_count_the_day_the_month_or_everything() {
         let day = |y: i64, m: i64, d: i64| {
@@ -749,9 +916,9 @@ mod tests {
         }
         let now = day(2026, 12, 31) * DAY_S + 9;
         let next_year = Some(day(2027, 1, 1) * DAY_S);
-        assert_eq!(t.toward("user:sam", Every::Day, now), (11, next_year));
-        assert_eq!(t.toward("user:sam", Every::Month, now), (22, next_year));
-        assert_eq!(t.toward("user:sam", Every::Total, now), (33, None));
-        assert_eq!(t.toward("user:max", Every::Total, now), (0, None));
+        assert_eq!(toward(&t, "user:sam", Every::Day, now), (11, next_year));
+        assert_eq!(toward(&t, "user:sam", Every::Month, now), (22, next_year));
+        assert_eq!(toward(&t, "user:sam", Every::Total, now), (33, None));
+        assert_eq!(toward(&t, "user:max", Every::Total, now), (0, None));
     }
 }

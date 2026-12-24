@@ -24,8 +24,8 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
 use crate::factors::{self, Factors};
+use crate::limits::{Limit, Plans, Saved};
 use crate::tries::{self, Turn};
-use crate::usage::Limit;
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
@@ -58,7 +58,8 @@ pub struct Web {
     /// Who took responsibility for a model without refusals, by its repository.
     pub accepted: BTreeMap<String, crate::accept::Accepted>,
     /// The most each person may use.
-    pub limits: BTreeMap<String, Limit>,
+    pub limits: BTreeMap<String, Saved>,
+    pub plans: Plans,
     pub costs: crate::costs::Settings,
     /// Whose token that is, as Hugging Face said when it was saved.
     pub hf_account: Option<crate::hub::Account>,
@@ -115,7 +116,7 @@ pub struct Key {
     #[serde(default)]
     pub expires: Option<u64>,
     #[serde(default)]
-    pub limit: Option<Limit>,
+    pub limit: Option<Saved>,
     /// An admin chose the limit, so the key's owner can't get rid of it with the key. Keys from
     /// before halOS kept this count as an admin's.
     #[serde(default = "yes")]
@@ -207,7 +208,8 @@ pub struct Kept {
     mail: Option<crate::mail::Account>,
     shares: Vec<crate::shares::Share>,
     autosave: Option<crate::autosave::Plan>,
-    limits: BTreeMap<String, Limit>,
+    limits: BTreeMap<String, Saved>,
+    plans: Plans,
     costs: crate::costs::Settings,
     sleep_minutes: u64,
 }
@@ -224,6 +226,7 @@ impl Web {
             shares: self.shares.clone(),
             autosave: self.autosave.clone(),
             limits: self.limits.clone(),
+            plans: self.plans.clone(),
             costs: self.costs.clone(),
             sleep_minutes: self.sleep_minutes,
         }
@@ -239,6 +242,7 @@ impl Web {
         self.shares = k.shares;
         self.autosave = k.autosave;
         self.limits = k.limits;
+        self.plans = k.plans;
         self.costs = k.costs;
         self.sleep_minutes = k.sleep_minutes;
         // A name can belong to someone else now.
@@ -985,7 +989,7 @@ pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
                     "passkeys": f.passkeys(), "totp": f.wants_code(),
                     "last_login": w.last_login(name),
-                    "limit": crate::usage::limit_json(&app, &format!("user:{name}"), w.limits.get(name).copied()),
+                    "limit": crate::usage::limit_json(&app, &format!("user:{name}"), w.limits.get(name), &w.plans),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
         let mut all = vec![row(ADMIN, Role::Admin, 0, &main)];
@@ -1085,9 +1089,11 @@ pub async fn change_user(
                 "Only halos_admin can change its own password, on its own page or at the machine's display.",
             );
         }
-        if let Some(Some(l)) = &b.limit {
-            l.check()?;
-        }
+        let limit = match b.limit {
+            Some(Some(l)) => Some(Some(Saved(l.settled(&app.web(|w| w.plans.clone())?)?))),
+            Some(None) => Some(None),
+            None => None,
+        };
         if let Some(p) = &b.password {
             set_password(&app, &name, p)?;
         }
@@ -1102,7 +1108,7 @@ pub async fn change_user(
                 }
                 _ => {}
             }
-            match b.limit {
+            match limit {
                 Some(Some(l)) => {
                     w.limits.insert(name.clone(), l);
                 }
@@ -1160,7 +1166,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
-        "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit),
+        "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit.as_ref(), &w.plans),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
 }
@@ -1225,9 +1231,8 @@ pub async fn add_key(
             "Choose a day in the future for the key to expire.",
         );
     }
-    if let Some(l) = &b.limit {
-        l.check()?;
-    }
+    let plans = app.web(|w| w.plans.clone())?;
+    let limit = b.limit.map(|l| l.settled(&plans)).transpose()?;
     let secret = format!("hal_{}", random_hex(24)?);
     let key = Key {
         id: random_hex(6)?,
@@ -1240,7 +1245,7 @@ pub async fn add_key(
         created: now(),
         last_used: None,
         expires: b.expires,
-        limit: b.limit,
+        limit: limit.map(Saved),
         limit_by_admin: me.role == Role::Admin,
     };
     app.change_web(|w| {
@@ -1279,14 +1284,12 @@ pub async fn change_key(
     Path(id): Path<String>,
     Body(b): Body<ChangeKey>,
 ) -> Answer<Json<Value>> {
-    if let Some(l) = &b.limit {
-        l.check()?;
-    }
     app.change_web(|w| {
+        let limit = b.limit.map(|l| l.settled(&w.plans)).transpose()?;
         let Some(k) = w.keys.iter_mut().find(|k| k.id == id) else {
             return refuse(StatusCode::NOT_FOUND, "That key was removed already.");
         };
-        k.limit = b.limit;
+        k.limit = limit.map(Saved);
         k.limit_by_admin = true;
         Ok(Json(json!({})))
     })
@@ -1321,8 +1324,8 @@ pub async fn remove_key(
 pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
     app.web(|w| {
         let u = w.usage(&format!("user:{}", me.name));
-        let limit = w.limits.get(&me.name).copied();
-        let limit = crate::usage::limit_json(&app, &format!("user:{}", me.name), limit);
+        let limit = w.limits.get(&me.name);
+        let limit = crate::usage::limit_json(&app, &format!("user:{}", me.name), limit, &w.plans);
         Json(json!({ "tokens_month": u.tokens, "requests_month": u.requests, "limit": limit }))
     })
 }

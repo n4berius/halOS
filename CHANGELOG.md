@@ -2,6 +2,10 @@
 
 ## 0.0.10
 
+- Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
+- Presets for limits: Standard, Pro, Ultra and Max, under Credentials, Limits. An admin can change what they hold, and everybody who has one gets the change.
+- Limits can count credits instead of tokens: what the tokens would cost in US dollars, at the prices on the Costs page. They only measure, and nobody pays anything.
+- Limits from before stay as they are. After going back to an older version, a weekly limit holds there as about the same amount for a month, without the 5 hours.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
 
 ## 0.0.9

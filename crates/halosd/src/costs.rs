@@ -241,6 +241,38 @@ fn find<'a>(list: &'a List, m: &Named) -> Option<(&'a Listed, How)> {
     Some((x, How::Size))
 }
 
+/// For a model without a price, so that a limit in credits still ends somewhere. About what a model
+/// for a machine like this costs.
+const USUAL: Price = Price {
+    input: 0.2,
+    output: 0.8,
+    cached: None,
+};
+
+/// The admin's price or the closest public one, as on the page. False: there is none, and this is
+/// the usual one.
+pub fn price(app: &App, m: &Named) -> (Price, bool) {
+    // No service sells the small models by this kind of token.
+    if m.id == crate::gateway::HELPERS {
+        return (USUAL, false);
+    }
+    if let Ok(Some(p)) = app.web(|w| w.costs.prices.get(&m.id).copied()) {
+        return (p, true);
+    }
+    match find(&list(app), m) {
+        Some((l, _)) => (l.price, true),
+        None => (USUAL, false),
+    }
+}
+
+/// Millionths of a dollar. A price for a million tokens is that many of them for one.
+pub fn worth(app: &App, m: &Named, s: &usage::Sum) -> u64 {
+    let (p, _) = price(app, m);
+    let cached = s.cached.min(s.input);
+    let read = (s.input - cached) as f64 * p.input + cached as f64 * p.cached.unwrap_or(p.input);
+    (read + s.output as f64 * p.output).round() as u64
+}
+
 // ---- The list --------------------------------------------------------------------------------------
 
 /// Models that write text, for money. Batches and other variants have a colon in their name.
