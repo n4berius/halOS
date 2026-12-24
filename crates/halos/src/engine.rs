@@ -765,8 +765,14 @@ pub mod tests {
     #[test]
     fn every_engine_file_is_right() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
-        for f in fs::read_dir(dir).unwrap() {
-            let text = fs::read_to_string(f.unwrap().path()).unwrap();
+        // Each has its approval beside it, which is no engine file.
+        let files = fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+        let files: Vec<_> = files
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .collect();
+        assert!(!files.is_empty());
+        for f in files {
+            let text = fs::read_to_string(f).unwrap();
             Engine::parse(&text).unwrap();
             let typo = text.replacen("\"about\"", "\"abuot\": \"\", \"about\"", 1);
             assert!(Engine::parse(&typo).is_err());

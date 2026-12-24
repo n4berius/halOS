@@ -543,11 +543,16 @@ export interface History {
 // /v1/* goes to the running engine: "Authorization: Bearer hal_…" or "x-api-key", or the session cookie.
 // The chat page uses POST /v1/chat/completions with stream: true.
 
+import { checked } from './path'
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch('/api' + path, {
+  // A path that could lead elsewhere is never asked for. It counts as a place halOS doesn't have.
+  let to: string
+  try { to = checked(path) } catch (e) { throw new ApiError(404, (e as Error).message) }
+  const r = await fetch('/api' + to, {
     method,
     headers: body === undefined ? {} : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
