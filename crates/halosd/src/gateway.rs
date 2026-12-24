@@ -176,6 +176,12 @@ fn used_up(f: &Fail) -> Response {
     (f.0, [("x-should-retry", "false")], Json(error)).into_response()
 }
 
+/// How much a request says it sends.
+fn length(headers: &HeaderMap) -> Option<usize> {
+    let said = headers.get(header::CONTENT_LENGTH)?.to_str().ok()?;
+    said.parse().ok()
+}
+
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
@@ -198,17 +204,30 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     if let Some(r) = idle::answer(&app, req.method(), req.uri().path()) {
         return Ok(r);
     }
+    // The start goes on while the request arrives.
+    idle::rouse(&app).await?;
     let (parts, body) = req.into_parts();
-    let body = idle::whole(body).await?;
+    let (body, room) = match idle::whole(&app, body, length(&parts.headers)).await {
+        Ok(read) => read,
+        Err(refused) => return Ok(refused),
+    };
     let anthropic = parts.uri.path() == "/v1/messages";
     let streamed = parts.method == Method::POST && idle::wants_stream(&body);
     let req = Request::from_parts(parts, Body::from(body));
+    // The request counts as waiting until the engine has it.
+    let then = {
+        let app = app.clone();
+        async move {
+            let answer = forward(app, who, req, inside).await;
+            drop(room);
+            answer
+        }
+    };
     if streamed {
-        let then = forward(app.clone(), who, req, inside);
         return Ok(idle::stream(app, anthropic, then));
     }
     idle::wake(&app).await?;
-    forward(app, who, req, inside).await
+    then.await
 }
 
 async fn forward(app: Shared, who: Caller, req: Request, inside: idle::Inside) -> Answer<Response> {

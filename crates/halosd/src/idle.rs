@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,7 +28,11 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
 /// A start takes minutes. This is for one that never ends, such as with a download that hangs.
 const PATIENCE: Duration = Duration::from_secs(45 * 60);
 /// The most a request may hold while it waits for the model: a long talk with pictures.
-const LARGEST: usize = 128 << 20;
+const LARGEST: usize = 32 << 20;
+/// The most that all waiting requests hold together. The machine's memory is for the model.
+const TOGETHER: usize = 256 << 20;
+/// How long a client may take to send a request that waits.
+const SENDING: Duration = Duration::from_secs(60);
 
 /// What is known of the engine while it sleeps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +63,8 @@ struct Now {
 #[derive(Default)]
 pub struct Idle {
     now: Mutex<Now>,
+    /// Bytes of the requests that wait for the model.
+    held: AtomicUsize,
 }
 
 /// A request that keeps the engine awake until it is over.
@@ -224,8 +231,8 @@ pub fn must_wait(app: &App) -> bool {
     n.asleep.is_some() || n.waking
 }
 
-/// Wakes the engine if nobody did yet, and waits until it answers.
-pub async fn wake(app: &Shared) -> Answer<()> {
+/// Starts the engine if it sleeps and nobody did so yet. It doesn't wait for it.
+pub async fn rouse(app: &Shared) -> Answer<()> {
     let nap = {
         let mut n = lock(&app.idle.now);
         let nap = n.asleep.take();
@@ -241,6 +248,12 @@ pub async fn wake(app: &Shared) -> Answer<()> {
         })
         .await?;
     }
+    Ok(())
+}
+
+/// Wakes the engine if nobody did yet, and waits until it answers.
+pub async fn wake(app: &Shared) -> Answer<()> {
+    rouse(app).await?;
     let end = tokio::time::Instant::now() + PATIENCE;
     while tokio::time::Instant::now() < end {
         // In this order: it runs before the waking is over.
@@ -262,14 +275,91 @@ pub async fn wake(app: &Shared) -> Answer<()> {
     )
 }
 
-/// Reads a request to its end, since a client may not wait long with sending it.
-pub async fn whole(body: Body) -> Answer<Bytes> {
-    axum::body::to_bytes(body, LARGEST).await.map_err(|_| {
-        Fail(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "This is too much to send while the model wakes up. Try again in a few minutes.".into(),
-        )
-    })
+/// The memory that a waiting request holds. It is free again when this goes.
+pub struct Room {
+    app: Arc<App>,
+    bytes: usize,
+}
+
+impl Room {
+    /// False: the waiting requests hold all they may together.
+    fn take(&mut self, more: usize) -> bool {
+        let fits = |held: usize| held.checked_add(more).filter(|all| *all <= TOGETHER);
+        let held = &self.app.idle.held;
+        let taken = held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, fits);
+        if taken.is_ok() {
+            self.bytes += more;
+        }
+        taken.is_ok()
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        self.app.idle.held.fetch_sub(self.bytes, Ordering::SeqCst);
+    }
+}
+
+fn too_large() -> Response {
+    Fail(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "This is too much to send while the model wakes up. Try again in a few minutes.".into(),
+    )
+    .into_response()
+}
+
+/// With the time after which an app may try again.
+fn no_room() -> Response {
+    let text = "Too many requests wait for the model to wake up. Try again in a minute.";
+    let fail = Fail(StatusCode::SERVICE_UNAVAILABLE, text.into());
+    ([(header::RETRY_AFTER, "30")], fail).into_response()
+}
+
+async fn read(body: Body, room: &mut Room) -> Result<Bytes, Response> {
+    let mut parts = body.into_data_stream();
+    let mut all = Vec::new();
+    while let Some(part) = parts.next().await {
+        let part = part.map_err(|_| {
+            Fail(StatusCode::BAD_REQUEST, "The request broke off.".into()).into_response()
+        })?;
+        if all.len() + part.len() > LARGEST {
+            return Err(too_large());
+        }
+        if !room.take(part.len()) {
+            return Err(no_room());
+        }
+        all.extend_from_slice(&part);
+    }
+    Ok(all.into())
+}
+
+/// Reads a request to its end, since a client may not wait long with sending it. `length` is
+/// what the client says it will send. The memory counts as held until the `Room` goes.
+pub async fn whole(
+    app: &Shared,
+    body: Body,
+    length: Option<usize>,
+) -> Result<(Bytes, Room), Response> {
+    slowly(app, body, length, SENDING).await
+}
+
+async fn slowly(
+    app: &Shared,
+    body: Body,
+    length: Option<usize>,
+    patience: Duration,
+) -> Result<(Bytes, Room), Response> {
+    if length.is_some_and(|l| l > LARGEST) {
+        return Err(too_large());
+    }
+    let (app, bytes) = (app.clone(), 0);
+    let mut room = Room { app, bytes };
+    let read = tokio::time::timeout(patience, read(body, &mut room)).await;
+    let late = || {
+        let text = "The request took too long to arrive while the model wakes up. Try again.";
+        Fail(StatusCode::REQUEST_TIMEOUT, text.into()).into_response()
+    };
+    Ok((read.map_err(|_| late())??, room))
 }
 
 pub fn wants_stream(body: &[u8]) -> bool {
@@ -427,6 +517,143 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(20))
                 .expect("the two wait for each other");
         }
+    }
+
+    fn a_nap() -> Nap {
+        Nap {
+            engine: "halogen".into(),
+            model_name: "m".into(),
+            context: Some(8192),
+            models: json!({ "data": [{ "id": "m" }] }),
+            since: 1,
+        }
+    }
+
+    #[test]
+    fn only_an_engine_that_nobody_uses_is_due() {
+        let mut n = Now {
+            last_use: 100,
+            ..Default::default()
+        };
+        assert!(due(&n, None, 60, 160) && !due(&n, None, 60, 159));
+        // It was ready later than it was last used: a start is no time without use.
+        assert!(!due(&n, Some(150), 60, 160) && due(&n, Some(150), 60, 210));
+        // The clock went back.
+        assert!(!due(&n, None, 60, 50));
+        n.inside = 1;
+        assert!(!due(&n, None, 60, 100_000));
+    }
+
+    #[test]
+    fn a_request_keeps_it_awake_until_it_is_over() {
+        let app = test_app("inside");
+        lock(&app.idle.now).last_use = 5;
+        let list = enter(&app, &Method::GET, "/v1/models");
+        let chat = enter(&app, &Method::POST, "/v1/chat/completions");
+        assert_eq!(lock(&app.idle.now).inside, 2);
+        assert!(!quiet(&app, 0));
+        drop(list);
+        assert_eq!(lock(&app.idle.now).last_use, 5, "a list is no use");
+        assert!(!quiet(&app, 0));
+        drop(chat);
+        assert!(lock(&app.idle.now).last_use + 5 > now());
+        assert!(quiet(&app, 0) && !quiet(&app, 60));
+    }
+
+    #[test]
+    fn requests_wait_while_it_sleeps_or_wakes() {
+        let app = test_app("wait");
+        assert!(!must_wait(&app) && !asleep(&app));
+        lock(&app.idle.now).asleep = Some(a_nap());
+        assert!(must_wait(&app) && asleep(&app));
+        assert!(nap(&app, "halogen").is_some() && nap(&app, "another").is_none());
+        // A start: it sleeps no more, and requests wait until it is over.
+        over(&app, true);
+        assert!(!asleep(&app) && must_wait(&app));
+        awake(&app);
+        assert!(!must_wait(&app));
+        // Stopped while it slept: nothing to wait for.
+        lock(&app.idle.now).asleep = Some(a_nap());
+        over(&app, false);
+        assert!(!must_wait(&app));
+        // A start of an engine that didn't sleep makes nobody wait.
+        over(&app, true);
+        assert!(!must_wait(&app));
+    }
+
+    #[test]
+    fn a_sleeping_engine_still_lists_its_models() {
+        let app = test_app("list");
+        let status = |m: Method, p: &str| answer(&app, &m, p).map(|r| r.status());
+        assert_eq!(status(Method::GET, "/v1/models"), None);
+        lock(&app.idle.now).asleep = Some(a_nap());
+        assert_eq!(status(Method::GET, "/v1/models"), Some(StatusCode::OK));
+        assert_eq!(status(Method::GET, "/v1/models/m"), Some(StatusCode::OK));
+        let none = Some(StatusCode::NOT_FOUND);
+        assert_eq!(status(Method::GET, "/v1/models/another"), none);
+        assert_eq!(status(Method::POST, "/v1/chat/completions"), None);
+        assert_eq!(status(Method::GET, "/v1/props"), None);
+    }
+
+    #[test]
+    fn a_new_start_of_halos_knows_that_it_sleeps() {
+        let app = test_app("load");
+        load(&app);
+        assert!(!asleep(&app));
+        fs::write(file(&app), serde_json::to_vec(&a_nap()).unwrap()).unwrap();
+        load(&app);
+        assert_eq!(nap(&app, "halogen").unwrap().model_name, "m");
+        over(&app, false);
+        assert!(!asleep(&app) && !file(&app).exists());
+    }
+
+    #[tokio::test]
+    async fn nothing_wakes_when_no_engine_sleeps() {
+        let app = test_app("wake");
+        let e = wake(&app).await.unwrap_err();
+        assert_eq!(e.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!must_wait(&app));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_request_holds_only_so_much() {
+        let app = test_app("room");
+        let held = || app.idle.held.load(Ordering::SeqCst);
+        let refused = |r: Result<(Bytes, Room), Response>| r.err().map(|r| r.status());
+        let (body, room) = whole(&app, Body::from(vec![0; 1000]), Some(1000))
+            .await
+            .unwrap();
+        assert_eq!((body.len(), held()), (1000, 1000));
+        drop(room);
+        assert_eq!(held(), 0);
+        // Too much, whether it says so or not.
+        let large = Some(StatusCode::PAYLOAD_TOO_LARGE);
+        let said = whole(&app, Body::empty(), Some(LARGEST + 1)).await;
+        assert_eq!(refused(said), large);
+        let unsaid = whole(&app, Body::from(vec![0; LARGEST + 1]), None).await;
+        assert_eq!((refused(unsaid), held()), (large, 0));
+        // Others hold nearly all there is.
+        app.idle.held.store(TOGETHER - 10, Ordering::SeqCst);
+        let fits = whole(&app, Body::from(vec![0; 10]), None).await;
+        assert!(fits.is_ok() && held() == TOGETHER);
+        drop(fits);
+        let full = whole(&app, Body::from(vec![0; 11]), None)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(full.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(full.headers()[header::RETRY_AFTER], "30");
+        assert_eq!(held(), TOGETHER - 10);
+        // A client that never ends its request.
+        let never = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
+        let slow = slowly(
+            &app,
+            Body::from_stream(never),
+            None,
+            Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(refused(slow), Some(StatusCode::REQUEST_TIMEOUT));
     }
 
     #[test]
