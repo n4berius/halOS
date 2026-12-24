@@ -114,15 +114,23 @@ fn parse(json: &str) -> Result<Status> {
     let booted = &s["booted"]["image"];
     let staged = &s["staged"]["image"];
     let rollback = &s["rollback"]["image"];
-    let cached = &s["booted"]["cachedUpdate"];
     let running = version(booted).unwrap_or_else(|| crate::version().into());
     // Never an older one: it is signed too, but may have holes that are fixed by now. Nor another
     // build with the same number, which would only confuse: the notes of both are the same.
     let after_this = |v: &String| newer(v, &running);
+    // bootc notes what it found at the version it downloaded last. That can be the one that waits for
+    // a restart, or the one that somebody went back from. What the others say can be out of date.
+    let waits = version(staged).filter(after_this);
+    let available = ["booted", "staged", "rollback"]
+        .iter()
+        .map(|which| &s[*which]["cachedUpdate"])
+        .filter(|c| digest(c) != digest(booted))
+        .filter_map(version)
+        .filter(after_this)
+        .filter(|v| waits.as_ref().is_none_or(|w| newer(v, w)))
+        .reduce(|a, b| if newer(&b, &a) { b } else { a });
     Ok(Status {
-        available: version(cached)
-            .filter(after_this)
-            .filter(|_| digest(cached) != digest(booted) && digest(cached) != digest(staged)),
+        available,
         // The same version with other kernel arguments is no update.
         downloaded: version(staged)
             .filter(after_this)
@@ -337,6 +345,26 @@ mod tests {
         let behind = status(&newest, &format!(r#"{{"image":{new}}}"#));
         assert_eq!(behind.available.as_deref(), Some("0.0.3"));
         assert_eq!(behind.downloaded.as_deref(), Some("0.0.2"));
+        // As bootc has it then: the newest at the one that waits, and an old finding at the running one.
+        let noted = status(
+            &new,
+            &format!(r#"{{"image":{new},"cachedUpdate":{newest}}}"#),
+        );
+        assert_eq!(noted.available.as_deref(), Some("0.0.3"));
+        let old_finding = status(
+            &new,
+            &format!(r#"{{"image":{newest},"cachedUpdate":null}}"#),
+        );
+        assert_eq!(old_finding.available, None);
+        assert_eq!(old_finding.downloaded.as_deref(), Some("0.0.3"));
+        // Somebody went back from 0.0.2, and then 0.0.3 came out.
+        let went_back = parse(&format!(
+            r#"{{"status":{{"booted":{{"image":{},"cachedUpdate":{new}}},"staged":null,
+            "rollback":{{"image":{new},"cachedUpdate":{newest}}}}}}}"#,
+            image("0.0.1", "sha256:1")
+        ))
+        .unwrap();
+        assert_eq!(went_back.available.as_deref(), Some("0.0.3"));
         let waiting = status(&new, &format!(r#"{{"image":{new}}}"#));
         assert_eq!(waiting.downloaded.as_deref(), Some("0.0.2"));
         assert_eq!(waiting.available, None);
