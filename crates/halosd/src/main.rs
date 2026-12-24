@@ -32,6 +32,7 @@ mod newer;
 mod own;
 mod pool;
 mod recovery;
+mod selftest;
 mod shares;
 mod sounds;
 mod speed;
@@ -179,6 +180,7 @@ fn routes(app: Shared) -> Router {
             "/speed",
             get(speed::get).post(speed::start).delete(speed::clear),
         )
+        .route("/self-test", get(selftest::get).post(selftest::start))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
@@ -364,6 +366,7 @@ async fn main() -> Result<()> {
         engines::first_look(&start);
         jobs::load(&start);
         pool::load(&start);
+        selftest::recover(&start);
         if let Err(e) = https::load(&start) {
             eprintln!("halosd: {e:#}");
         }
@@ -378,6 +381,7 @@ async fn main() -> Result<()> {
         if !OPEN.swap(open, Ordering::Relaxed) && open {
             jobs::load(a);
             pool::load(a);
+            selftest::recover(a);
             let _ = https::load(a);
         }
     });

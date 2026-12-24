@@ -11,9 +11,10 @@ import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
 import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
+import { SelfTestPanel } from './selftest'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery']]
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
   const { session } = useStore()
@@ -31,6 +32,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
           <PowerOff />
         </>}
         {tab === 'updates' && <UpdatesPanel />}
+        {tab === 'test' && <SelfTestPanel />}
         {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
         {tab === 'signin' && <>
           <SignInPanel />
