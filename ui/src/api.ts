@@ -416,9 +416,29 @@ export interface User {
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
 // PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)
 // A person can have 50 keys: then POST answers 409.
-// Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota
-export interface Limit { tokens: number; every: 'day' | 'month' | 'total' }
-export interface UsedLimit extends Limit { used: number; resets: number | null /* when it starts again */ }
+// Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota, error.resets_at and Retry-After
+export type Unit = 'tokens' | 'credits' // a credit is what tokens cost for a US dollar. Amounts of credits are in millionths
+export interface Limit {
+  unit: Unit
+  most: number
+  every: 'week' | 'day' | 'month' | 'total' // day and month in UTC, week as in Plans
+  five_hours: number | null // the most of it in 5 hours, which begin with a request
+  preset: string | null // sent with only this name, it gets the preset's amounts, and changes with them
+}
+export interface UsedLimit extends Limit {
+  used: number
+  resets: number | null // when it starts again
+  five: { used: number; resets: number | null /* null: the next request begins them */ } | null
+}
+// GET /api/limits -> Limits    PUT /api/limits Plans -> {}   (admin) also changes everybody who has a preset
+export interface Size { week: number; five_hours: number | null }
+export interface Plans {
+  unit: Unit // of the presets
+  day: number // a week starts on it at midnight. 0: Monday
+  zone: string | null // "Europe/Berlin". null: nobody chose, so UTC
+  presets: { name: string; tokens: Size; credits: Size }[] // the names stay
+}
+export interface Limits { plans: Plans; model: { name: string; price: Price; known: boolean /* false: no public price, so a usual one */ } }
 export interface Key {
   id: string
   name: string

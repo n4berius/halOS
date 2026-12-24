@@ -5,7 +5,8 @@ import { plain, tokens } from '../format'
 import { theEngine, useGet, useStore } from '../store'
 import { CopyLine, EngineChip, Wait } from '../ui'
 import { Account } from './account'
-import { KeyTable, LimitUse, NewKey } from './keys'
+import { KeyTable, NewKey } from './keys'
+import { LimitUse } from './limits'
 import { SignInPanel } from './signin'
 
 export function MyAccess() {
