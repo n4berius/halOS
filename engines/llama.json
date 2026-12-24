@@ -1,0 +1,296 @@
+{
+  "id": "llama",
+  "name": "llama.cpp",
+  "about": "Runs GGUF files, which most models on Hugging Face come as, with OpenAI and Anthropic compatible APIs.",
+  "version": "1.2.0",
+  "image": "ghcr.io/ggml-org/llama.cpp@sha256:91c21710911528d1996ba220be936a54cd3713f7b188f47a754e506396489b23",
+  "licence_url": "https://github.com/ggml-org/llama.cpp/blob/v1.2.0/LICENSE",
+  "docs_url": "https://github.com/ggml-org/llama.cpp/tree/v1.2.0/tools/server",
+  "notes_url": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0",
+  "port": 8732,
+  "health": {
+    "path": "/health",
+    "timeout_s": 900
+  },
+  "api_key_env": "LLAMA_API_KEY",
+  "devices": [
+    "/dev/dri"
+  ],
+  "writable": [
+    "/root",
+    "/tmp",
+    "/var/tmp"
+  ],
+  "env": {
+    "LLAMA_ARG_HOST": "0.0.0.0",
+    "LLAMA_ARG_PORT": "8732",
+    "LLAMA_ARG_KV_UNIFIED": "1",
+    "LLAMA_ARG_N_GPU_LAYERS": "all",
+    "LLAMA_ARG_FIT": "off",
+    "LLAMA_ARG_LOAD_MODE": "none",
+    "LLAMA_ARG_ENDPOINT_METRICS": "1",
+    "LLAMA_ARG_ENDPOINT_SLOTS": "0",
+    "LLAMA_ARG_UI": "0",
+    "LLAMA_ARG_OFFLINE": "1"
+  },
+  "model_required": true,
+  "gguf": {
+    "model": "LLAMA_ARG_MODEL",
+    "images": "LLAMA_ARG_MMPROJ",
+    "name": "LLAMA_ARG_ALIAS"
+  },
+  "settings": [
+    {
+      "env": "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
+      "group": "Conversations and memory",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together. A model can't go past what it was trained for.",
+      "type": "int",
+      "min": 2048,
+      "max": 1048576,
+      "start": "65536",
+      "presets": [
+        {
+          "value": "16384",
+          "label": "16,384 tokens"
+        },
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_CTX_SIZE",
+      "group": "Conversations and memory",
+      "label": "Memory for conversations",
+      "help": "How much text stays ready across everyone.",
+      "type": "int",
+      "min": 2048,
+      "max": 2097152,
+      "start": "131072",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_N_PARALLEL",
+      "group": "Conversations and memory",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait.",
+      "type": "int",
+      "min": 1,
+      "max": 64,
+      "start": "4",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "16",
+          "label": "16"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_CACHE_TYPE_K",
+      "group": "Conversations and memory",
+      "label": "Compact conversation memory",
+      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
+      "type": "bool",
+      "on_value": "q8_0",
+      "also": [
+        "LLAMA_ARG_CACHE_TYPE_V"
+      ],
+      "default": "off"
+    },
+    {
+      "env": "LLAMA_ARG_CACHE_RAM",
+      "group": "Speed",
+      "label": "Room to remember conversations",
+      "help": "Memory for what was read before, so that a follow-up starts sooner. In MiB.",
+      "type": "int",
+      "min": 0,
+      "max": 65536,
+      "start": "8192",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "0",
+          "label": "Off"
+        },
+        {
+          "value": "2048",
+          "label": "2 GiB"
+        },
+        {
+          "value": "8192",
+          "label": "8 GiB"
+        },
+        {
+          "value": "16384",
+          "label": "16 GiB"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_UBATCH",
+      "group": "Speed",
+      "label": "Prompt reading size",
+      "help": "A larger size can read long prompts faster and takes more memory.",
+      "type": "int",
+      "min": 64,
+      "max": 8192,
+      "default": "512",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "256",
+          "label": "256"
+        },
+        {
+          "value": "512",
+          "label": "512"
+        },
+        {
+          "value": "1024",
+          "label": "1024"
+        },
+        {
+          "value": "2048",
+          "label": "2048"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_REASONING",
+      "group": "Replies",
+      "label": "Think before answering",
+      "help": "For models that can think. Automatic follows the model.",
+      "type": "choice",
+      "choices": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "labels": [
+        "Automatic",
+        "On",
+        "Off"
+      ],
+      "default": "auto"
+    },
+    {
+      "env": "LLAMA_ARG_REASONING_EFFORT",
+      "group": "Replies",
+      "label": "Thinking effort",
+      "help": "Higher is slower and more careful. Used when an app doesn't say.",
+      "type": "choice",
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "labels": [
+        "Low",
+        "Medium",
+        "High",
+        "Highest"
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_TEMPERATURE",
+      "group": "Replies",
+      "label": "Temperature",
+      "help": "0 always picks the likeliest word; higher is more varied. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_TOP_P",
+      "group": "Replies",
+      "label": "Top P",
+      "help": "Limits word choice to the likeliest part. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_N_PREDICT",
+      "group": "Replies",
+      "label": "Usual reply limit",
+      "help": "The most tokens in a reply, when an app doesn't say. Empty: no limit but the conversation's length.",
+      "type": "int",
+      "min": 1,
+      "max": 262144,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_TIMEOUT",
+      "group": "Connections",
+      "label": "Longest silence on a connection",
+      "help": "Seconds halOS and the engine wait for each other before they give up.",
+      "type": "int",
+      "min": 60,
+      "max": 86400,
+      "default": "3600",
+      "advanced": true
+    }
+  ],
+  "extra_prefix": "LLAMA_ARG_",
+  "memory": {
+    "context": "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
+    "pool": "LLAMA_ARG_CTX_SIZE",
+    "slots": "LLAMA_ARG_N_PARALLEL",
+    "compact": "LLAMA_ARG_CACHE_TYPE_K"
+  },
+  "models": []
+}

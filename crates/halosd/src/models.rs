@@ -72,7 +72,9 @@ fn list(app: &Shared) -> Answer<Value> {
     let mut here = Vec::new();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let in_use = |m: &Model| in_use(&e, &choice, &m.id);
+        // The other engine keeps its choice for when it is back, but doesn't use it now.
+        let current = conf.current().is_none_or(|id| id == e.id);
+        let in_use = |m: &Model| current && in_use(&e, &choice, &m.id);
         for m in e.all_models() {
             let ready = installed(app, &e, m);
             let npu = e.is_npu_model(&m.id);
@@ -279,7 +281,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
         if let Some(e) = problem {
             return Err(bad(e));
         }
-        let note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.";
+        let note = "No engine on this halOS can run these files. halOS runs GGUF files, .hgn files and Loom packages.";
         Ok(Json(json!({ "repo": t.repo, "files": files, "variants": [], "size": size,
             "engine": null, "note": note, "refusals_removed": t.refusals_removed })))
     })
@@ -355,7 +357,8 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         }
         let conf = app.config()?;
         let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        if in_use(&e, &c, &id) {
+        let current = conf.current().is_none_or(|x| x == e.id);
+        if current && in_use(&e, &c, &id) {
             return refuse(
                 StatusCode::CONFLICT,
                 format!(
@@ -377,6 +380,14 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        if !current && in_use(&e, &c, &id) {
+            app.change_config(|conf| {
+                if let Some(c) = conf.engines.get_mut(&e.id) {
+                    c.model = c.model.take().filter(|m| *m != id);
+                    c.npu_models.retain(|m| *m != id);
+                }
+            })?;
+        }
         crate::newer::forget_previous(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::io::Read;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use halos::engine::{Engine, Format, Model, ModelFile, REFUSALS_REMOVED, Source, refusals_removed};
+use halos::engine::{
+    Engine, Format, Model, ModelFile, READS_IMAGES, REFUSALS_REMOVED, Source, refusals_removed,
+};
 use halos::system::hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -378,6 +380,9 @@ impl Hub {
 
     /// What of this repository an engine can run.
     pub fn variants(&self, e: &Engine, t: &Tree) -> Result<Vec<Variant>> {
+        if e.gguf.is_some() {
+            return self.gguf_variants(t);
+        }
         if t.files.contains_key("model.json")
             && let Some(v) = self.loom(t)?
         {
@@ -403,7 +408,7 @@ impl Hub {
             else {
                 continue;
             };
-            let Some((_, own)) = checkpoint(like) else {
+            let Some((_, own)) = e.checkpoint(like) else {
                 continue;
             };
             let mut parts = vec![(path.clone(), None, path.clone(), f.size)];
@@ -438,6 +443,105 @@ impl Hub {
             });
         }
         Ok(out)
+    }
+
+    fn gguf_variants(&self, t: &Tree) -> Result<Vec<Variant>> {
+        // A Loom package has GGUF files too, which don't run by themselves.
+        if t.files.contains_key("model.json") {
+            let card: Value = serde_json::from_slice(&self.read(t, "model.json", 4 << 20)?)
+                .context("its model.json is damaged")?;
+            if !card["loom_version"].is_null() || !card["programs"].is_null() {
+                return Ok(vec![]);
+            }
+        }
+        let size = |p: &str| t.files.get(p).map_or(0, |f| f.size);
+        let variants = crate::gguf::sets(t.files.keys()).into_iter().map(|s| {
+            let parts: Vec<_> = s
+                .parts
+                .iter()
+                .chain(&s.images)
+                .map(|p| (p.clone(), None, p.clone(), size(p)))
+                .collect();
+            Variant {
+                name: s.name,
+                format: Format::Native,
+                size: parts.iter().map(|p| p.3).sum(),
+                main: s.parts[0].clone(),
+                parts,
+                family: None,
+            }
+        });
+        Ok(variants.collect())
+    }
+
+    /// A GGUF model, for an engine that runs those.
+    fn gguf_model(
+        &self,
+        e: &Engine,
+        t: &Tree,
+        v: &Variant,
+        id: &str,
+        read: &dyn Fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<Model> {
+        let g = e.gguf.as_ref().context("not a GGUF engine")?;
+        let mut files = Vec::new();
+        for (path, _, there, _) in &v.parts {
+            files.push(ModelFile {
+                path: path.clone(),
+                sha256: self.sha256(t, there)?,
+                from: None,
+                convert: None,
+            });
+        }
+        let images = v
+            .parts
+            .iter()
+            .map(|p| p.0.as_str())
+            .find(|p| p.to_lowercase().contains("mmproj"));
+        let short = t.repo.split('/').next_back().unwrap_or(&t.repo);
+        let short = short
+            .strip_suffix("-GGUF")
+            .or_else(|| short.strip_suffix("-gguf"))
+            .unwrap_or(short);
+        let mut env = BTreeMap::from([
+            (g.model.clone(), format!("{{dir}}/{}", v.main)),
+            (g.name.clone(), short.to_owned()),
+        ]);
+        if let Some(p) = images {
+            env.insert(g.images.clone(), format!("{{dir}}/{p}"));
+        }
+        // The header says it; a file that can't be read now is still worth downloading.
+        let header = read(&v.main).ok().and_then(|b| crate::gguf::header(&b));
+        let gib = (v.size as f64 / GIB as f64 * 10.0).round() / 10.0;
+        let removed = t.refusals_removed || refusals_removed(&v.name);
+        let mut tags = Vec::new();
+        if images.is_some() {
+            tags.push(READS_IMAGES.into());
+        }
+        if removed {
+            tags.push(REFUSALS_REMOVED.into());
+        }
+        let m = Model {
+            id: id.into(),
+            name: format!("{short} · {}", quant(&v.name, short)),
+            about: format!("From {} on Hugging Face.", t.repo),
+            min_memory_gib: 0,
+            download_gib: v.size.div_ceil(GIB),
+            repo: t.repo.clone(),
+            revision: t.commit.clone(),
+            env,
+            memory_defaults: vec![],
+            needs: vec![],
+            format: Format::Native,
+            memory: Some(crate::gguf::memory(gib, header.as_ref())),
+            speed: String::new(),
+            reach: None,
+            tags,
+            files,
+        };
+        m.check(e)
+            .context("this model has files that halOS doesn't trust")?;
+        Ok(m)
     }
 
     fn loom(&self, t: &Tree) -> Result<Option<Variant>> {
@@ -509,6 +613,9 @@ impl Hub {
         id: &str,
         read: &dyn Fn(&str) -> Result<Vec<u8>>,
     ) -> Result<Model> {
+        if e.gguf.is_some() {
+            return self.gguf_model(e, t, v, id, read);
+        }
         let lock: Value = if v.format == Format::Loom && t.files.contains_key("model.json.lock") {
             serde_json::from_slice(&read("model.json.lock")?)?
         } else {
@@ -605,11 +712,20 @@ impl Hub {
         e.models.iter().find(|m| {
             m.repo == t.repo
                 && match v.format {
-                    Format::Native => checkpoint(m).is_some_and(|c| c.1 == v.main),
+                    Format::Native => e.checkpoint(m).is_some_and(|c| c.1 == v.main),
                     Format::Loom => m.format == Format::Loom,
                 }
         })
     }
+}
+
+/// The part of a file's name that says how small its weights are, without the model's name again.
+fn quant<'a>(file: &'a str, model: &str) -> &'a str {
+    let rest = file
+        .get(..model.len())
+        .filter(|start| start.eq_ignore_ascii_case(model))
+        .map(|_| file[model.len()..].trim_start_matches(['-', '_', '.']));
+    rest.filter(|r| !r.is_empty()).unwrap_or(file)
 }
 
 /// The first heading of a model card.
@@ -617,25 +733,12 @@ pub fn title(card: &str) -> Option<&str> {
     card.lines().find_map(|l| l.trim().strip_prefix("# "))
 }
 
-/// The variable this engine takes a model of the user's in.
+/// The variable an engine for Halogen's own files takes a model of the user's in. Loom packages
+/// run on such an engine only.
 pub fn checkpoint_env(e: &Engine) -> Option<String> {
-    e.models.iter().find_map(checkpoint).map(|c| c.0)
-}
-
-/// The main file of a model.
-pub fn checkpoint_file(m: &Model) -> Option<String> {
-    checkpoint(m).map(|c| c.1)
-}
-
-/// The variable that names a model's main file, and the file.
-fn checkpoint(m: &Model) -> Option<(String, String)> {
-    m.env.iter().find_map(|(k, v)| {
-        let f = v.strip_prefix("{dir}/")?;
-        m.files
-            .iter()
-            .any(|x| x.path == f)
-            .then(|| (k.clone(), f.to_owned()))
-    })
+    let own = e.gguf.is_none();
+    let found = e.models.iter().find_map(|m| e.checkpoint(m));
+    found.filter(|_| own).map(|c| c.0)
 }
 
 /// Every { path, origin } in a Loom package's card.
@@ -694,14 +797,20 @@ fn pinned(lock: &Value, path: &str, origin: &str) -> Result<ModelFile> {
 fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> Option<String> {
     let name = repo.to_lowercase();
     let tag = |t: &str| tags.as_array().is_some_and(|a| a.iter().any(|x| x == t));
-    if name.contains("gguf") {
-        return None;
-    }
     if let Some(e) = engines
         .iter()
         .find(|e| e.all_models().any(|m| m.repo == repo))
     {
         return Some(e.id.clone());
+    }
+    if tag("gguf") || name.contains("gguf") {
+        // Loom packages are tagged so too, and are Halogen's.
+        if !(tag("loom") || name.ends_with("-loom")) {
+            return engines
+                .iter()
+                .find(|e| e.gguf.is_some())
+                .map(|e| e.id.clone());
+        }
     }
     let fits = tag("halogen")
         || tag("loom")

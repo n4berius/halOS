@@ -1,5 +1,9 @@
 # What's new
 
+## 0.0.11
+
+- A second engine, llama.cpp 1.2.0, runs GGUF files, which most models on Hugging Face come as. Search under Models, pick a size, and halOS estimates the memory it takes. Halogen stays. One engine runs at a time, and using a model switches to its engine. Not yet tried on real hardware.
+
 ## 0.0.10
 
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.

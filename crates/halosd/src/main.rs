@@ -15,6 +15,7 @@ mod estimate;
 mod factors;
 mod family;
 mod gateway;
+mod gguf;
 mod health;
 mod https;
 mod hub;

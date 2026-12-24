@@ -515,10 +515,15 @@ pub fn sample(app: &App) {
     let rate = |now: f64, then: f64| s.filter(|s| *s > 0.0).map(|s| (now - then).max(0.0) / s);
     let (cpu, disk, net) = (cpu(), disk_read(), net());
     let get = |k: &str| engine.get(k).copied();
-    let prompt = (
-        get("halogen:prompt_tokens_cached_total").unwrap_or(0.0),
-        get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
-    );
+    // Halogen counts the reused part in the total, llama.cpp beside it.
+    let read_total = get("llamacpp:prompt_tokens_total").unwrap_or(0.0);
+    let prompt = match get("halogen:prompt_tokens_cached_total") {
+        Some(cached) => (cached, read_total),
+        None => {
+            let cached = get("llamacpp:prompt_tokens_cached_total").unwrap_or(0.0);
+            (cached, read_total + cached)
+        }
+    };
     let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
     let pretend = app
         .env

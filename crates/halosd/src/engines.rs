@@ -184,9 +184,11 @@ pub fn name_in(models: &Value) -> Option<String> {
 }
 
 pub fn context_in(models: &Value) -> Option<u64> {
+    let first = &models["data"][0];
     ["context_length", "max_model_len"]
         .iter()
-        .find_map(|k| models["data"][0][k].as_u64())
+        .find_map(|k| first[k].as_u64())
+        .or_else(|| first["meta"]["n_ctx"].as_u64())
 }
 
 fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
@@ -344,7 +346,9 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
             };
             let r = start(&app, &id, &op);
             if op.cancelled.load(Ordering::Relaxed) {
-                let _ = stop_container(&app);
+                if op.own.load(Ordering::Relaxed) {
+                    let _ = stop_container(&app);
+                }
             } else if r.is_ok()
                 && let Some(model) = &choice.model
                 && let Some(began) = *lock(&op.began)
@@ -541,8 +545,16 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
 }
 
 pub fn stop_now(app: &App, id: &str) -> Answer<()> {
-    if let Some(op) = lock(&app.engine.op).take() {
+    let other = app.config()?.active.is_some_and(|a| a != id);
+    let mut own = false;
+    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.engine == id) {
         op.cancelled.store(true, Ordering::Relaxed);
+        own = op.own.load(Ordering::Relaxed);
+    }
+    // Another engine is the one that runs, such as while this one's download goes on.
+    if other && !own {
+        lock(&app.engine.failed).take_if(|f| f.0 == id);
+        return Ok(());
     }
     *lock(&app.engine.failed) = None;
     idle::over(app, false);
@@ -550,7 +562,7 @@ pub fn stop_now(app: &App, id: &str) -> Answer<()> {
     let _turn = take_turn(app, None);
     if app.env.dev() {
         stop_container(app)?;
-        app.change_config(|c| c.active = None)?;
+        app.change_config(|c| c.stop())?;
     } else {
         engine_run::stop().with_context(|| format!("{id} couldn't be stopped"))?;
     }
@@ -567,6 +579,8 @@ pub struct Summary {
     description: String,
     pub version: String,
     pub state: &'static str,
+    /// The one that is set to run. Only one is at a time.
+    active: bool,
     pub message: String,
     pub model: Option<Value>,
     pub model_name: String,
@@ -643,6 +657,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
     let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
     let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
     let active = conf.active.as_deref() == Some(e.id.as_str());
+    let current = conf.current() == Some(e.id.as_str());
     let (state, message) = if let Some(op) = op {
         match &*lock(&op.phase) {
             // It crashed, and systemd will try again.
@@ -677,6 +692,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         description: e.about.clone(),
         version: e.version.clone(),
         state,
+        active: current,
         message,
         model: model.map(|m| {
             let removed = m.refusals_removed();
@@ -1155,6 +1171,7 @@ mod tests {
             description: String::new(),
             version: String::new(),
             state,
+            active: true,
             message: "Halogen stopped. Its last words: key=abc at /secret/path".into(),
             model: None,
             model_name: String::new(),

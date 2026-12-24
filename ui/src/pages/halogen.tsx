@@ -27,7 +27,7 @@ const invalid = (s: Setting, v: string): string => {
 export function Halogen({ sub }: { sub: string[] }) {
   const { overview } = useStore()
   const id = sub[0]
-  const tab = ['settings', 'hardware', 'loom', 'version', 'log'].includes(sub[1]) ? sub[1] : 'settings'
+  const asked = ['settings', 'hardware', 'loom', 'version', 'log'].includes(sub[1]) ? sub[1] : 'settings'
   const now = overview?.engines.find((e) => e.id === id)
   const { data, error, reload } = useGet<EngineDetail>('/engines/' + encodeURIComponent(id), modelsWatch(overview) + now?.version)
   const models = useGet<Models>('/models', modelsWatch(overview))
@@ -58,6 +58,10 @@ export function Halogen({ sub }: { sub: string[] }) {
 
   const estimate = est ?? data.estimate
   const loom = isLoom(data.model, models.data)
+  // Only some engines run Loom packages or use the NPU.
+  const packages = data.settings.some((s) => s.only === 'loom')
+  const npu = data.modes.some((m) => m.npu)
+  const tab = asked === 'loom' && !packages ? 'settings' : asked
   const visible = data.settings.filter((s) => !s.only || s.only === (loom ? 'loom' : 'native'))
   const wrong = visible.filter((s) => invalid(s, config.values[s.key] ?? ''))
   const live = ['running', 'starting', 'installing', 'asleep'].includes(now.state)
@@ -97,7 +101,7 @@ export function Halogen({ sub }: { sub: string[] }) {
       ) : (
         <section class="pn c"><h2>Choose a model first</h2><p class="mut lead">These settings depend on the model. halOS fills in the recommended ones when you choose it, and you can change them here afterward.</p><a class="b p" href="#/models">Choose a model</a></section>
       )}
-      <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', 'GPU and NPU'], ['loom', 'Loom'], ['version', 'Version'], ['log', 'Log and container']]} />
+      <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', npu ? 'GPU and NPU' : 'GPU'], ...(packages ? [['loom', 'Loom'] as [string, string]] : []), ['version', 'Version'], ['log', 'Log and container']]} />
 
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
         model={<><ModelRow detail={data} installed={models.data?.installed ?? []} /><Sleep e={data} keeps={config.values.HALOGEN_CACHE_DIR} has={data.settings.some((s) => s.key === 'HALOGEN_CACHE_DIR')} /></>} />}
@@ -223,7 +227,7 @@ function Extra({ config, saved, edit, known }: { config: Config; saved: Config; 
   const add = (e: Event) => {
     e.preventDefault()
     const k = name.trim().toUpperCase()
-    if (!/^[A-Z_][A-Z0-9_]*$/.test(k)) return setError('A name has only letters, numbers and underscores, such as HALOGEN_KEEPALIVE_TIMEOUT.')
+    if (!/^[A-Z_][A-Z0-9_]*$/.test(k)) return setError('A name has only letters, numbers and underscores, such as LLAMA_ARG_THREADS or HALOGEN_KEEPALIVE_TIMEOUT.')
     const listed = known.find((s) => s.key === k)
     if (listed) return setError('This one is on the page already, as "' + listed.label + '". Search for it above.')
     setError(''); setName(''); setValue('')
@@ -235,7 +239,7 @@ function Extra({ config, saved, edit, known }: { config: Config; saved: Config; 
       <div><h2>Any other variable</h2><p class="mut" style={{ marginTop: '4px' }}>For settings this page does not show. Add one by name and halOS passes it to the engine.</p></div>
       {Object.entries(config.extra).map(([k, v]) => <div key={k} class="r"><code class="mono fill">{k}={v}</code>{saved.extra[k] !== v && <Chip kind="in2">Changed</Chip>}<button type="button" class="b d" aria-label={'Remove ' + k} onClick={() => remove(k)}>Remove</button></div>)}
       <form class="r" onSubmit={add}>
-        <input class="in" style={{ flex: '2 1 220px', width: 'auto' }} aria-label="Variable name" placeholder="HALOGEN_KEEPALIVE_TIMEOUT" spellcheck={false} autocomplete="off" value={name} onInput={(e) => setName(e.currentTarget.value)} />
+        <input class="in" style={{ flex: '2 1 220px', width: 'auto' }} aria-label="Variable name" placeholder="Name of the variable" spellcheck={false} autocomplete="off" value={name} onInput={(e) => setName(e.currentTarget.value)} />
         <input class="in" style={{ flex: '1 1 120px', width: 'auto' }} aria-label="Value" placeholder="Value" spellcheck={false} autocomplete="off" value={value} onInput={(e) => setValue(e.currentTarget.value)} />
         <button class="b" disabled={!name.trim()}>Add variable</button>
       </form>
@@ -256,14 +260,14 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
   const flip = (n: NpuModel, on: boolean) => edit({ npu_models: on ? [...config.npu_models, n.id] : config.npu_models.filter((x) => x !== n.id) })
   return (
     <>
-      <p class="mut lead">The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing between the first two restarts the engine.</p>
+      <p class="mut lead">{data.modes.some((m) => m.npu) ? 'The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing between the first two restarts the engine.' : data.name + ' runs the model on the GPU. It doesn’t use the NPU.'}</p>
       <div class="g3" role="group" aria-label="What the engine runs on">{data.modes.map((m) => <button key={m.id} type="button" class="pick" aria-pressed={!io?.off && m.id === config.mode} onClick={() => io?.off ? setTurn('on') : edit({ mode: m.id })}><h2>{m.name}</h2><span class="mut sm">{m.text}</span></button>)}
         {(io?.can_change || io?.off) && <button type="button" class="pick" aria-pressed={io.off} onClick={() => { if (!io.off) setTurn('off') }}><h2>Graphics chip only, IOMMU off</h2><span class="mut sm">The model reads long prompts faster. The NPU can’t be used, and the machine has to restart.</span></button>}
       </div>
       {waits && <section class="note wa c"><p><b>The IOMMU is turned {io.off_next ? 'off' : 'on'} at the next restart of the machine.</b> {io.restart_at && `It restarts ${day(io.restart_at)}.`}</p>
         <div class="r"><button type="button" class="b" onClick={() => setTurn(io.off_next ? 'off' : 'on')}>{io.restart_at ? 'Change when' : 'Restart'}</button>
           <Btn run={async () => { await put('/iommu', { off: io.off }); done(); say('The IOMMU stays ' + (io.off ? 'off' : 'on')) }}>Don’t change it</Btn></div></section>}
-      {turn && <TurnIommu off={turn === 'off'} engine={data.name} close={() => setTurn(null)} done={done} />}
+      {turn && <TurnIommu off={turn === 'off'} engine={data.name} measured={data.modes.some((m) => m.npu)} close={() => setTurn(null)} done={done} />}
       {mode?.npu && !io?.off && (
         <section class="pn"><h2>Models on the NPU</h2><p class="mut" style={{ margin: '4px 0 14px' }}>Each one keeps some memory for itself. Turn on only what you use.</p>
           <div class="rows">{data.npu_models.map((n) => {
@@ -283,7 +287,7 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
   )
 }
 
-function TurnIommu({ off, engine, close, done }: { off: boolean; engine: string; close: () => void; done: () => void }) {
+function TurnIommu({ off, engine, measured, close, done }: { off: boolean; engine: string; measured: boolean; close: () => void; done: () => void }) {
   const [at, setAt] = useState<string | null>(null)
   const { data } = useGet<Updates>('/updates')
   const halos = data?.items.find((u) => u.id === 'halos')
@@ -302,7 +306,7 @@ function TurnIommu({ off, engine, close, done }: { off: boolean; engine: string;
       {off ? <>
         <p>The IOMMU is a part of the processor that keeps devices from reading memory that isn’t theirs. It costs the GPU some speed.</p>
         <ul class="c tight" style={{ margin: 0, paddingLeft: '20px' }}>
-          <li><b>Gain:</b> prompts are read about 15% faster, as {engine}’s makers measured on one machine. Replies aren’t written faster.</li>
+          <li><b>Gain:</b> {measured ? <>prompts are read about 15% faster, as {engine}’s makers measured on one machine. Replies aren’t written faster.</> : <>prompts may be read faster. Nobody has measured it for {engine}.</>}</li>
           <li><b>No NPU:</b> models on the NPU are turned off. They stay on the drive.</li>
           <li><b>Less protection:</b> a device plugged into a USB4 port can read all of the machine’s memory. Choose this only where nobody you don’t trust can touch the machine.</li>
         </ul>
