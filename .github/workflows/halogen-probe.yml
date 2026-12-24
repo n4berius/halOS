@@ -17,11 +17,13 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          docker run --rm --network=none --entrypoint sh "$(jq -r .image engines/halogen.json)" -c '
-            cat /opt/halogen/loom-build.txt
-            ls -la /usr/local/bin | head -80
-            echo "=== entrypoint, loom parts"
-            grep -niE -B2 -A12 "model\.json|flash_serve-loom" /usr/local/bin/entrypoint.sh | head -150
-            echo "=== routes and speech in flash_serve-loom"
-            grep -aoE "[[:print:]]{0,100}(/v1/audio|audio/speech|speech is|Speech|speech service|not served|not supported|lyrics)[[:print:]]{0,100}" /usr/local/bin/flash_serve-loom | head -80
-          '
+          image="$(jq -r .image engines/halogen.json)"
+          docker pull -q "$image"
+          docker create --name c "$image" >/dev/null
+          docker cp c:/usr/local/bin/flash_serve-loom ./loom-server
+          strings -n 12 loom-server | grep -iE "(serves? (only|no)|only (a )?(chat|text|llm)|does not (serve|support).{0,30}(service|speech)|(service|preset) kind|unsupported service|speech (package|service|preset)|audio/(speech|voices)|serving (the )?speech|--package)" | head -60
+          echo "=== try to open a speech package with no GPU"
+          mkdir pkg && printf "%s" "$(curl -s https://raw.githubusercontent.com/peonist-ai/textiles/647c3eb/programs/wenis/moss-soundeffect-v2/model.json)" > pkg/model.json
+          cp -r pkg pkg-open
+          docker run --rm --network=none -v "$PWD/pkg:/p:ro" --entrypoint /usr/local/bin/flash_serve-loom "$image" --package=/p/model.json 2>&1 | tail -15 || true
+          docker run --rm --network=none --entrypoint /usr/local/bin/flash_serve-loom "$image" --help 2>&1 | head -60 || true
