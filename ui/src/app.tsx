@@ -4,8 +4,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
 import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, theEngine, useGet, useRoute, useStore } from './store'
+import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
+import type { Today } from './season'
 import { useTheme } from './theme'
-import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
+import { AskHost, Bar, Btn, Chip, Dialog, Toasts, Toggle, part } from './ui'
 import { Account } from './pages/account'
 import { Chat } from './pages/chat'
 import { Connect } from './pages/connect'
@@ -43,8 +45,8 @@ const ADMIN: Page[] = [
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
 const USER: Page[] = [CHAT, SOUNDS, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
 
-const Logo = () => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><ellipse cx="42" cy="13" rx="15" ry="5.5" transform="rotate(-8 42 13)" stroke="var(--halo)" stroke-width="5.5" /></svg>
-export const Brand = () => <div class="brand"><Logo />halOS</div>
+const Logo = ({ today }: { today: Today | null }) => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><Halo today={today} /></svg>
+export const Brand = ({ today = season(), greet }: { today?: Today | null; greet?: boolean }) => <div class="brand"><Logo today={today} /><div>halOS{greet && today && <Greeting today={today} />}</div></div>
 
 export function App() {
   const s = useStore()
@@ -159,11 +161,13 @@ function Frame() {
     shown.current = title
   }, [title])
   const Body = inEngine ? Halogen : page.page
+  const [, again] = useState(0)
+  const today = season()
   const dock = useDock(page !== CHAT && page !== INSTALL)
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
-        <div class="bar1"><Brand /><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class="bar1"><Brand today={today} greet /><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
         <div class={'links' + (menu ? ' open' : '')}>
           {pages.map((p) => (
             <a key={p.id} href={'#/' + p.id} class={p === page ? 'on' : ''} aria-current={p === page ? 'page' : undefined} onClick={() => setMenu(false)}>
@@ -171,13 +175,14 @@ function Frame() {
             </a>
           ))}
         </div>
+        {today && <Falling key={today.id} today={today} />}
         <div class="foot sm">
           <div>{s.session!.hostname}<br />Version {s.session!.version}<br /><b>Work in progress</b></div>
           {isAdmin() ? <AdminReport /> : <Report />}
         </div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} /></div>
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
         {isAdmin() && page !== INSTALL && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
@@ -204,9 +209,10 @@ function AdminReport() {
   return <Report machine={data ?? undefined} />
 }
 
-function Tools({ chat }: { chat?: () => void }) {
+function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) {
   const s = useStore()
   const [dark, flip] = useTheme()
+  const [festive, setFestive] = useSeasonal(seasonal)
   const [open, setOpen] = useState<'' | 'jobs' | 'alerts' | 'me'>('')
   const [password, setPassword] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -244,6 +250,7 @@ function Tools({ chat }: { chat?: () => void }) {
       {open === 'me' && <section class="pn c pop" style={{ maxWidth: '300px' }}>
         <div><b>{s.session!.user?.name}</b><div class="mut sm">{isAdmin() ? 'Admin' : 'User'}</div></div>
         <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
+        <div class="r nw"><div class="fill">Seasonal touches<div class="mut sm">Small decorations on a few days of the year. Only in this browser.</div></div><Toggle on={festive} label="Seasonal touches" set={setFestive} /></div>
         {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
       </section>}
       {password && <Dialog title={s.session!.open ? 'Choose a password' : 'Change your password'} close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}
