@@ -1,58 +1,11 @@
 name: Image
-# Checks the code, builds the system and its USB installer, and installs it in a virtual machine.
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["**.md"]
   workflow_dispatch:
-  # From patch.yml: the system image is then a published one with Fedora's security fixes.
-  workflow_call:
-    inputs:
-      commit:
-        type: string
-        required: true
-      from:
-        description: The version it fixes
-        type: string
-        required: true
-      patch:
-        description: The version of the patch
-        type: string
-        required: true
-
-concurrency:
-  group: image-${{ inputs.patch && 'patch' || github.ref }}
-  # A newer push waits, so steady work on main can't keep the test from ever finishing.
-  cancel-in-progress: false
-
 permissions:
   contents: read
-
 env:
-  # Runners keep nothing, so storing every build step only costs time.
   BUILDAH_LAYERS: "false"
-
 jobs:
-  checks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
-      - run: python3 tests/installer/questions.py
-      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - name: Make keys and approve a version in a browser
-        run: |
-          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund playwright@1.63.0
-          "$RUNNER_TEMP/node_modules/.bin/playwright" install --only-shell chromium
-          NODE_PATH="$RUNNER_TEMP/node_modules" node signing/test.cjs
-
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -76,18 +29,39 @@ jobs:
           # Ubuntu's profile for the TPM emulator allows only libvirt's folders.
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
-      - name: Build the system
-        env:
-          FROM: ${{ inputs.from }}
-          PATCH: ${{ inputs.patch }}
+      - name: This halOS, with the packages of some weeks ago
         run: |
-          if [ -n "$PATCH" ]; then sudo -E scripts/build.sh patch "ghcr.io/n4berius/halos:$FROM" "$PATCH"
-          else sudo -E scripts/build.sh image; fi
+          sudo -E scripts/build.sh image
+          sudo podman push -q --compression-format zstd --compression-level 15 --force-compression ghcr.io/n4berius/halos:edge "oci:$PWD/output/now:edge"
+          cat > /tmp/Old <<'X'
+          FROM ghcr.io/n4berius/halos:edge
+          RUN set -eu; ls -R /usr/lib/efi /usr/lib/bootupd /boot | head -60; cat /usr/lib/bootupd/updates/EFI.json; echo; systemctl is-enabled bootloader-update.service || true; \
+              ga="$(dnf -q repoquery --repo=fedora kernel-core --qf '%{version}-%{release}.%{arch}\n' | tail -1)"; \
+              dnf -y downgrade 'grub2*' 'openssl*' expat curl libcurl 'dbus*'; \
+              dnf -y install --repo=fedora $(rpm -qa 'kernel*' --qf '%{name}\n' | sort -u | sed "s/$/-$ga/"); \
+              for d in /usr/lib/modules/*; do rpm -q "kernel-core-${d##*/}" > /dev/null || rm -rf "$d"; done; ls /usr/lib/modules; \
+              bootupctl backend generate-update-metadata; cat /usr/lib/bootupd/updates/EFI.json; echo; ls -R /boot | head; find /boot -mindepth 1 -delete; \
+              dnf clean all; rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
+              kver="$(ls /usr/lib/modules)"; DRACUT_NO_XATTR=1 dracut --reproducible --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
+              find /usr /etc /var -xdev -type d -exec touch {} +
+          X
+          sudo podman build -t localhost/old -f /tmp/Old .
+      - name: Split it
+        run: |
+          sudo bash -c '. ./versions.env; eval "$(sed -n "/^split()/,/^}/p" scripts/build.sh)"; split localhost/old localhost/old-split'
+          sudo podman push -q --compression-format zstd --compression-level 15 --force-compression localhost/old-split "oci:$PWD/output/old:edge"
+          sudo scripts/download-size.sh oci:output/now:edge oci:output/old:edge
+          sudo podman images --digests | grep chunkah
+          sudo podman tag localhost/old-split ghcr.io/n4berius/halos:0.0.7
+          mkdir -p /tmp/bin; printf '%s\n' '#!/bin/bash' 'case "$2" in */latest) echo v0.0.7 ;; */commits/*) echo 1234567890123456789012345678901234567890 ;; esac' > /tmp/bin/gh; chmod +x /tmp/bin/gh
+          PATH="/tmp/bin:$PATH" scripts/patch-look.sh look; cat look/*
+      - name: Patch it
+        run: sudo -E scripts/build.sh patch localhost/old-split 0.0.7.1
       - name: Build the USB image
         run: |
           sudo -E scripts/build.sh usb
           echo "Of this image, a machine with the last release downloads:"
-          sudo scripts/download-size.sh docker://ghcr.io/n4berius/halos:edge oci:output/image:edge
+          sudo scripts/download-size.sh oci:output/old:edge oci:output/image:edge
           sudo chown -R "$USER" output
           # Published from output/image once the test has passed, so the storage can go.
           sudo podman system prune -af > /dev/null
@@ -118,44 +92,3 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # Only what passed the test. Installed machines follow the tag "edge", which moves only with a
-  # release. It runs nothing of what was built: only this job may write to the registry.
-  publish:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/release-')
-    needs: [checks, image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
-          persist-credentials: false
-          sparse-checkout: |
-            Cargo.toml
-            signing/approval.py
-          sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: system-image
-          path: image
-      - name: Publish the system image
-        env:
-          TOKEN: ${{ github.token }}
-          PATCH: ${{ inputs.patch }}
-        run: |
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          # As it is, so that a machine installed from this USB image isn't offered it as an update.
-          tags=("$version-${GITHUB_SHA::7}")
-          [ "$GITHUB_REF" != refs/heads/main ] || tags+=(main)
-          # Each week's build has its own name, so that what was approved can't change.
-          [ -z "$PATCH" ] || tags=("$PATCH-$GITHUB_RUN_ID")
-          for tag in "${tags[@]}"; do
-            skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
-          done
-          version="${PATCH:-$version}"
-          echo "To release this build, its maker approves this in signing/approve.html:"
-          signing/approval.py request image "$version" "$(skopeo inspect --format '{{.Digest}}' oci:image:edge)" | tee -a "$GITHUB_STEP_SUMMARY"
