@@ -1,7 +1,7 @@
 //! The model API: passes requests on to the running engine, so apps need only halOS's address and
 //! one of its keys. Answers go through as they come, and their use is counted.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -9,10 +9,11 @@ use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
+use futures_util::stream::unfold;
 use serde_json::json;
 
 use crate::Shared;
-use crate::app::{Answer, App, Fail, refuse};
+use crate::app::{Answer, App, Fail, lock, refuse};
 use crate::auth::{Caller, api_caller};
 use crate::usage::{Named, Sum, Turn};
 use crate::{engines, idle};
@@ -70,6 +71,59 @@ fn answering(app: &App, path: &str) -> Named {
     }
 }
 
+/// Counts what a request holds as it passes, for when the answer never says how many tokens that
+/// was. Pictures and files are long runs of base64, which stand for far fewer tokens than text.
+#[derive(Default)]
+struct Prompt {
+    text: u64,
+    picture: u64,
+    /// How much of `MARK` the last bytes were.
+    at: usize,
+    in_picture: bool,
+}
+
+/// What comes before a picture or a file in a request.
+const MARK: &[u8] = b";base64,";
+
+impl Prompt {
+    fn see(&mut self, part: &[u8]) {
+        for &b in part {
+            if self.in_picture && b != b'"' {
+                self.picture += 1;
+                continue;
+            }
+            self.in_picture = false;
+            self.text += 1;
+            self.at = if b == MARK[self.at] {
+                self.at + 1
+            } else {
+                usize::from(b == MARK[0])
+            };
+            if self.at == MARK.len() {
+                (self.at, self.in_picture) = (0, true);
+            }
+        }
+    }
+
+    /// About four letters make a token, and a picture of a megabyte a few thousand.
+    fn tokens(&self) -> u64 {
+        self.text / 4 + self.picture / 256
+    }
+}
+
+/// How far a request came.
+#[derive(Clone, Copy, PartialEq)]
+enum Was {
+    /// The engine has it and hasn't answered yet.
+    Sent,
+    /// The engine refused it or wasn't there. Nothing counts.
+    Refused,
+    /// The answer is on its way to the client.
+    Answering,
+    /// The engine ended its answer.
+    Over,
+}
+
 struct Count {
     app: Arc<App>,
     who: Caller,
@@ -77,6 +131,9 @@ struct Count {
     head: Vec<u8>,
     tail: Vec<u8>,
     events: u64,
+    /// None: nobody knows what the bytes of this request are, such as a sound file's.
+    asked: Option<Arc<Mutex<Prompt>>>,
+    was: Was,
 }
 
 impl Count {
@@ -91,10 +148,28 @@ impl Count {
     }
 }
 
-/// Also when the client leaves halfway: what was written until then counts.
+/// Tokens read and written by a request. `said` is what the answer reported, and `over` whether
+/// the engine ended it. An engine tells the numbers at the end, so for a client that left before
+/// then the prompt counts by its size, and the answer by its pieces.
+fn charged(said: Option<(u64, u64)>, over: bool, events: u64, estimate: u64) -> (u64, u64) {
+    let (input, output) = said.unwrap_or_default();
+    let input = if input > 0 { input } else { estimate };
+    if over && said.is_some() {
+        return (input, output);
+    }
+    (input, output.max(events))
+}
+
+/// Also when the client leaves halfway, or before the answer begins: the engine has read the
+/// prompt by then.
 impl Drop for Count {
     fn drop(&mut self) {
-        let (input, output) = tokens(&self.head, &self.tail).unwrap_or((0, self.events));
+        if self.was == Was::Refused {
+            return;
+        }
+        let estimate = self.asked.as_ref().map_or(0, |a| lock(a).tokens());
+        let said = tokens(&self.head, &self.tail);
+        let (input, output) = charged(said, self.was == Was::Over, self.events, estimate);
         let cached = known(&self.head, &self.tail).min(input);
         let requests = 1;
         self.app.count(
@@ -199,6 +274,12 @@ fn length(headers: &HeaderMap) -> Option<usize> {
     said.parse().ok()
 }
 
+fn is_json(headers: &HeaderMap) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE);
+    kind.and_then(|k| k.to_str().ok())
+        .is_some_and(|k| k.to_ascii_lowercase().starts_with("application/json"))
+}
+
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
@@ -273,16 +354,36 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
+    let asked = is_json(&parts.headers).then(|| Arc::new(Mutex::new(Prompt::default())));
+    let seen = asked.clone();
+    let body = body.into_data_stream().inspect(move |part| {
+        if let (Some(seen), Ok(part)) = (&seen, part) {
+            lock(seen).see(part);
+        }
+    });
+    // From here on it counts, also if the client leaves before the engine answers.
+    let mut count = counts.then(|| Count {
+        app: app.clone(),
+        who,
+        model,
+        head: vec![],
+        tail: vec![],
+        events: 0,
+        asked,
+        was: Was::Sent,
+    });
+    let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
     let sent = app
         .http
         .request(parts.method, to)
         .headers(headers)
-        .body(reqwest::Body::wrap_stream(body.into_data_stream()))
+        .body(reqwest::Body::wrap_stream(body))
         .send()
         .await;
     let answer = match sent {
         Ok(a) => a,
         Err(err) => {
+            set(Was::Refused);
             eprintln!("halosd: {}: {err}", e.id);
             return refuse(
                 StatusCode::BAD_GATEWAY,
@@ -292,20 +393,20 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
     };
     let status = answer.status();
     let headers = passed_on(answer.headers());
-    let mut count = (counts && status.is_success()).then(|| Count {
-        app: app.clone(),
-        who,
-        model,
-        head: vec![],
-        tail: vec![],
-        events: 0,
+    set(if status.is_success() {
+        Was::Answering
+    } else {
+        Was::Refused
     });
-    let stream = answer.bytes_stream().map(move |b| {
-        let _ = &held;
-        if let (Some(c), Ok(b)) = (&mut count, &b) {
-            c.see(b);
+    let parts = Box::pin(answer.bytes_stream());
+    let stream = unfold((parts, count, held), |(mut parts, mut count, held)| async {
+        let part = parts.next().await;
+        match (&part, &mut count) {
+            (Some(Ok(b)), Some(c)) => c.see(b),
+            (None, Some(c)) => c.was = Was::Over,
+            _ => {}
         }
-        b
+        part.map(|p| (p, (parts, count, held)))
     });
     let mut r = Response::new(Body::from_stream(stream));
     *r.status_mut() = status;
@@ -338,6 +439,40 @@ mod tests {
         ] {
             assert!(!ok(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_prompt_is_counted_by_its_size_and_a_picture_for_less() {
+        let mut p = Prompt::default();
+        p.see(&[b'a'; 4000]);
+        assert_eq!(p.tokens(), 1000);
+        // In pieces, as it arrives.
+        let picture = "A".repeat(256_000);
+        let all =
+            format!(r#"{{"text":"hello","url":"data:image/png;base64,{picture}","more":"x"}}"#);
+        let mut p = Prompt::default();
+        for piece in all.as_bytes().chunks(7) {
+            p.see(piece);
+        }
+        assert_eq!((p.picture, p.text), (256_000, all.len() as u64 - 256_000));
+        assert_eq!(p.tokens(), p.text / 4 + 1000);
+        let mut p = Prompt::default();
+        p.see(b";;base64,AAAA\";base64");
+        assert_eq!((p.picture, p.text, p.in_picture), (4, 17, false));
+    }
+
+    #[test]
+    fn a_client_that_leaves_early_still_pays_for_its_prompt() {
+        // The engine ended the answer and said what it took.
+        assert_eq!(charged(Some((7, 5)), true, 9, 100), (7, 5));
+        // The client left after three pieces, before any number came.
+        assert_eq!(charged(None, false, 3, 10_000), (10_000, 3));
+        // Or before the answer began.
+        assert_eq!(charged(None, false, 0, 10_000), (10_000, 0));
+        // Anthropic's API tells the prompt at the start, and the answer as zero until the end.
+        assert_eq!(charged(Some((11, 0)), false, 4, 100), (11, 4));
+        // An answer that ended without numbers.
+        assert_eq!(charged(None, true, 6, 50), (50, 6));
     }
 
     #[test]
