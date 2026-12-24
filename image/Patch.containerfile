@@ -26,7 +26,7 @@ RUN set -eu; \
     echo "$HALOS_VERSION" > /usr/share/halos/version; \
     sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; halos version; \
     : 'A folder shared by packages is in the layer of each, with a date. The newest one makes that the date of the package.'; \
-    find / -xdev -type d -exec touch {} +; \
+    find /usr /etc /var -xdev -type d -exec touch {} +; \
     bootc container lint
 
 FROM scratch

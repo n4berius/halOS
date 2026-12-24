@@ -81,7 +81,7 @@ RUN set -eu; \
     sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; halos version; \
     rm -rf /sysroot/ostree /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
     : 'A folder shared by packages is in the layer of each, with a date. The newest one makes that the date of the package.'; \
-    find / -xdev -type d -exec touch {} +; \
+    find /usr /etc /var -xdev -type d -exec touch {} +; \
     bootc container lint
 
 # One layer, so that files removed above take no space. scripts/build.sh splits it again, by package.
