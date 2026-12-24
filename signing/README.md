@@ -21,11 +21,15 @@ Security patches, such as 0.0.7.1, work the same way. With `practice` in place o
 
 ## Approve an engine file
 
-The **Engines** workflow looks for a newer Halogen every six hours. If there is one, it waits for the same click, and its page shows what is new. After the click, the changed file and its approval, `<file>.sig`, go to main together. Until then nothing changes for any machine.
+The **Engines** workflow looks for a newer Halogen every six hours. If there is one, it waits for the same click, and its page shows what is new and every line of the file that differs from the version approved last. After the click, the changed file and its approval, `<file>.sig`, go to main together. Until then nothing changes for any machine.
 
 It stops with an error if Halogen's licence changed or its container starts in another way. Then somebody has to look first, and change `engines/halogen.json` by hand.
 
 A file changed by hand on main waits for the click too. Until its approval fits, machines don't offer the new version.
+
+## Approve new network start files
+
+The **Netboot** workflow replaces the files that start halOS from the network, and the USB image beside them, only when it is started by hand with **publish** on. After its test it waits for the same click. It doesn't use the key: machines can't check these files yet, so the click is what keeps others from replacing them.
 
 ## Set up GitHub
 
@@ -77,7 +81,8 @@ sudo halos update apply
 ## What is checked where
 
 - **halOS:** `/etc/containers/policy.json` asks for a signature on `ghcr.io/n4berius/halos`, and bootc refuses to download anything else. `halos update` refuses a version that isn't newer. An install from the network checks the image too.
-- **Engines:** halosd checks the approval of a newer engine file. The file names the engine's image by its hash.
-- **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet.
+- **Engines:** halosd checks the approval of a newer engine file, and keeps it beside the file. The file names the engine's image by its hash. A settings backup carries both, and a restore takes an engine file only with an approval that fits it.
+- **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet. Replacing the public ones waits for the maker's approval.
+- **The Release workflow** takes the image from what the Image or Patch run wrote down when it published it, and stops if the run's tag names another image by then.
 
 `tests/netboot/run.sh <image> <logs> update` tries all of it in a virtual machine, with keys of its own. `node signing/test.cjs` tries the page.

@@ -266,7 +266,7 @@ def main():
         check(plain("/v1/models", "web.example.net")[0] == 401, "apps should stay on http")
         c = http.client.HTTPSConnection("web.example.net", tls, context=web, timeout=20)
         c._create_connection = lambda *b, **k: socket.create_connection(("127.0.0.1", tls), 5)
-        c.request("POST", "/api/login", json.dumps({"name": "halos_admin", "password": "correct horse"}), {"content-type": "application/json"})
+        c.request("POST", "/api/login", json.dumps({"name": "halos_admin", "password": "correct horse"}), {"content-type": "application/json", "x-halos": "1"})
         r = c.getresponse()
         r.read()
         cookie = r.getheader("set-cookie") or ""

@@ -78,7 +78,7 @@ on_display() {
   wait_off 180 "$1"
 }
 web() { # path, JSON to send, method
-  curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' \
+  curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' -H 'x-halos: 1' \
     "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"} ${3:+-X "$3"}
 }
 answers() { # name of the serial log
@@ -100,8 +100,8 @@ in_browser() { # name of the serial log, keep, erase
   web session | jq -e '.state == "ready"' > /dev/null || { echo "FAIL  trying halOS asks for a password: $(web session)" >&2; exit 1; }
   echo "ok    trying halOS asks for no password"
   refused "without a password"
-  if [ "$3" = true ] && web live/begin '{"what": "install", "disk": "vda", "keep": false, "erase": true, "code": "0000"}' > /dev/null 2>&1; then
-    echo "FAIL  a wrong code erases the disk" >&2; exit 1
+  if web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3, \"code\": \"0000\"}" > /dev/null 2>&1; then
+    echo "FAIL  a wrong code installs halOS" >&2; exit 1
   fi
   if web ssh '{"on": true}' PUT > /dev/null 2>&1; then echo "FAIL  the web turns SSH on before halOS is installed" >&2; exit 1; fi
   web live/begin "{\"what\": \"install\", \"disk\": \"vda\", \"keep\": $2, \"erase\": $3, \"code\": \"4821\"}" > /dev/null

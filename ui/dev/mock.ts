@@ -68,7 +68,7 @@ function scene(name: string) {
   ]
   w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
   Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ tokens: 2e6, every: 'month' }, 410000) })
-  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null })
+  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null, limit_by_admin: false })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
   w.keys[0].limit = used({ tokens: 200000, every: 'day' }, 143200)
@@ -160,7 +160,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
-    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, limit: used(b.limit, 0) }
+    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, limit: used(b.limit, 0), limit_by_admin: !!b.limit && admin }
     w.keys.push(key)
     return { secret: 'hal_SAMPLEnotarealkey0123456789abcdef', key }
   }

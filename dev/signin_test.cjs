@@ -56,7 +56,7 @@ async function main() {
     if (process.env.E2E_SHOTS) { fs.mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await page.screenshot({ path: path.join(process.env.E2E_SHOTS, String(n).padStart(2, '0') + '.png'), fullPage: true }) }
   }
   const post = async (where, body, cookie) => {
-    const r = await fetch(plain + '/api' + where, { method: 'POST', headers: { 'content-type': 'application/json', ...(cookie && { cookie }) }, body: JSON.stringify(body) })
+    const r = await fetch(plain + '/api' + where, { method: 'POST', headers: { 'content-type': 'application/json', 'x-halos': '1', ...(cookie && { cookie }) }, body: JSON.stringify(body) })
     return { status: r.status, body: await r.json(), cookie: r.headers.get('set-cookie')?.split(';')[0] }
   }
   const login = (name, password, more) => post('/login', { name, password, ...more })
@@ -146,7 +146,7 @@ async function main() {
       await addPasskey('Sam’s phone', 'sams long password')
       check((await login('sam', 'sams long password')).status === 401, 'the password should be off')
       sam = (await context.cookies()).filter((c) => c.name.includes('halos_session')).map((c) => c.name + '=' + c.value).join('; ')
-      check((await fetch(plain + '/api/users/halos_admin/factors', { method: 'DELETE', headers: { cookie: sam } })).status === 403, 'only admins may')
+      check((await fetch(plain + '/api/users/halos_admin/factors', { method: 'DELETE', headers: { cookie: sam, 'x-halos': '1' } })).status === 403, 'only admins may')
       await signOut()
       // The key holds both now. This one is for the admin.
       const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId })

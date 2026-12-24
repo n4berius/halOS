@@ -241,7 +241,7 @@ fn bars(points: &[Pair], end: u64, zone: i64, least: u64, reach: impl Fn(u64) ->
         let t = bar(c[0].0.t);
         let at = |t, (a, b): Pair| (Metrics { t, ..a }, Metrics { t, ..b });
         if let Some(l) = &last
-            && c[0].0.t - l.0.t <= reach(l.0.t)
+            && c[0].0.t.saturating_sub(l.0.t) <= reach(l.0.t)
         {
             let next = bar(l.0.t) + step;
             shown.extend((next..t).step_by(step as usize).map(|t| at(t, l.clone())));
@@ -787,6 +787,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             .engines()
             .iter()
             .map(|e| engines::summary(&app, e))
+            .map(|s| if admin { s } else { s.for_everyone() })
             .collect();
         let now = app.machine.now();
         Ok(Json(json!({
@@ -1027,6 +1028,21 @@ mod tests {
         let b = show(3, 0);
         assert!(b.step == 60 && (end - b.from) / b.step >= 11 && b.shown.len() == 3);
         assert!(show(0, 0).shown.is_empty());
+    }
+
+    #[test]
+    fn a_clock_that_went_back_still_gives_a_chart() {
+        let p = |t| (reading(t, 0.0), reading(t, 0.0));
+        let end = 1_766_500_000;
+        let points = [
+            p(end - 120),
+            p(end - 60),
+            p(end - 600),
+            p(end - 540),
+            p(end),
+        ];
+        let b = bars(&points, end, 0, 60, |_| 150);
+        assert_eq!(b.shown.len(), 5);
     }
 
     #[test]

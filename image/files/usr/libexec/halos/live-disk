@@ -43,6 +43,8 @@ fi
 { read -r disk; read -r keep; read -r kargs; } < "$work/plan"
 # By number, as in plan: 1 EFI, 2 boot, 3 root, 4 halos-secure, 5 halos-models.
 part() { lsblk -nrpo PARTN,PATH "/dev/$disk" | awk -v n="$1" '$1 == n { print $2 }'; }
+# Before anything is written: settings that are kept have to be ones that can be opened here.
+[ "$keep" != yes ] || "$here/setup-data" check "$(part 4)"
 
 if [ "$what" = install ]; then
   echo "Installing on $disk. This takes a few minutes."

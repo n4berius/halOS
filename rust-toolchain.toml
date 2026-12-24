@@ -1,0 +1,7 @@
+# The Rust that checks and tests the code: the one the system image is built with (RUST_IMAGE in
+# versions.env). Raise both together, so that a newer compiler doesn't find fault with code that
+# nobody changed.
+[toolchain]
+channel = "1.97.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

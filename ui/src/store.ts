@@ -54,8 +54,11 @@ export function explain(e: unknown): string {
   }
   return e instanceof Error ? e.message : String(e)
 }
+/** What has to end with a person's session. The chat adds itself here. */
+export const leaving = new Set<() => void>()
 export function signedOut() {
   if (!state.session) return
+  leaving.forEach((f) => f())
   // Someone chose a password meanwhile, or halOS started again: ask it anew.
   if (state.session.open) return location.reload()
   set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null })

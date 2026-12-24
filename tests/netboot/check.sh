@@ -17,7 +17,7 @@ engine() { # the tiny engine, from its container to a running one
   ok "it starts" "halos engine start whoami"
 }
 web() { # path, JSON to send
-  curl -sf -b /tmp/cookies -c /tmp/cookies "http://127.0.0.1/api/$1" ${2:+-H 'Content-Type: application/json' -d "$2"}
+  curl -sf -b /tmp/cookies -c /tmp/cookies -H 'x-halos: 1' "http://127.0.0.1/api/$1" ${2:+-H 'Content-Type: application/json' -d "$2"}
 }
 web_job_done() {
   local said=""
@@ -159,7 +159,7 @@ case "$stage" in
   refuse)
     registry
     sign_in
-    ok "the web page says why there is no update" "! web updates/check '{}' && curl -s -b /tmp/cookies -H 'Content-Type: application/json' -d '{}' http://127.0.0.1/api/updates/check | tee /dev/stderr | grep \"isn't approved with halOS's key\""
+    ok "the web page says why there is no update" "! web updates/check '{}' && curl -s -b /tmp/cookies -H 'Content-Type: application/json' -H 'x-halos: 1' -d '{}' http://127.0.0.1/api/updates/check | tee /dev/stderr | grep \"isn't approved with halOS's key\""
     ok "it isn't downloaded" "! halos update download 2> /tmp/why && grep \"isn't approved\" /tmp/why"
     ok "nothing waits for a restart" "bootc status --format=json | jq -e '.status.staged == null'"
     ok "it stays on version $how" "bootc status --format=json | jq -e '.status.booted.image.version == \"$how\"'"

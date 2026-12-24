@@ -1,7 +1,8 @@
 name: Netboot
 # Makes the files that start halOS from the network, and tries them in a virtual machine. After an
 # Image run on main, it does so with the published system image. It publishes the files only when
-# it is started by hand on main with "publish" on, from main or from a release.
+# it is started by hand on main with "publish" on, from main or from a release, and then waits for
+# halOS's maker to press "Approve", as a release does. See signing/README.md.
 on:
   pull_request:
     paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
@@ -12,11 +13,11 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Replace the public files of the "edge" pre-release. Ask the owner each time.
+        description: Replace the public files of the "edge" pre-release. Waits for the maker's approval.
         type: boolean
         default: false
       publish_usb:
-        description: Add or replace the public USB image of the "edge" pre-release. Ask the owner each time.
+        description: Add or replace the public USB image of the "edge" pre-release. Waits for the maker's approval.
         type: boolean
         default: false
       release:
@@ -126,7 +127,8 @@ jobs:
             output/netboot/custom.ipxe
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          # The approval can take days.
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.publish_usb && github.ref == 'refs/heads/main'
         with:
@@ -134,14 +136,46 @@ jobs:
           path: output/netboot/halos-live.img
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
 
-  # It runs nothing of what was built: only this job may change the repository's releases.
+  # Before the long test, so that a missing rule shows at once. Without these rules, anyone who can
+  # start a workflow could replace the files that people start halOS from.
+  protected:
+    name: Check that publishing waits for an approval
+    if: (inputs.publish || inputs.publish_usb) && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE: ${{ inputs.release }}
+      FILES: ${{ inputs.publish && 'the network start files' || '' }}${{ inputs.publish && inputs.publish_usb && ' and ' || '' }}${{ inputs.publish_usb && 'the USB image' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: signing/environment.sh
+          sparse-checkout-cone-mode: false
+      - run: signing/environment.sh
+      - name: Say what waits for the approval
+        run: |
+          {
+            echo "# Approve to replace $FILES that people start halOS from"
+            echo
+            echo "They are built from ${RELEASE:-main, at commit $GITHUB_SHA}, and published only if the test in this run passes."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # It runs nothing of what was built: only this job may change the repository's releases. It waits
+  # for the maker's click, like a release, and doesn't use the key.
   publish:
     if: (inputs.publish || inputs.publish_usb) && github.ref == 'refs/heads/main'
-    needs: netboot
+    needs: [netboot, protected]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    environment: release
     permissions:
       contents: write
     env:

@@ -194,6 +194,18 @@ fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
     Some((name_in(&v)?, context_in(&v)))
 }
 
+/// Keeps what a look at the container found, unless a start or stop came in between, or halOS is
+/// putting it to sleep. This holds `live` while it asks idle.rs, which is the one order of the two
+/// locks: see `idle::Idle`.
+pub(crate) fn keep(app: &App, round: u64, live: &Live) -> bool {
+    let mut kept = lock(&app.engine.live);
+    if app.engine.round.load(Ordering::SeqCst) != round || idle::stopping(app) {
+        return false;
+    }
+    *kept = live.clone();
+    true
+}
+
 /// Looks at the container again. Called every two seconds, and after each change.
 pub fn watch(app: &App) {
     let round = app.engine.round.load(Ordering::SeqCst);
@@ -240,15 +252,9 @@ pub fn watch(app: &App) {
         },
         seen,
     };
-    let mut kept = lock(&app.engine.live);
-    if app.engine.round.load(Ordering::SeqCst) != round {
+    if !keep(app, round, &live) {
         return;
     }
-    if idle::stopping(app) {
-        return;
-    }
-    *kept = live.clone();
-    drop(kept);
     if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
         // Started without this service, such as for an update at a set time.
         idle::over(app, false);
@@ -574,6 +580,20 @@ pub struct Summary {
     load_seconds: Option<u64>,
 }
 
+impl Summary {
+    /// For someone who isn't an admin. Why an engine failed can hold a line of its log, and that
+    /// is for admins.
+    pub fn for_everyone(mut self) -> Summary {
+        if self.state == "failed" {
+            self.message = format!(
+                "{} isn't running. An admin can see why in halOS.",
+                self.name
+            );
+        }
+        self
+    }
+}
+
 /// None: this model wasn't started yet, or by a halOS that didn't measure it.
 fn load_seconds(app: &App, id: &str) -> Option<u64> {
     let model = app.config().ok()?.engines.get(id)?.model.clone()?;
@@ -610,11 +630,6 @@ pub fn put_to_sleep(app: &App, agree: impl FnOnce() -> bool) {
         eprintln!("halosd: the engine couldn't be put to sleep: {e:#}");
     }
     app.engine.round.fetch_add(1, Ordering::SeqCst);
-}
-
-/// Why the active engine's last start failed.
-pub fn why_failed(app: &App) -> Option<String> {
-    lock(&app.engine.failed).clone().map(|f| f.1)
 }
 
 pub fn summary(app: &App, e: &Engine) -> Summary {
@@ -1119,6 +1134,36 @@ pub fn first_look(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_admins_read_why_an_engine_failed() {
+        let failed = |state| Summary {
+            id: "halogen".into(),
+            name: "Halogen".into(),
+            description: String::new(),
+            version: String::new(),
+            state,
+            message: "Halogen stopped. Its last words: key=abc at /secret/path".into(),
+            model: None,
+            model_name: String::new(),
+            images: false,
+            context: None,
+            since: None,
+            load_seconds: None,
+        };
+        let shown = failed("failed").for_everyone().message;
+        assert_eq!(
+            shown,
+            "Halogen isn't running. An admin can see why in halOS."
+        );
+        // What it does while it starts is for everyone.
+        assert!(
+            failed("starting")
+                .for_everyone()
+                .message
+                .contains("last words")
+        );
+    }
 
     #[test]
     fn the_log_line_that_matters() {

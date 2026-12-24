@@ -195,7 +195,7 @@ export interface Estimate {
 // GET  /api/live -> Live
 // GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
 // POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, code?} -> {}
-//   exactly one of keep (only where has is "halos") and erase, which takes the code on the machine's display
+//   exactly one of keep (only where has is "halos") and erase. An install and an erase take the code on the machine's display
 export type Live = { live: false } | {
   live: true
   install: boolean // started to install halOS, so that comes first
@@ -253,7 +253,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
-// POST /api/backup/restore {password, file} -> {missing: MissingModel[]}   models to get with /models/download {catalog: id}
+// POST /api/backup/restore {password, file} -> {missing: MissingModel[], skipped_engines: {id, name, version}[]}   models to get with /models/download {catalog: id}; engine versions left out because the backup has no approval for them
 
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working
@@ -389,7 +389,8 @@ export interface RepoInfo {
 
 // ---- Accounts ----
 // GET  /api/users -> User[]            POST /api/users {name, password, role} -> {}
-// PUT  /api/users/{name} {password?, role?, limit?: Limit | null} -> {}     DELETE /api/users/{name} -> {}     (admin)
+// PUT  /api/users/{name} {password?, role?, limit?: Limit | null} -> {}   (no password for halos_admin: 403)
+//     DELETE /api/users/{name} -> {}     (admin)
 // DELETE /api/users/{name}/factors -> {}   removes their passkeys and authenticator app
 export interface User {
   name: string
@@ -404,7 +405,8 @@ export interface User {
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
-// PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}
+// PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)
+// A person can have 50 keys: then POST answers 409.
 // Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota
 export interface Limit { tokens: number; every: 'day' | 'month' | 'total' }
 export interface UsedLimit extends Limit { used: number; resets: number | null /* when it starts again */ }
@@ -419,6 +421,7 @@ export interface Key {
   last_used: number | null
   expires: number | null // null: never
   limit: UsedLimit | null
+  limit_by_admin: boolean // an admin chose the limit: only an admin can revoke the key
   tokens_month: number
 }
 // GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
@@ -545,6 +548,10 @@ export interface History {
 
 import { checked } from './path'
 
+// halosd changes something for a signed-in browser only when the request has this header: pages of
+// other sites can't send it. Everything but GET needs it, under /api and, with the cookie, under /v1.
+export const OWN = { 'x-halos': '1' }
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
@@ -554,7 +561,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   try { to = checked(path) } catch (e) { throw new ApiError(404, (e as Error).message) }
   const r = await fetch('/api' + to, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: body === undefined ? OWN : { ...OWN, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => { throw new ApiError(0, 'This page can’t reach halOS right now. Check that the machine is on.') })
   const data = await r.json().catch(() => ({}))
