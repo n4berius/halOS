@@ -33,6 +33,10 @@ jobs:
         run: |
           sudo -E scripts/build.sh image
           sudo podman push -q --compression-format zstd --compression-level 15 --force-compression ghcr.io/n4berius/halos:edge "oci:$PWD/output/now:edge"
+          echo "From the published build of 0.0.7:"
+          sudo skopeo copy -q docker://ghcr.io/n4berius/halos:0.0.7-b4f54c1 "oci:$PWD/output/pub:edge"
+          sudo scripts/download-size.sh oci:output/pub:edge oci:output/now:edge
+          sudo python3 dev-why.py output/pub output/now; sudo rm -rf output/pub
           cat > /tmp/Old <<'X'
           FROM ghcr.io/n4berius/halos:edge
           RUN set -eu; ls -R /usr/lib/efi /usr/lib/bootupd /boot | head -60; cat /usr/lib/bootupd/updates/EFI.json; echo; systemctl is-enabled bootloader-update.service || true; \
