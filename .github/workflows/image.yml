@@ -43,7 +43,13 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
       - run: python3 tests/installer/questions.py
-      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+      # The Rust that rust-toolchain.toml names. A release from before that file gets the newest.
+      - run: |
+          if [ -f rust-toolchain.toml ]; then
+            rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
+          else
+            rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+          fi
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
