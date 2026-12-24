@@ -2,6 +2,7 @@
 
 ## 0.0.10
 
+- Tests your machine with one button, under System, Self-test: chat, power readings, drives, sleep and sound. It says in plain words what works, puts everything back, and gives you the result to copy.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
 
 ## 0.0.9
