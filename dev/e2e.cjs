@@ -98,14 +98,22 @@ const freePort = () => new Promise((resolve, reject) => {
 async function startAll(more = {}) {
   const [port, hf] = [await freePort(), await freePort()]
   const lines = []
-  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, ...more, HALOS_LISTEN: '0.0.0.0:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
+  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, ...more, HALOS_LISTEN: '127.0.0.1:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
   await new Promise((resolve, reject) => {
     const read = (d) => { lines.push(String(d)); if (lines.join('').includes('run.sh: ready at ')) resolve() }
     p.stdout.on('data', read)
     p.stderr.on('data', read)
     p.on('exit', (code) => reject(new Error(`run.sh stopped (${code}):\n` + lines.join('').slice(-4000))))
   })
-  const stop = () => new Promise((resolve) => { if (p.exitCode !== null) return resolve(); p.on('exit', resolve); p.kill('SIGTERM'); setTimeout(() => { p.kill('SIGKILL'); resolve() }, 30000).unref() })
+  // halOS answers only on this computer, at one address. The step that changes the address opens the page at
+  // 127.0.0.2, so what arrives there is passed on.
+  const other = net.createServer((from) => {
+    const to = net.connect(port, '127.0.0.1')
+    const end = () => { from.destroy(); to.destroy() }
+    from.on('error', end).on('close', end).pipe(to).on('error', end).on('close', end).pipe(from)
+  }).on('error', (e) => console.error('Nothing listens at 127.0.0.2: ' + e.message)).listen(port, '127.0.0.2')
+  other.unref()
+  const stop = () => new Promise((resolve) => { other.close(); if (p.exitCode !== null) return resolve(); p.on('exit', resolve); p.kill('SIGTERM'); setTimeout(() => { p.kill('SIGKILL'); resolve() }, 30000).unref() })
   return { base: 'http://127.0.0.1:' + port, hf: 'http://127.0.0.1:' + hf, stop, log: () => lines.join('').slice(-4000) }
 }
 
