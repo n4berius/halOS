@@ -266,12 +266,10 @@ pub async fn wake(app: &Shared) -> Answer<()> {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let why = engines::why_failed(app).unwrap_or_default();
+    // Why it failed can hold a line of the engine's log, which is for admins.
     refuse(
         StatusCode::SERVICE_UNAVAILABLE,
-        format!("The model slept and couldn't start again. {why}")
-            .trim()
-            .to_owned(),
+        "The model slept and couldn't start again. An admin can see why in halOS.",
     )
 }
 

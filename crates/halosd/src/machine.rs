@@ -787,6 +787,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             .engines()
             .iter()
             .map(|e| engines::summary(&app, e))
+            .map(|s| if admin { s } else { s.for_everyone() })
             .collect();
         let now = app.machine.now();
         Ok(Json(json!({
