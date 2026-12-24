@@ -231,7 +231,7 @@ case "$stage" in
     # An image that nobody approved isn't installed either.
     trust stranger stranger
     answers disk=vda keep=no erase=yes
-    ok "an image that nobody approved isn't installed" "! systemd-run -q --wait --pipe halos live install /run/halos/answers > /tmp/why 2>&1 && grep -i 'signature' /tmp/why"
+    ok "an image that nobody approved isn't installed" "! said=\"\$(systemd-run -q --wait --pipe halos live install /run/halos/answers 2>&1)\" && echo \"\$said\" && grep -i signature <<< \"\$said\""
     trust main spare
     web_install false true
     ;;
