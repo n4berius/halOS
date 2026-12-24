@@ -1,0 +1,151 @@
+name: Checks
+# Checks every change before it reaches main, and main itself: the code, the web page, and halOS on
+# the stand-ins of dev/, through its API and in a browser. Once a week it also asks whether a package
+# that halOS is built from has a known problem.
+# It gets no secrets and may only read the repository, so it is safe for pull requests from anyone.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  # A newer push to a pull request takes the place of the one before.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  rust:
+    name: Rust
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust that rust-toolchain.toml names
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  scripts:
+    name: Scripts
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb signing/environment.sh image/files/usr/libexec/halos/live-disk tests/vm/*.sh tests/netboot/*.sh
+      - run: python3 tests/installer/questions.py
+      - name: Read every Python file
+        run: python3 -m py_compile dev/*.py dev/podman scripts/*.py signing/approval.py
+
+  ui:
+    name: Web page
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Without the packages' own install scripts: none is needed to build the page.
+      - run: node --version && npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: node ../dev/markdown_test.mjs
+
+  # halOS itself, with stand-ins for the engine, podman, Hugging Face and the network. The suites use
+  # the same engine port, so they run one after the other.
+  suites:
+    name: halOS on the stand-ins
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Say where the programs for the tests are
+        run: |
+          {
+            # dev/run.sh starts this one and doesn't build again.
+            echo "HALOSD_BIN=$GITHUB_WORKSPACE/target/debug/halosd"
+            echo "NODE_PATH=$RUNNER_TEMP/node_modules"
+            echo "PEBBLE_DIR=$RUNNER_TEMP/pebble"
+          } >> "$GITHUB_ENV"
+      - name: Install the Rust that rust-toolchain.toml names
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
+      - name: Build halosd
+        run: cargo build --locked -p halosd
+      - name: Build the web page
+        working-directory: ui
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      - name: Install a browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund playwright@1.63.0
+          "$RUNNER_TEMP/node_modules/.bin/playwright" install --only-shell chromium
+      # Let's Encrypt's own test server, for dev/https_test.py.
+      - name: Install Pebble
+        run: GOBIN="$PEBBLE_DIR" go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3 github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
+      - name: The API, from the first start to a restored backup
+        timeout-minutes: 15
+        run: python3 dev/api_test.py --more
+      - name: Email, the network address and the way back to an earlier version
+        timeout-minutes: 10
+        run: python3 dev/settings_test.py
+      - name: Models from shared folders
+        timeout-minutes: 10
+        run: python3 dev/shares_test.py
+      - name: Certificates
+        timeout-minutes: 10
+        run: python3 dev/https_test.py
+      - name: Passkeys and codes in a browser
+        timeout-minutes: 10
+        run: node dev/signin_test.cjs
+      - name: The pages in a browser
+        timeout-minutes: 15
+        run: node dev/e2e.cjs
+      - name: Make keys and approve a version in a browser
+        timeout-minutes: 5
+        run: node signing/test.cjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-pictures
+          path: /tmp/halos-e2e/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  audit:
+    name: Known problems in the packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Rust that rust-toolchain.toml names
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked --version 0.23.0
+      - name: The Rust packages in Cargo.lock
+        run: cargo audit
+      - name: The packages of the web page
+        if: "!cancelled()"
+        working-directory: ui
+        run: npm audit
