@@ -40,6 +40,8 @@
 - Shows each model under the name its maker gave it.
 - Folds each community maker away, shows five models first, and scrolls the rest.
 - Says which engine a model runs on.
+- Looks for updates again when you open that page and before it downloads one, so it names the version you get. 0.0.3 could offer 0.0.3 as an update.
+- Says on every page when an update restarts the machine, from the moment it begins. Pages kept saying "Downloading" while the engine stopped. If the restart fails, halOS says so.
 
 ## 0.0.4
 

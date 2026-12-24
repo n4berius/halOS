@@ -96,7 +96,7 @@ fn write_arguments(off: bool) -> Result<()> {
 pub fn restart() -> Result<()> {
     update::cancel(update::Job::Restart)?;
     if waits() {
-        run(Command::new("systemctl").arg("reboot"))?;
+        update::restart()?;
     }
     Ok(())
 }

@@ -470,6 +470,16 @@ async function main() {
       await visible(page.getByRole('heading', { name: 'From community makers' }))
     })
 
+    if (!MOCK) await step('Every page says so when an update restarts the machine', async () => {
+      await page.route('**/api/overview', async (r) => {
+        const answer = await r.fetch()
+        await r.fulfill({ response: answer, json: { ...await answer.json(), restarting: true } })
+      })
+      await visible(page.getByRole('heading', { name: 'Restarting' }))
+      await page.unroute('**/api/overview')
+      await page.reload()
+    })
+
     const WARNING = 'WARNING: This model has had its refusals removed'
     if (!MOCK) await step('Community makers fold, show five first, and scroll', async () => {
       await page.goto(base + '/#/models/find')
