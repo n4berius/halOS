@@ -6,6 +6,7 @@ import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Copy, RemovedBanner, Wait, left, part } from '../ui'
+import { MyLimit } from './limits'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
 /** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
@@ -243,6 +244,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {!ready && !audio && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {!ready && talk.list.length > 0 && <Use most={null} />}
       {ready && <div class="ask">
+        <MyLimit busy={busy} />
         <Use most={e.context} />
         {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}

@@ -108,6 +108,7 @@ export interface Alert {
   title: string
   text: string
   link?: string // a UI route such as "/models"
+  ask?: string // somebody wants more than their limit: answer with POST /usage/answer
 }
 // POST /api/alerts/{id}/dismiss -> {}
 
@@ -428,7 +429,11 @@ export interface UsedLimit extends Limit {
   used: number
   resets: number | null // when it starts again
   five: { used: number; resets: number | null /* null: the next request begins them */ } | null
+  asked: 'waiting' | 'no' | null // for more. no: an admin said no
 }
+// POST /api/usage/ask {key?} -> {}   for more, for the account or one of its keys. 409: less than 80% is used, 429: an admin just said no
+// POST /api/usage/answer {id, yes} -> {}   (admin) id: Alert.ask. A yes starts the limit again from nothing, for this time only
+// Answers of /v1 to somebody with a limit have x-halos-limit-used-percent and x-halos-limit-resets-at
 // GET /api/limits -> Limits    PUT /api/limits Plans -> {}   (admin) also changes everybody who has a preset
 export interface Size { week: number; five_hours: number | null }
 export interface Plans {
@@ -436,6 +441,7 @@ export interface Plans {
   day: number // a week starts on it at midnight. 0: Monday
   zone: string | null // "Europe/Berlin". null: nobody chose, so UTC
   presets: { name: string; tokens: Size; credits: Size }[] // the names stay
+  priority: boolean // higher presets go ahead when the engine is busy
 }
 export interface Limits { plans: Plans; model: { name: string; price: Price; known: boolean /* false: no public price, so a usual one */ } }
 export interface Key {

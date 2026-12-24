@@ -727,6 +727,15 @@ pub fn chosen(app: &App) -> Option<crate::usage::Named> {
     })
 }
 
+/// How many answers the engine writes at a time, as it is set. None: nobody knows.
+pub fn slots(app: &App) -> Option<usize> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    let choice = conf.engines.get(&e.id)?;
+    let m = e.model(choice.model.as_deref()?).ok()?;
+    crate::estimate::slots(&e, m, choice, app.memory_gib())
+}
+
 /// Whether the model the engine is set to makes audio.
 pub fn makes_audio(app: &App) -> bool {
     let model = || {
