@@ -49,6 +49,7 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb signing/environment.sh image/files/usr/libexec/halos/live-disk tests/vm/*.sh tests/netboot/*.sh
       - run: python3 tests/installer/questions.py
+      - run: python3 tests/installer/data.py
       - name: Read every Python file
         run: python3 -m py_compile dev/*.py dev/podman scripts/*.py signing/approval.py
 

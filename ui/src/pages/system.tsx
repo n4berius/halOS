@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration, web } from '../format'
 import { ask, refresh, set, useGet, useStore } from '../store'
-import { Btn, Chip, Copy, Dialog, Tabs, Wait } from '../ui'
+import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
@@ -96,9 +96,13 @@ function PowerOff() {
 function Recovery({ name }: { name: string }) {
   const { data, reload } = useGet<{ made: boolean | null }>('/recovery-key')
   const [key, setKey] = useState('')
+  const [again, setAgain] = useState(false)
+  const [password, setPassword] = useState('')
   if (!data || data.made === null) return null
   const make = async () => {
-    const r = await post<{ key: string }>('/recovery-key')
+    const r = await post<{ key: string }>('/recovery-key', { password })
+    setAgain(false)
+    setPassword('')
     setKey(r.key)
     reload()
     await refresh()
@@ -109,9 +113,18 @@ function Recovery({ name }: { name: string }) {
       <div class="r">
         <div class="grow"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
         {data.made
-          ? <div class="r"><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => ask({ title: 'Create a new recovery key?', text: 'The one you saved before stops working.', ok: 'Create', run: make })}>Create a new one</button></div>
+          ? <div class="r"><Chip kind="ok">Created</Chip><button type="button" class="b" onClick={() => setAgain(true)}>Create a new one</button></div>
           : <div class="r"><Chip kind="wa">Not created yet</Chip><Btn kind="p" busy="Creating" run={make}>Create recovery key</Btn></div>}
       </div>
+      {again && (
+        <Dialog title="Create a new recovery key?" close={() => setAgain(false)}>
+          <p class="mut">The one you saved before stops working. Type your password to go on.</p>
+          <form onSubmit={e => e.preventDefault()}>
+            <Field label="Your password" type="password" value={password} set={setPassword} auto="current-password" focus required />
+            <div class="r end"><button type="button" class="b" onClick={() => setAgain(false)}>Cancel</button><Btn kind="p" busy="Creating" run={make}>Create</Btn></div>
+          </form>
+        </Dialog>
+      )}
       {key && (
         <Dialog title="Save your recovery key now" close={() => setKey('')}>
           <p class="mut">This is the only time halOS shows it. Keep it away from this machine, for example in a password manager or on paper.</p>

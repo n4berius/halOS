@@ -43,6 +43,7 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
       - run: python3 tests/installer/questions.py
+      - run: python3 tests/installer/data.py
       # The Rust that rust-toolchain.toml names. A release from before that file gets the newest.
       - run: |
           if [ -f rust-toolchain.toml ]; then
