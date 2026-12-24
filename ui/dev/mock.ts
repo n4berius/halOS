@@ -216,12 +216,12 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     const range = q.get('range')!, zone = Number(q.get('zone') ?? 0)
     // "sparse": installed a few hours ago and asked three times since.
     const sparse = w.scene === 'sparse'
-    const span = Math.min({ '1h': 3600, '24h': 86400, '7d': 604800 }[range]!, sparse ? 4.3 * 3600 : Infinity)
-    const step = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600].find((s) => span / s <= 30)!
+    const span = Math.min({ live: 90, '5m': 300, '30m': 1800, '1h': 3600, '24h': 86400, '7d': 604800, '30d': 30 * 86400 }[range]!, sparse ? 4.3 * 3600 : Infinity)
+    const step = [3, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 86400].find((s) => span / s <= 30)!
     const from = Math.floor((now() - span + zone) / step) * step - zone
     const points: Metrics[] = [], tops: Metrics[] = []
     for (let t = from, i = 0; t < now(); t += step, i++) {
-      if (!sparse && i > 6 && i < 9) continue
+      if (!sparse && span > 3600 && i > 6 && i < 9) continue
       const off = w.engine.state !== 'running', m = metric(t, off), quiet = sparse && ![3, 4, 17, 25].includes(i)
       if (quiet) Object.assign(m, { decode_tps: 0, prefill_tps: 0, requests: 0, queued: 0, cache_hit: null, gpu_busy: 1, npu_busy: 0, power_w: 14, disk_read: 2e5, pool_used: i > 3 ? 7 : 0, temp_c: 41, net_rx: 3e4, net_tx: 2e4 })
       points.push(m)

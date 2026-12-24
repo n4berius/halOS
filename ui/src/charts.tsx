@@ -4,8 +4,11 @@ import { useRef, useState } from 'preact/hooks'
 import type { History, Metrics } from './api'
 import { bytes, num } from './format'
 
-export type Range = '1h' | '24h' | '7d'
-export const RANGES: [Range, string][] = [['1h', 'Last hour'], ['24h', 'Last 24 hours'], ['7d', 'Last 7 days']]
+export type Range = 'live' | '5m' | '30m' | '1h' | '24h' | '7d' | '30d'
+/** What the button says, and what it means. */
+export const RANGES: [Range, string, string][] = [['live', 'Live', 'Live, the last 90 seconds'], ['5m', '5m', 'Last 5 minutes'], ['30m', '30m', 'Last 30 minutes'], ['1h', '1h', 'Last hour'], ['24h', '24h', 'Last 24 hours'], ['7d', '7d', 'Last 7 days'], ['30d', '30d', 'Last 30 days']]
+/** How often a chart asks again, in milliseconds. Live moves with every reading. */
+export const AGAIN: Record<Range, number> = { live: 2000, '5m': 5000, '30m': 10000, '1h': 10000, '24h': 60000, '7d': 60000, '30d': 60000 }
 /** The chart's address. The server needs the browser's time zone to start long bars at midnight. */
 export const historyOf = (range: Range) => '/metrics?range=' + range + '&zone=' + -new Date().getTimezoneOffset() * 60
 
@@ -16,8 +19,9 @@ export interface ChartDef {
   show: (n: number) => string
   tick?: (n: number) => string
   max?: number // a fixed top, such as 100 percent
-  none?: string // shown when there is no value
-  // worked: idle time isn't in the average. count: a bar is the most at once. level: something that is always there, as a line
+  none?: string // shown for zero
+  off?: string // shown when there is no value
+  // worked: idle time isn't in the average. count: the most at once. level: something that is always there. Both of these are a line
   kind?: 'worked' | 'count' | 'level'
 }
 const pct = (n: number) => num(n) + '%'
@@ -25,12 +29,12 @@ const speed = (n: number) => num(n, n < 10 ? 1 : 0) + ' tokens/s'
 const rate = (n: number) => bytes(n) + '/s'
 export const CHARTS: Record<'engine' | 'system', ChartDef[]> = {
   engine: [
-    { title: 'Writing speed', series: [{ field: 'decode_tps', name: 'Writing speed' }], show: speed, tick: (n) => num(n), none: 'Idle', kind: 'worked' },
-    { title: 'Prompt reading speed', series: [{ field: 'prefill_tps', name: 'Prompt reading speed' }], show: speed, tick: (n) => num(n), none: 'Idle', kind: 'worked' },
-    { title: 'Replies being written', series: [{ field: 'requests', name: 'Replies' }], show: (n) => num(n, 1), kind: 'count' },
-    { title: 'Waiting for a free slot', series: [{ field: 'queued', name: 'Waiting' }], show: (n) => num(n, 1), kind: 'count' },
-    { title: 'Conversation memory in use', series: [{ field: 'pool_used', name: 'In use' }], show: pct, max: 100, kind: 'level' },
-    { title: 'Prompt text reused', series: [{ field: 'cache_hit', name: 'Reused' }], show: pct, max: 100, none: 'Idle' },
+    { title: 'Writing speed', series: [{ field: 'decode_tps', name: 'Writing speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
+    { title: 'Prompt reading speed', series: [{ field: 'prefill_tps', name: 'Prompt reading speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
+    { title: 'Replies being written', series: [{ field: 'requests', name: 'Replies' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
+    { title: 'Waiting for a free slot', series: [{ field: 'queued', name: 'Waiting' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
+    { title: 'Conversation memory in use', series: [{ field: 'pool_used', name: 'In use' }], show: pct, max: 100, off: 'Engine off', kind: 'level' },
+    { title: 'Prompt text reused', series: [{ field: 'cache_hit', name: 'Reused' }], show: pct, max: 100, off: 'Idle' },
   ],
   system: [
     { title: 'GPU busy', series: [{ field: 'gpu_busy', name: 'GPU' }], show: pct, max: 100 },
@@ -52,18 +56,18 @@ function top(n: number, binary: boolean): number {
   return ([1, 2, 4, 5, 8, 10].find((x) => x * p >= v * 1.001) ?? 10) * p * unit
 }
 const DAY = 86400
-const clock = (t: number) => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+const clock = (t: number, seconds = false) => new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...(seconds && { second: '2-digit' }) })
 const day = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short' })
 const today = (t: number) => day(t) === day(Date.now() / 1000)
 /** The stretch of time that a bar stands for. */
-const stretch = (t: number, step: number) => step >= DAY ? day(t) : (today(t) ? '' : day(t) + ', ') + clock(t) + ' to ' + clock(t + step)
+const stretch = (t: number, step: number) => step >= DAY ? day(t) : (today(t) ? '' : day(t) + ', ') + (step < 60 ? clock(t, true) : clock(t) + ' to ' + clock(t + step))
 
 /** One stretch of time, starting at t. `v` has a value for each series, null where there is none. */
 export interface Slot { t: number; v: (number | null)[]; top?: number | null }
 export interface Plot {
   title: string
   series: { name: string; color?: string }[]
-  slots: Slot[] // in order. A stretch without data can be left out
+  slots: Slot[] // in order. A stretch without data can be left out: the line goes to zero there
   from: number // when the first stretch starts
   end: number
   step: number // seconds
@@ -71,7 +75,9 @@ export interface Plot {
   tick?: (n: number) => string // shorter, for the scale
   max?: number
   binary?: boolean // the scale counts in GiB
-  none?: string
+  none?: string // instead of zero
+  off?: string // instead of no value
+  gap?: string // where there is no slot
   line?: boolean // the values as a line, not as bars
   usual?: string // what a bar is when `top` is there too, such as "Average 40 W"
   most?: string // what `top` is, such as "Highest 90 W"
@@ -81,13 +87,15 @@ export interface Plot {
   fade?: boolean
 }
 
-/** A chart of bars. Anywhere on it, the nearest bar with data tells its time and value. */
+/** A chart of bars, and of a line that goes on over all of it. Anywhere on it, the nearest bar tells its time and value. */
 export function Bars(p: Plot) {
   const [at, setAt] = useState<number | null>(null)
   const box = useRef<HTMLDivElement>(null)
-  const { slots, step, from, series, show } = p
+  const { step, from, series, show } = p
   const n = Math.max(1, Math.ceil((p.end - from) / step))
   const place = (s: Slot) => Math.round((s.t - from) / step)
+  const known = new Map(p.slots.map((s) => [place(s), s]))
+  const slots: (Slot & { gap?: boolean })[] = Array.from({ length: n }, (_, i) => known.get(i) ?? { t: from + i * step, v: series.map(() => null), gap: true })
   const all = slots.flatMap((s) => [...s.v, s.top ?? null]).filter((v) => v !== null)
   const some = all.length > 0
   const max = p.max ?? Math.max(top(Math.max(0, ...all), !!p.binary), show(1).length < 3 ? 2 : 0)
@@ -95,29 +103,20 @@ export function Bars(p: Plot) {
   const tops = slots.some((s) => s.top != null)
   const near = (x: number) => {
     const r = box.current!.getBoundingClientRect(), want = ((x - r.left) / r.width) * n - 0.5
-    let best: number | null = null
-    // Where nothing is drawn there is nothing to point at.
-    const drawn = (s: Slot) => s.v.some((v) => v !== null && (p.line || v > 0))
-    const any = slots.some(drawn)
-    slots.forEach((s, i) => { if ((any ? drawn(s) : s.v.some((v) => v !== null)) && (best === null || Math.abs(place(s) - want) < Math.abs(place(slots[best]) - want))) best = i })
-    setAt(best)
+    const here = Math.max(0, Math.min(n - 1, Math.round(want)))
+    // On a phone a bar is thinner than a finger, so one right beside counts too.
+    const bar = (i: number) => slots[i]?.v.some((v) => v)
+    setAt(bar(here) ? here : [here + Math.sign(want - here), here - Math.sign(want - here)].find(bar) ?? here)
   }
-  const path = (value: (s: Slot) => number | null | undefined) => {
-    let d = '', before = -2
-    for (const s of slots) {
-      const v = value(s), i = place(s)
-      if (v == null) continue
-      d += (i === before + 1 ? 'L' : 'M') + (i + 0.5) + ' ' + (100 - high(v)).toFixed(2)
-      before = i
-    }
-    return d
-  }
+  const path = (value: (s: Slot) => number | null | undefined) => slots.map((s, i) => (i ? 'L' : 'M') + (i + 0.5) + ' ' + (100 - high(value(s) ?? 0)).toFixed(2)).join('') + (n === 1 ? 'h0' : '')
   // Under a line, so that it reads as an amount.
-  const area = (k: number) => path((s) => s.v[k]).split('M').filter(Boolean).map((d) => { const x = d.split('L').map((q) => q.split(' ')[0]); return `M${x[0]} 100L${d}L${x.at(-1)} 100Z` }).join('')
+  const area = (k: number) => path((s) => s.v[k]) + `L${n - 0.5} 100L0.5 100Z`
   const color = (k: number) => series[k].color ?? 'var(--s1)'
   const h = at !== null ? slots[at] : undefined
   const hx = h ? ((place(h) + 0.5) / n) * 100 : 0
-  const dots = (value: (s: Slot) => number | null | undefined, c: string) => slots.map((s) => { const v = value(s); return v == null ? null : <i key={s.t} class="dot" style={{ left: ((place(s) + 0.5) / n) * 100 + '%', bottom: high(v) + '%', background: c }} /> })
+  const dot = (v: number | null | undefined, c: string) => <i class="dot" style={{ left: hx + '%', bottom: high(v ?? 0) + '%', background: c }} />
+  const word = (s: Slot & { gap?: boolean }, v: number | null) => s.gap ? p.gap ?? 'No data' : v === null ? p.off ?? 'No reading' : v === 0 && p.none ? p.none : show(v)
+  const same = h && (h.gap || h.v.every((v) => word(h, v) === word(h, h.v[0]) && !v))
   return (
     <section class="pn chart">
       <div class="r nw"><h3 class="fill">{p.title}</h3>{p.head}</div>
@@ -130,9 +129,9 @@ export function Bars(p: Plot) {
         onPointerLeave={(e) => { if (e.pointerType === 'mouse') setAt(null) }} onBlur={() => setAt(null)}
         onKeyDown={(e) => {
           const by = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-          if (!by || !slots.length) return
+          if (!by || !some) return
           e.preventDefault()
-          setAt(Math.max(0, Math.min(slots.length - 1, (at ?? slots.length) + by)))
+          setAt(Math.max(0, Math.min(n - 1, (at ?? n) + by)))
         }}>
         <i class="grid" style={{ top: 0 }} /><i class="grid" style={{ top: '50%' }} /><i class="grid" style={{ top: '100%' }} />
         {h && <i class="band" style={{ left: (place(h) / n) * 100 + '%', width: 100 / n + '%' }} />}
@@ -144,17 +143,19 @@ export function Bars(p: Plot) {
           {p.line && series.map((_, k) => <path key={k} d={path((s) => s.v[k])} class="ln" stroke={color(k)} />)}
           {tops && <path d={path((s) => s.top)} class="ln" stroke="var(--s2)" />}
         </svg>}
-        {p.line && series.map((_, k) => dots((s) => s.v[k], color(k)))}
-        {tops && dots((s) => s.top, 'var(--s2)')}
+        {h && p.line && series.map((_, k) => dot(h.v[k], color(k)))}
+        {h && tops && dot(h.top, 'var(--s2)')}
         {!some && <div class="empty">No data yet</div>}
         {some && [max, max / 2, 0].map((v, i) => <span key={i} class="tick" style={{ top: i * 50 + '%' }}>{(p.tick ?? show)(v)}</span>)}
         {h && <div class="tip" style={hx < 50 ? { left: hx - 50 / n + '%' } : { right: 100 - hx - 50 / n + '%' }}>
           <div>{stretch(h.t, step)}</div>
-          {h.v.map((v, k) => <div key={k}>{series.length > 1 && <span class="key" style={{ background: color(k) }} />}{series.length > 1 ? series[k].name : h.top != null ? 'Average' : ''}<b>{v === null || (v === 0 && p.none) ? p.none ?? 'No reading' : show(v)}</b></div>)}
-          {h.top != null && <div>Highest<b>{show(h.top)}</b></div>}
+          {same ? <div><b>{word(h, h.v[0])}</b></div> : <>
+            {h.v.map((v, k) => <div key={k}>{series.length > 1 && <span class="key" style={{ background: color(k) }} />}{series.length > 1 ? series[k].name : h.top != null ? 'Average' : ''}<b>{word(h, v)}</b></div>)}
+            {h.top != null && <div>Highest<b>{show(h.top)}</b></div>}
+          </>}
         </div>}
       </div>
-      <div class="r nw mut sm ends"><span>{p.start ?? (today(from) && step < DAY ? '' : day(from) + (step < DAY ? ', ' : '')) + (step < DAY ? clock(from) : '')}</span><span>{step < DAY ? 'Now' : 'Today'}</span></div>
+      <div class="r nw mut sm ends"><span>{p.start ?? (today(from) && step < DAY ? '' : day(from) + (step < DAY ? ', ' : '')) + (step < DAY ? clock(from, step < 30) : '')}</span><span>{step < DAY ? 'Now' : 'Today'}</span></div>
     </section>
   )
 }
@@ -165,23 +166,22 @@ export function Chart({ def, data, fade }: { def: ChartDef; data: History | null
   const one = series.length === 1, f = series[0].field
   const value = (m: Metrics | null | undefined, k: Field) => m?.[k] ?? null
   const usual = value(data?.average, f), most = value(data?.highest, f), now = series.map((s) => value(data?.now, s.field))
-  const idle = (v: number | null) => v === null || (v === 0 && def.none) ? def.none ?? 'No reading' : show(v)
-  // The line has no point where the engine was idle.
+  const idle = (v: number | null) => v === null ? def.off ?? 'No reading' : v === 0 && def.none ? def.none : show(v)
   const tops = one && kind !== 'count' && kind !== 'level'
   const known = one && usual !== null && most !== null
   const mean = known ? (kind === 'worked' ? 'Average while busy ' : 'Average ') + show(usual) : 'Average', peak = known ? 'Highest ' + show(most) : 'Highest'
   const note = !known ? '' : kind === 'count' ? (most ? 'At most ' + show(most) + ' at once' : 'None in this time') : kind === 'level' ? mean + ', highest ' + show(most) : most ? '' : 'Idle in this time'
   return (
-    <Bars title={def.title} series={series} show={show} tick={def.tick} max={def.max} none={def.none} binary={f === 'memory_used'} line={kind === 'level'} usual={mean} most={peak} note={note} fade={fade}
+    <Bars title={def.title} series={series} show={show} tick={def.tick} max={kind === 'count' ? Math.max(2, Math.ceil((most ?? 0) / 2) * 2) : def.max} none={def.none} off={def.off} gap="halOS was off" binary={f === 'memory_used'} line={kind === 'level' || kind === 'count' || !one} usual={mean} most={peak} note={note} fade={fade}
       from={data?.from ?? 0} end={data?.end ?? 1} step={data?.step ?? 1}
-      slots={(data?.points ?? []).map((m, i) => ({ t: m.t, v: series.map((s) => m[s.field]), ...(tops && { top: value(data!.tops[i], f) || null }) }))}
+      slots={(data?.points ?? []).map((m, i) => ({ t: m.t, v: series.map((s) => m[s.field]), ...(tops && { top: value(data!.tops[i], f) }) }))}
       head={!data?.points.length ? '' : one ? <b class="now">{idle(now[0])}</b> : <span class="r sm" style={{ gap: '4px 16px', justifyContent: 'flex-end' }}>{series.map((s, i) => <span key={s.name}>{s.name} <b>{idle(now[i])}</b></span>)}</span>} />
   )
 }
 
 /** The same numbers as a table. */
 export function HistoryTable({ defs, data }: { defs: ChartDef[]; data: History }) {
-  const cols = defs.flatMap((d) => d.series.map((s) => ({ ...s, show: d.show, none: d.none, title: d.series.length > 1 ? d.title + ', ' + s.name.toLowerCase() : d.title })))
+  const cols = defs.flatMap((d) => d.series.map((s) => ({ ...s, show: d.show, none: d.none, off: d.off, title: d.series.length > 1 ? d.title + ', ' + s.name.toLowerCase() : d.title })))
   const rows = [...data.points].reverse()
   if (!rows.length) return <section class="pn"><p class="mut">No data yet</p></section>
   return (
@@ -191,7 +191,7 @@ export function HistoryTable({ defs, data }: { defs: ChartDef[]; data: History }
         <tbody>{rows.map((m) => (
           <tr key={m.t}><th scope="row">{stretch(m.t, data.step)}</th>{cols.map((c) => {
             const v = m[c.field]
-            return <td key={c.field}>{v === null || (v === 0 && c.none) ? <span class="mut">{c.none ?? 'None'}</span> : c.show(v)}</td>
+            return <td key={c.field}>{v === null || (v === 0 && c.none) ? <span class="mut">{v === null ? c.off ?? 'None' : c.none}</span> : c.show(v)}</td>
           })}</tr>))}</tbody>
       </table></div>
     </section>

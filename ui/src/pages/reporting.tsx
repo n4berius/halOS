@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks'
 import { api, post, type History, type SpeedTest } from '../api'
-import { CHARTS, Chart, HistoryTable, RANGES, historyOf, type Range } from '../charts'
+import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, historyOf, type Range } from '../charts'
 import { ago, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
@@ -20,15 +20,17 @@ function Charts({ which }: { which: 'engine' | 'system' }) {
   const [range, setRange] = useState<Range>('1h')
   const [table, setTable] = useState(false)
   const [shown, setShown] = useState<{ range: Range; data: History } | null>(null)
-  const { data, error, loading, reload } = useGet<History>(historyOf(range), '', range === '1h' ? 10000 : 60000)
+  const { data, error, loading, reload } = useGet<History>(historyOf(range), '', AGAIN[range])
   const [asked, setAsked] = useState<typeof data>(null)
   // Keep the old charts, faded, until the answer for the new range is here.
   if (data && data !== asked) { setAsked(data); setShown({ range, data }) }
   const stale = shown?.range !== range
   return (
     <>
-      <div class="r" role="group" aria-label="Time range">
-        {RANGES.map(([id, name]) => <button key={id} type="button" class={'b' + (range === id ? ' p' : '')} aria-pressed={range === id} onClick={() => setRange(id)}>{name}</button>)}
+      <div class="r ranges">
+        <div class="seg" role="group" aria-label="Time range">
+          {RANGES.map(([id, name, long]) => <button key={id} type="button" aria-pressed={range === id} aria-label={long} title={long} onClick={() => setRange(id)}>{name}</button>)}
+        </div>
         <span class="sp" />
         <button type="button" class="b" onClick={() => setTable(!table)}>{table ? 'Show charts' : 'Show as a table'}</button>
       </div>
