@@ -10,7 +10,7 @@ pub mod link;
 pub mod route;
 mod tls;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::net::IpAddr;
@@ -73,6 +73,9 @@ struct Worker {
     address: String,
 }
 
+/// The most different models one worker is counted under, between two starts of halOS.
+const MODELS: usize = 50;
+
 /// What a worker says about itself.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Status {
@@ -96,14 +99,17 @@ struct Seen {
     /// What it said when it last answered.
     last: Status,
     at: Option<Instant>,
+    /// The models it has named.
+    models: HashSet<String>,
 }
 
 struct Join {
     code: String,
     until: Instant,
     tries: u32,
-    /// (the asking certificate, the key agreed with it), until it proves it has the key.
-    asked: Option<(String, Vec<u8>)>,
+    /// By the asking certificate: its name and the key agreed with it, until it proves it has
+    /// the key. At most one for each try.
+    asked: HashMap<String, (String, Vec<u8>)>,
 }
 
 #[derive(Default)]
@@ -115,7 +121,7 @@ pub struct Pool {
     seen: Mutex<HashMap<String, Seen>>,
     /// The lead's certificate called from this address, which isn't the one allowed.
     moved: Mutex<Option<IpAddr>>,
-    routes: route::Routes,
+    pub routes: route::Routes,
     changing: Mutex<()>,
 }
 
@@ -182,7 +188,7 @@ fn joining(app: &App) -> Option<String> {
     let mut join = lock(&app.pool.join);
     if join
         .as_ref()
-        .is_some_and(|j| j.until < Instant::now() || j.tries >= TRIES && j.asked.is_none())
+        .is_some_and(|j| j.until < Instant::now() || j.tries >= TRIES && j.asked.is_empty())
     {
         *join = None;
     }
@@ -286,6 +292,7 @@ fn client_for(app: &App, w: &Worker) -> Result<reqwest::Client> {
             status: None,
             last: Status::default(),
             at: None,
+            models: HashSet::new(),
         },
     );
     Ok(client)
@@ -313,16 +320,42 @@ async fn ask_status(client: &reqwest::Client, address: &str) -> Result<Status> {
     Ok(serde_json::from_slice(&small(r).await?)?)
 }
 
+/// A worker is trusted with prompts, but not with what the lead writes down.
+fn cleaned(mut s: Status) -> Status {
+    let short = |t: &str| -> String { t.chars().filter(|c| !c.is_control()).take(200).collect() };
+    for text in [
+        &mut s.version,
+        &mut s.hostname,
+        &mut s.model_name,
+        &mut s.state,
+    ] {
+        *text = short(text);
+    }
+    s.engine = s.engine.map(|e| short(&e));
+    // The NPU's small models are counted under a name of their own, which is the lead's to use.
+    s.model = s
+        .model
+        .map(|(id, name, repo)| (short(&id), short(&name), short(&repo)))
+        .filter(|m| m.0 != crate::gateway::HELPERS);
+    s
+}
+
 async fn look_at(app: Shared, w: Worker) {
     let Ok(client) = client_for(&app, &w) else {
         return;
     };
-    let status = ask_status(&client, &w.address).await.ok();
+    let status = ask_status(&client, &w.address).await.ok().map(cleaned);
     let burnt = {
         let mut seen = lock(&app.pool.seen);
         let Some(s) = seen.get_mut(&w.id) else {
             return;
         };
+        let status = status.map(|mut status| {
+            status.model = status.model.filter(|m| {
+                s.models.contains(&m.0) || s.models.len() < MODELS && s.models.insert(m.0.clone())
+            });
+            status
+        });
         s.status = status.clone();
         status.and_then(|status| {
             let since = s.at.replace(Instant::now()).map(|t| t.elapsed());
@@ -364,7 +397,8 @@ fn only_halos_admin(name: &str) -> Answer<()> {
     )
 }
 
-fn show(app: &App) -> Value {
+/// `me`: who asks. Only halos_admin, who may start pairing, sees the code.
+fn show(app: &App, me: &str) -> Value {
     let k = kept(app);
     let seen = lock(&app.pool.seen);
     let workers: Vec<Value> = k
@@ -386,7 +420,7 @@ fn show(app: &App) -> Value {
         })
         .collect();
     drop(seen);
-    let code = joining(app);
+    let code = joining(app).filter(|_| me == ADMIN);
     let lead_address = k.lead.as_ref().map(|l| l.address);
     json!({
         "lead_address": lead_address,
@@ -398,8 +432,8 @@ fn show(app: &App) -> Value {
     })
 }
 
-pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
-    Ok(Json(show(&app)))
+pub async fn get(State(app): State<Shared>, _: Admin, Someone(me): Someone) -> Answer<Json<Value>> {
+    Ok(Json(show(&app, &me.name)))
 }
 
 #[derive(Deserialize)]
@@ -429,7 +463,7 @@ pub async fn set(
         *lock(&app.pool.join) = None;
     }
     settle(&app).await;
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 /// Makes a code, and waits for a lead to use it.
@@ -453,7 +487,7 @@ pub async fn start_joining(
         code: format!("{:06}", number % 1_000_000),
         until: Instant::now() + CODE_LASTS,
         tries: 0,
-        asked: None,
+        asked: HashMap::new(),
     });
     settle(&app).await;
     if lock(&app.pool.listening).is_none() {
@@ -463,13 +497,18 @@ pub async fn start_joining(
             "halOS can't wait for a lead: its port is in use.",
         );
     }
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
-pub async fn stop_joining(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+pub async fn stop_joining(
+    State(app): State<Shared>,
+    _: Admin,
+    Someone(me): Someone,
+) -> Answer<Json<Value>> {
+    only_halos_admin(&me.name)?;
     *lock(&app.pool.join) = None;
     settle(&app).await;
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 #[derive(Deserialize)]
@@ -589,7 +628,7 @@ pub async fn add(
     for w in kept(&app).workers {
         look_at(app.clone(), w).await;
     }
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 fn worker(app: &App, id: &str) -> Answer<Worker> {
@@ -624,7 +663,7 @@ pub async fn remove(
     })
     .await?;
     lock(&app.pool.seen).clear();
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 #[derive(Deserialize)]
@@ -642,7 +681,7 @@ pub async fn leave(
     only_halos_admin(&me.name)?;
     crate::auth::confirm_password(&app, &me.name, b.password).await?;
     forget_lead(&app).await?;
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 #[derive(Deserialize)]
@@ -676,7 +715,7 @@ pub async fn allow(
     })
     .await?;
     *lock(&app.pool.moved) = None;
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 #[derive(Deserialize)]
@@ -715,7 +754,7 @@ pub async fn move_worker(
     })
     .await?;
     look_at(app.clone(), w).await;
-    Ok(Json(show(&app)))
+    Ok(Json(show(&app, &me.name)))
 }
 
 async fn forget_lead(app: &Shared) -> Answer<()> {

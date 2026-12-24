@@ -101,7 +101,7 @@ def main():
         step("A stranger gets nothing")
         check(stranger(link, None) is None, "a connection without a certificate got through")
         got = stranger(link, certificate(tmp))
-        check(got == 403, f"a stranger was answered {got}")
+        check(got is None, f"a stranger was answered {got}")
 
         step("The lead can't ask for more than the list")
         for method, path in (("GET", "ssh"), ("PUT", "engines/halogen/config"), ("POST", "keys")):

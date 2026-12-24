@@ -337,19 +337,19 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         Err(f) => return Ok(too_many(&f)),
     };
     let mut req = req;
-    let mut room = None;
     if route::elsewhere(&app) {
         if req.method() == Method::GET && req.uri().path() == "/v1/models" {
             return Ok(Json(all_models(app).await?).into_response());
         }
-        if req.method() == Method::POST && is_json(req.headers()) {
+        let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
+        if req.method() == Method::POST && is_json(req.headers()) && small {
             // Read whole, to see which model it asks for.
+            let caller = who.key.clone().unwrap_or_else(|| who.name.clone());
             let (parts, body) = req.into_parts();
-            let (body, held_room) = match idle::whole(&app, body, length(&parts.headers)).await {
-                Ok(read) => read,
-                Err(refused) => return Ok(refused),
+            let body = match app.pool.routes.read(&caller, body).await {
+                Ok(body) => body,
+                Err((status, why)) => return refuse(status, why),
             };
-            room = Some(held_room);
             let mine = name_here(app.clone()).await?;
             let to = route::choose(&app, &body, &mine);
             req = Request::from_parts(parts, Body::from(body));
@@ -370,9 +370,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
         _going: None,
     };
-    let answer = here(app, Some(who), req, held).await;
-    drop(room);
-    answer
+    here(app, Some(who), req, held).await
 }
 
 /// What apps call the model on this machine, running or asleep.
@@ -464,6 +462,7 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         model,
         name: e.name.clone(),
         json: is_json(&parts.headers),
+        far: false,
     };
     send(sent, request, body, held).await
 }
@@ -485,6 +484,7 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         model: far.model,
         name: far.name,
         json: true,
+        far: true,
     };
     let held = Held {
         _turn: Some(turn),
@@ -502,6 +502,8 @@ struct Sent {
     /// Who should have answered, if it doesn't.
     name: String,
     json: bool,
+    /// Answered by another machine.
+    far: bool,
 }
 
 async fn send(
@@ -542,7 +544,18 @@ async fn send(
         }
     };
     let status = answer.status();
-    let headers = passed_on(answer.headers());
+    let mut headers = passed_on(answer.headers());
+    if sent.far {
+        let kept = [
+            header::CONTENT_TYPE,
+            header::CACHE_CONTROL,
+            header::RETRY_AFTER,
+        ];
+        headers = kept
+            .into_iter()
+            .filter_map(|k| Some((k.clone(), headers.get(&k)?.clone())))
+            .collect();
+    }
     set(if status.is_success() {
         Was::Answering
     } else {

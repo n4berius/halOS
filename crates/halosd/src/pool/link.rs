@@ -1,7 +1,9 @@
 //! What a worker answers on the link: pairing while it shows a code, and after that only its lead.
 
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{self, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -16,8 +18,9 @@ use axum::{Json, Router};
 use halos::system::hex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_rustls::server::TlsStream;
 
 use super::{Lead, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock, tls};
@@ -34,13 +37,56 @@ struct Peer {
     address: IpAddr,
 }
 
+/// Connections open at once, so that nobody can use up what the rest of halOS needs.
+const OPEN: usize = 128;
+
+/// A connection, which gives its place back when it closes.
+struct Held {
+    io: TlsStream<TcpStream>,
+    _place: OwnedSemaphorePermit,
+}
+
+impl AsyncRead for Held {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        c: &mut task::Context<'_>,
+        b: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(c, b)
+    }
+}
+
+impl AsyncWrite for Held {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        c: &mut task::Context<'_>,
+        b: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(c, b)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        c: &mut task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(c)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        c: &mut task::Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(c)
+    }
+}
+
 struct Listener {
-    ready: mpsc::Receiver<(TlsStream<TcpStream>, std::net::SocketAddr)>,
+    ready: mpsc::Receiver<(Held, std::net::SocketAddr)>,
     address: std::net::SocketAddr,
 }
 
 impl axum::serve::Listener for Listener {
-    type Io = TlsStream<TcpStream>;
+    type Io = Held;
     type Addr = std::net::SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
@@ -57,7 +103,7 @@ impl axum::serve::Listener for Listener {
 
 impl Connected<IncomingStream<'_, Listener>> for Peer {
     fn connect_info(s: IncomingStream<'_, Listener>) -> Peer {
-        let shown = s.io().get_ref().1.peer_certificates();
+        let shown = s.io().io.get_ref().1.peer_certificates();
         Peer {
             cert: shown.and_then(|c| c.first()).map(|c| tls::fingerprint(c)),
             address: s.remote_addr().ip().to_canonical(),
@@ -72,7 +118,7 @@ pub async fn listen(app: Shared, mut stopped: watch::Receiver<()>) -> Result<()>
     let address = l.local_addr()?;
     let (send, ready) = mpsc::channel(64);
     let mut over = stopped.clone();
-    tokio::spawn(accept(l, acceptor, send, async move {
+    tokio::spawn(accept(app.clone(), l, acceptor, send, async move {
         // Ends when whoever holds the other end drops it.
         let _ = over.changed().await;
     }));
@@ -92,23 +138,41 @@ pub async fn listen(app: Shared, mut stopped: watch::Receiver<()>) -> Result<()>
     Ok(())
 }
 
+/// Once it has a lead, a machine that shows no code talks to nobody else.
+fn wanted(app: &App, c: &TlsStream<TcpStream>) -> bool {
+    if lock(&app.pool.join).is_some() {
+        return true;
+    }
+    let shown = c.get_ref().1.peer_certificates();
+    let shown = shown.and_then(|c| c.first()).map(|c| tls::fingerprint(c));
+    let lead = lock(&app.pool.kept).lead.as_ref().map(|l| l.cert.clone());
+    lead.is_some() && lead == shown
+}
+
 async fn accept(
+    app: Shared,
     l: TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
-    send: mpsc::Sender<(TlsStream<TcpStream>, std::net::SocketAddr)>,
+    send: mpsc::Sender<(Held, std::net::SocketAddr)>,
     stopped: impl Future<Output = ()>,
 ) {
+    let places = Arc::new(Semaphore::new(OPEN));
     let taking = async {
         loop {
             let Ok((c, from)) = l.accept().await else {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
-            let (acceptor, send) = (acceptor.clone(), send.clone());
+            let Ok(place) = places.clone().try_acquire_owned() else {
+                continue;
+            };
+            let (app, acceptor, send) = (app.clone(), acceptor.clone(), send.clone());
             tokio::spawn(async move {
                 let hello = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(c));
-                if let Ok(Ok(c)) = hello.await {
-                    let _ = send.send((c, from)).await;
+                if let Ok(Ok(io)) = hello.await
+                    && wanted(&app, &io)
+                {
+                    let _ = send.send((Held { io, _place: place }, from)).await;
                 }
             });
         }
@@ -251,7 +315,7 @@ async fn start(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
         .take(63)
         .collect();
-    j.asked = Some((format!("{peer} {name}"), key));
+    j.asked.insert(peer, (name, key));
     Ok(Json(json!({ "message": hex(&message) })))
 }
 
@@ -274,13 +338,12 @@ async fn finish(
             .as_mut()
             .filter(|j| j.until > Instant::now())
             .ok_or_else(no_code)?;
-        let (who, key) = j.asked.take().ok_or_else(no_code)?;
-        let (asked, name) = who.split_once(' ').unwrap_or((who.as_str(), ""));
+        // Only what this caller started: nobody else can use it up.
+        let (name, key) = j.asked.remove(&peer).ok_or_else(no_code)?;
         let expected = code::proof(&key, "lead", &peer, &me);
-        if asked != peer || !crate::auth::same(&b.proof, &expected) {
+        if !crate::auth::same(&b.proof, &expected) {
             return refuse(StatusCode::FORBIDDEN, "That code isn't right.");
         }
-        let name = name.to_owned();
         *join = None;
         (name, key)
     };

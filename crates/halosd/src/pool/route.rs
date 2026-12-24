@@ -4,7 +4,11 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
+use std::time::Duration;
 
+use axum::body::{Body, Bytes};
+use axum::http::StatusCode;
+use futures_util::StreamExt;
 use serde_json::Value;
 
 use super::{PROTOCOL, client_for, kept, lock};
@@ -16,8 +20,56 @@ const HERE: &str = "";
 /// Conversations remembered. When full, all are forgotten.
 const REMEMBERED: usize = 4000;
 
+/// The largest request that is read to see its model. A larger one goes to the lead's own engine.
+pub const LARGEST: usize = 32 << 20;
+/// What the requests being read may hold together, and those of one caller.
+const TOGETHER: usize = 256 << 20;
+const EACH: usize = 64 << 20;
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Bytes held while requests are read, by caller.
+#[derive(Default)]
+struct Held {
+    all: usize,
+    by: HashMap<String, usize>,
+}
+
+struct Room<'a> {
+    held: &'a Mutex<Held>,
+    who: &'a str,
+    bytes: usize,
+}
+
+impl Room<'_> {
+    fn take(&mut self, more: usize) -> bool {
+        let mut h = lock(self.held);
+        let mine = h.by.get(self.who).copied().unwrap_or(0);
+        if self.bytes + more > LARGEST || mine + more > EACH || h.all + more > TOGETHER {
+            return false;
+        }
+        h.all += more;
+        h.by.insert(self.who.into(), mine + more);
+        self.bytes += more;
+        true
+    }
+}
+
+impl Drop for Room<'_> {
+    fn drop(&mut self) {
+        let mut h = lock(self.held);
+        h.all -= self.bytes;
+        if let Some(mine) = h.by.get_mut(self.who) {
+            *mine -= self.bytes;
+            if *mine == 0 {
+                h.by.remove(self.who);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Routes {
+    held: Mutex<Held>,
     going: Mutex<HashMap<String, usize>>,
     chats: Mutex<HashMap<u64, String>>,
 }
@@ -25,6 +77,37 @@ pub struct Routes {
 impl Routes {
     pub fn going(&self, machine: &str) -> usize {
         lock(&self.going).get(machine).copied().unwrap_or(0)
+    }
+
+    /// The whole request, so that its model can be read. The room is free again once it is here:
+    /// from then on it is only passed on.
+    pub async fn read(&self, who: &str, body: Body) -> Result<Bytes, (StatusCode, &'static str)> {
+        let mut room = Room {
+            held: &self.held,
+            who,
+            bytes: 0,
+        };
+        let reading = async {
+            let mut parts = body.into_data_stream();
+            let mut all = Vec::new();
+            while let Some(part) = parts.next().await {
+                let broke = (StatusCode::BAD_REQUEST, "The request didn't arrive whole.");
+                let part = part.map_err(|_| broke)?;
+                if !room.take(part.len()) {
+                    let full = "Too much is being sent at once. Try again.";
+                    return Err((StatusCode::PAYLOAD_TOO_LARGE, full));
+                }
+                all.extend_from_slice(&part);
+            }
+            Ok(Bytes::from(all))
+        };
+        let late = (
+            StatusCode::REQUEST_TIMEOUT,
+            "The request took too long to arrive.",
+        );
+        tokio::time::timeout(PATIENCE, reading)
+            .await
+            .map_err(|_| late)?
     }
 
     /// The one that had the conversation, else the least busy.
@@ -193,6 +276,24 @@ mod tests {
         // Its machine is gone.
         assert_eq!(r.pick(1, &all[..1]).as_deref(), Some("a"));
         assert_eq!(r.pick(3, &[]), None);
+    }
+
+    #[test]
+    fn one_caller_holds_only_so_much() {
+        let held = Mutex::new(Held::default());
+        let room = |who| Room {
+            held: &held,
+            who,
+            bytes: 0,
+        };
+        let (mut a, mut b, mut c) = (room("a"), room("a"), room("a"));
+        assert!(a.take(LARGEST));
+        assert!(!a.take(1));
+        assert!(b.take(LARGEST));
+        assert!(!c.take(1));
+        assert!(room("other").take(1));
+        drop(a);
+        assert!(c.take(1));
     }
 
     #[test]
