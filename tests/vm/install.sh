@@ -148,7 +148,9 @@ ssh_again() { # name of the serial log
 }
 check() { # stage
   echo "=== $1"
-  vm "$1"
+  # Two more network cards, each on a network of its own, to combine.
+  vm "$1" -nic user,model=virtio-net-pci,net=10.0.3.0/24,restrict=on \
+    -nic user,model=virtio-net-pci,net=10.0.4.0/24,restrict=on
   signed_in "$1"
   shot "$1"
   send "$here/check.sh" "$out/whoami.json" \

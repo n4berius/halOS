@@ -37,6 +37,7 @@ dir=${HALOS_DEV_DIR:-} temporary=
 if [ -z "$dir" ]; then dir=$(mktemp -d "${TMPDIR:-/tmp}/halos-dev.XXXXXX"); temporary=1; fi
 mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
 export FAKE_PODMAN_DIR=$dir/podman FAKE_NMCLI_FILE=$dir/network.json PATH=$here/bin:$PATH
+export HALOS_NET_DIR=$dir/net HALOS_SYS_NET=$dir/sys HALOS_PROC_BONDING=$dir/bonding
 export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=${HALOS_ENGINES_DIR:-$root/engines}
 export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
 export HALOS_GITHUB_API=$HALOS_HF_ENDPOINT/gh HALOS_GITHUB_RAW=$HALOS_HF_ENDPOINT/gh
@@ -45,6 +46,7 @@ export HALOS_ENGINE_FEED=${HALOS_ENGINE_FEED:-$HALOS_HF_ENDPOINT/none}
 # dev/bin/mount finds pretend servers here: DIR/server/folder. The name is tester, the password secret.
 export HALOS_SHARES_DIR=$dir/mounted FAKE_SHARES=${FAKE_SHARES:-$dir/shares}
 mkdir -p "$HALOS_STATE_DIR" "$HALOS_MODELS_DIR"
+"$here/bin/nmcli" --start
 
 hf='' halosd=''
 cleanup() {

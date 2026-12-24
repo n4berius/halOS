@@ -99,6 +99,7 @@ fieldset.sets { margin: 0; min-width: 0; }
 .note { padding: 12px 14px; border-radius: var(--radius-s); background: var(--acs); }
 .note.wa { background: var(--wab); color: var(--wa); }
 .note.er { background: var(--erb); color: var(--er); }
+.note > .r { margin-top: 10px; }
 .removed { border: 1px solid currentColor; }
 .fold { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .families { padding-block: 6px; }

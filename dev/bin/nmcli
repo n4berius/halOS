@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
-"""Stands in for NetworkManager's nmcli: two wired ports, whose settings are kept in $FAKE_NMCLI_FILE.
-It knows only the calls that halOS makes, and stops at every other one."""
+"""Stands in for NetworkManager's nmcli, and for what the kernel says about the ports: three wired
+ports, the second without a cable. Its state is kept in $FAKE_NMCLI_FILE and, as files the way
+/sys/class/net has them, in $HALOS_SYS_NET. It knows only the calls that halOS makes, and stops at
+every other one. `nmcli --start` writes the files and nothing else."""
 import json
 import os
+import shutil
 import sys
+import uuid
 
 FILE = os.environ["FAKE_NMCLI_FILE"]
-WIRED = "Wired connection 1"
-PROPERTIES = ["ipv4.method", "ipv4.addresses", "ipv4.gateway", "ipv4.dns"]
-AUTO = {"ipv4.method": "auto", "ipv4.addresses": "", "ipv4.gateway": "", "ipv4.dns": ""}
+SYS = os.environ["HALOS_SYS_NET"]
+# name: cable, speed in Mbit/s, hardware address
+PORTS = {
+    "enp1s0": (True, 10000, "02:00:00:00:00:01"),
+    "enp2s0": (False, None, "02:00:00:00:00:02"),
+    "enp3s0": (True, 10000, "02:00:00:00:00:03"),
+}
+PROPERTIES = {"ipv4.method": "auto", "ipv4.addresses": "", "ipv4.gateway": "", "ipv4.dns": ""}
 
 
 def stop(text, code=10):
@@ -16,58 +25,146 @@ def stop(text, code=10):
     sys.exit(code)
 
 
+def fresh():
+    c = {
+        u: {"name": f"Wired connection {i}", "type": "ethernet", "ifname": d, "saved": False, **PROPERTIES}
+        for i, (u, d) in enumerate([("wired-1", "enp1s0"), ("wired-2", "enp3s0")], 1)
+    }
+    return {"connections": c, "active": {"enp1s0": "wired-1", "enp3s0": "wired-2"}}
+
+
+def address(s, device):
+    """The address of an active device, as its connection says."""
+    c = s["connections"][s["active"][device]]
+    if c["ipv4.method"] == "manual":
+        return c["ipv4.addresses"], c["ipv4.gateway"], c["ipv4.dns"]
+    # The first port, and a bond that took its hardware address, keep what the tests connect to.
+    first = device == "enp1s0" or c.get("ethernet.cloned-mac-address") == PORTS["enp1s0"][2]
+    return ("127.0.0.1/8" if first else "127.0.0.9/8"), "127.0.0.3", "127.0.0.3"
+
+
+def master_of(s, device):
+    """The bond device that `device` is part of."""
+    u = s["active"].get(device)
+    m = u and s["connections"][u].get("master")
+    return s["connections"][m]["ifname"] if m in s["connections"] else None
+
+
+def files(s):
+    shutil.rmtree(SYS, ignore_errors=True)
+    bonds = {s["connections"][u]["ifname"]: u for u in s["active"].values() if s["connections"][u]["type"] == "bond"}
+    for name, (cable, speed, mac) in PORTS.items():
+        os.makedirs(f"{SYS}/{name}/device")
+        os.symlink("/drivers/fake", f"{SYS}/{name}/device/driver")
+        for f, v in [("carrier", "1" if cable else "0"), ("speed", speed or -1), ("address", mac)]:
+            with open(f"{SYS}/{name}/{f}", "w") as out:
+                print(v, file=out)
+        if master_of(s, name):
+            os.symlink(f"/devices/{master_of(s, name)}", f"{SYS}/{name}/master")
+    for name, u in bonds.items():
+        os.makedirs(f"{SYS}/{name}")
+        members = [p for p in PORTS if master_of(s, p) == name and PORTS[p][0]]
+        speeds = [PORTS[p][1] for p in members]
+        if not speeds:
+            speed = -1
+        elif "802.3ad" in s["connections"][u]["bond.options"]:
+            speed = sum(speeds)
+        else:
+            speed = speeds[0]
+        mac = s["connections"][u].get("ethernet.cloned-mac-address", "")
+        for f, v in [("speed", speed), ("address", mac)]:
+            with open(f"{SYS}/{name}/{f}", "w") as out:
+                print(v, file=out)
+
+
+def release(s, u):
+    """Takes a connection out of use, with the ports of a bond."""
+    for d, active in list(s["active"].items()):
+        if active == u or s["connections"][active].get("master") == u:
+            del s["active"][d]
+
+
+def activate(s, u):
+    c = s["connections"].get(u) or stop(f"{u} - no such connection profile.")
+    if c["type"] == "bond":
+        # Another profile of the same bond gives way, and its ports with it.
+        for other in [a for d, a in s["active"].items() if d == c["ifname"] and a != u]:
+            release(s, other)
+        if not any(s["connections"][a].get("master") == u for a in s["active"].values()):
+            stop("Connection activation failed: the bond has no ports.", 4)
+        s["active"][c["ifname"]] = u
+        return
+    if not PORTS[c["ifname"]][0]:
+        stop("Connection activation failed: No suitable device found for this connection.", 4)
+    s["active"][c["ifname"]] = u
+    if c.get("master"):
+        activate(s, c["master"])
+
+
 def main(a):
     try:
         with open(FILE) as f:
             s = json.load(f)
     except FileNotFoundError:
-        s = {"connections": {WIRED: dict(AUTO)}, "up": WIRED}
-    known = s["connections"]
+        s = fresh()
+    if a == ["--start"]:
+        return files(s)
+    known, active = s["connections"], s["active"]
     changed = False
     if a == ["-t", "-f", "DEVICE,TYPE", "device"]:
-        print("enp1s0:ethernet\nenp2s0:ethernet\nlo:loopback\nwlp3s0:wifi")
+        for d in PORTS:
+            print(f"{d}:ethernet")
+        for d, u in active.items():
+            if known[u]["type"] == "bond":
+                print(f"{d}:bond")
+        print("lo:loopback\nwlp4s0:wifi")
+    elif a == ["-t", "-f", "UUID,TYPE,DEVICE,NAME", "connection", "show"]:
+        for u, c in known.items():
+            device = next((d for d, x in active.items() if x == u), "")
+            kind = "bond" if c["type"] == "bond" else "802-3-ethernet"
+            print(f"{u}:{kind}:{device}:{c['name']}")
     elif a[:2] == ["-t", "-f"] and a[3:5] == ["device", "show"]:
-        if a[5] != "enp1s0":
-            print("GENERAL.STATE:20 (unavailable)\nGENERAL.CONNECTION:\nIP4.GATEWAY:")
-            return
-        c = known[s["up"]]
-        auto = c["ipv4.method"] == "auto"
-        print("GENERAL.STATE:100 (connected)\nGENERAL.CONNECTION:" + s["up"])
-        print("IP4.ADDRESS[1]:" + ("127.0.0.1/8" if auto else c["ipv4.addresses"]))
-        print("IP4.GATEWAY:" + ("127.0.0.3" if auto else c["ipv4.gateway"]))
-        print("IP4.DNS[1]:" + ("127.0.0.3" if auto else c["ipv4.dns"]))
+        d = a[5]
+        if d not in active:
+            print("GENERAL.STATE:20 (unavailable)\nIP4.GATEWAY:")
+        elif known[active[d]].get("master"):
+            print("GENERAL.STATE:100 (connected)\nIP4.GATEWAY:")
+        else:
+            ip, gateway, dns = address(s, d)
+            print(f"GENERAL.STATE:100 (connected)\nIP4.ADDRESS[1]:{ip}\nIP4.GATEWAY:{gateway}\nIP4.DNS[1]:{dns}")
     elif a[0] == "-g" and a[2:4] == ["connection", "show"]:
         if a[4] not in known:
             stop(f"{a[4]} - no such connection profile.")
-        for p in a[1].split(","):
-            print(known[a[4]][p])
-    elif a[:2] == ["connection", "show"]:
-        if a[2] not in known:
-            stop(f"{a[2]} - no such connection profile.")
-    elif a[:2] == ["connection", "add"]:
-        known[a[a.index("con-name") + 1]] = dict(AUTO)
+        print(known[a[4]][a[1]])
+    elif a[:4] == ["connection", "add", "save", "no"]:
+        new = dict(zip(a[4::2], a[5::2]))
+        new["name"] = new.pop("con-name")
+        new["saved"] = False
+        u = str(uuid.uuid4())
+        known[u] = {**PROPERTIES, **new}
         changed = True
-    elif a[:2] == ["connection", "modify"]:
-        new = dict(zip(a[3::2], a[4::2]))
-        if set(new) != set(PROPERTIES):
-            stop(f"unexpected properties: {new}")
-        known[a[2]].update(new)
+        print(f"Connection '{new['name']}' ({u}) successfully added.")
+    elif a[:2] == ["connection", "modify"] and a[3:] == ["connection.autoconnect-priority", "10"]:
+        known[a[2]]["saved"] = True
         changed = True
     elif a[:2] == ["connection", "delete"]:
+        if a[2] not in known:
+            stop(f"unknown connection '{a[2]}'.")
+        release(s, a[2])
         del known[a[2]]
-        if s["up"] == a[2]:
-            s["up"] = WIRED
         changed = True
-    elif a[:2] == ["--wait", "30"] and a[2:4] == ["connection", "up"]:
-        if a[4] == "halos-enp2s0":
-            stop("Connection activation failed: No suitable device found for this connection.", 4)
-        s["up"] = a[4]
+    elif a[:2] == ["connection", "down"]:
+        release(s, a[2])
+        changed = True
+    elif a[:2] == ["--wait", "45"] and a[2:4] == ["connection", "up"]:
+        activate(s, a[4])
         changed = True
     else:
         stop(f"the stand-in doesn't know: {a}", 2)
     # A call that only looks must not write: it could put back what a change just replaced.
     if not changed:
         return
+    files(s)
     # In one step: another call may be reading it.
     with open(f"{FILE}.{os.getpid()}", "w") as f:
         json.dump(s, f)

@@ -7,7 +7,8 @@ use anyhow::{Result, bail, ensure};
 
 use crate::admin;
 use crate::live::{self, JobState};
-use crate::network::{self, Settings};
+use crate::network::{self, Change, Settings};
+use crate::system::random_hex;
 use crate::system::{ADMIN, run};
 use crate::vault::{self, State};
 
@@ -258,15 +259,50 @@ fn in_browser() -> Result<Option<()>> {
 const NOTHING: &str = "Nothing was changed.";
 
 fn network() -> Result<String> {
-    let ports = network::ports()?;
-    ensure!(!ports.is_empty(), "no wired network port was found");
-    println!();
-    for (i, p) in ports.iter().enumerate() {
-        println!("  {}  {p}", i + 1);
+    if let Some(p) = network::pending() {
+        println!("\n  Someone is trying new network settings from the web page.");
+        println!("\n  1  Keep them");
+        println!("  2  Go back to the old ones");
+        return Ok(match ask("  Which one? ")?.as_deref() {
+            Some("1") if network::keep(&p.code)? => "The new settings are kept.".into(),
+            Some("2") if network::undo(&p.code)? => "The old settings are back.".into(),
+            _ => NOTHING.into(),
+        });
     }
-    let Some(port) = ask("  Which port? ")?
-        .and_then(|n| n.parse::<usize>().ok())
-        .and_then(|n| ports.get(n.wrapping_sub(1)))
+    let all = network::overview()?;
+    ensure!(!all.ports.is_empty(), "no wired network port was found");
+    println!();
+    // What can have an address: the bonds, and the ports that aren't part of one.
+    let mut devices = Vec::new();
+    for p in &all.ports {
+        let link = match (p.cable, p.speed) {
+            (false, _) => "no cable".to_owned(),
+            (true, Some(s)) => speed(s),
+            (true, None) => "connected".to_owned(),
+        };
+        match &p.bond {
+            Some(b) => println!("     {}: {link}, part of {b}", p.name),
+            None => {
+                devices.push(&p.name);
+                println!("  {}  {}: {link} {}", devices.len(), p.name, p.ip.address);
+            }
+        }
+    }
+    for b in &all.bonds {
+        devices.push(&b.name);
+        let ports = b.ports.join(" and ");
+        println!("  {}  {} ({ports}) {}", devices.len(), b.name, b.ip.address);
+    }
+    println!("  r  Reset: no combined ports, and every address from your router");
+    let typed = ask("  Which one? ")?.unwrap_or_default();
+    if typed == "r" {
+        network::reset()?;
+        return Ok("The network is reset.".into());
+    }
+    let Some(device) = typed
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| devices.get(n.wrapping_sub(1)))
     else {
         return Ok(NOTHING.into());
     };
@@ -276,14 +312,30 @@ fn network() -> Result<String> {
         Some("1") => Settings::automatic(),
         Some("2") => {
             let address = ask("  Address, such as 192.168.1.20/24: ")?.unwrap_or_default();
-            let gateway = ask("  Router, such as 192.168.1.1: ")?.unwrap_or_default();
+            let gateway = ask("  Router, such as 192.168.1.1 (Enter: none): ")?.unwrap_or_default();
             let dns = ask("  DNS server (Enter: same as the router): ")?.unwrap_or_default();
             Settings::fixed(&address, &gateway, &dns)?
         }
         _ => return Ok(NOTHING.into()),
     };
-    network::apply(port, &settings)?;
-    Ok(format!("{port} is set up."))
+    // At the machine there is nobody to lock out, so it is kept at once.
+    let code = random_hex(16)?;
+    let change = Change::Address {
+        device: (*device).clone(),
+        settings,
+    };
+    network::begin(&change, &code)?;
+    network::keep(&code)?;
+    Ok(format!("{device} is set up."))
+}
+
+/// 2500 Mbit/s is 2.5 Gbit/s.
+fn speed(mbit: u32) -> String {
+    if mbit < 1000 {
+        format!("{mbit} Mbit/s")
+    } else {
+        format!("{} Gbit/s", f64::from(mbit) / 1000.0)
+    }
 }
 
 fn password() -> Result<String> {

@@ -139,6 +139,9 @@ fn routes(app: Shared) -> Router {
         .route("/mail", get(mail::get).put(mail::set).delete(mail::off))
         .route("/mail/test", post(mail::send_test))
         .route("/network", get(network::get).put(network::set))
+        .route("/network/bond", post(network::combine))
+        .route("/network/split", post(network::split))
+        .route("/network/undo", post(network::undo))
         .route("/network/keep/{code}", post(network::keep))
         .route("/ssh", get(ssh::get).put(ssh::set))
         .route("/live", get(live::get))
@@ -354,6 +357,9 @@ async fn main() -> Result<()> {
         }
     })
     .await?;
+    // Not waited for: bringing the old network settings back can take a while.
+    let start = app.clone();
+    std::thread::spawn(move || network::at_start(&start));
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
         updates::due(a);

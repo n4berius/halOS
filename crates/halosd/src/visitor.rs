@@ -13,13 +13,17 @@ pub struct Visitor {
     pub near: bool,
     /// Its address. One home shares the first half of an IPv6 address, so that half stands for it.
     pub from: IpAddr,
+    /// The address of this machine that was asked.
+    pub at: Option<IpAddr>,
 }
 
 impl Visitor {
     pub fn new(from: SocketAddr, to: io::Result<SocketAddr>) -> Visitor {
+        let at = to.ok().map(|a| a.ip());
         Visitor {
-            near: is_near(from.ip(), to.ok().map(|a| a.ip())),
+            near: is_near(from.ip(), at),
             from: network(from.ip()),
+            at,
         }
     }
 }

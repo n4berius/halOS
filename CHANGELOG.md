@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.2
+
+- Several network ports: System, Network shows each port with its speed. Combine ports so that one cable may fail, or for more total speed with a switch that supports LACP, and take them apart again. A port can have a fixed address without a router, for a cable straight to another machine.
+- Every change of the network, also to an automatic address, goes back by itself unless you keep it within two minutes, or if the machine restarts first. The menu on the display can keep it, go back, or reset the network.
+
 ## 0.0.10
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
