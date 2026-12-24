@@ -288,6 +288,47 @@ def iommu(a):
     wait("the restart at that time", lambda: not get()["off"], 10)
 
 
+def restored_engines(a, dir_):
+    step("A restored backup brings an engine file only with its maker's approval")
+    engines = os.path.join(dir_, "state", "engines")
+    file, sig = os.path.join(engines, "halogen.json"), os.path.join(engines, "halogen.json.sig")
+    row = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
+    idle = lambda version: lambda: (u := row())["version"] == version and not u["busy"] and not u["message"] and u
+    old = row()["version"]
+    a.api("POST", "/updates/halogen/install", {})
+    wait("the new version", idle("99.1.0"), 30)
+    with open(file) as f, open(sig) as g:
+        new, approval = f.read(), g.read()
+    check(json.loads(new)["version"] == "99.1.0" and json.loads(approval)["signature"], "the approval should be kept beside the engine file")
+    users = [u["name"] for u in a.api("GET", "/users")]
+    with_approval = a.api("POST", "/backup", {"password": "backup password"})
+    # As a machine that updated its engine before halOS kept approvals, and one with a file nobody approved.
+    os.remove(sig)
+    other = {**json.loads(new), "id": "notapproved", "name": "Not approved", "image": "registry.example.org/some/engine@sha256:" + "0" * 64}
+    with open(os.path.join(engines, "notapproved.json"), "w") as f:
+        json.dump(other, f)
+    ids = lambda: [u["id"] for u in a.api("GET", "/updates")["items"]]
+    wait("the other engine", lambda: "notapproved" in ids(), 10)
+    without = a.api("POST", "/backup", {"password": "backup password"})
+    os.remove(os.path.join(engines, "notapproved.json"))
+    wait("the other engine to go", lambda: "notapproved" not in ids(), 10)
+    a.api("POST", "/updates/check")
+    check(os.path.exists(sig) and json.load(open(sig))["text"] == json.loads(approval)["text"], "the approval that was missing should be fetched again")
+    a.api("POST", "/updates/halogen/back")
+    wait("the old version", idle(old), 30)
+    a.api("POST", "/users", {"name": "later", "password": "long enough", "role": "user"})
+    r = a.api("POST", "/backup/restore", {"password": "backup password", "file": without})
+    check(sorted((e["id"], e["version"]) for e in r["skipped_engines"]) == [("halogen", "99.1.0"), ("notapproved", "99.1.0")], f"both should be left out: {r}")
+    check(not os.path.exists(os.path.join(engines, "notapproved.json")) and "notapproved" not in ids(), "an engine file without an approval was written")
+    check(json.load(open(file))["version"] == old, "the engine file here should stay")
+    check([u["name"] for u in a.api("GET", "/users")] == users, "the users should be as in the backup")
+    wait("the engine as it was", idle(old), 30)
+    r = a.api("POST", "/backup/restore", {"password": "backup password", "file": with_approval})
+    check(r["skipped_engines"] == [], f"an approved engine file should come back: {r}")
+    check(open(file).read() == new and open(sig).read() == approval, "the engine file and its approval should be back")
+    wait("the newer engine", idle("99.1.0"), 30)
+
+
 def main():
     code, run = 1, None
     with tempfile.TemporaryDirectory() as d:
@@ -312,6 +353,7 @@ def main():
             iommu(a)
             address(a, run.base)
             mail(a, trusted, stranger)
+            restored_engines(a, os.path.join(d, "halos"))
             print("Every step passed.")
             code = 0
         except Failed as e:

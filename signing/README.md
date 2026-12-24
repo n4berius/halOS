@@ -81,7 +81,7 @@ sudo halos update apply
 ## What is checked where
 
 - **halOS:** `/etc/containers/policy.json` asks for a signature on `ghcr.io/n4berius/halos`, and bootc refuses to download anything else. `halos update` refuses a version that isn't newer. An install from the network checks the image too.
-- **Engines:** halosd checks the approval of a newer engine file. The file names the engine's image by its hash.
+- **Engines:** halosd checks the approval of a newer engine file, and keeps it beside the file. The file names the engine's image by its hash. A settings backup carries both, and a restore takes an engine file only with an approval that fits it.
 - **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet. Replacing the public ones waits for the maker's approval.
 - **The Release workflow** takes the image from what the Image or Patch run wrote down when it published it, and stops if the run's tag names another image by then.
 

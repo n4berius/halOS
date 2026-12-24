@@ -105,22 +105,28 @@ function Save({ name, close }: { name: string; close: () => void }) {
   )
 }
 
+/** An engine version of a backup that wasn't put back. */
+interface SkippedEngine { id: string; name: string; version: string }
+
 function Restore({ close }: { close: () => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
   const [missing, setMissing] = useState<MissingModel[] | null>(null)
+  const [skipped, setSkipped] = useState<SkippedEngine[]>([])
   const run = async () => {
     let content: unknown
     try { content = JSON.parse(await file!.text()) } catch { throw new Error('That isn’t a halOS backup file.') }
-    const r = await post<{ missing: MissingModel[] }>('/backup/restore', { password, file: content })
+    const r = await post<{ missing: MissingModel[]; skipped_engines?: SkippedEngine[] }>('/backup/restore', { password, file: content })
     await refresh()
-    if (r.missing.length) return setMissing(r.missing)
+    setSkipped(r.skipped_engines ?? [])
+    if (r.missing.length || r.skipped_engines?.length) return setMissing(r.missing)
     close()
     say('Settings restored')
   }
   if (missing) return (
     <Dialog title="Settings restored" close={close}>
-      <p class="mut">These models are not on this machine. Download the ones you want to use again.</p>
+      {skipped.length > 0 && <p class="mut">{skipped.map((e) => `${e.name} ${e.version}`).join(', ')} from the backup was left out: the backup doesn’t show that halOS’s maker approved {skipped.length > 1 ? 'these engine versions' : 'this engine version'}. This machine keeps the version it has. Look for a newer one under Updates.</p>}
+      {missing.length > 0 && <p class="mut">These models are not on this machine. Download the ones you want to use again.</p>}
       <div class="rows">{missing.map((m) => <Missing key={m.id} {...m} />)}</div>
       <div class="r end"><button type="button" class="b p" onClick={close}>Done</button></div>
     </Dialog>

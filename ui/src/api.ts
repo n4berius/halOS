@@ -253,7 +253,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 
 // ---- Settings backup (admin) ----
 // POST /api/backup {password} -> the file, as JSON
-// POST /api/backup/restore {password, file} -> {missing: MissingModel[]}   models to get with /models/download {catalog: id}
+// POST /api/backup/restore {password, file} -> {missing: MissingModel[], skipped_engines: {id, name, version}[]}   models to get with /models/download {catalog: id}; engine versions left out because the backup has no approval for them
 
 // GET  /api/recovery-key -> {made: boolean | null}   null: this machine has no encrypted settings (admin)
 // POST /api/recovery-key -> {key}                    shown once; an earlier key stops working

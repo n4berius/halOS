@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use argon2::Argon2;
@@ -14,13 +15,13 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use halos::config::Config;
 use halos::engine::{Engine, Model};
 use halos::run::{added_models, save_added_models};
-use halos::system::{hex, random_hex, write_file};
+use halos::system::{hex, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::{Admin, Kept};
-use crate::{Body, Shared, engines, https, models};
+use crate::{Body, Shared, engines, https, models, updates};
 
 /// Goes up when an older halOS couldn't read the file any more.
 const FORMAT: u32 = 1;
@@ -43,6 +44,10 @@ struct Content {
     models: BTreeMap<String, Vec<Model>>,
     /// Engine files that are newer than halOS's own, or that the user brought.
     engines: BTreeMap<String, String>,
+    /// The approval of each of those files by halOS's maker, by engine. Backups from before 0.0.9
+    /// have none.
+    #[serde(default)]
+    approvals: BTreeMap<String, String>,
     #[serde(default)]
     https: Option<https::Saved>,
     #[serde(default)]
@@ -106,12 +111,15 @@ fn open(s: &Sealed, password: &str) -> Result<Content> {
 }
 
 fn collect(app: &App) -> Answer<Content> {
-    let mut engines = BTreeMap::new();
+    let (mut engines, mut approvals) = (BTreeMap::new(), BTreeMap::new());
     if let Ok(files) = fs::read_dir(app.env.secure.join("engines")) {
         for f in files.flatten() {
             if let Ok(text) = fs::read_to_string(f.path())
                 && let Ok(e) = Engine::parse(&text)
             {
+                if let Ok(a) = fs::read_to_string(updates::beside(&f.path())) {
+                    approvals.insert(e.id.clone(), a);
+                }
                 engines.insert(e.id, text);
             }
         }
@@ -127,37 +135,81 @@ fn collect(app: &App) -> Answer<Content> {
         web: app.web(|w| w.to_keep())?,
         models,
         engines,
+        approvals,
         https: https::read(app)?,
         usage: Some(crate::usage::to_keep(app)?),
     })
 }
 
-/// Puts the settings back. Returns the models they need that aren't on this machine.
-fn put_back(app: &Shared, c: Content) -> Answer<Value> {
-    // Everything is read before anything changes.
-    let mut files = Vec::new();
+/// The backup's engine files that go on this machine, and the ones that don't.
+#[derive(Default)]
+struct EngineFiles<'a> {
+    taken: Vec<(Engine, &'a str)>,
+    skipped: Vec<Engine>,
+}
+
+/// Sorts the backup's engine files. One goes on this machine only with its approval by halOS's
+/// maker: an engine file says which program runs here, so the password of the backup isn't
+/// enough for it.
+fn engine_files<'a>(
+    c: &'a Content,
+    here: &[Arc<Engine>],
+    approved: impl Fn(&str, &str) -> bool,
+) -> Result<EngineFiles<'a>> {
+    let mut files = EngineFiles::default();
     for text in c.engines.values() {
-        let e = Engine::parse(text).map_err(bad)?;
+        let e = Engine::parse(text)?;
         // An engine that is newer here stays.
-        if app
-            .engine(&e.id)
-            .is_ok_and(|here| !halos::update::newer(&e.version, &here.version))
+        if here
+            .iter()
+            .any(|h| h.id == e.id && !halos::update::newer(&e.version, &h.version))
         {
             continue;
         }
-        files.push((format!("{}.json", e.id), text));
+        match c.approvals.get(&e.id) {
+            Some(a) if approved(text, a) => files.taken.push((e, text.as_str())),
+            _ => files.skipped.push(e),
+        }
     }
+    Ok(files)
+}
+
+/// The engine to start after a restore: the backup's, or the one that ran here if this machine
+/// doesn't have the backup's.
+fn engine_to_start(
+    wanted: Option<String>,
+    before: Option<String>,
+    here: &[Arc<Engine>],
+) -> Option<String> {
+    let known = |id: &String| here.iter().any(|e| e.id == *id);
+    match wanted {
+        Some(id) if !known(&id) => before.filter(known),
+        other => other,
+    }
+}
+
+/// Puts the settings back. Returns the models they need that aren't on this machine, and the
+/// engine versions that were left out.
+fn put_back(app: &Shared, c: Content) -> Answer<Value> {
+    // Everything is read before anything changes.
+    let files = engine_files(&c, &app.engines(), updates::is_approved).map_err(bad)?;
+    let skipped: Vec<_> = files
+        .skipped
+        .iter()
+        .map(|e| json!({ "id": e.id, "name": e.name, "version": e.version }))
+        .collect();
     for e in app.engines() {
         for m in c.models.get(&e.id).into_iter().flatten() {
             m.check(&e).map_err(bad)?;
         }
     }
-    if let Some(active) = app.config()?.active {
-        engines::stop_now(app, &active)?;
+    let before = app.config()?.active;
+    if let Some(active) = &before {
+        engines::stop_now(app, active)?;
     }
-    for (name, text) in files {
-        let to = app.env.secure.join("engines").join(name);
-        write_file(&to, text.as_bytes(), 0o644)?;
+    for (e, text) in &files.taken {
+        let approval = c.approvals.get(&e.id).map(String::as_str);
+        updates::write_with_approval(&updates::added_file(app, &e.id), text, approval)?;
     }
     for e in app.engines() {
         let Some(from_file) = c.models.get(&e.id) else {
@@ -175,7 +227,7 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
 
     let mut conf = c.config;
     let mut missing: BTreeMap<String, Model> = BTreeMap::new();
-    let mut start = conf.active.take();
+    let mut start = engine_to_start(conf.active.take(), before, &app.engines());
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
         let mut wanted: Vec<&str> = choice.npu_models.iter().map(String::as_str).collect();
@@ -225,7 +277,7 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
             json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed })
         })
         .collect();
-    Ok(json!({ "missing": missing }))
+    Ok(json!({ "missing": missing, "skipped_engines": skipped }))
 }
 
 #[derive(Deserialize)]
@@ -281,6 +333,116 @@ pub async fn restore(
 mod tests {
     use super::*;
 
+    fn content(engines: &[(&str, &str)], approvals: &[(&str, &str)]) -> Content {
+        let map = |all: &[(&str, &str)]| {
+            all.iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        Content {
+            config: Config::default(),
+            web: Default::default(),
+            models: BTreeMap::new(),
+            engines: map(engines),
+            approvals: map(approvals),
+            https: None,
+            usage: None,
+        }
+    }
+
+    /// The engine file of this repository as another engine or version.
+    fn engine_file(id: &str, version: &str) -> String {
+        let text = include_str!("../../../engines/halogen.json");
+        let here = Engine::parse(text).unwrap();
+        let text = text.replacen(
+            &format!("\"{}\"", here.version),
+            &format!("\"{version}\""),
+            1,
+        );
+        text.replacen("\"halogen\"", &format!("\"{id}\""), 1)
+    }
+
+    #[test]
+    fn a_restore_takes_only_engine_files_with_their_approval() {
+        let here = [Arc::new(
+            Engine::parse(&engine_file("halogen", "1.0.0")).unwrap(),
+        )];
+        let (newer, other, older) = (
+            engine_file("halogen", "1.0.1"),
+            engine_file("notapproved", "1.0.0"),
+            engine_file("halogen", "0.9.0"),
+        );
+        // Stands for the maker's key: an approval is the file's length here.
+        let approved = |file: &str, approval: &str| approval == file.len().to_string();
+        let right = newer.len().to_string();
+        let ids = |c: &Content| {
+            let files = engine_files(c, &here, approved).unwrap();
+            let id = |e: &Engine| e.id.clone();
+            (
+                files.taken.iter().map(|f| id(&f.0)).collect::<Vec<_>>(),
+                files.skipped.iter().map(id).collect::<Vec<_>>(),
+            )
+        };
+        let none: Vec<String> = vec![];
+        // A backup from before approvals were kept, and one whose file was changed afterwards.
+        let old = content(&[("halogen", &newer), ("notapproved", &other)], &[]);
+        assert_eq!(
+            ids(&old),
+            (none.clone(), vec!["halogen".into(), "notapproved".into()])
+        );
+        let changed = newer.replacen("ghcr.io", "example.org", 1);
+        assert_ne!(changed.len(), newer.len());
+        let c = content(&[("halogen", &changed)], &[("halogen", &right)]);
+        assert_eq!(ids(&c), (none.clone(), vec!["halogen".into()]));
+        // An approval of one engine's file doesn't count for another's.
+        let c = content(
+            &[("notapproved", &other)],
+            &[("halogen", &other.len().to_string())],
+        );
+        assert_eq!(ids(&c), (none.clone(), vec!["notapproved".into()]));
+        let c = content(&[("halogen", &newer)], &[("halogen", &right)]);
+        assert_eq!(ids(&c), (vec!["halogen".to_owned()], none.clone()));
+        // The real check, with an approval that halOS's key gave to another file.
+        let key = [include_str!("../testdata/key.pem").to_owned()];
+        let (file, approval) = (
+            include_str!("../testdata/engine.json"),
+            include_str!("../testdata/engine.json.sig"),
+        );
+        let real = |f: &str, a: &str| updates::approved(&key, f, a).is_ok();
+        assert!(real(file, approval) && !real(&newer, approval));
+        let c = content(&[("halogen", &newer)], &[("halogen", approval)]);
+        assert!(engine_files(&c, &here, real).unwrap().taken.is_empty());
+        // What this machine has already, or has newer, is neither written nor reported.
+        let c = content(&[("halogen", &older)], &[]);
+        assert_eq!(ids(&c), (none.clone(), none.clone()));
+        let c = content(&[("halogen", "not an engine file")], &[]);
+        assert!(engine_files(&c, &here, approved).is_err());
+    }
+
+    #[test]
+    fn the_engine_that_ran_here_stays_when_the_backup_names_one_that_is_not_here() {
+        let here = [Arc::new(
+            Engine::parse(&engine_file("halogen", "1.0.0")).unwrap(),
+        )];
+        let some = |id: &str| Some(id.to_owned());
+        let start = |wanted, before| engine_to_start(wanted, before, &here);
+        assert_eq!(start(some("notapproved"), some("halogen")), some("halogen"));
+        assert_eq!(start(some("notapproved"), some("gone")), None);
+        assert_eq!(start(some("notapproved"), None), None);
+        assert_eq!(start(some("halogen"), None), some("halogen"));
+        // An engine that was stopped when the backup was made stays stopped.
+        assert_eq!(start(None, some("halogen")), None);
+    }
+
+    #[test]
+    fn a_backup_from_before_approvals_still_opens() {
+        let mut old =
+            serde_json::to_value(content(&[("halogen", "{}")], &[("halogen", "x")])).unwrap();
+        old.as_object_mut().unwrap().remove("approvals").unwrap();
+        let c: Content = serde_json::from_value(old).unwrap();
+        assert!(c.approvals.is_empty() && c.engines.len() == 1);
+    }
+
     #[test]
     fn only_the_password_opens_a_backup_and_a_changed_file_never_does() {
         let content = Content {
@@ -291,6 +453,7 @@ mod tests {
             web: Default::default(),
             models: BTreeMap::new(),
             engines: BTreeMap::new(),
+            approvals: BTreeMap::new(),
             https: None,
             usage: None,
         };

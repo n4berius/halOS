@@ -32,7 +32,7 @@ const HALOS: &str = "halos";
 #[derive(Default)]
 pub struct Updates {
     /// Newer engine files found at the last look, by engine.
-    found: Mutex<BTreeMap<String, String>>,
+    found: Mutex<BTreeMap<String, Offer>>,
     /// What is going on or went wrong, by engine or "halos".
     busy: Mutex<BTreeMap<String, (bool, String)>>,
     checked: Mutex<Option<u64>>,
@@ -41,6 +41,14 @@ pub struct Updates {
     /// While developing there is no systemd to wait for the time.
     later: Mutex<BTreeMap<String, u64>>,
     pretend_downloaded: Mutex<bool>,
+}
+
+/// An engine file and its maker's approval. One that was on this machine before halOS kept
+/// approvals has none.
+#[derive(Clone)]
+struct Offer {
+    text: String,
+    approval: Option<String>,
 }
 
 /// Whether `new` is `here` with security fixes only. Such a version has a fourth number.
@@ -99,7 +107,7 @@ struct Approved {
 }
 
 /// Checks that halOS's maker approved exactly this engine file. It says which program runs here.
-fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
+pub(crate) fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
     let a: Approval = serde_json::from_str(approval)?;
     let bytes = a.signature.as_bytes();
     let signature = bytes
@@ -131,6 +139,18 @@ fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether halOS's maker approved exactly this engine file, by the keys of this machine.
+pub fn is_approved(file: &str, approval: &str) -> bool {
+    approved(&keys(), file, approval).is_ok()
+}
+
+/// The approval kept beside an engine file.
+pub fn beside(file: &std::path::Path) -> std::path::PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".sig");
+    name.into()
+}
+
 /// Asks for newer versions of everything.
 pub fn look(app: &Shared) -> Result<()> {
     let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
@@ -151,17 +171,28 @@ pub fn look(app: &Shared) -> Result<()> {
                 let new = Engine::parse(&t).ok();
                 let mut found = lock(&app.updates.found);
                 found.remove(&e.id);
-                if !new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
-                    continue;
-                }
                 drop(found);
                 // The file can be there before its approval, so this is no error for the user.
-                let checked = read(format!("{address}.sig"))
-                    .map_err(anyhow::Error::from)
-                    .and_then(|a| approved(&keys, &t, &a));
-                match checked {
-                    Ok(()) => {
-                        lock(&app.updates.found).insert(e.id.clone(), t);
+                let checked = || -> Result<String> {
+                    let a = read(format!("{address}.sig"))?;
+                    approved(&keys, &t, &a).map(|()| a)
+                };
+                if !new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
+                    if let Some(file) = lacks_approval(app, &e.id, &t)
+                        && let Ok(a) = checked()
+                        && let Err(err) = write_file(&beside(&file), a.as_bytes(), 0o644)
+                    {
+                        eprintln!("halosd: {err:#}");
+                    }
+                    continue;
+                }
+                match checked() {
+                    Ok(a) => {
+                        let offer = Offer {
+                            text: t,
+                            approval: Some(a),
+                        };
+                        lock(&app.updates.found).insert(e.id.clone(), offer);
                     }
                     Err(err) => eprintln!("halosd: a newer {} isn't offered: {err:#}", e.id),
                 }
@@ -193,7 +224,7 @@ pub fn news(app: &App) -> Vec<(String, String, String)> {
         .chain(
             found
                 .values()
-                .filter_map(|t| Engine::parse(t).ok())
+                .filter_map(|o| Engine::parse(&o.text).ok())
                 .map(|e| (e.id, e.name, e.version)),
         )
         .collect()
@@ -297,7 +328,7 @@ fn list(app: &App) -> Value {
                 .map(|(p, _)| p.version)
                 .filter(|p| newer(&e.version, p))
         );
-        if let Some(n) = found.get(&e.id).and_then(|t| Engine::parse(t).ok())
+        if let Some(n) = found.get(&e.id).and_then(|o| Engine::parse(&o.text).ok())
             && newer(&n.version, &e.version)
         {
             r["available"] = json!(n.version);
@@ -312,36 +343,68 @@ fn list(app: &App) -> Value {
 }
 
 fn download_engine(app: &Shared, id: &str) -> Result<()> {
-    let text = lock(&app.updates.found)
+    let new = lock(&app.updates.found)
         .get(id)
         .cloned()
         .context("there is nothing newer to download")?;
-    let new = Engine::parse(&text)?;
-    fits(app, &new)?;
-    engines::pull(app, &new, &AtomicBool::new(false))?;
-    if let Some(old) = file_text(app, id) {
+    let engine = Engine::parse(&new.text)?;
+    fits(app, &engine)?;
+    engines::pull(app, &engine, &AtomicBool::new(false))?;
+    if let Some(old) = file_in_use(app, id) {
         std::fs::create_dir_all(app.env.secure.join("engines/previous"))?;
-        write_file(&previous_file(app, id), old.as_bytes(), 0o644)?;
+        write_with_approval(&previous_file(app, id), &old.text, old.approval.as_deref())?;
     }
-    use_file(app, id, &text)?;
+    use_file(app, id, &new)?;
     lock(&app.updates.found).remove(id);
     Ok(())
 }
 
-fn use_file(app: &App, id: &str, text: &str) -> Result<()> {
-    let file = app.env.secure.join("engines").join(format!("{id}.json"));
-    write_file(&file, text.as_bytes(), 0o644)
+/// Writes an engine file with its approval beside it, so that a backup can show later that halOS's
+/// maker approved the file. An approval of another file doesn't stay.
+pub fn write_with_approval(
+    file: &std::path::Path,
+    text: &str,
+    approval: Option<&str>,
+) -> Result<()> {
+    let sig = beside(file);
+    let _ = std::fs::remove_file(&sig);
+    write_file(file, text.as_bytes(), 0o644)?;
+    match approval {
+        Some(a) => write_file(&sig, a.as_bytes(), 0o644),
+        None => Ok(()),
+    }
 }
 
-/// The engine file in use, as it is on the disk.
-fn file_text(app: &App, id: &str) -> Option<String> {
+/// Where an engine file that came after the system image is.
+pub fn added_file(app: &App, id: &str) -> std::path::PathBuf {
+    app.env.secure.join("engines").join(format!("{id}.json"))
+}
+
+fn use_file(app: &App, id: &str, new: &Offer) -> Result<()> {
+    write_with_approval(&added_file(app, id), &new.text, new.approval.as_deref())
+}
+
+/// The engine file in use, as it is on the disk, with the approval beside it.
+fn file_in_use(app: &App, id: &str) -> Option<Offer> {
     app.env
         .engine_dirs
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
         .flat_map(|d| d.flatten())
-        .filter_map(|f| std::fs::read_to_string(f.path()).ok())
-        .find(|t| Engine::parse(t).is_ok_and(|e| e.id == id))
+        .filter_map(|f| Some((std::fs::read_to_string(f.path()).ok()?, f.path())))
+        .find(|(t, _)| Engine::parse(t).is_ok_and(|e| e.id == id))
+        .map(|(text, file)| Offer {
+            text,
+            approval: std::fs::read_to_string(beside(&file)).ok(),
+        })
+}
+
+/// The file of an engine that was updated before halOS kept approvals, if it is `text`. Then the
+/// approval can still be fetched.
+fn lacks_approval(app: &App, id: &str, text: &str) -> Option<std::path::PathBuf> {
+    let file = added_file(app, id);
+    let same = std::fs::read_to_string(&file).is_ok_and(|here| here == text);
+    (same && !beside(&file).exists()).then_some(file)
 }
 
 fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
@@ -352,23 +415,26 @@ fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
 }
 
 /// The version before the last update.
-fn previous(app: &App, id: &str) -> Option<(Engine, String)> {
-    let text = std::fs::read_to_string(previous_file(app, id)).ok()?;
-    Some((Engine::parse(&text).ok()?, text))
+fn previous(app: &App, id: &str) -> Option<(Engine, Offer)> {
+    let file = previous_file(app, id);
+    let text = std::fs::read_to_string(&file).ok()?;
+    let approval = std::fs::read_to_string(beside(&file)).ok();
+    Some((Engine::parse(&text).ok()?, Offer { text, approval }))
 }
 
 fn engine_back(app: &Shared, id: &str) -> Result<()> {
-    let (old, text) = previous(app, id).context("there is no earlier version on this machine")?;
+    let (old, file) = previous(app, id).context("there is no earlier version on this machine")?;
     fits(app, &old)?;
     // It is mostly still here, so this works without the internet too.
     if !engines::has_image(app, &old) {
         engines::pull(app, &old, &AtomicBool::new(false))?;
     }
-    let newer_text = file_text(app, id);
-    use_file(app, id, &text)?;
+    let newer_file = file_in_use(app, id);
+    use_file(app, id, &file)?;
     std::fs::remove_file(previous_file(app, id))?;
-    if let Some(t) = newer_text {
-        lock(&app.updates.found).insert(id.into(), t);
+    let _ = std::fs::remove_file(beside(&previous_file(app, id)));
+    if let Some(f) = newer_file {
+        lock(&app.updates.found).insert(id.into(), f);
     }
     restart(app, id, None)
 }
@@ -690,6 +756,23 @@ mod tests {
         assert!(!is_patch("0.0.7.1", "0.0.6") && !is_patch("0.0.8", "0.0.7"));
         assert!(!is_patch("0.0.7.1", "0.0.7.1") && !is_patch("0.0.7.1", "0.0.7.2"));
         assert!(newer("0.0.8", "0.0.7.3") && newer("0.0.7.10", "0.0.7.9"));
+    }
+
+    #[test]
+    fn an_approval_stays_beside_its_own_file_only() {
+        let name = format!("halos-u-{}", system::random_hex(6).unwrap());
+        let dir = std::env::temp_dir().join(name);
+        let file = dir.join("some-engine.json");
+        assert_eq!(beside(&file), dir.join("some-engine.json.sig"));
+        write_with_approval(&file, FILE, Some(APPROVAL)).unwrap();
+        let read = |f: &std::path::Path| std::fs::read_to_string(f).ok();
+        assert_eq!(read(&file).as_deref(), Some(FILE));
+        assert_eq!(read(&beside(&file)).as_deref(), Some(APPROVAL));
+        // The next file has none, so the one of the file before must not vouch for it.
+        write_with_approval(&file, "{}", None).unwrap();
+        assert_eq!(read(&file).as_deref(), Some("{}"));
+        assert_eq!(read(&beside(&file)), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
