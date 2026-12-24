@@ -6,8 +6,9 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use argon2::Argon2;
@@ -873,14 +874,38 @@ pub struct Unlock {
 
 pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
     blocking(move || {
-        if !app.env.open() {
-            halos::vault::open_with_key(&b.key).map_err(bad)?;
-        }
-        crate::jobs::load(&app);
-        crate::https::load(&app)?;
-        Ok(Json(session_json(&app, None)))
+        let mut turn = unlock_turn(&UNLOCKING, Instant::now())?;
+        let opened = open_with(&app, &b.key);
+        *turn = Some(Instant::now());
+        opened
     })
     .await
+/// How long after one try of a recovery key the next may come.
+const UNLOCK_EVERY: Duration = Duration::from_secs(2);
+/// Held during a try, with the time the last one ended.
+static UNLOCKING: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Anybody may try a recovery key, and each try is work for the drive. So one at a time, with a
+/// pause between them, for everybody together.
+fn unlock_turn(
+    last: &'static Mutex<Option<Instant>>,
+    now: Instant,
+) -> Answer<MutexGuard<'static, Option<Instant>>> {
+    let turn = match last.try_lock() {
+        Ok(t) => Some(t),
+        Err(TryLockError::Poisoned(t)) => Some(t.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    let rested = |t: &Instant| now.saturating_duration_since(*t) >= UNLOCK_EVERY;
+    match turn {
+        Some(t) if t.as_ref().is_none_or(rested) => Ok(t),
+        _ => refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            "A recovery key was tried a moment ago. Wait two seconds, then try again.",
+        ),
+    }
+}
+
 }
 
 fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
@@ -893,6 +918,15 @@ fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
     app.change_web(|w| {
         if name == ADMIN {
             w.admin = Some(hash);
+fn open_with(app: &Arc<App>, key: &str) -> Answer<Json<Value>> {
+    if !app.env.open() {
+        halos::vault::open_with_key(key).map_err(bad)?;
+    }
+    crate::jobs::load(app);
+    crate::https::load(app)?;
+    Ok(Json(session_json(app, None)))
+}
+
         } else if let Some(u) = w.users.get_mut(name) {
             u.password = hash;
         } else {
@@ -1364,3 +1398,16 @@ mod tests {
         }
     }
 }
+    #[test]
+    fn a_recovery_key_is_tried_one_at_a_time_with_a_pause() {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+        let start = Instant::now();
+        let mut first = unlock_turn(&LAST, start).ok().unwrap();
+        let busy = unlock_turn(&LAST, start).err().unwrap();
+        assert_eq!(busy.0, StatusCode::TOO_MANY_REQUESTS);
+        *first = Some(start);
+        drop(first);
+        assert!(unlock_turn(&LAST, start + Duration::from_secs(1)).is_err());
+        assert!(unlock_turn(&LAST, start + UNLOCK_EVERY).is_ok());
+    }
+
