@@ -199,6 +199,13 @@ class Test:
         check(s["state"] == "ready" and s["user"] == {"name": "halos_admin", "role": "admin"}, f"setup answered {s}")
         check(a.api("GET", "/session")["state"] == "ready", "the cookie from setup does not sign in")
         Client(self.base).api("POST", "/setup", {"password": "another password"}, expect=(400, 401, 403, 404, 409))
+        step("A browser always gets the page of this version")
+        old = {"If-None-Match": '"0.00000000-251"', "If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+        for path in ("/", "/index.html", "/anything"):
+            r = a.raw("GET", path, headers=old)
+            check(r.status == 200 and r.headers["Cache-Control"] == "no-cache" and not r.headers["ETag"] and not r.headers["Last-Modified"], f"{path}: {r.status} {r.headers}")
+        r = a.raw("GET", "/assets/index-ofanotherversion.js")
+        check(r.status == 404 and r.headers["Cache-Control"] == "no-cache", f"a file that isn't here: {r.status} {r.headers}")
         step("Overview and system")
         e = self.engine()
         check(e["state"] == "not_set_up" and e["model"] is None, f"the engine starts as {e['state']}")

@@ -560,6 +560,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
             "restarting": halos::update::restarting(),
+            "version": env!("CARGO_PKG_VERSION"),
         })))
     })
     .await

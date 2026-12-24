@@ -29,6 +29,24 @@ const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[],
 let queued = false
 const redraw = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; talk.redraw() }, 40) } }
 
+// A message being written stays when the page loads again, as it does after an update of halOS.
+const KEPT = 'unsent'
+addEventListener('pagehide', () => {
+  if (!talk.draft && !talk.images.length) return
+  const { owner, id, draft, images } = talk
+  try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images })) }
+  catch { try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images: [] })) } catch { /* private window */ } }
+})
+async function unsent(owner: string) {
+  let kept: { owner: string; id: string; draft: string; images: string[] }
+  try { kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); sessionStorage.removeItem(KEPT) } catch { return }
+  if (kept?.owner !== owner) return
+  talk.draft = kept.draft; talk.images = kept.images
+  if (!kept.id) return
+  const c = await get<{ messages: Message[] }>('/chats/' + kept.id).catch(() => null)
+  if (c && talk.owner === owner && !talk.list.length) { talk.id = kept.id; talk.list = c.messages; redraw() }
+}
+
 const words = (e: unknown): string => typeof e === 'string' ? e : (e as { message?: string })?.message ?? ''
 
 async function send(model: string) {
@@ -145,7 +163,7 @@ const TOUCH = matchMedia('(hover: none)')
 export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's chat.
-  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.owner = session.user.name }
+  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.owner = session.user.name; unsent(talk.owner) }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const [past, setPast] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)

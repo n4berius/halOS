@@ -59,7 +59,19 @@ export function signedOut() {
   if (state.session.open) return location.reload()
   set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null })
 }
+/** The version this page came with. After an update the page loads again, so that it fits the service. */
+let version = ''
+function outdated(v: string): boolean {
+  version ||= v
+  if (v === version) return false
+  // Not under someone's hands. A message being written in Chat is kept (see chat.tsx).
+  const at = document.activeElement
+  if (document.querySelector('dialog[open]') || (at?.matches('input, textarea, select') && !at.closest('.chat'))) return false
+  location.reload()
+  return true
+}
 export function setSession(session: Session) {
+  if (outdated(session.version)) return
   set({ session })
   if (session.state === 'ready') refresh()
 }
@@ -72,6 +84,7 @@ export async function refresh() {
   clearTimeout(timer)
   try {
     const o = await get<Overview>('/overview')
+    if (outdated(o.version)) return
     if (state.session?.state === 'ready') {
       const before = state.overview?.jobs ?? []
       set({ overview: o, lost: false })
