@@ -19,8 +19,8 @@ jobs:
       - run: |
           image="$(jq -r .image engines/halogen.json)"
           docker pull -q "$image"
-          docker create --name c "$image" >/dev/null
-          docker cp c:/usr/local/bin/flash_serve-loom ./loom-server
+          docker create --name probe "$image" >/dev/null
+          docker cp probe:/usr/local/bin/flash_serve-loom ./loom-server
           strings -n 12 loom-server | grep -iE "(serves? (only|no)|only (a )?(chat|text|llm)|does not (serve|support).{0,30}(service|speech)|(service|preset) kind|unsupported service|speech (package|service|preset)|audio/(speech|voices)|serving (the )?speech|--package)" | head -60
           echo "=== try to open a speech package with no GPU"
           mkdir pkg && printf "%s" "$(curl -s https://raw.githubusercontent.com/peonist-ai/textiles/647c3eb/programs/wenis/moss-soundeffect-v2/model.json)" > pkg/model.json
