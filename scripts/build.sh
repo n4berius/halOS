@@ -15,10 +15,16 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
 # There must be more layers than packages: otherwise they are grouped by how often each one changed
 # lately, and the groups differ from week to week. The fixed date keeps equal files in equal layers.
 split() { # image, name of the result
+  local work root
   rm -rf output/split; mkdir -p output/split
+  # A folder shared by packages is in the layer of each, with a date. The newest one makes that the date
+  # of the package. Podman drops such dates when it saves an image, so they are set here, in a container.
+  work="$(podman create "$1")"; root="$(podman mount "$work")"
+  find "$root" -xdev -type d -exec touch {} +
   CHUNKAH_CONFIG_STR="$(podman image inspect "$1" --format '{{json .Config}}')" SOURCE_DATE_EPOCH=1767225600 \
-    podman run --rm --security-opt label=disable --mount "type=image,source=$1,target=/chunkah" -v "$PWD/output/split:/out" \
+    podman run --rm --security-opt label=disable -v "$root:/chunkah:ro" -v "$PWD/output/split:/out" \
       -e CHUNKAH_CONFIG_STR -e SOURCE_DATE_EPOCH "$CHUNKAH_IMAGE" build --max-layers 450 --output oci:/out/image
+  podman rm -f "$work" > /dev/null
   podman rmi -f "$1" > /dev/null
   skopeo copy -q oci:output/split/image "containers-storage:$2"
   rm -rf output/split
