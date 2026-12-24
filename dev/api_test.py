@@ -519,7 +519,7 @@ class Test:
         check(sum(x["input"] + x["output"] for x in c["models"]) == total["input"] + total["output"], f"the models should add up: {c['models']} {total}")
         e = c["energy"]
         check(e["idle_wh"] > 0 and e["idle_s"] > 0 and c["settings"]["per_kwh"] is None and c["list"]["models"] == 4, f"costs: {c}")
-        mine = {**c["settings"], "currency": "EUR", "per_dollar": 0.9, "per_kwh": 0.14, "extra_watts": 10, "prices": {m["id"]: {"input": 1, "output": 2}}}
+        mine = {**c["settings"], "currency": "EUR", "per_dollar": 0.9, "per_kwh": 0.14, "extra_watts": 10, "paid": 2000, "prices": {m["id"]: {"input": 1, "output": 2}}}
         a.api("PUT", "/costs", mine)
         c = a.api("GET", "/costs?range=7d")
         check(c["settings"]["per_kwh"] == 0.14 and next(x for x in c["models"] if x["id"] == m["id"])["price"]["how"] == "yours", f"with own prices: {c}")
