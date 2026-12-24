@@ -1,5 +1,6 @@
 // What the whole page shares: the session, the overview that is polled, messages and dialogs.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
+import { parts } from './path'
 import { ApiError, get, type EngineSummary, type Job, type Overview, type Session } from './api'
 
 export interface Ask {
@@ -145,7 +146,7 @@ export function useGet<T>(path: string | null, watch: unknown = '', everyMs = 0)
 }
 
 // ---- Address in the bar: #/models/downloads -> ['models', 'downloads'] ----
-export const route = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent)
+export const route = () => parts(location.hash)
 export const go = (path: string) => { location.hash = '#' + path }
 export function useRoute() {
   const [r, setR] = useState(route)

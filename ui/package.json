@@ -7,7 +7,8 @@
     "dev": "vite",
     "dev:mock": "vite --mode mock",
     "check": "tsc --noEmit",
-    "build": "tsc --noEmit && vite build"
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "build": "tsc --noEmit && npm test && vite build"
   },
   "dependencies": {
     "@fontsource/hanken-grotesk": "^5.3.1",
