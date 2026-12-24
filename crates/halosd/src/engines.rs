@@ -681,7 +681,8 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         model: model.map(|m| {
             let removed = m.refusals_removed();
             let accepted = removed && crate::accept::accepted(app, &m.repo).is_ok_and(|a| a.is_some());
-            json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed, "accepted": accepted })
+            json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed, "accepted": accepted,
+                "makes": m.makes() })
         }),
         model_name: match &nap {
             Some(n) => n.model_name.clone(),
@@ -724,6 +725,17 @@ pub fn chosen(app: &App) -> Option<crate::usage::Named> {
         name: m.name.clone(),
         repo: m.repo.clone(),
     })
+}
+
+/// Whether the model the engine is set to makes audio.
+pub fn makes_audio(app: &App) -> bool {
+    let model = || {
+        let conf = app.config().ok()?;
+        let e = app.engine(conf.active.as_deref()?).ok()?;
+        let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+        Some(m.makes_audio())
+    };
+    model().unwrap_or(false)
 }
 
 /// The engine that answers requests, if one does.

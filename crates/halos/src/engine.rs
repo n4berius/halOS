@@ -249,6 +249,10 @@ pub struct Model {
     pub files: Vec<ModelFile>,
 }
 
+/// The tags of the models that make audio instead of text.
+pub const MUSIC: &str = "Music";
+pub const SOUND_EFFECTS: &str = "Sound effects";
+
 /// The tag of a model that was changed so that it no longer refuses.
 pub const REFUSALS_REMOVED: &str = "Refusals removed";
 
@@ -289,6 +293,16 @@ pub fn refusals_removed(text: &str) -> bool {
 }
 
 impl Model {
+    /// What it makes, when that is audio and not text.
+    pub fn makes(&self) -> Option<&'static str> {
+        let tag = |t: &&str| self.format == Format::Loom && self.tags.iter().any(|x| x == t);
+        [MUSIC, SOUND_EFFECTS].into_iter().find(tag)
+    }
+
+    pub fn makes_audio(&self) -> bool {
+        self.makes().is_some()
+    }
+
     pub fn refusals_removed(&self) -> bool {
         self.tags.iter().any(|t| t == REFUSALS_REMOVED)
             || [&self.name, &self.repo, &self.id]
@@ -323,6 +337,10 @@ pub struct ModelFile {
     /// Where it comes from when that isn't the model's own repository.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<Source>,
+    /// The source isn't the file itself: it is made from it this way, on this machine. Then
+    /// `sha256` is the source's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub convert: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

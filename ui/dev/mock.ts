@@ -45,7 +45,7 @@ const world = () => ({
 let w = world()
 
 const family = (s: string) => ['Qwen3.8-Flash-Next', 'Qwen4-35B-A3B', 'Qwen3.8-27B', 'NemoChonk', 'Flint'].find((f) => s.toLowerCase().includes(f.toLowerCase())) ?? ''
-const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', update: null, updating: false, previous: null, repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', family: family(c.repo + c.name), format: c.format, tags: c.tags, refusals_removed: false, accepted: null })
+const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', update: null, updating: false, previous: null, repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', family: family(c.repo + c.name), format: c.format, tags: c.tags, refusals_removed: false, accepted: null, makes: null })
 const used = (l: Limit | null | undefined, n: number): UsedLimit | null => (l ? { ...l, used: n, resets: l.every === 'total' ? null : now() + (l.every === 'day' ? 5 * 3600 : 8 * 86400) } : null)
 function scene(name: string) {
   w = world()
@@ -55,7 +55,7 @@ function scene(name: string) {
   w.password = true
   w.user = { name: 'halos_admin', role: 'admin' }
   if (name === 'empty') return
-  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { ...main(CATALOG[0]), id: 'added-calibrated', name: 'Qwen3.8-Flash-Next-HGN', repo: 'johnlockejrr/Qwen3.8-Flash-Next-HGN' }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', update: null, updating: false, previous: null, repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', update: null, updating: false, previous: null, repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null }]
+  w.installed = [main(CATALOG[0]), main(CATALOG[1]), { ...main(CATALOG[3]) }, { ...main(CATALOG[0]), id: 'added-calibrated', name: 'Qwen3.8-Flash-Next-HGN', repo: 'johnlockejrr/Qwen3.8-Flash-Next-HGN' }, { id: 'npu-embed', name: 'Qwen3 Embedding 0.6B', source: 'huggingface', update: null, updating: false, previous: null, repo: 'peonist-ai/npu-embed', size: 0.7 * GB, engine: 'halogen', in_use: true, kind: 'npu', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null, makes: null }, { id: 'local-old', name: 'my-old-model.gguf', source: 'local', update: null, updating: false, previous: null, repo: '', size: 8.1 * GB, engine: null, in_use: false, kind: 'main', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null, makes: null }]
   w.image = true
   const m = name === 'loom' ? CATALOG[3] : CATALOG[0]
   w.config = { model: m.id, values: { HALOGEN_KV_SLOTS: '2' }, extra: { HALOGEN_KEEPALIVE_TIMEOUT: '300' }, mode: 'both', npu_models: ['npu-embed'] }
@@ -109,7 +109,7 @@ function step() {
     if (j.kind === 'image') { w.image = true; start() }
     else if (!w.installed.some((m) => m.id === j.model)) {
       const c = CATALOG.find((x) => x.id === j.model), n = NPU.find((x) => x[0] === j.model)
-      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', update: null, updating: false, previous: null, repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null })
+      w.installed.push(c ? main(c) : { id: j.model!, name: n?.[1] ?? j.title, source: 'huggingface', update: null, updating: false, previous: null, repo: n ? 'peonist-ai/' + n[0] : j.title, size: j.total, engine: 'halogen', in_use: false, kind: n ? 'npu' : 'main', family: '', format: 'native', tags: [], refusals_removed: false, accepted: null, makes: null })
     }
   }
   if (w.engine.state === 'starting' && Date.now() - w.engine.at > 5000) Object.assign(w.engine, { state: 'running', message: '', since: now() })
@@ -284,7 +284,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /models') return {
     disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)) })),
-    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, engine: 'halogen', refusals_removed: false, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
+    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
   }
   if (r === 'POST /models/download') return fetchModel(b)
   if ((m = r.match(/^DELETE \/models\/(.+)$/))) { w.installed = w.installed.filter((x) => x.id !== decodeURIComponent(m![1])); return {} }

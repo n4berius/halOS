@@ -61,7 +61,11 @@ pub const HELPERS: &str = "helpers";
 fn answering(app: &App, path: &str) -> Named {
     let writes = ["chat/", "completions", "messages", "responses"];
     let rest = path.strip_prefix("/v1/").unwrap_or_default();
-    if writes.iter().any(|w| rest.starts_with(w)) {
+    // Speech can also come from a helper on the NPU, so it counts for the main model only when that
+    // one makes audio.
+    if writes.iter().any(|w| rest.starts_with(w))
+        || (rest == "audio/speech" && engines::makes_audio(app))
+    {
         return engines::chosen(app).unwrap_or_default();
     }
     Named {

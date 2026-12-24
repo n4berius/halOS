@@ -372,6 +372,7 @@ mod tests {
                 path: "sub/f.bin".into(),
                 sha256: sha256.into(),
                 from: None,
+                convert: None,
             }],
         }
     }

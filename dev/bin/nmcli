@@ -23,6 +23,7 @@ def main(a):
     except FileNotFoundError:
         s = {"connections": {WIRED: dict(AUTO)}, "up": WIRED}
     known = s["connections"]
+    changed = False
     if a == ["-t", "-f", "DEVICE,TYPE", "device"]:
         print("enp1s0:ethernet\nenp2s0:ethernet\nlo:loopback\nwlp3s0:wifi")
     elif a[:2] == ["-t", "-f"] and a[3:5] == ["device", "show"]:
@@ -45,21 +46,28 @@ def main(a):
             stop(f"{a[2]} - no such connection profile.")
     elif a[:2] == ["connection", "add"]:
         known[a[a.index("con-name") + 1]] = dict(AUTO)
+        changed = True
     elif a[:2] == ["connection", "modify"]:
         new = dict(zip(a[3::2], a[4::2]))
         if set(new) != set(PROPERTIES):
             stop(f"unexpected properties: {new}")
         known[a[2]].update(new)
+        changed = True
     elif a[:2] == ["connection", "delete"]:
         del known[a[2]]
         if s["up"] == a[2]:
             s["up"] = WIRED
+        changed = True
     elif a[:2] == ["--wait", "30"] and a[2:4] == ["connection", "up"]:
         if a[4] == "halos-enp2s0":
             stop("Connection activation failed: No suitable device found for this connection.", 4)
         s["up"] = a[4]
+        changed = True
     else:
         stop(f"the stand-in doesn't know: {a}", 2)
+    # A call that only looks must not write: it could put back what a change just replaced.
+    if not changed:
+        return
     # In one step: another call may be reading it.
     with open(f"{FILE}.{os.getpid()}", "w") as f:
         json.dump(s, f)

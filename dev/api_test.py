@@ -178,7 +178,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    GET /speed, POST /speed, DELETE /speed, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/search,
+    GET /speed, POST /speed, DELETE /speed, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
     POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
@@ -790,7 +790,7 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom"}
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and not m["makes"]}
         name = "NemoChonk Nano"
         m = wait("the Loom catalog", lambda: loom().get(True), 20)
         check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
@@ -821,6 +821,38 @@ class Test:
         self.running(after=t)
         e = self.engine()
         check(e["model"]["name"] == name and e["model"]["refusals_removed"] and e["model"]["accepted"] and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
+        step("Packages that make audio: converted here, their terms first, and used like any model")
+        sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+        wait("the sound packages", lambda: len(sounds()) == 2, 20)
+        song, effect = sounds()["Music"], sounds()["Sound effects"]
+        check(song["terms"] == "ACE-Music/ACE-Music-V1-Flash" and effect["terms"] is None, f"terms: {sounds()}")
+        check(not a.api("GET", "/models")["recommended"][0]["makes"], "a model for text should come first")
+        e = a.api("POST", "/models/download", {"catalog": song["id"]}, expect=428)["error"]
+        check("terms" in e, e)
+        terms = a.api("GET", "/models/terms?repo=" + song["terms"])
+        check("Community License" in terms["text"] and terms["url"].endswith("/LICENSE"), f"terms: {terms}")
+        a.api("GET", "/models/terms?repo=OpenMOSS-Team/MOSS-SoundEffect-v2.0", expect=404)
+        a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
+        check(sounds()["Music"]["terms"] is None, "the terms were accepted")
+        for m in (song, effect):
+            self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
+        here = {x["makes"]: x for x in a.api("GET", "/models")["installed"] if x["makes"]}
+        check(len(here) == 2, f"installed: {here}")
+        before = self.engine()["model"]["id"]
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": effect["id"]})
+        self.running(after=t)
+        check(self.engine()["model"]["makes"] == "Sound effects", f"engine: {self.engine()['model']}")
+        asked = lambda: next(x for x in a.api("GET", "/usage")["rows"] if x["id"] == "halos_admin")["requests"]
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", {"input": "rain on a tin roof", "seconds": 2, "response_format": "wav"})
+        sound = r.read()
+        check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
+        a.api("POST", "/speed", {}, expect=409)
+        check(asked() == count + 1, "the request was not counted")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)

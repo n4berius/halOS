@@ -69,6 +69,8 @@ export type EngineState =
   | 'running' // answers requests
   | 'asleep' // stopped because nobody used it; the next request to /v1 starts it and waits
   | 'failed' // see message
+/** What a model makes, when that is audio and not text. */
+export type Makes = 'Music' | 'Sound effects'
 export interface EngineSummary {
   id: string // "halogen"
   name: string
@@ -77,7 +79,7 @@ export interface EngineSummary {
   state: EngineState
   message: string // progress or the reason it failed, in plain words; may be empty
   // accepted: an admin has read the warning about removed refusals and takes responsibility
-  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean } | null
+  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean; makes: Makes | null } | null
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
   context: number | null // the most tokens one conversation can hold; null while nothing runs
@@ -322,6 +324,8 @@ export interface CatalogModel {
   best: boolean // the one to highlight
   estimate: Estimate // with the recommended settings
   state: 'available' | 'downloading' | 'installed' | 'in_use'
+  makes: Makes | null
+  terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
   id: string
@@ -340,6 +344,7 @@ export interface InstalledModel {
   previous: number | null // bytes that deleting the version before the update would free
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
+  makes: Makes | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now
 // POST /api/models/{id}/update {at?} -> {job}  downloads it; an engine that runs with it restarts then, or at that time

@@ -1,5 +1,9 @@
 # What's new
 
+## 0.0.10
+
+- Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
+
 ## 0.0.9
 
 - **Security:** closes what two reviews of halOS found. Please update. The details follow once most machines have it.

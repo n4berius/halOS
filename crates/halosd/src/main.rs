@@ -6,6 +6,7 @@ mod auth;
 mod autosave;
 mod backup;
 mod chats;
+mod convert;
 mod copies;
 mod costs;
 mod dns;
@@ -30,6 +31,7 @@ mod newer;
 mod own;
 mod recovery;
 mod shares;
+mod sounds;
 mod speed;
 mod ssh;
 mod tries;
@@ -165,6 +167,7 @@ fn routes(app: Shared) -> Router {
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
         .route("/models/accept", post(accept::accept))
+        .route("/models/terms", get(models::terms))
         .route("/models/search", get(models::search))
         .route("/models/makers", get(models::makers))
         .route("/models/repo", get(models::repo))
@@ -251,7 +254,7 @@ fn from_other_port(headers: &HeaderMap) -> bool {
 
 /// The pages load nothing from elsewhere, and no script that isn't one of their files.
 const POLICY: &str = "default-src 'self'; img-src 'self' data:; font-src 'self' data:; \
-     style-src 'self' 'unsafe-inline'; connect-src 'self' http:; object-src 'none'; \
+     media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' http:; object-src 'none'; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 async fn safe_headers(mut req: Request, next: Next) -> Response {

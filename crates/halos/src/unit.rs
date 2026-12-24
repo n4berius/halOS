@@ -27,7 +27,11 @@ pub fn variables(
     memory_gib: u64,
 ) -> Result<BTreeMap<String, String>> {
     let mut values = model.map_or_else(BTreeMap::new, |m| m.defaults_for(memory_gib));
-    values.extend(choice.settings.clone());
+    // The settings are about writing text, and a package that makes audio gets none of them.
+    let audio = model.is_some_and(Model::makes_audio);
+    if !audio {
+        values.extend(choice.settings.clone());
+    }
     let mut env = BTreeMap::new();
     for (name, value) in values {
         let setting = engine.setting(&name)?;
@@ -50,7 +54,7 @@ pub fn variables(
             env.insert(name.clone(), factor.to_string());
         }
     }
-    for (name, value) in &choice.extra {
+    for (name, value) in choice.extra.iter().filter(|_| !audio) {
         engine.check_extra(name, value)?;
         env.insert(name.clone(), value.clone());
     }

@@ -94,6 +94,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
+                    "makes": m.makes(),
                 }));
             }
             if npu || from_user {
@@ -115,7 +116,7 @@ fn list(app: &Shared) -> Answer<Value> {
             recommended.push(json!({
                 "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
-                "refusals_removed": m.refusals_removed(),
+                "refusals_removed": m.refusals_removed(), "makes": m.makes(), "terms": null,
                 "best": false, "estimate": estimate_here(app, &e, Some(m), &plain), "state": state,
             }));
         }
@@ -140,10 +141,13 @@ fn list(app: &Shared) -> Answer<Value> {
         recommended.push(json!({
             "id": m.id, "name": m.name, "text": m.about, "engine": e.id, "format": m.format,
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
-            "refusals_removed": m.refusals_removed(),
+            "refusals_removed": m.refusals_removed(), "makes": m.makes(),
+            "terms": unaccepted(app, &m.repo)?,
             "estimate": estimate_here(app, &e, Some(m), &Choice::default()), "state": state,
         }));
     }
+    // A model for text is the better first choice, whatever else fits.
+    recommended.sort_by_key(|m| !m["makes"].is_null());
     // The engine file has them best first; those that don't fit this machine go last.
     recommended.sort_by_key(|m| match m["estimate"]["verdict"].as_str() {
         Some("fits") => 0,
@@ -156,6 +160,38 @@ fn list(app: &Shared) -> Answer<Value> {
         m["best"] = json!(true);
     }
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
+}
+
+/// The repository whose terms still have to be read and accepted.
+fn unaccepted(app: &App, repo: &str) -> Answer<Option<String>> {
+    let needed = crate::sounds::has_terms(repo)
+        && crate::accept::accepted(app, &crate::accept::terms_key(repo))?.is_none();
+    Ok(needed.then(|| repo.to_owned()))
+}
+
+/// The terms a model's maker set, as they are in its repository.
+pub async fn terms(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) -> Json_ {
+    blocking(move || {
+        let repo = q.repo.unwrap_or_default();
+        let Some(revision) = crate::sounds::terms_at(&repo) else {
+            return refuse(StatusCode::NOT_FOUND, "That model has no terms to accept.");
+        };
+        let hub = hub(&app);
+        let t = hub.tree(&repo, Some(revision)).map_err(bad)?;
+        let file = |start: &str| t.files.keys().find(|p| p.to_lowercase().starts_with(start));
+        let Some(path) = file("license")
+            .or_else(|| file("licence"))
+            .or_else(|| file("readme"))
+        else {
+            return refuse(StatusCode::NOT_FOUND, "Its terms aren't in its repository.");
+        };
+        let text = hub.read(&t, path, 200_000).map_err(bad)?;
+        Ok(Json(json!({
+            "text": String::from_utf8_lossy(&text),
+            "url": format!("https://huggingface.co/{repo}/blob/{revision}/{path}"),
+        })))
+    })
+    .await
 }
 
 pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
