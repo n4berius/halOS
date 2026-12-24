@@ -1,5 +1,9 @@
 # What's new
 
+## 0.0.8
+
+- Makes updates and security patches a smaller download. Folder dates alone made about 180 MB of a patch.
+
 ## 0.0.7
 
 - Lets the engine sleep when nobody uses it: after a time you set, it stops and gives its memory back, and the next message or request wakes it. Off until you turn it on, in Halogen's settings.

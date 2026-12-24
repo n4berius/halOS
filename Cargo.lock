@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "halos"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "anyhow",
  "libc",
@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "halosd"
-version = "0.0.7"
+version = "0.0.8"
 dependencies = [
  "anyhow",
  "argon2",
