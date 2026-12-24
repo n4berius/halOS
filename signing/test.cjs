@@ -7,6 +7,7 @@ const fs = require('fs'), os = require('os'), path = require('path')
 const tool = path.join(__dirname, 'approval.py')
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'halos-signing-'))
 const run = (keys, ...args) => execFileSync(tool, args, { env: { ...process.env, KEYS: path.join(dir, keys) }, encoding: 'utf8', stdio: 'pipe' })
+const withSecret = (key, ...args) => execFileSync(tool, args, { env: { ...process.env, HALOS_SIGNING_KEY: key }, encoding: 'utf8', stdio: 'pipe' }).trim()
 const fails = (keys, why, ...args) => {
   try { run(keys, ...args) } catch (e) { return check(why.test(e.stderr), `refused: ${e.stderr.trim().split('\n')[0]}`) }
   check(false, `accepted, but should say ${why}`)
@@ -57,6 +58,8 @@ function check(ok, what) { console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`); if 
   check((await page.textContent('#what')).includes('halOS 0.0.7.1'), 'the page names the version')
   check(/main key/.test(run('mine', 'image', '0.0.7.1', digest, approval, path.join(dir, 'a'))), 'an approval with the main key counts')
   check(/spare key/.test(run('mine', 'image', '0.0.7.1', digest, await approve(request, mine.spare), path.join(dir, 'b'))), 'one with the spare key too')
+  check(/main key/.test(run('mine', 'image', '0.0.7.1', digest, withSecret(mine.main, 'sign', request), path.join(dir, 'g'))), 'the workflow signs with the same key as the page')
+  try { withSecret(mine.main.replace(/.$/, c => c === '7' ? '8' : '7'), 'sign', request); check(false, 'the workflow took a mistyped key') } catch (e) { check(/mistake/.test(e.stderr) && !e.stderr.includes(mine.main.slice(0, 9)), 'the workflow notices a mistyped key, and doesn\'t print it') }
   // Many keys, since a mistake with leading zeros shows only now and then.
   for (let i = 0; i < 40; i++) run('mine', 'image', '0.0.7.1', digest, await approve(request, mine.main), path.join(dir, `many${i}`))
   check(true, '40 more approvals count')
@@ -68,7 +71,9 @@ function check(ok, what) { console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`); if 
   const file = path.join(dir, 'engine.json')
   fs.writeFileSync(file, '{"id": "some-engine", "version": "1.2.3"}')
   run('mine', 'engine', file, await approve(run('mine', 'request', 'engine', file), mine.main))
-  check(fs.existsSync(`${file}.sig`), 'an engine file can be approved')
+  check(fs.existsSync(`${file}.sig`) && run('mine', 'engine-missing', file) === '', 'an engine file can be approved')
+  fs.appendFileSync(file, '\n')
+  check(run('mine', 'engine-missing', file).trim() === file, 'a changed engine file needs a new approval')
 
   for (const bad of ['hello', '[]', '[{"halos":"0.0.7","image":"xyz"}]', '[{"anything":"else"}]', request.slice(0, 40)]) {
     await page.goto(`file://${__dirname}/approve.html`)

@@ -3,7 +3,7 @@
 ## 0.0.7
 
 - Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
-- **Security:** installs only versions of halOS and its engines that its maker approved, with a key that isn't on GitHub. This starts with the update after this one. A machine also refuses an update that is older than what it has.
+- **Security:** installs only versions of halOS and its engines that its maker approved, one by one. This starts with the update after this one. A machine also refuses an update that is older than what it has.
 
 ## 0.0.6
 

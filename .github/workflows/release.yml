@@ -1,76 +1,166 @@
 name: Release
 # Publishes an Image run that passed its test, as the version in Cargo.toml: the USB image as a
 # release, and the system image as the update that installed machines get.
+# It stops before that and waits for halOS's maker to press "Approve" on GitHub. Only then does it get
+# the key that machines ask for. See signing/README.md.
+run-name: ${{ inputs.run == 'practice' && 'Practice an approval' || format('Release the build of run {0}', inputs.run) }}
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: The number of the Image run, from its address
+        description: The number of the Image run, from its address. Or "practice", which publishes nothing
         required: true
       approval:
-        description: What signing/approve.html gave for this version. It starts with halos-approval
-        required: true
+        description: Only if the key isn't used on GitHub. What signing/approve.html gave for this version
+        required: false
 
-permissions:
-  actions: read
-  contents: write
-  packages: write
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  RUN: ${{ inputs.run }}
 
 jobs:
-  release:
+  prepare:
+    name: Look at what is to be released
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      RUN: ${{ inputs.run }}
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    outputs:
+      commit: ${{ steps.built.outputs.commit }}
+      version: ${{ steps.built.outputs.version }}
+      digest: ${{ steps.built.outputs.digest }}
+      request: ${{ steps.built.outputs.request }}
     steps:
-      - name: Find the commit it was built from
-        id: built
-        run: |
-          gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
-          jq -e '.conclusion == "success" and (.head_branch | . == "main" or startswith("claude/release-")) and .path == ".github/workflows/image.yml"' run.json \
-            || { echo "That isn't an Image run on main or a release branch that passed."; exit 1; }
-          jq -r '"commit=" + .head_sha' run.json >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.built.outputs.commit }}
           persist-credentials: false
-      # Before anything is published. Machines refuse a version without it, so "edge" must never point
-      # to one. The key that made it is with halOS's maker and never here. See signing/README.md.
-      - name: Check the approval and publish it
-        id: approved
+      # Without these rules, anyone who can start a workflow would get the key.
+      - name: Check that the key is protected
+        if: "!inputs.approval"
+        run: signing/environment.sh
+      - name: Find the build
+        id: built
         env:
           TOKEN: ${{ github.token }}
-          COMMIT: ${{ steps.built.outputs.commit }}
-          APPROVAL: ${{ inputs.approval }}
         run: |
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          digest="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$version-${COMMIT::7}")"
-          signing/approval.py image "$version" "$digest" "$APPROVAL" signature
-          skopeo copy --preserve-digests oci:signature:signature "docker://ghcr.io/n4berius/halos:${digest/:/-}.sig"
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Publish
+          if [ "$RUN" = practice ]; then
+            commit="$GITHUB_SHA" version=0.0.0.1
+            digest="sha256:$(printf 'A practice. This is no version of halOS. %s' "$GITHUB_RUN_ID" | sha256sum | cut -d ' ' -f 1)"
+            printf '# A practice\n\nNothing is published. It only tries the key.\n' >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$RUN" =~ ^[0-9]+$ ]] || { echo "Write the number of a run."; exit 1; }
+            gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
+            jq -e '.conclusion == "success" and (.head_branch | . == "main" or startswith("claude/release-")) and .path == ".github/workflows/image.yml" and .head_repository.full_name == .repository.full_name' run.json > /dev/null \
+              || { echo "That isn't an Image run on main or a release branch that passed."; exit 1; }
+            commit="$(jq -r .head_sha run.json)"
+            gh api "repos/$GH_REPO/contents/Cargo.toml?ref=$commit" -H 'Accept: application/vnd.github.raw' > built.toml
+            gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$commit" -H 'Accept: application/vnd.github.raw' > built.md
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' built.toml)"
+            [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Cargo.toml has no version."; exit 1; }
+            skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+            digest="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$version-${commit::7}")"
+            last="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+            {
+              echo "# halOS $version"
+              echo
+              echo "Approve this to send it to every machine with halOS."
+              echo
+              echo "- Built and tested in [run $RUN](https://github.com/$GH_REPO/actions/runs/$RUN)"
+              echo "- [Every change since $last](https://github.com/$GH_REPO/compare/$last...$commit)"
+              echo "- Image \`$digest\`"
+              echo
+              echo "## What's new"
+              awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' built.md
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "commit=$commit"; echo "version=$version"; echo "digest=$digest"
+            echo "request=$(signing/approval.py request image "$version" "$digest")"
+          } >> "$GITHUB_OUTPUT"
+
+  # The only job here that gets the key, and only after the click. It runs nothing but approval.py from
+  # this branch, and may do nothing on GitHub.
+  approve:
+    name: Approve halOS ${{ needs.prepare.outputs.version }}
+    if: "!inputs.approval"
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      approval: ${{ steps.sign.outputs.approval }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            signing/approval.py
+            image/files/usr/share/halos/keys
+          sparse-checkout-cone-mode: false
+      - name: Sign
+        id: sign
         env:
-          COMMIT: ${{ steps.built.outputs.commit }}
+          HALOS_SIGNING_KEY: ${{ secrets.HALOS_SIGNING_KEY }}
+          REQUEST: ${{ needs.prepare.outputs.request }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          approval="$(signing/approval.py sign "$REQUEST")"
+          echo "approval=$approval" >> "$GITHUB_OUTPUT"
+      - name: Check it as machines do
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          DIGEST: ${{ needs.prepare.outputs.digest }}
+          APPROVAL: ${{ steps.sign.outputs.approval }}
+        run: signing/approval.py image "$VERSION" "$DIGEST" "$APPROVAL" signature
+
+  release:
+    if: "!cancelled() && inputs.run != 'practice' && needs.prepare.result == 'success' && (needs.approve.result == 'success' || inputs.approval)"
+    needs: [prepare, approve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    env:
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      DIGEST: ${{ needs.prepare.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Before anything is published. Machines refuse a version without it, so "edge" must never point
+      # to one.
+      - name: Check the approval and publish it
+        env:
+          TOKEN: ${{ github.token }}
+          APPROVAL: ${{ inputs.approval || needs.approve.outputs.approval }}
+        run: |
+          signing/approval.py image "$VERSION" "$DIGEST" "$APPROVAL" signature
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          skopeo copy --preserve-digests oci:signature:signature "docker://ghcr.io/n4berius/halos:${DIGEST/:/-}.sig"
+      - name: Publish
+        run: |
           gh run download "$RUN" -n halos-usb-image -D usb
-          mv usb/halos.img "halos-$version.img"
-          sha256sum "halos-$version.img" > "halos-$version.img.sha256"
-          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
-          grep . notes.md > /dev/null || { echo "CHANGELOG.md says nothing about $version."; exit 1; }
-          gh release create "v$version" "halos-$version.img" "halos-$version.img.sha256" \
-            --target "$COMMIT" --title "halOS $version" --notes-file notes.md
+          mv usb/halos.img "halos-$VERSION.img"
+          sha256sum "halos-$VERSION.img" > "halos-$VERSION.img.sha256"
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$COMMIT" -H 'Accept: application/vnd.github.raw' \
+            | awk -v v="## $VERSION" '$0 == v { on = 1; next } /^## / { on = 0 } on' > notes.md
+          grep . notes.md > /dev/null || { echo "CHANGELOG.md says nothing about $VERSION."; exit 1; }
+          gh release create "v$VERSION" "halos-$VERSION.img" "halos-$VERSION.img.sha256" \
+            --target "$COMMIT" --title "halOS $VERSION" --notes-file notes.md
       # Last, so that the release notes are there when machines see the update.
       - name: Offer it to installed machines and network installs
-        env:
-          DIGEST: ${{ steps.approved.outputs.digest }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # Exactly what was approved, even if someone moved the tag since. As it is, so that a
           # machine installed from this USB image isn't offered it as an update.
-          for tag in "$version" edge; do
+          for tag in "$VERSION" edge; do
             skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos@$DIGEST" "docker://ghcr.io/n4berius/halos:$tag"
           done

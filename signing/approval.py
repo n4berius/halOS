@@ -8,6 +8,9 @@ approval.py image <version> <sha256:...> <approval> <new folder>
                                                        checks it, and writes the signature as an OCI
                                                        folder for skopeo to publish
 approval.py engine <file> <approval>                   checks it, and writes <file>.sig
+approval.py engine-missing <file>...                   the files without a fitting approval
+approval.py sign <request>                             an approval by the key in HALOS_SIGNING_KEY, as
+                                                       approve.html writes it. For GitHub's workflow
 approval.py test-sign <secret.pem> <request>           an approval by a test's own key
 
 KEYS names another folder with main.pem and spare.pem. Needs OpenSSL."""
@@ -131,6 +134,43 @@ def engine(file, approval):
     Path(f"{file}.sig").write_text(json.dumps(approved(approval, engine_text(file)), indent=2) + "\n")
 
 
+def engine_missing(*files):
+    for file in files:
+        sig = Path(f"{file}.sig")
+        text = engine_text(file)
+        item = json.loads(sig.read_text()) if sig.exists() else {}
+        if item.get("text") != text or not any(
+                signed_by((KEYS / f"{k}.pem").read_text(), text, item["signature"]) for k in ("main", "spare")):
+            print(file)
+
+
+def secret_pem(key):
+    """The key as OpenSSL wants it, from the 14 groups of approve.html: 32 bytes and 3 to check them."""
+    letters = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    key = re.sub("[^0-9A-Z]", "", key.upper().translate(str.maketrans("OIL", "011")))
+    if len(key) != 56 or set(key) - set(letters):
+        sys.exit("The secret isn't a whole key. It has 14 groups of four.")
+    number = 0
+    for c in key:
+        number = number << 5 | letters.index(c)
+    data = number.to_bytes(35, "big")
+    if hashlib.sha256(data[:32]).digest()[:3] != data[32:]:
+        sys.exit("There is a mistake in the secret. Compare it with the key in the password manager.")
+    der = bytes.fromhex("30310201010420") + data[:32] + bytes.fromhex("a00a06082a8648ce3d030107")
+    return f"-----BEGIN EC PRIVATE KEY-----\n{base64.b64encode(der).decode()}\n-----END EC PRIVATE KEY-----\n"
+
+
+def sign(asked):
+    key = os.environ.get("HALOS_SIGNING_KEY", "")
+    if not key.strip():
+        sys.exit("The secret HALOS_SIGNING_KEY isn't there. signing/README.md says how to add it.")
+    with tempfile.TemporaryDirectory() as d:
+        file = Path(d) / "key"
+        file.touch(0o600)
+        file.write_text(secret_pem(key))
+        test_sign(str(file), asked)
+
+
 def test_sign(secret, asked):
     items = []
     for r in json.loads(asked):
@@ -145,7 +185,7 @@ def test_sign(secret, asked):
     print("halos-approval:" + base64.b64encode(compact(items).encode()).decode())
 
 
-COMMANDS = {"request": request, "keys": keys, "image": image, "engine": engine, "test-sign": test_sign}
+COMMANDS = {"request": request, "keys": keys, "image": image, "engine": engine, "engine-missing": engine_missing, "sign": sign, "test-sign": test_sign}
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] not in COMMANDS:
         sys.exit(__doc__)
