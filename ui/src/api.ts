@@ -230,6 +230,17 @@ export interface Https {
   passkeys: number // accounts that sign in with a passkey, and get their password back without HTTPS
 }
 
+// ---- Alerts on the phone, through the ntfy app (admin) ----
+// GET    /api/phone -> Phone
+// PUT    /api/phone {server, kinds} -> Phone   turns it on or changes it. An empty server is ntfy.sh.
+// POST   /api/phone/test -> {}
+// DELETE /api/phone -> {}   turns it off. Turning it on again makes a new topic.
+export interface PhoneKinds { updates: boolean; drives: boolean; requests: boolean; other: boolean }
+export interface Phone {
+  setup: { server: string; topic: string; kinds: PhoneKinds; link: string; picture: string } | null
+  error: string // why the last alert didn't go out
+}
+
 // ---- Alerts by email (admin) ----
 // GET    /api/mail -> Mail
 // PUT    /api/mail MailAccount and password -> {}   sends a test email first and saves only if that works.

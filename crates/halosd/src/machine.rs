@@ -724,6 +724,15 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system/alerts",
         );
     }
+    if let Some(why) = crate::phone::problem(app) {
+        add(
+            format!("phone-{}", short_hash(&why)),
+            "warning",
+            "Alerts can't reach your phone".into(),
+            why,
+            "/system/alerts",
+        );
+    }
     if let Some(why) = crate::autosave::problem(app) {
         add(
             format!("backup-{}", short_hash(&why)),

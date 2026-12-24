@@ -785,7 +785,7 @@ async function main() {
         await at.account(page).click()
         await at.signOut(page).click()
         await system()
-        await at.tab(page, 'Email alerts').click()
+        await at.tab(page, 'Alerts').click()
         await panel('Alerts by email').getByRole('button', { name: 'Set up' }).click()
         await dialog(page).getByLabel('Your mail service').selectOption('gmail')
         await visible(dialog(page).getByLabel('App password'))

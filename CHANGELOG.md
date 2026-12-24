@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.2
+
+- Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Only a short headline goes, through ntfy.sh unless you name your own ntfy server, and nothing can be approved from the phone.
+
 ## 0.0.11
 
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
