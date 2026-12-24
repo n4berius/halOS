@@ -2,7 +2,7 @@
 
 ## 0.0.11
 
-- A second engine, llama.cpp 1.2.0, runs GGUF files, which most models on Hugging Face come as. Search under Models, pick a size, and halOS estimates the memory it takes. Halogen stays. One engine runs at a time, and using a model switches to its engine. Not yet tried on real hardware.
+- A second engine, llama.cpp 1.2.0, runs GGUF files, which most models on Hugging Face come as. Search under Models, pick a size, and halOS estimates the memory it takes. Five models are recommended, four of them with a small helper model that guesses ahead for faster replies. Halogen stays. One engine runs at a time, and using a model switches to its engine. Not yet tried on real hardware.
 
 ## 0.0.10
 
