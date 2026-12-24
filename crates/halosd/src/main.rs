@@ -31,6 +31,7 @@ mod recovery;
 mod shares;
 mod speed;
 mod ssh;
+mod tries;
 mod updates;
 mod usage;
 mod visitor;

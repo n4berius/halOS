@@ -4,6 +4,7 @@
 //! over SSH. Everybody else exists only in web.json, in the encrypted area.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -23,6 +24,7 @@ use sha2::{Digest, Sha256};
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
 use crate::factors::{self, Factors};
 use crate::usage::Limit;
+use crate::tries::{self, Turn};
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
@@ -772,21 +774,40 @@ pub struct LoginForm {
     code: Option<String>,
 }
 
-/// One at a time, and a wrong one takes a second: guessing gets nowhere.
-async fn slowly(right: impl FnOnce() -> Answer<bool> + Send + 'static) -> Answer<bool> {
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one = ONE.lock().await;
-    let right = blocking(right).await?;
-    if !right {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+/// A few at a time: looking at a password is work.
+async fn checked(right: impl FnOnce() -> Answer<bool> + Send + 'static) -> Answer<bool> {
+    static ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _one = ROOM.acquire().await;
+    blocking(right).await
+}
+
+/// Looks at a password when its turn has come. A wrong one stays counted, so that guessing gets
+/// nowhere. See tries.rs. The turn of a right one is for the caller to end.
+async fn tried(
+    kind: &str,
+    name: &str,
+    from: Option<IpAddr>,
+    right: impl FnOnce() -> Answer<bool> + Send + 'static,
+) -> Answer<Option<Turn>> {
+    let turn = tries::begin(kind, name, from)?;
+    tokio::time::sleep(turn.wait).await;
+    match checked(right).await {
+        Ok(true) => Ok(Some(turn)),
+        Ok(false) => Ok(None),
+        Err(e) => {
+            turn.undo();
+            Err(e)
+        }
     }
-    Ok(right)
 }
 
 /// Before something that decides who gets into the account.
 pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Answer<()> {
-    let (app, name) = (app.clone(), name.to_owned());
-    if slowly(move || password_is(&app, &name, &password)).await? {
+    let (a, n) = (app.clone(), name.to_owned());
+    // Whoever asks has signed in, so the tries count for the account, wherever they come from.
+    let right = move || password_is(&a, &n, &password);
+    if let Some(turn) = tried("confirm", name, None, right).await? {
+        turn.right();
         return Ok(());
     }
     refuse(
@@ -795,13 +816,16 @@ pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Ans
     )
 }
 
-pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
+pub async fn login(
+    State(app): State<Shared>,
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+    Body(b): Body<LoginForm>,
+) -> Answer<Response> {
     let (a, name) = (app.clone(), b.name.clone());
     // Where a passkey is wanted, the right password looks like a wrong one: it still opens SSH.
-    let right = slowly(move || {
-        Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?)
-    });
-    if !right.await? {
+    let right =
+        move || Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?);
+    let Some(turn) = tried("sign-in", &b.name, Some(visitor.from), right).await? else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             match factors::passkeys_at(&app) {
@@ -819,13 +843,15 @@ pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answe
             return Ok(Json(json!({ "code_needed": true })).into_response());
         }
         let (a, name) = (app.clone(), b.name.clone());
-        if !slowly(move || factors::code_is(&a, &name, &code)).await? {
+        if !checked(move || factors::code_is(&a, &name, &code)).await? {
             return refuse(
                 StatusCode::UNAUTHORIZED,
                 "That code isn't right. Each one works once and for about a minute.",
             );
         }
-    }
+    };
+    // Wrong codes have a count of their own. See factors::code_is.
+    turn.right();
     blocking(move || sign_in(&app, &b.name)).await
 }
 
