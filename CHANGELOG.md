@@ -4,7 +4,10 @@
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
 - Presets for limits: Standard, Pro, Ultra and Max, under Credentials, Limits. An admin can change what they hold, and everybody who has one gets the change.
-- Limits can count credits instead of tokens: what the tokens would cost in US dollars, at the prices on the Costs page. They only measure, and nobody pays anything.
+- Limits can count credits instead of tokens: what the tokens would cost in US dollars, from an online service. They only measure, and nobody pays anything.
+- The Costs page is simpler: what the electricity of the whole machine costs. It is an estimate that needs only your electricity price. With a power meter, you can make it better. The comparison with online services is gone from it.
+- Costs can show whether the machine has paid for itself, if you turn that on and write what you paid for it.
+- On phones, the number of a chart's bar no longer covers the title.
 - Limits from before stay as they are. After going back to an older version, a weekly limit holds there as about the same amount for a month, without the 5 hours.
 - Tests your machine with one button, under System, Self-test: chat, power readings, drives, sleep and sound. It says in plain words what works, puts everything back, and gives you the result to copy.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.

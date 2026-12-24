@@ -40,7 +40,7 @@ const world = () => ({
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
-  costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, prices: {} } as CostSettings,
+  costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, paid: null, prices: {} } as CostSettings,
   plans: { unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
 })
 let w = world()

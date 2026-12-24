@@ -202,6 +202,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .plot .dot { position: absolute; width: 6px; height: 6px; margin: 0 0 -3px -3px; border-radius: 50%; pointer-events: none; }
 .plot .tick { position: absolute; left: calc(100% + 8px); transform: translateY(-50%); font-size: 12px; color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plot .tip { position: absolute; bottom: calc(100% + 6px); padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--pn); pointer-events: none; white-space: nowrap; z-index: 2; font-size: 14px; line-height: 1.4; }
+@media (max-width: 859px) { .plot .tip { bottom: auto; top: calc(100% + 4px); } } /* not over the title */
 .plot .tip div { display: flex; gap: 6px; align-items: center; } .plot .tip b { margin-left: auto; padding-left: 8px; }
 .lkey { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--mut); background: var(--pn); }
