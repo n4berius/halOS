@@ -244,7 +244,7 @@ impl<'a> Reader<'a> {
     }
 
     fn pairs(&mut self, items: Vec<usize>) -> Result<()> {
-        ensure!(items.len() % 2 == 0, "half a pair");
+        ensure!(items.len().is_multiple_of(2), "half a pair");
         let to = self.top()?;
         if let Obj::Dict(d) = &mut self.objects[to] {
             d.extend(items.chunks_exact(2).map(|p| (p[0], p[1])));

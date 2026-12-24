@@ -15,6 +15,7 @@ import argparse
 import functools
 import hashlib
 import json
+import os
 import random
 import socket
 import struct
@@ -183,6 +184,38 @@ def loom_program():
             "llm_config.json": Text(js({"context": 131072, "rows": 8, "drafting": "mtp"}))}
 
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+TINY = os.path.join(HERE, "..", "crates", "halosd", "testdata", "convert")
+# The two packages that make audio, and the commit of their weights.
+SOUNDS = ["ace-music-v1-flash", "moss-soundeffect-v2"]
+
+
+def sound_card(name):
+    with open(os.path.join(HERE, "sounds", name, "model.json")) as f:
+        return json.load(f)
+
+
+def sound_repos():
+    def tiny(name):
+        with open(os.path.join(TINY, name), "rb") as f:
+            return Text(f.read(), lfs=True)
+
+    words = tokenizer("qwen3")["tokenizer/tokenizer.json"]
+    made = {
+        "ace-music-v1-flash": {
+            "README.md": Text("# ACE Music v1 Flash (stand-in)\n\nACE Music v1 Flash Community License Agreement. A made-up stand-in for its terms."),
+            "LICENSE": Text("ACE Music v1 Flash Community License Agreement\n\nThis is a made-up stand-in for the maker's terms.\n" * 12),
+            "lm/tokenizer.json": words, "lm/model.safetensors": Big("ace-lm", 6 * MB), "lm/loop/weights.safetensors": Big("ace-loop", 2 * MB),
+            "dit/weights.safetensors": Big("ace-dit", 8 * MB), "decoder/weights.safetensors": tiny("ace-decoder.in")},
+        "moss-soundeffect-v2": {
+            "tokenizer/tokenizer.json": words, "text_encoder/model-00001-of-00002.safetensors": Big("moss-te", 6 * MB),
+            "transformer/diffusion_pytorch_model.safetensors": tiny("moss-dit.in"), "vae/vae_128d_48k.pth": tiny("moss-vae.in")},
+    }
+    for name, files in made.items():
+        origin = sound_card(name)["origins"]["checkpoint"]
+        yield Repo(origin["repository"], files, 40, ["license:other"], origin["revision"])
+
+
 def build():
     q3, q4 = tokenizer("qwen3"), tokenizer("qwen4")
     qtags = ["halogen", "text-generation", "conversational", "en"]
@@ -270,6 +303,7 @@ def build():
     # The Loom catalog: programs on GitHub (served under /gh), weights in two versions here.
     for name in ("NemoChonk-Halogen-Loom", "NemoChonk-abliterated-Halogen-Loom"):
         repos.append(Repo("Quat3rnion/" + name, {"parameter/io.safetensors": Big(name + "io", 14 * MB), "parameter/vision.safetensors": Big(name + "v", 4 * MB)}, 88, ["loom"]))
+    repos.extend(sound_repos())
     return {r.id: r for r in repos}
 
 
@@ -284,7 +318,17 @@ def textiles():
             "variants": {"native": {"services": {"chat": {"parameters": {"model": {"origin": "@prepared/", "files": [{"path": "parameter/io.safetensors"}]}, "vision": {"origin": "@prepared/", "files": [{"path": "parameter/vision.safetensors"}]}}}}}},
             "presets": {"chat": {"service": "chat", "variant": "native", "execution": {"rows": 4}}}}
     base = "programs/Quat3rnion/nemochonk/"
-    return {"README.md": Text("# textiles"), base + "model.json": Text(js(card)), base + "README.md": Text("x"), base + "packing/prep.py": Text("x"),
+    out = {}
+    for name in SOUNDS:
+        at = f"programs/wenis/{name}/"
+        for f in ("model.json", "prepare_weights.py"):
+            with open(os.path.join(HERE, "sounds", name, f), "rb") as data:
+                out[at + f] = Text(data.read())
+        # Its programs: the stand-in engine doesn't read them.
+        for p in sound_card(name)["programs"]["source"]["inputs"]:
+            path = p if isinstance(p, str) else p["path"]
+            out[at + path] = Text(f"// {path}\n")
+    return {**out, "README.md": Text("# textiles"), base + "model.json": Text(js(card)), base + "README.md": Text("x"), base + "packing/prep.py": Text("x"),
             base + "tokenizer.json": q3["tokenizer/tokenizer.json"], **{base + p: f for p, f in loom_program().items()}}
 
 

@@ -17,6 +17,7 @@ Its own settings, passed on by dev/podman from the environment podman was called
 Set by dev/podman: FAKE_MOUNTS (JSON, container path to host path), FAKE_LISTEN ("ip:port,..."),
 FAKE_IMAGE_TAG (the version it says it is).
 """
+import struct
 import base64
 import hashlib
 import json
@@ -1009,6 +1010,17 @@ class Handler(BaseHTTPRequestHandler):
         res.sort(key=lambda x: -x["relevance_score"])
         self.reply(200, {"model": name, "results": res[:b.get("top_n") or len(res)], "usage": {"total_tokens": sum(len(d) // 4 for d in docs)}})
 
+    def speech(self, body):
+        """A package that makes audio, or a voice on the NPU. A tone as long as was asked for."""
+        if not isinstance(body.get("input"), str) or not body["input"]:
+            raise Bad(400, "input is required")
+        seconds = min(float(body.get("seconds") or 8), 30)
+        rate = 8000
+        tone = b"".join(struct.pack("<h", int(6000 * math.sin(i * (2 + i // rate % 5) * 0.11))) for i in range(int(rate * seconds)))
+        head = b"RIFF" + struct.pack("<I", 36 + len(tone)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(tone))
+        time.sleep(float(ENV.get("FAKE_AUDIO_S", "1")))
+        self.reply(200, head + tone, "audio/wav")
+
     def transcribe(self, raw):
         named = re.search(rb'name="model"\r\n(?:[^\r\n]+\r\n)*\r\n([^\r\n]*)', raw)
         self.npu_model(named.group(1).decode() if named else None, "asr", any_name=True)
@@ -1022,7 +1034,7 @@ class Handler(BaseHTTPRequestHandler):
 GETS = {"/v1/models": Handler.models, "/metrics": Handler.metrics, "/cache": Handler.cache, "/slots": Handler.slots, "/props": Handler.props,
         "/halogen/handles": lambda h: h.reply(200, {"handles": []})}
 POSTS = {"/v1/chat/completions": Handler.chat, "/v1/completions": Handler.completions, "/v1/messages": Handler.messages, "/v1/messages/count_tokens": Handler.count_tokens, "/v1/responses": Handler.responses_api,
-         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/tokenize": Handler.tokenize}
+         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/tokenize": Handler.tokenize}
 
 
 class Server(ThreadingHTTPServer):
