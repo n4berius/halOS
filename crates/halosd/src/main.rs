@@ -16,6 +16,7 @@ mod gateway;
 mod health;
 mod https;
 mod hub;
+mod idle;
 mod iommu;
 mod jobs;
 mod live;
@@ -144,6 +145,7 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/sleep", get(idle::get).put(idle::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
@@ -323,6 +325,7 @@ async fn main() -> Result<()> {
             wait_for_stand_in(&start);
         }
         shares::clean_up();
+        idle::load(&start);
         engines::first_look(&start);
         jobs::load(&start);
         if let Err(e) = https::load(&start) {
@@ -345,7 +348,7 @@ async fn main() -> Result<()> {
     every(&app, Duration::from_secs(30 * 60), |a| {
         machine::save_history(a)
     });
-    every(&app, Duration::from_secs(5), |a| {
+    every(&app, Duration::from_secs(2), |a| {
         machine::sample(a);
         own::sample(a);
         updates::note_power(a);
@@ -383,6 +386,7 @@ async fn main() -> Result<()> {
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
+    every(&app, Duration::from_secs(5), idle::look);
     every(&app, Duration::from_secs(30), |a| {
         a.tidy();
         shares::rest(a);

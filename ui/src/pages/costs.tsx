@@ -144,7 +144,7 @@ export function CostPage() {
             <div><dt>While writing answers</dt><dd>{cost(at(e.busy_wh, e.busy_s))}</dd><p class="mut sm">{e.busy_s ? `In ${duration(e.busy_s)}, at ${num((e.busy_wh / e.busy_s) * 3600 + s.extra_watts)} watts` : 'None in this time'}</p></div>
             <div><dt>The rest of the time</dt><dd>{cost(at(e.idle_wh, e.idle_s))}</dd><p class="mut sm">{e.idle_s ? `In ${duration(e.idle_s)}, at ${num((e.idle_wh / e.idle_s) * 3600 + s.extra_watts)} watts` : 'None in this time'}</p></div>
           </dl>
-          <p class="mut sm lead">Measured every five seconds at the chip, with its processor, GPU and NPU{s.extra_watts ? `, plus the ${num(s.extra_watts)} watts you set for the rest of the machine` : '. The power at the wall is higher, and you can add the difference under Change prices'}.</p>
+          <p class="mut sm lead">Measured every two seconds at the chip, with its processor, GPU and NPU{s.extra_watts ? `, plus the ${num(s.extra_watts)} watts you set for the rest of the machine` : '. The power at the wall is higher, and you can add the difference under Change prices'}.</p>
         </>}
       </section>
       <section class="pn c">

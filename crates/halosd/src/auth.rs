@@ -72,6 +72,10 @@ pub struct Web {
     /// When each person last signed in here.
     pub last_login: BTreeMap<String, u64>,
     pub autosave: Option<crate::autosave::Plan>,
+    /// How long nobody uses the engine before it sleeps. 0: never.
+    pub sleep_minutes: u64,
+    /// How long the last start took, by model.
+    pub load_seconds: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -190,6 +194,7 @@ pub struct Kept {
     autosave: Option<crate::autosave::Plan>,
     limits: BTreeMap<String, Limit>,
     costs: crate::costs::Settings,
+    sleep_minutes: u64,
 }
 
 impl Web {
@@ -205,6 +210,7 @@ impl Web {
             autosave: self.autosave.clone(),
             limits: self.limits.clone(),
             costs: self.costs.clone(),
+            sleep_minutes: self.sleep_minutes,
         }
     }
 
@@ -219,6 +225,7 @@ impl Web {
         self.autosave = k.autosave;
         self.limits = k.limits;
         self.costs = k.costs;
+        self.sleep_minutes = k.sleep_minutes;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);

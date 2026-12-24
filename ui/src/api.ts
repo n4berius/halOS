@@ -521,12 +521,12 @@ export interface Score {
   write_tokens: number
 }
 
-// GET /api/metrics?range=1h|24h|7d&zone=-18000 -> History   (admin) zone: seconds the browser's clock is ahead of UTC
+// GET /api/metrics?range=live|5m|30m|1h|24h|7d|30d&zone=-18000 -> History   (admin) zone: seconds the browser's clock is ahead of UTC
 export interface History {
   from: number // where the chart starts: at the first reading, if that is later than the range
   end: number
   step: number // seconds that each point stands for, at most about 31 of them
-  points: Metrics[] // t is when each starts. Speeds without the idle time, replies and queue as the most at once, else the average
+  points: Metrics[] // t is when each starts; one is missing where halOS was off. Speeds without the idle time, replies and queue as the most at once, else the average
   tops: Metrics[] // the highest in each
   average: Metrics // over all of it, in the same way
   highest: Metrics
