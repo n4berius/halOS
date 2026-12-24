@@ -1,0 +1,96 @@
+name: Engines
+# A changed engine file on main waits here for halOS's maker to press "Approve". Then its approval is
+# put beside it, and machines offer the new version. See signing/README.md.
+on:
+  push:
+    branches: [main]
+    paths: ["engines/*.json"]
+  workflow_dispatch:
+
+concurrency:
+  group: engines
+  # A newer change takes the place of one that still waits.
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  prepare:
+    name: Look for engine files without an approval
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      files: ${{ steps.look.outputs.files }}
+      request: ${{ steps.look.outputs.request }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: signing/environment.sh
+      - id: look
+        run: |
+          mapfile -t files < <(signing/approval.py engine-missing engines/*.json)
+          [ "${#files[@]}" -gt 0 ] || { echo "Every engine file has its approval."; exit; }
+          echo "files=${files[*]}" >> "$GITHUB_OUTPUT"
+          echo "request=$(signing/approval.py request engine "${files[@]}")" >> "$GITHUB_OUTPUT"
+          {
+            echo "# Approve to offer these to every machine with halOS"
+            for f in "${files[@]}"; do
+              jq -r '"\n**\(.name // .id) \(.version)**, image `\(.image)`"' "$f"
+              echo "([its changes](https://github.com/$GH_REPO/commits/$GITHUB_SHA/$f))"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    name: Approve engine files
+    if: needs.prepare.outputs.files
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: read
+    outputs:
+      approval: ${{ steps.sign.outputs.approval }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: signing/approval.py
+          sparse-checkout-cone-mode: false
+      - id: sign
+        env:
+          HALOS_SIGNING_KEY: ${{ secrets.HALOS_SIGNING_KEY }}
+          REQUEST: ${{ needs.prepare.outputs.request }}
+        run: |
+          approval="$(signing/approval.py sign "$REQUEST")"
+          echo "approval=$approval" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Put the approval beside the file
+    needs: [prepare, approve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          FILES: ${{ needs.prepare.outputs.files }}
+          APPROVAL: ${{ needs.approve.outputs.approval }}
+        run: |
+          # The names have no spaces: they are those of engines/*.json.
+          for f in $FILES; do signing/approval.py engine "$f" "$APPROVAL"; git add "$f.sig"; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(engines): add the approval of the newest files"
+          # Something else may have reached main while this waited.
+          git pull --rebase origin main
+          git push origin HEAD:main
