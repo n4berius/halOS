@@ -482,7 +482,17 @@ export interface Score {
   write_tokens: number
 }
 
-// GET /api/metrics?range=1h|24h|7d -> {points: Metrics[]}   (admin) at most about 360 points
+// GET /api/metrics?range=1h|24h|7d&zone=-18000 -> History   (admin) zone: seconds the browser's clock is ahead of UTC
+export interface History {
+  from: number // where the chart starts: at the first reading, if that is later than the range
+  end: number
+  step: number // seconds that each point stands for, at most about 31 of them
+  points: Metrics[] // t is when each starts. Speeds without the idle time, replies and queue as the most at once, else the average
+  tops: Metrics[] // the highest in each
+  average: Metrics // over all of it, in the same way
+  highest: Metrics
+  now: Metrics | null
+}
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 
 // ---- The model API, for apps and for the chat page ----
