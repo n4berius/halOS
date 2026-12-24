@@ -1,5 +1,5 @@
 // Updates of halOS and the engines, and the performance modes.
-import { useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type PowerModes, type Update, type Updates } from '../api'
 import { ask, refresh, say, useGet } from '../store'
 import { Btn, Chip, Dialog, Form, Wait } from '../ui'
@@ -12,6 +12,13 @@ const tonight = () => { const t = new Date(); t.setDate(t.getDate() + 1); t.setH
 export function UpdatesPanel({ only }: { only?: string }) {
   const { data, error, reload } = useGet<Updates>('/updates', '', 3000)
   const [open, setOpen] = useState<Update | null>(null)
+  // What an old look found isn't news. Without the internet the date of the last one stays.
+  const looked = useRef(false)
+  useEffect(() => {
+    if (!data || looked.current) return
+    looked.current = true
+    if (Date.now() / 1000 - (data.checked ?? 0) > 600) post('/updates/check').then(reload, () => {})
+  }, [data])
   if (!data) return <Wait error={error} retry={reload} />
   const items = data.items.filter((u) => (!only || u.id === only) && !(u.id === 'halos' && data.live))
   return (
@@ -24,7 +31,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
           return (
             <div key={u.id} class="r">
               <div class="grow">
-                <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{u.available ? next + ' is out' : next + ' is ready'}</Chip> : <Chip kind="ok">Up to date</Chip>}</div>
+                <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{u.available ? next + ' is out' : next + ' is ready'}</Chip> : data.checked ? <Chip kind="ok">Up to date</Chip> : <Chip>Not checked yet</Chip>}</div>
                 {u.restart_at && <p class="sm">Restarts into it {day(u.restart_at)}.</p>}
                 {u.busy ? <p class="mut sm"><span class="spin" /> {u.message}. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
               </div>

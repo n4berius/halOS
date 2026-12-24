@@ -5,8 +5,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 use crate::live;
@@ -70,7 +72,9 @@ fn parse(json: &str) -> Result<Status> {
     let newer = &s["booted"]["cachedUpdate"];
     Ok(Status {
         version: version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        // Another build with the same number would only confuse: the notes of both are the same.
         available: version(newer)
+            .filter(|v| version(booted).as_ref() != Some(v))
             .filter(|_| digest(newer) != digest(booted) && digest(newer) != digest(staged)),
         downloaded: version(staged),
         previous: version(&s["rollback"]["image"]),
@@ -93,8 +97,32 @@ pub fn apply() -> Result<()> {
         "no update is downloaded"
     );
     cancel(Job::System)?;
-    run(Command::new("bootc").args(["upgrade", "--from-downloaded", "--apply"]))?;
-    Ok(())
+    run(Command::new("bootc").args(["upgrade", "--from-downloaded"]))?;
+    restart()
+}
+
+/// Gone after a restart, like everything in /run.
+const RESTARTING: &str = "/run/halos/restarting";
+
+/// Whether an update is restarting the machine. The web UI shows that on every page.
+pub fn restarting() -> bool {
+    Path::new(RESTARTING).exists()
+}
+
+/// Restarts the machine. Returns only if that didn't work.
+fn restart() -> Result<()> {
+    write_file(Path::new(RESTARTING), b"", 0o644)?;
+    // Open pages ask every two seconds. A large engine then takes up to 90 seconds to stop, without
+    // the web UI, and until now they still said "Downloading" all that time.
+    sleep(Duration::from_secs(5));
+    let done = run(Command::new("systemctl").arg("reboot"));
+    if done.is_ok() {
+        // This ends with the system.
+        sleep(Duration::from_secs(180));
+    }
+    let _ = std::fs::remove_file(RESTARTING);
+    done?;
+    bail!("the machine didn't restart. Restart it yourself to finish")
 }
 
 /// Restarts the machine into the version before this one, which is still on the disk. What changed in
@@ -106,8 +134,7 @@ pub fn back() -> Result<()> {
     );
     cancel(Job::System)?;
     run(Command::new("bootc").arg("rollback"))?;
-    run(Command::new("systemctl").arg("reboot"))?;
-    Ok(())
+    restart()
 }
 
 /// Something that can wait for a time the user picks.
@@ -210,6 +237,13 @@ mod tests {
         assert_eq!(status("null", "null").available, None);
         assert_eq!(status(&image("0.0.1", "sha256:1"), "null").available, None);
         assert_eq!(status(&new, "null").available.as_deref(), Some("0.0.2"));
+        let rebuilt = image("0.0.1", "sha256:3");
+        assert_eq!(status(&rebuilt, "null").available, None);
+        // Something older was downloaded before this one came out.
+        let newest = image("0.0.3", "sha256:4");
+        let behind = status(&newest, &format!(r#"{{"image":{new}}}"#));
+        assert_eq!(behind.available.as_deref(), Some("0.0.3"));
+        assert_eq!(behind.downloaded.as_deref(), Some("0.0.2"));
         let waiting = status(&new, &format!(r#"{{"image":{new}}}"#));
         assert_eq!(waiting.downloaded.as_deref(), Some("0.0.2"));
         assert_eq!(waiting.available, None);

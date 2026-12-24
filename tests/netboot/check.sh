@@ -125,6 +125,7 @@ case "$stage" in
     sign_in
     echo "The machine goes back now."
     web updates/halos/back '{}'
+    ok "every page hears that it restarts" "for _ in \$(seq 60); do web overview | jq -e .restarting && exit; sleep 0.5; done; exit 1"
     exit "$failed"
     ;;
   again)

@@ -75,6 +75,7 @@ export async function refresh() {
     if (state.session?.state === 'ready') {
       const before = state.overview?.jobs ?? []
       set({ overview: o, lost: false })
+      if (o.restarting) return set({ power: 'restart' })
       for (const j of o.jobs) {
         const was = before.find((b) => b.id === j.id)
         if (was?.state !== 'running') continue

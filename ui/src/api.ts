@@ -26,6 +26,7 @@ export interface Overview {
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
+  restarting: boolean // into an update, or back from one
 }
 export type EngineState =
   | 'not_set_up' // no model chosen yet

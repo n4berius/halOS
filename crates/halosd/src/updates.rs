@@ -361,7 +361,7 @@ pub async fn install(
         }
         in_background(app, id, "Downloading", move |app, id| {
             if id == HALOS {
-                if system_status(app, false)?.downloaded.is_none() {
+                if !newest_is_here(app)? {
                     if app.env.dev() {
                         *lock(&app.updates.pretend_downloaded) = true;
                     } else {
@@ -375,6 +375,31 @@ pub async fn install(
         })
     })
     .await
+}
+
+/// Whether the newest halOS is downloaded. It asks again: a newer one may be out since the last look,
+/// and then the page has to name that one.
+fn newest_is_here(app: &App) -> Result<bool> {
+    let s = match system_status(app, true) {
+        Ok(s) => {
+            *lock(&app.updates.checked) = Some(now());
+            s
+        }
+        // Without the internet, what is on the drive already will do.
+        Err(e) => {
+            let s = system_status(app, false)?;
+            return if s.downloaded.is_some() {
+                Ok(true)
+            } else {
+                Err(e)
+            };
+        }
+    };
+    ensure!(
+        s.available.is_some() || s.downloaded.is_some(),
+        "this is the newest version already"
+    );
+    Ok(s.available.is_none())
 }
 
 /// Runs the work of one update, which the page follows in the list.

@@ -146,7 +146,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], now: null,
+    engines: [summary()], now: null, restarting: false,
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
     alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
