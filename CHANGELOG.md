@@ -4,7 +4,7 @@
 
 - Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Only a short headline goes, through ntfy.sh unless you name your own ntfy server, and nothing can be approved from the phone.
 
-## 0.0.11
+## 0.1.1
 
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.
@@ -20,6 +20,7 @@
 - On phones, the number of a chart's bar no longer covers the title.
 - Limits from before stay as they are. After going back to an older version, a weekly limit holds there as about the same amount for a month, without the 5 hours.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
+- Dresses up a little on a few days of the year, such as New Year: the logo's halo, a greeting, and some snow or confetti in the menu. Turn it off under Account.
 
 ## 0.0.9
 

@@ -73,6 +73,7 @@ async function save(blank, name, png) {
 
 async function take(browser, base, blank, { name, page: to, dark = false, size = WIDE }) {
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: dark ? 'dark' : 'light', reducedMotion: 'reduce' })
+  await context.addInitScript(() => localStorage.setItem('seasonal', 'off')) // the same pictures on every day of the year
   try {
     const page = await context.newPage()
     await page.route(HOME + '/**', async (route) => {
