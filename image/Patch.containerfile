@@ -17,7 +17,8 @@ RUN set -eu; \
     find /boot -mindepth 1 -delete; \
     kver="$(ls /usr/lib/modules)"; \
     : 'The first system starts without a version in its name, as in the Containerfile.'; \
-    sed -i 's/^PRETTY_NAME=.*/PRETTY_NAME=halOS/' /usr/lib/os-release; \
+    sed -i 's/^NAME=.*/NAME=halOS/; s/^PRETTY_NAME=.*/PRETTY_NAME=halOS/' /usr/lib/os-release; \
+    rm -f /etc/system-release; echo 'halOS release' > /etc/system-release; \
     DRACUT_NO_XATTR=1 dracut --reproducible --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
     echo "$HALOS_VERSION" > /usr/share/halos/version; \
     sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; halos version; \

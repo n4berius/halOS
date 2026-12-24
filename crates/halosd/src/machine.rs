@@ -796,7 +796,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "now": now,
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "restarting": halos::update::restarting(),
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": halos::version(),
         })))
     })
     .await

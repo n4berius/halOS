@@ -9,6 +9,7 @@
 - Limits how many tokens an API key, a service token or a user may use: a day, a month, or once and for all. Under Credentials.
 - Shows what your tokens cost in electricity, next to what the same tokens would have cost from an online service. Set the price of a kWh and your currency under Reporting, Costs. halOS measures the power at the chip, and takes the public prices from openrouter.ai once a day. A model that isn't listed there gets the price of the one it is named after or made from, or of one of similar size, and you can set your own.
 - Shows in the memory bar how much halOS itself uses, with a list of its parts on the dashboard.
+- **Security:** installs only versions of halOS and its engines that its maker approved, one by one. This starts with the update after this one. A machine also refuses an update that is older than what it has.
 
 ## 0.0.6
 

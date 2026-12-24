@@ -69,12 +69,12 @@ check() { # name of the logs, stage
   done
   echo "sign-in works after $((SECONDS - start)) seconds"
   sleep 5; shot "$1"
-  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" halos_admin@127.0.0.1:/tmp/ \
+  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$here/check.sh" "$out/whoami.json" "$KEYS"/*.pem halos_admin@127.0.0.1:/tmp/ \
     || { echo "halos_admin couldn't sign in" >&2; tail -n 100 "$out/$1.log"; tail -n 5 "$out/http.log"; exit 1; }
   # Later stages say more about a failure, so they still run.
   remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
   # After these it restarts by itself.
-  case "$2" in update* | return*) return ;; esac
+  case "$2" in update* | return* | refuse* | older* | unsigned*) return ;; esac
   shot "$1"
   curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
     || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }
@@ -118,9 +118,37 @@ off() { # name of the logs
 }
 
 version_of() { skopeo inspect "$@" | jq -r '.Labels["org.opencontainers.image.version"]'; }
+# A key of the test stands in for halOS's own, which only its maker has. The machine gets its public
+# half in check.sh. Everything else is as in a release.
+export KEYS="$out/keys"
+make_keys() {
+  local k
+  mkdir "$KEYS"
+  for k in main spare stranger; do
+    openssl ecparam -name prime256v1 -genkey -noout -out "$KEYS/$k.secret"
+    openssl ec -in "$KEYS/$k.secret" -pubout -out "$KEYS/$k.pem" 2> /dev/null
+  done
+}
+approve() { # key: approves what "edge" is now, as release.yml does
+  local digest version keys="$KEYS"
+  digest="$(skopeo inspect --tls-verify=false --format '{{.Digest}}' docker://localhost:5000/halos:edge)"
+  version="$(version_of --tls-verify=false docker://localhost:5000/halos:edge)"
+  rm -rf "$out/signature"
+  # approval.py refuses a stranger's key, so for that one it is told to know it.
+  if [ "$1" = stranger ]; then keys="$out/strange"; mkdir -p "$keys"; cp "$KEYS/stranger.pem" "$keys/main.pem"; cp "$KEYS/stranger.pem" "$keys/spare.pem"; fi
+  KEYS="$keys" "$here/../../signing/approval.py" image "$version" "$digest" \
+    "$("$here/../../signing/approval.py" test-sign "$KEYS/$1.secret" "$("$here/../../signing/approval.py" request image "$version" "$digest")")" "$out/signature"
+  skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$out/signature:signature" "docker://localhost:5000/halos:${digest/:/-}.sig"
+}
+offer() { # version, [key]: the new image under another number, as "edge"
+  python3 "$here/renumber.py" "$files" edge "$1" "$out/renumbered"
+  skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$out/renumbered:edge" docker://localhost:5000/halos:edge
+  [ -z "${2:-}" ] || approve "$2"
+}
 runs() { # name of the logs, version: waits until the machine has restarted into it
   for _ in $(seq 150); do
-    if [ "$(remote halos version 2> /dev/null)" = "halOS $2" ]; then return; fi
+    # The number of the image: the program's own stays the same in a renumbered one.
+    if remote "echo '$password' | sudo -S -p '' bootc status --format=json" 2> /dev/null | jq -e --arg v "$2" '.status.booted.image.version == $v' > /dev/null; then return; fi
     sleep 4
   done
   shot "$1"; tail -n 100 "$out/$1.log"
@@ -129,6 +157,7 @@ runs() { # name of the logs, version: waits until the machine has restarted into
 }
 update() {
   local old new
+  make_keys
   skopeo copy -q --preserve-digests --dest-tls-verify=false "docker://ghcr.io/n4berius/halos:$FROM" docker://localhost:5000/halos:edge
   old="$(version_of --tls-verify=false docker://localhost:5000/halos:edge)"
   new="$(version_of "oci:$files:edge")"
@@ -139,9 +168,23 @@ update() {
   [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
   vm updated OVMF_CODE_4M.fd OVMF_VARS_4M.fd -nic "user,model=virtio-net-pci,$ports"
   check updated "before $old"
-  skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$files:edge" docker://localhost:5000/halos:edge
+  offer_new() {
+    skopeo copy -q --preserve-digests --dest-tls-verify=false "oci:$files:edge" docker://localhost:5000/halos:edge
+    approve main
+  }
+  offer_new
   check updated "update $new"; runs updated "$new"; check updated "after $new"
   check updated "return $old"; runs updated "$old"; check updated "again $old"
+  # From here on the machine asks for an approval.
+  check updated "update $new"; runs updated "$new"
+  offer "$new.1"; check updated "refuse $new"
+  offer "$new.2" stranger; check updated "refuse $new"
+  offer 0.0.0.1 main; check updated "older $new"
+  # Both keys lost: the way out.
+  offer "$new.3"; check updated "unsigned $new.3"
+  # The main key lost: the spare one approves.
+  offer "$new.4" spare; check updated "update $new.4"; runs updated "$new.4"
+  check updated "return $new"; runs updated "$new"
   off updated
 }
 
@@ -152,11 +195,14 @@ if [ "$only" = update ]; then
   exit
 fi
 if [ "$only" = usb ]; then
+  make_keys
   usb
   [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }
   echo "All of it works."
   exit
 fi
+make_keys
+if [ $# -lt 3 ]; then approve main; fi
 from_net memory; check memory memory; off memory
 # 200 GB of nothing: a file without a single written block.
 if [ "$(du -k "$out/disk.img" | cut -f 1)" = 0 ]; then echo "ok    the disk is untouched"
