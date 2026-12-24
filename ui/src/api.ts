@@ -555,6 +555,8 @@ export interface Score {
   read_tps: number
   read_tokens: number
   write_tps: number
+  /** halOS timed the reply, as the engine didn't say how fast it was. */
+  timed?: boolean
   write_tokens: number
 }
 
