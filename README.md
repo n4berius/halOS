@@ -63,7 +63,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 
 **Planned, not there yet:** more engines.
 
-The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password and remove its passkeys.
+The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password and remove its passkeys. [SECURITY.md](SECURITY.md) has the other limits, and how to report a problem privately.
 
 ## Try it
 
