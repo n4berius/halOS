@@ -1,5 +1,10 @@
 # What's new
 
+## 0.0.9
+
+- Groups models by what they are a version of, such as Qwen4-35B-A3B, NemoChonk or Flint, on this machine and under Find models. The groups fold.
+- No longer offers a model you already have under Find models. Its other versions are one click away, and the ones you have are marked.
+
 ## 0.0.8
 
 - Makes updates and security patches a smaller download. Folder dates alone made about 180 MB of a patch.

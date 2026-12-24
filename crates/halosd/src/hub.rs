@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use crate::family::Families;
+
 const GIB: u64 = 1 << 30;
 /// Files smaller than this without a published hash are read once more to learn it.
 const SMALL: u64 = 64 << 20;
@@ -315,23 +317,38 @@ impl Hub {
         Ok(Some(String::from_utf8_lossy(name).into_owned()))
     }
 
-    pub fn search(&self, engines: &[std::sync::Arc<Engine>], q: &str) -> Result<Vec<Value>> {
+    pub fn search(
+        &self,
+        engines: &[std::sync::Arc<Engine>],
+        families: &Families,
+        q: &str,
+    ) -> Result<Vec<Value>> {
         let q = q.trim();
         if q.is_empty() {
-            self.find(engines, "filter=halogen")
+            self.find(engines, families, "filter=halogen")
         } else {
-            self.find(engines, &format!("search={}", enc(q)))
+            self.find(engines, families, &format!("search={}", enc(q)))
         }
     }
 
     /// What one maker published that runs here.
-    pub fn by(&self, engines: &[std::sync::Arc<Engine>], maker: &str) -> Result<Vec<Value>> {
-        let mut all = self.find(engines, &format!("author={}", enc(maker)))?;
+    pub fn by(
+        &self,
+        engines: &[std::sync::Arc<Engine>],
+        families: &Families,
+        maker: &str,
+    ) -> Result<Vec<Value>> {
+        let mut all = self.find(engines, families, &format!("author={}", enc(maker)))?;
         all.retain(|m| m["runs"] == true);
         Ok(all)
     }
 
-    fn find(&self, engines: &[std::sync::Arc<Engine>], query: &str) -> Result<Vec<Value>> {
+    fn find(
+        &self,
+        engines: &[std::sync::Arc<Engine>],
+        families: &Families,
+        query: &str,
+    ) -> Result<Vec<Value>> {
         let url = format!(
             "{}/api/models?{query}&sort=downloads&direction=-1&limit=100",
             self.base
@@ -350,6 +367,7 @@ impl Hub {
                     "updated": m["lastModified"].as_str().unwrap_or_default(),
                     "runs": engine.is_some(),
                     "engine": engine,
+                    "family": families.of_repo(repo, &m["tags"]),
                     "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
                     "gated": m["gated"] != false && !m["gated"].is_null(),
                 }))

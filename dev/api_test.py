@@ -542,10 +542,14 @@ class Test:
         step("Search, and a repository no engine can run")
         hits = {h["repo"]: h for h in a.api("GET", "/models/search?source=huggingface&q=qwen4")["results"]}
         check(hits["peonist-ai/halogen-qwen4-35b-a3b-ht4"]["runs"] and not hits["Qwen/Qwen4-35B-A3B"]["runs"], f"search: {hits}")
+        check({h["family"] for r, h in hits.items() if "35b-a3b" in r.lower()} == {"Qwen4-35B-A3B"}, f"families: {hits}")
         i = repo("Qwen/Qwen4-35B-A3B")
         check(i["engine"] is None and not i["variants"] and i["note"], f"safetensors: {i}")
         i = repo("peonist-ai/halogen-qwen3.8-flash-next")
         check(len(i["variants"]) == 2 and len(i["files"]) >= 13, f"two versions and every page of the file list expected: {[v['name'] for v in i['variants']]}, {len(i['files'])} files")
+        # Which version run.sh's model is depends on --model, so ask what is here.
+        mine = [m["repo"] for m in a.api("GET", "/models")["installed"]]
+        check(any(v["here"] for v in i["variants"]) == (i["repo"] in mine) and not all(v["here"] for v in i["variants"]), f"which version is here: {i['variants']}, {mine}")
         step("A gated repository, without and with a token")
         gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
         body = {"source": "huggingface", "repo": gated}
@@ -599,6 +603,8 @@ class Test:
         accept(quiet["repo"])
         self.finish(a.api("POST", "/models/download", quiet)["job"])
         x = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == quiet["repo"])
+        check(x["family"] == "Qwen3.8-Flash-Next" and all(v["here"] for v in repo(quiet["repo"])["variants"]), f"its family, and that it is here: {x}")
+        check(self.job(j["id"])["repo"] == quiet["repo"], "a download names its repository")
         check(x["name"] == "Quiet-Flash-HGN" and x["refusals_removed"] and x["accepted"]["by"] == "halos_admin", f"installed: {x}")
         accept(m["repo"])
         self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])

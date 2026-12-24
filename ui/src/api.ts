@@ -95,6 +95,7 @@ export interface Job {
   message: string // e.g. "Checking files", or the error
   copy?: boolean // from a share, not a download
   model?: string // InstalledModel.id it will become
+  repo?: string | null // null until halOS knows it
   updated: number
 }
 // POST /api/jobs/{id}/pause | resume | cancel   (kind "model" only) -> {}
@@ -327,6 +328,7 @@ export interface InstalledModel {
   name: string
   source: 'huggingface' | 'openface' | 'local'
   repo: string
+  family: string // such as "Qwen4-35B-A3B", whoever made it. Empty: halOS knows none, and for the NPU's
   size: number
   engine: string | null // the engine that can run it, or null when none can
   in_use: boolean
@@ -372,6 +374,7 @@ export interface SearchHit {
   updated: string
   runs: boolean // looks like something an installed engine can run
   engine: string | null // that engine
+  family: string // as in InstalledModel
   gated: boolean
   refusals_removed: boolean // show this clearly wherever the model shows
 }
@@ -380,7 +383,7 @@ export interface SearchHit {
 export interface RepoInfo {
   repo: string
   files: { path: string; size: number }[]
-  variants: { name: string; files: string[]; size: number }[] // choose one; empty when nothing can run it
+  variants: { name: string; files: string[]; size: number; here: boolean /* on this machine */ }[] // choose one; empty when nothing can run it
   size: number
   engine: string | null
   note: string
