@@ -32,6 +32,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Make keys and approve a version in a browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund playwright@1.63.0
+          "$RUNNER_TEMP/node_modules/.bin/playwright" install --only-shell chromium
+          NODE_PATH="$RUNNER_TEMP/node_modules" node signing/test.cjs
 
   image:
     runs-on: ubuntu-24.04
@@ -104,7 +109,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: Cargo.toml
+          sparse-checkout: |
+            Cargo.toml
+            signing/approval.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -122,3 +129,5 @@ jobs:
           for tag in "${tags[@]}"; do
             skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done
+          echo "To release this build, its maker approves this in signing/approve.html:"
+          signing/approval.py request image "$version" "$(skopeo inspect --format '{{.Digest}}' oci:image:edge)" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -24,6 +24,9 @@ pub struct Status {
     pub available: Option<String>,
     /// A newer version that is on the disk and waits for a restart.
     pub downloaded: Option<String>,
+    /// On the disk, but older than this one or as old. It never starts.
+    #[serde(skip)]
+    pub refused: Option<String>,
     /// The version before this one, to go back to.
     pub previous: Option<String>,
 }
@@ -42,6 +45,47 @@ impl Status {
     }
 }
 
+/// Whether version `a` comes after `b`. A security patch of 0.0.7 is 0.0.7.1.
+pub fn newer(a: &str, b: &str) -> bool {
+    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
+    parts(a) > parts(b)
+}
+
+/// A version that halOS's maker didn't approve, or one that was changed after that.
+#[derive(Debug)]
+pub struct NotApproved;
+
+impl std::fmt::Display for NotApproved {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(
+            "the newest version isn't approved with halOS's key, so this machine didn't take it. \
+             It stays on the version it has and keeps working. Try again later",
+        )
+    }
+}
+
+impl std::error::Error for NotApproved {}
+
+/// Runs bootc where it fetches something. It checks the signature as /etc/containers/policy.json says.
+fn fetch(cmd: &mut Command) -> Result<()> {
+    match run(cmd) {
+        Ok(_) => Ok(()),
+        Err(e) if refused(&format!("{e:#}")) => {
+            eprintln!("{e:#}");
+            Err(NotApproved.into())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn refused(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("signature was required")
+        || m.contains("signature verification failed")
+        || m.contains("image rejected")
+        || m.contains("rejected by policy")
+}
+
 /// With `ask`, asks the release server first, which needs the internet.
 pub fn status(ask: bool) -> Result<Status> {
     if live::is_live() {
@@ -51,7 +95,7 @@ pub fn status(ask: bool) -> Result<Status> {
         });
     }
     if ask {
-        run(Command::new("bootc").args(["upgrade", "--check"]))
+        fetch(Command::new("bootc").args(["upgrade", "--check"]))
             .context("couldn't look for updates")?;
     }
     parse(&run(
@@ -70,26 +114,61 @@ fn parse(json: &str) -> Result<Status> {
     let booted = &s["booted"]["image"];
     let staged = &s["staged"]["image"];
     let rollback = &s["rollback"]["image"];
-    let newer = &s["booted"]["cachedUpdate"];
+    let cached = &s["booted"]["cachedUpdate"];
+    let running = version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    // Never an older one: it is signed too, but may have holes that are fixed by now. Nor another
+    // build with the same number, which would only confuse: the notes of both are the same.
+    let after_this = |v: &String| newer(v, &running);
     Ok(Status {
-        version: version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
-        // Another build with the same number would only confuse: the notes of both are the same.
-        available: version(newer)
-            .filter(|v| version(booted).as_ref() != Some(v))
-            .filter(|_| digest(newer) != digest(booted) && digest(newer) != digest(staged)),
+        available: version(cached)
+            .filter(after_this)
+            .filter(|_| digest(cached) != digest(booted) && digest(cached) != digest(staged)),
         // The same version with other kernel arguments is no update.
-        downloaded: version(staged).filter(|_| digest(staged) != digest(booted)),
+        downloaded: version(staged)
+            .filter(after_this)
+            .filter(|_| digest(staged) != digest(booted)),
+        refused: version(staged)
+            .filter(|v| !after_this(v))
+            .filter(|_| digest(staged) != digest(booted)),
         previous: version(rollback).filter(|_| digest(rollback) != digest(booted)),
+        version: running,
     })
 }
 
-pub fn download() -> Result<()> {
+/// Accepts every image. Only for one download, in a view of the files that nothing else has.
+const NO_CHECK: &str = r#"{"default":[{"type":"insecureAcceptAnything"}]}"#;
+
+/// With `unsigned`, takes a version that nobody approved. That is the way out if both keys of halOS
+/// are lost: without it, no machine could ever update again. The web UI doesn't offer it.
+pub fn download(unsigned: bool) -> Result<()> {
     ensure!(
         !live::is_live(),
         "halOS isn't installed here. Start it from the network again, or from a newer USB drive, to get the newest version"
     );
-    run(Command::new("bootc").args(["upgrade", "--download-only"]))?;
+    let args = ["upgrade", "--download-only"];
+    if unsigned {
+        let policy = Path::new("/run/halos/no-check.json");
+        write_file(policy, NO_CHECK.as_bytes(), 0o644)?;
+        run(Command::new("unshare")
+            .args(["--mount", "sh", "-c"])
+            .arg("mount --bind \"$0\" /etc/containers/policy.json && exec bootc \"$@\"")
+            .arg(policy)
+            .args(args))?;
+    } else {
+        fetch(Command::new("bootc").args(args))?;
+    }
+    not_older()?;
     iommu::after_download()
+}
+
+/// What is offered can change between the look and the download.
+fn not_older() -> Result<()> {
+    if let Some(v) = status(false)?.refused {
+        bail!(
+            "{v} was offered as an update, but it isn't newer than this version. It won't be used"
+        );
+    }
+    Ok(())
 }
 
 /// Restarts the machine into what waits for it: the downloaded version, a change of the IOMMU, or both.
@@ -98,6 +177,7 @@ pub fn apply() -> Result<()> {
         iommu::waits() || status(false)?.downloaded.is_some(),
         "no update is downloaded"
     );
+    not_older()?;
     cancel(Job::System)?;
     run(Command::new("bootc").args(["upgrade", "--from-downloaded"]))?;
     restart()
@@ -244,6 +324,14 @@ mod tests {
         assert_eq!(status(&new, "null").available.as_deref(), Some("0.0.2"));
         let rebuilt = image("0.0.1", "sha256:3");
         assert_eq!(status(&rebuilt, "null").available, None);
+        let patch = image("0.0.1.1", "sha256:5");
+        assert_eq!(status(&patch, "null").available.as_deref(), Some("0.0.1.1"));
+        // An older one that was approved once, put back by someone else.
+        let older = image("0.0.0.9", "sha256:6");
+        assert_eq!(status(&older, "null").available, None);
+        let staged = status("null", &format!(r#"{{"image":{older}}}"#));
+        assert_eq!(staged.downloaded, None);
+        assert_eq!(staged.refused.as_deref(), Some("0.0.0.9"));
         // Something older was downloaded before this one came out.
         let newest = image("0.0.3", "sha256:4");
         let behind = status(&newest, &format!(r#"{{"image":{new}}}"#));
@@ -256,6 +344,29 @@ mod tests {
         let same = image("0.0.1", "sha256:1");
         let other_arguments = status("null", &format!(r#"{{"image":{same}}}"#));
         assert_eq!(other_arguments.downloaded, None);
+    }
+
+    #[test]
+    fn versions_are_compared_by_number() {
+        assert!(
+            newer("0.24.10", "0.24.9") && newer("0.25.0", "0.24.9") && newer("0.0.7.1", "0.0.7")
+        );
+        assert!(
+            !newer("0.24.1", "0.24.1") && !newer("0.9.0", "0.10.0") && !newer("sha256:1", "0.0.7")
+        );
+    }
+
+    #[test]
+    fn a_missing_approval_is_told_from_other_trouble() {
+        assert!(refused(
+            "Source image rejected: A signature was required, but no signature exists"
+        ));
+        assert!(refused(
+            "cryptographic signature verification failed: invalid signature"
+        ));
+        assert!(!refused(
+            "pinging container registry ghcr.io: no route to host"
+        ));
     }
 
     #[test]

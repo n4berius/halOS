@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing is loaded and nothing can be sent: this page works without the internet. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Approve halOS updates</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9e0, #3a404b); --soft: light-dark(#f4f6f9, #1d2128); --accent: light-dark(#1f5fd0, #7fb0ff); --good: light-dark(#17703a, #6fd598); --bad: light-dark(#b3261e, #ff9d94) }
+  body { font: 17px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2.5rem auto; padding: 0 1.25rem; background: light-dark(#fff, #14171c); color: light-dark(#1b1f27, #e8ebf0) }
+  h1 { font-size: 1.7rem; margin: 0 0 .25rem } h2 { font-size: 1.15rem; margin: 2rem 0 .4rem }
+  p { margin: .4rem 0 } .quiet { opacity: .75 }
+  nav { display: flex; gap: .5rem; margin: 1.5rem 0; border-bottom: 1px solid var(--line) }
+  nav button { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: inherit; padding: .5rem .75rem }
+  nav button[aria-selected=true] { border-color: var(--accent); font-weight: 600 }
+  textarea, input { box-sizing: border-box; width: 100%; font: 15px/1.5 ui-monospace, monospace; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: inherit }
+  textarea { min-height: 5.5rem; resize: vertical; word-break: break-all }
+  button { font: inherit; padding: .5rem 1rem; border-radius: 8px; border: 1px solid var(--line); background: var(--soft); color: inherit; cursor: pointer; margin: .5rem .4rem 0 0 }
+  button.main { background: light-dark(#1f5fd0, #2f6fe0); border-color: transparent; color: #fff; font-weight: 600 }
+  button:disabled { opacity: .5; cursor: default }
+  .key { font: 600 1.05rem/1.7 ui-monospace, monospace; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); user-select: all; overflow-wrap: anywhere }
+  .what { padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 8px; margin-top: .75rem }
+  .what b { font-size: 1.15rem } .what code { font-size: .8rem; opacity: .75; word-break: break-all }
+  .bad { color: var(--bad) } .good { color: var(--good) }
+  [hidden] { display: none !important }
+  @media print { body > :not(#paper) { display: none !important } #paper { display: block !important } }
+</style>
+
+<h1>Approve halOS updates</h1>
+<p class="quiet">Machines with halOS install only what you approve here. This page works without the internet and sends nothing anywhere.</p>
+<p id="old" class="bad" role="alert" hidden>This browser can't make signatures from a saved page. Open this file in Chrome, Edge or Firefox.</p>
+
+<nav role="tablist">
+  <button role="tab" id="tab-approve" aria-controls="approve" aria-selected="true">Approve a version</button>
+  <button role="tab" id="tab-keys" aria-controls="keys" aria-selected="false">Make the keys (once)</button>
+</nav>
+
+<section id="approve" role="tabpanel" aria-labelledby="tab-approve">
+  <h2><label for="request">1. Paste the request from the chat</label></h2>
+  <textarea id="request" spellcheck="false" autocomplete="off"></textarea>
+  <div id="what" aria-live="polite"></div>
+  <h2><label for="secret">2. Paste your key from your password manager</label></h2>
+  <input id="secret" type="password" spellcheck="false" autocomplete="off">
+  <p id="secret-note" class="bad" role="alert"></p>
+  <button class="main" id="sign" disabled>Approve</button>
+  <div id="signed" hidden>
+    <h2><label for="approval">3. Copy this back into the chat</label></h2>
+    <p>It isn't secret. It only says that you approved this version.</p>
+    <textarea id="approval" readonly></textarea>
+    <button data-copy="approval">Copy</button>
+  </div>
+</section>
+
+<section id="keys" role="tabpanel" aria-labelledby="tab-keys" hidden>
+  <p>You need this once, or when a key was lost. It makes two keys. The main one approves every version. The spare takes over if you lose the main one.</p>
+  <p><b>Never paste a key into a chat, an email or a website.</b> Whoever has one can approve updates in your name.</p>
+  <button class="main" id="make">Make my two keys</button>
+  <div id="made" hidden>
+    <h2>1. Save the main key in your password manager</h2>
+    <p>Call it “halOS main key”.</p>
+    <div class="key" id="main-key"></div>
+    <button data-copy="main-key">Copy the main key</button>
+    <h2>2. Put the spare key on paper</h2>
+    <p>Print it or write it down, and keep it somewhere else than your password manager, such as with your important papers.</p>
+    <div class="key" id="spare-key"></div>
+    <button id="print">Print the spare key</button>
+    <h2>3. Check that both are saved</h2>
+    <p><label for="main-again">Paste the main key from your password manager:</label></p>
+    <input id="main-again" type="password" spellcheck="false" autocomplete="off">
+    <p><label for="spare-again">Type the last two groups of the spare key from the paper, such as AB12-CD34:</label></p>
+    <input id="spare-again" spellcheck="false" autocomplete="off">
+    <button class="main" id="saved">Check</button>
+    <p id="saved-note" class="bad" role="alert"></p>
+    <div id="public" hidden>
+      <h2><label for="public-keys">4. Copy this into the chat</label></h2>
+      <p>These are the public halves. They aren't secret: machines use them to check your approval. Close this page afterwards.</p>
+      <textarea id="public-keys" readonly></textarea>
+      <button data-copy="public-keys">Copy</button>
+    </div>
+  </div>
+</section>
+
+<div id="paper" hidden>
+  <h1>halOS spare key</h1>
+  <p>Approves halOS updates if the main key is lost. Keep it secret, and apart from the main key.</p>
+  <p style="font: 600 1.3rem/2 monospace" id="paper-key"></p>
+  <p id="paper-date"></p>
+</div>
+
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const text = new TextEncoder()
+$('old').hidden = !!globalThis.crypto?.subtle
+const curve = { name: 'ECDSA', namedCurve: 'P-256' }
+
+// ---- The key as text: 32 bytes and 3 bytes that catch typing mistakes, in groups of four. No I, L, O or U.
+const letters = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const sha = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
+const base64 = bytes => btoa(String.fromCharCode(...bytes))
+const base64url = bytes => base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
+
+async function keyToText(d) {
+  const all = [...d, ...(await sha(d)).slice(0, 3)]
+  let n = 0n, s = ''
+  for (const b of all) n = n << 8n | BigInt(b)
+  for (let i = 0; i < 56; i++) { s = letters[Number(n & 31n)] + s; n >>= 5n }
+  return s.match(/.{4}/g).join('-')
+}
+async function textToKey(s) {
+  s = s.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '')
+  if (s.length !== 56 || [...s].some(c => !letters.includes(c))) throw Error('That isn\'t a whole key. It has 14 groups of four.')
+  let n = 0n
+  for (const c of s) n = n << 5n | BigInt(letters.indexOf(c))
+  const all = new Uint8Array(35)
+  for (let i = 34; i >= 0; i--) { all[i] = Number(n & 255n); n >>= 8n }
+  const d = all.slice(0, 32)
+  if (hex(all.slice(32)) !== hex((await sha(d)).slice(0, 3))) throw Error('There is a mistake in the key. Compare it with what you saved.')
+  return d
+}
+
+// ---- The public half of a key. Browsers want both halves, and the text has only the secret one.
+const p = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n
+const G = [0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296n, 0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5n]
+const mod = a => (a % p + p) % p
+function inverse(a) {
+  let [r, s, x, y] = [mod(a), p, 1n, 0n]
+  while (s) { const q = r / s; [r, s, x, y] = [s, r - q * s, y, x - q * y] }
+  return mod(x)
+}
+function add(a, b) {
+  if (!a) return b
+  if (!b) return a
+  if (a[0] === b[0] && a[1] !== b[1]) return null
+  const m = a[0] === b[0] ? mod((3n * a[0] * a[0] - 3n) * inverse(2n * a[1])) : mod((b[1] - a[1]) * inverse(b[0] - a[0]))
+  const x = mod(m * m - a[0] - b[0])
+  return [x, mod(m * (a[0] - x) - a[1])]
+}
+const bytes32 = n => Uint8Array.from(n.toString(16).padStart(64, '0').match(/../g), h => parseInt(h, 16))
+async function load(d) {
+  let point = null, step = G
+  for (let n = BigInt('0x' + hex(d)); n; n >>= 1n) { if (n & 1n) point = add(point, step); step = add(step, step) }
+  const [x, y] = point.map(bytes32)
+  // The browser checks that both halves belong together.
+  const secret = await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: base64url(d), x: base64url(x), y: base64url(y) }, curve, false, ['sign'])
+  const open = await crypto.subtle.importKey('raw', Uint8Array.from([4, ...x, ...y]), curve, true, ['verify'])
+  const pem = base64(new Uint8Array(await crypto.subtle.exportKey('spki', open))).match(/.{1,64}/g).join('\n')
+  return { secret, open, pem: `-----BEGIN PUBLIC KEY-----\n${pem}\n-----END PUBLIC KEY-----\n` }
+}
+// As OpenSSL and the container tools write a signature.
+async function sign(key, message) {
+  const how = { name: 'ECDSA', hash: 'SHA-256' }
+  const raw = new Uint8Array(await crypto.subtle.sign(how, key.secret, text.encode(message)))
+  if (!await crypto.subtle.verify(how, key.open, raw, text.encode(message))) throw Error('The browser made a signature that doesn\'t fit. Try another browser.')
+  const number = b => { let i = 0; while (i < 31 && !b[i]) i++; b = [...b.slice(i)]; if (b[0] & 128) b.unshift(0); return [2, b.length, ...b] }
+  const both = [...number(raw.slice(0, 32)), ...number(raw.slice(32))]
+  return hex([48, both.length, ...both])
+}
+const pack = (name, value) => `${name}:${base64(text.encode(JSON.stringify(value)))}`
+
+// ---- What a request may ask for. Anything else isn't signed.
+const isVersion = v => typeof v === 'string' && /^\d+(\.\d+){1,3}$/.test(v)
+const isHash = h => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
+function read(request) {
+  const start = request.indexOf('['), end = request.lastIndexOf(']')
+  let list
+  try { list = JSON.parse(request.slice(start, end + 1)) } catch { }
+  if (!Array.isArray(list) || !list.length) throw Error('That isn\'t a whole request. Copy it again, from [ to ].')
+  return list.map(r => {
+    const names = Object.keys(r ?? {}).sort().join()
+    if (names === 'halos,image' && isVersion(r.halos) && isHash(r.image)) return {
+      title: `halOS ${r.halos}`, hash: r.image,
+      message: JSON.stringify({ critical: { identity: { 'docker-reference': 'ghcr.io/n4berius/halos' }, image: { 'docker-manifest-digest': `sha256:${r.image}` }, type: 'cosign container image signature' }, optional: { version: r.halos } }),
+    }
+    if (names === 'engine,file,version' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(r.engine) && isVersion(r.version) && isHash(r.file)) return {
+      title: `Engine ${r.engine} ${r.version}`, hash: r.file,
+      message: JSON.stringify({ type: 'halOS engine file', id: r.engine, version: r.version, sha256: r.file }),
+    }
+    throw Error('This page doesn\'t know what this request asks for, so it won\'t approve it.')
+  })
+}
+
+// ---- The page
+let wanted = []
+function show() {
+  wanted = []
+  const box = $('what'), request = $('request').value.trim()
+  box.replaceChildren(); $('signed').hidden = true
+  if (request) try {
+    wanted = read(request)
+    for (const w of wanted) {
+      const d = document.createElement('div'); d.className = 'what'
+      const b = document.createElement('b'); b.textContent = w.title
+      const c = document.createElement('code'); c.textContent = w.hash
+      d.append('You are about to approve ', b, document.createElement('br'), c); box.append(d)
+    }
+  } catch (e) {
+    const n = document.createElement('p'); n.className = 'bad'; n.textContent = e.message; box.append(n)
+  }
+  ready()
+}
+function ready() { $('sign').disabled = !wanted.length || !$('secret').value.trim(); $('secret-note').textContent = '' }
+$('request').oninput = show
+$('secret').oninput = ready
+$('sign').onclick = async () => {
+  try {
+    const key = await load(await textToKey($('secret').value))
+    const items = []
+    for (const w of wanted) items.push({ text: w.message, signature: await sign(key, w.message) })
+    $('approval').value = pack('halos-approval', items)
+    $('secret').value = ''; ready()
+    $('signed').hidden = false; $('approval').scrollIntoView({ behavior: 'smooth', block: 'center' })
+  } catch (e) { $('secret-note').textContent = e.message }
+}
+
+let made
+$('make').onclick = async () => {
+  if (made && !confirm('Make new keys? The two shown here are then gone.')) return
+  const fresh = async () => {
+    const pair = await crypto.subtle.generateKey(curve, true, ['sign', 'verify'])
+    const d = (await crypto.subtle.exportKey('jwk', pair.privateKey)).d
+    const bytes = Uint8Array.from(atob(d.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+    return { text: await keyToText(bytes), ...await load(bytes) }
+  }
+  made = { main: await fresh(), spare: await fresh() }
+  $('main-key').textContent = made.main.text
+  $('spare-key').textContent = $('paper-key').textContent = made.spare.text
+  $('paper-date').textContent = `Made on ${new Date().toLocaleDateString()}`
+  $('main-again').value = $('spare-again').value = $('saved-note').textContent = ''
+  $('public').hidden = true; $('made').hidden = false
+}
+$('print').onclick = () => print()
+$('saved').onclick = async () => {
+  const plain = s => s.toUpperCase().replace(/[^0-9A-Z]/g, '')
+  let wrong = ''
+  if (plain($('main-again').value) !== plain(made.main.text)) wrong = 'The main key isn\'t the one above. Save it in your password manager again.'
+  else if (plain($('spare-again').value) !== plain(made.spare.text).slice(-8)) wrong = 'The last two groups of the spare key are different. Compare the paper with the key above.'
+  $('saved-note').textContent = wrong; $('public').hidden = !!wrong
+  if (wrong) return
+  const proof = 'halOS keys'
+  $('public-keys').value = pack('halos-keys', {
+    main: made.main.pem, spare: made.spare.pem, text: proof,
+    signatures: [await sign(made.main, proof), await sign(made.spare, proof)],
+  })
+  $('main-again').value = ''
+  $('public-keys').scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+for (const b of document.querySelectorAll('[data-copy]')) b.onclick = async () => {
+  const from = $(b.dataset.copy), label = b.textContent
+  try { await navigator.clipboard.writeText(from.value ?? from.textContent); b.textContent = 'Copied' }
+  catch { from.select ? from.select() : getSelection().selectAllChildren(from); b.textContent = 'Press Ctrl+C to copy' }
+  setTimeout(() => b.textContent = label, 2000)
+}
+for (const t of document.querySelectorAll('[role=tab]')) t.onclick = () => {
+  for (const o of document.querySelectorAll('[role=tab]')) {
+    o.setAttribute('aria-selected', o === t); $(o.getAttribute('aria-controls')).hidden = o !== t
+  }
+}
+</script>
+</html>

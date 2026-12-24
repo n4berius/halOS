@@ -174,14 +174,29 @@ def address(a, base):
 
 class Feed(http.server.BaseHTTPRequestHandler):
     text = "{}"
+    keys = None
+    approved = False
+
+    @classmethod
+    def approval(cls):
+        """What a person does with signing/approve.html, by a key of this test."""
+        file = os.path.join(cls.keys, "engine.json")
+        with open(file, "w") as f:
+            f.write(cls.text)
+        tool = lambda *a: subprocess.run([os.path.join(HERE, "..", "signing", "approval.py"), *a], check=True,
+                                         capture_output=True, text=True, env={**os.environ, "KEYS": cls.keys}).stdout.strip()
+        tool("engine", file, tool("test-sign", os.path.join(cls.keys, "secret"), tool("request", "engine", file)))
+        with open(file + ".sig") as f:
+            return f.read()
 
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        self.send_response(200)
+        sig = self.path.endswith(".sig")
+        self.send_response(404 if sig and not self.approved else 200)
         self.end_headers()
-        self.wfile.write(self.text.encode())
+        self.wfile.write((self.approval() if sig and self.approved else self.text).encode())
 
 
 def ways_in(a, base, dir_):
@@ -210,6 +225,9 @@ def versions(a):
     check(row("halogen")["previous"] is None, "there is nothing to go back to yet")
     a.api("POST", "/updates/halogen/back")
     wait("the reason", lambda: "no earlier version" in row("halogen")["message"], 5)
+    a.api("POST", "/updates/check")
+    check(row("halogen")["available"] is None, f"nobody approved it, so it can't be offered: {row('halogen')}")
+    Feed.approved = True
     a.api("POST", "/updates/check")
     check(row("halogen")["available"] == "99.1.0", f"it should be offered: {row('halogen')}")
     for _ in range(2):
@@ -259,9 +277,15 @@ def main():
         try:
             file, trusted = certificate(d, "trusted")
             _, stranger = certificate(d, "stranger")
+            Feed.keys = os.path.join(d, "keys")
+            os.mkdir(Feed.keys)
+            secret = os.path.join(Feed.keys, "secret")
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", secret], check=True)
+            for k in ("main", "spare"):
+                subprocess.run(["openssl", "ec", "-in", secret, "-pubout", "-out", os.path.join(Feed.keys, k + ".pem")], check=True, capture_output=True)
             feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
             threading.Thread(target=feed.serve_forever, daemon=True).start()
-            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}")
+            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}", HALOS_KEYS_DIR=Feed.keys)
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})

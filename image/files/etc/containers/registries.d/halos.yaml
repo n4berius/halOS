@@ -1,0 +1,4 @@
+# The approvals of halOS versions are in the registry, beside the images.
+docker:
+  ghcr.io/n4berius/halos:
+    use-sigstore-attachments: true

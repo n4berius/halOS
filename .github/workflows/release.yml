@@ -7,6 +7,9 @@ on:
       run:
         description: The number of the Image run, from its address
         required: true
+      approval:
+        description: What signing/approve.html gave for this version. It starts with halos-approval
+        required: true
 
 permissions:
   actions: read
@@ -33,6 +36,21 @@ jobs:
         with:
           ref: ${{ steps.built.outputs.commit }}
           persist-credentials: false
+      # Before anything is published. Machines refuse a version without it, so "edge" must never point
+      # to one. The key that made it is with halOS's maker and never here. See signing/README.md.
+      - name: Check the approval and publish it
+        id: approved
+        env:
+          TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.built.outputs.commit }}
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          digest="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$version-${COMMIT::7}")"
+          signing/approval.py image "$version" "$digest" "$APPROVAL" signature
+          skopeo copy --preserve-digests oci:signature:signature "docker://ghcr.io/n4berius/halos:${digest/:/-}.sig"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
       - name: Publish
         env:
           COMMIT: ${{ steps.built.outputs.commit }}
@@ -48,12 +66,11 @@ jobs:
       # Last, so that the release notes are there when machines see the update.
       - name: Offer it to installed machines and network installs
         env:
-          TOKEN: ${{ github.token }}
-          COMMIT: ${{ steps.built.outputs.commit }}
+          DIGEST: ${{ steps.approved.outputs.digest }}
         run: |
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
-          # As it is, so that a machine installed from this USB image isn't offered it as an update.
+          # Exactly what was approved, even if someone moved the tag since. As it is, so that a
+          # machine installed from this USB image isn't offered it as an update.
           for tag in "$version" edge; do
-            skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos:$version-${COMMIT::7}" "docker://ghcr.io/n4berius/halos:$tag"
+            skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos@$DIGEST" "docker://ghcr.io/n4berius/halos:$tag"
           done

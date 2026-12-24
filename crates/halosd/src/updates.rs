@@ -6,18 +6,24 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, ensure};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use halos::engine::Engine;
 use halos::system::{self, run, write_file};
+use halos::update::newer;
 use halos::{power, unit, update};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::{Body, Shared, engines};
+
+/// The public keys that approve updates. See signing/README.md.
+const KEYS: &str = "/usr/share/halos/keys";
 
 /// The newest engine files. A new version of an engine needs no new halOS.
 const FEED: &str = "https://raw.githubusercontent.com/n4berius/halOS/main/engines";
@@ -33,11 +39,6 @@ pub struct Updates {
     /// While developing there is no systemd to wait for the time.
     later: Mutex<BTreeMap<String, u64>>,
     pretend_downloaded: Mutex<bool>,
-}
-
-pub fn newer(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
-    parts(a) > parts(b)
 }
 
 fn job(id: &str) -> update::Job {
@@ -60,7 +61,62 @@ fn system_status(app: &App, ask: bool) -> Result<update::Status> {
         available: if here { None } else { next() },
         downloaded: if here { next() } else { None },
         previous: Some("0.0.0".into()),
+        ..update::Status::default()
     })
+}
+
+fn keys() -> Vec<String> {
+    let dir = std::env::var("HALOS_KEYS_DIR").unwrap_or_else(|_| KEYS.into());
+    ["main", "spare"]
+        .iter()
+        .filter_map(|k| std::fs::read_to_string(format!("{dir}/{k}.pem")).ok())
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Approval {
+    text: String,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+struct Approved {
+    #[serde(rename = "type")]
+    kind: String,
+    sha256: String,
+}
+
+/// Checks that halOS's maker approved exactly this engine file. It says which program runs here.
+fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
+    let a: Approval = serde_json::from_str(approval)?;
+    let bytes = a.signature.as_bytes();
+    let signature = bytes
+        .chunks(2)
+        .map(|c| Ok(u8::from_str_radix(std::str::from_utf8(c)?, 16)?))
+        .collect::<Result<Vec<u8>>>()?;
+    let known = keys.iter().any(|pem| {
+        let Ok((_, key)) = x509_parser::pem::parse_x509_pem(pem.as_bytes()) else {
+            return false;
+        };
+        // The key itself is at the end, after what kind of key it is.
+        let Some(point) = key.contents.last_chunk::<65>() else {
+            return false;
+        };
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(a.text.as_bytes(), &signature)
+            .is_ok()
+    });
+    ensure!(known, "the approval isn't by halOS's key");
+    let what: Approved = serde_json::from_str(&a.text)?;
+    let hash: String = Sha256::digest(file.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    ensure!(
+        what.kind == "halOS engine file" && what.sha256 == hash,
+        "the approval is for another file"
+    );
+    Ok(())
 }
 
 /// Asks for newer versions of everything.
@@ -68,18 +124,34 @@ pub fn look(app: &Shared) -> Result<()> {
     let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
     let agent = halos::model::agent();
     let mut failed = None;
-    for e in app.engines() {
-        let text = agent
-            .get(format!("{feed}/{}.json", e.id))
+    let keys = keys();
+    let read = |url: String| {
+        agent
+            .get(url)
             .call()
-            .and_then(|mut r| r.body_mut().read_to_string());
+            .and_then(|mut r| r.body_mut().read_to_string())
+    };
+    for e in app.engines() {
+        let address = format!("{feed}/{}.json", e.id);
+        let text = read(address.clone());
         match text {
             Ok(t) => {
                 let new = Engine::parse(&t).ok();
                 let mut found = lock(&app.updates.found);
                 found.remove(&e.id);
-                if new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
-                    found.insert(e.id.clone(), t);
+                if !new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
+                    continue;
+                }
+                drop(found);
+                // The file can be there before its approval, so this is no error for the user.
+                let checked = read(format!("{address}.sig"))
+                    .map_err(anyhow::Error::from)
+                    .and_then(|a| approved(&keys, &t, &a));
+                match checked {
+                    Ok(()) => {
+                        lock(&app.updates.found).insert(e.id.clone(), t);
+                    }
+                    Err(err) => eprintln!("halosd: a newer {} isn't offered: {err:#}", e.id),
                 }
             }
             // An engine the user added has no newer file there.
@@ -92,6 +164,7 @@ pub fn look(app: &Shared) -> Result<()> {
     }
     *lock(&app.updates.checked) = Some(now());
     match failed {
+        Some(e) if e.is::<update::NotApproved>() => Err(update::NotApproved.into()),
         Some(e) => Err(e.context("halOS couldn't look for updates. Check the internet connection")),
         None => Ok(()),
     }
@@ -374,7 +447,7 @@ pub async fn install(
                     if app.env.dev() {
                         *lock(&app.updates.pretend_downloaded) = true;
                     } else {
-                        update::download()?;
+                        update::download(false)?;
                     }
                 }
             } else if lock(&app.updates.found).contains_key(id) {
@@ -536,9 +609,18 @@ pub fn engine_dirs(secure: &std::path::Path) -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// The files and keys of a test that signing/approval.py made with OpenSSL.
+    const PEM: &str = include_str!("../testdata/key.pem");
+    const FILE: &str = include_str!("../testdata/engine.json");
+    const APPROVAL: &str = include_str!("../testdata/engine.json.sig");
+
     #[test]
-    fn versions_are_compared_by_number() {
-        assert!(newer("0.24.10", "0.24.9") && newer("0.25.0", "0.24.9"));
-        assert!(!newer("0.24.1", "0.24.1") && !newer("0.9.0", "0.10.0"));
+    fn an_engine_file_needs_an_approval_for_exactly_it() {
+        let keys = [PEM.to_owned()];
+        approved(&keys, FILE, APPROVAL).unwrap();
+        assert!(approved(&[], FILE, APPROVAL).is_err());
+        assert!(approved(&keys, &FILE.replace("1.2.3", "1.2.4"), APPROVAL).is_err());
+        assert!(approved(&keys, FILE, &APPROVAL.replace("1.2.3", "1.2.4")).is_err());
+        assert!(approved(&keys, FILE, "{}").is_err() && approved(&keys, FILE, "").is_err());
     }
 }

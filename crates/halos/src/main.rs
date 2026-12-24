@@ -22,6 +22,7 @@ halos runs AI engines on this machine. Most commands need sudo.
   halos model pull <engine> <model>      download a model
   halos update                           the version, and whether there is a newer one
   halos update download                  download it, and change nothing yet
+  halos update download --unsigned       the same without checking who made it, if halOS lost its keys
   halos update apply ['2026-12-24 03:00']   restart into it, now or at a time
   halos update back                      restart into the version before
   halos iommu [on|off]                   off reads prompts faster, but ends the NPU. Needs a restart
@@ -90,8 +91,14 @@ fn command(args: &[&str]) -> Result<()> {
         }
         ["update"] => print!("{}", update::status(true)?.describe()),
         ["update", "download"] => {
-            update::download()?;
+            update::download(false)?;
             println!("Downloaded. Restart into it with: sudo halos update apply");
+        }
+        ["update", "download", "--unsigned"] => {
+            update::download(true)?;
+            println!(
+                "Downloaded without checking who made it. Restart into it with: sudo halos update apply"
+            );
         }
         ["update", "apply"] => update::apply()?,
         ["update", "apply", when] => {
