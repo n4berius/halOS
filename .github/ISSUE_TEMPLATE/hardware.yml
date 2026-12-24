@@ -1,0 +1,24 @@
+name: How halOS runs on your machine
+description: Good or bad, this helps the list of tested machines.
+title: "Hardware: "
+labels: [hardware]
+body:
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      description: Maker, model and how much memory it has.
+      placeholder: GMKtec EVO-X2, 128 GB
+    validations:
+      required: true
+  - type: textarea
+    id: selftest
+    attributes:
+      label: Self-test result
+      description: If your version has it, run the self-test on the System page, choose "Copy the result" and paste it here. It holds no names, addresses or keys.
+      render: text
+  - type: textarea
+    id: notes
+    attributes:
+      label: What worked and what didn't
+      description: Installing, the network, starting a model, fans and noise, anything you had to change in the firmware settings.
