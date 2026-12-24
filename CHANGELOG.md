@@ -2,7 +2,8 @@
 
 ## 0.1.2
 
-- Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Only a short headline goes, through ntfy.sh unless you name your own ntfy server, and nothing can be approved from the phone.
+- Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Choose the official server, ntfy.sh, or local only with your own ntfy server. Only a short headline goes, and nothing can be approved from the phone.
+- Alerts to a webhook: halOS posts them as JSON to an address you choose, such as a Discord or Slack webhook or your home automation. With the same choice of kinds and a test button.
 
 ## 0.1.1
 

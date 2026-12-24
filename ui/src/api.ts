@@ -241,6 +241,16 @@ export interface Phone {
   error: string // why the last alert didn't go out
 }
 
+// ---- Alerts to a webhook (admin) ----
+// GET    /api/webhook -> Webhook
+// PUT    /api/webhook {url, kinds} -> Webhook   an empty url keeps the saved one.
+// POST   /api/webhook/test -> {}
+// DELETE /api/webhook -> {}
+export interface Webhook {
+  setup: { server: string; kinds: PhoneKinds } | null // only the server: the address can hold a token
+  error: string // why the last alert didn't go out
+}
+
 // ---- Alerts by email (admin) ----
 // GET    /api/mail -> Mail
 // PUT    /api/mail MailAccount and password -> {}   sends a test email first and saves only if that works.

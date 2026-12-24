@@ -146,6 +146,38 @@ def phone(a):
     server.shutdown()
 
 
+def webhook(a):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ntfy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}/hook/secret-part"
+    step("Alerts to a webhook, with a test")
+    Ntfy.got.clear()
+    a.api("DELETE", "/https")
+    wait("no alert about HTTPS", lambda: not any(x["id"].startswith("https-") for x in a.api("GET", "/overview")["alerts"]), 20)
+    check(a.api("GET", "/webhook") == {"setup": None, "error": ""}, "it starts off")
+    a.api("POST", "/webhook/test", expect=400)
+    a.api("PUT", "/webhook", {"url": ""}, expect=400)
+    a.api("PUT", "/webhook", {"url": "example.org"}, expect=400)
+    s = a.api("PUT", "/webhook", {"url": address})["setup"]
+    check(s["server"] == "127.0.0.1" and "secret-part" not in json.dumps(s), f"the address must not come back: {s}")
+    a.api("POST", "/webhook/test")
+    check(len(Ntfy.got) == 1 and Ntfy.got[0]["text"] == Ntfy.got[0]["content"], f"the test: {Ntfy.got}")
+    a.api("PUT", "/webhook", {"url": "", "kinds": s["kinds"]})
+
+    step("A new alert reaches the webhook once")
+    Ntfy.code = 500
+    a.api("PUT", "/https", {"name": "hook.example.org", "provider": None, "credentials": {}})
+    error = wait("the error", lambda: a.api("GET", "/webhook")["error"], 40) and a.api("GET", "/webhook")["error"]
+    check("error 500" in error and "secret-part" not in error, error)
+    Ntfy.code = 200
+    wait("the alert", lambda: len(Ntfy.got) > 1, 20)
+    time.sleep(4)
+    check(len(Ntfy.got) == 2 and Ntfy.got[1]["alerts"] == [{"title": "HTTPS needs your attention", "level": "warning"}], f"once, as a headline: {Ntfy.got}")
+    a.api("DELETE", "/webhook")
+    check(a.api("GET", "/webhook")["setup"] is None, "it should be off")
+    server.shutdown()
+
+
 def mail(a, trusted, stranger):
     tls, starttls, none, unknown = Server("tls", trusted), Server("starttls", trusted), Server("none", None), Server("tls", stranger)
     good = {"host": "localhost", "port": tls.port, "security": "tls", "user": USER, "password": SECRET, "from": USER, "to": "you@example.org"}
@@ -410,6 +442,7 @@ def main():
             address(a, run.base)
             mail(a, trusted, stranger)
             phone(a)
+            webhook(a)
             restored_engines(a, os.path.join(d, "halos"))
             print("Every step passed.")
             code = 0

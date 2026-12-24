@@ -9,6 +9,7 @@ import { HttpsPanel } from './https'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
 import { PhonePanel } from './phone'
+import { WebhookPanel } from './webhook'
 import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
 import { PowerPanel, UpdatesPanel } from './updates'
@@ -36,7 +37,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
           <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
           <SshPanel />
         </>}
-        {tab === 'alerts' && <><PhonePanel /><MailPanel /></>}
+        {tab === 'alerts' && <><PhonePanel /><MailPanel /><WebhookPanel /></>}
         {tab === 'backup' && <>
           <Recovery name={name} />
           <BackupPanel name={name} />

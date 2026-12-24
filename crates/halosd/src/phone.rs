@@ -40,7 +40,7 @@ impl Default for Kinds {
 }
 
 impl Kinds {
-    fn wants(self, id: &str) -> bool {
+    pub fn wants(self, id: &str) -> bool {
         let starts = |all: &[&str]| all.iter().any(|p| id.starts_with(p));
         if starts(&["update-", "model-"]) {
             self.updates
@@ -109,7 +109,8 @@ fn open(app: &App) -> Option<String> {
     })
 }
 
-fn send(app: &App, s: &Settings, title: &str, message: &str, urgent: bool) -> Result<()> {
+/// Posts JSON. The status and the answer.
+pub fn post(url: &str, body: &Value) -> Result<(u16, String), ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(20)))
         // A redirect would turn the message into a plain visit, which looks like it worked.
@@ -118,6 +119,15 @@ fn send(app: &App, s: &Settings, title: &str, message: &str, urgent: bool) -> Re
         .http_status_as_error(false)
         .build()
         .into();
+    let mut answer = agent
+        .post(url)
+        .header("Content-Type", "application/json")
+        .send(body.to_string())?;
+    let text = answer.body_mut().read_to_string().unwrap_or_default();
+    Ok((answer.status().as_u16(), text))
+}
+
+fn send(app: &App, s: &Settings, title: &str, message: &str, urgent: bool) -> Result<()> {
     let mut body = json!({
         "topic": s.topic, "title": title, "message": message,
         "priority": if urgent { 4 } else { 3 },
@@ -125,18 +135,14 @@ fn send(app: &App, s: &Settings, title: &str, message: &str, urgent: bool) -> Re
     if let Some(url) = open(app) {
         body["click"] = json!(url);
     }
-    let mut answer = agent
-        .post(&s.server)
-        .header("Content-Type", "application/json")
-        .send(body.to_string())
-        .map_err(|e| anyhow!("{} can't be reached: {e}", s.server))?;
-    match answer.status().as_u16() {
+    let (status, text) =
+        post(&s.server, &body).map_err(|e| anyhow!("{} can't be reached: {e}", s.server))?;
+    match status {
         200 => {}
         401 | 403 => bail!("{} wants a sign-in, which halOS can't give", s.server),
         429 => bail!("{} has had too many messages from here today", s.server),
         code => bail!("{} didn't take the alert (error {code})", s.server),
     }
-    let text = answer.body_mut().read_to_string().unwrap_or_default();
     let said: Value = serde_json::from_str(&text).unwrap_or_default();
     said["id"]
         .as_str()
@@ -145,7 +151,7 @@ fn send(app: &App, s: &Settings, title: &str, message: &str, urgent: bool) -> Re
 }
 
 /// The headline of an alert, as it may leave the machine.
-fn headline(alert: &Value) -> &str {
+pub fn headline(alert: &Value) -> &str {
     let id = outbox::id(alert);
     if id.starts_with("more-") {
         "Someone asks for more tokens"

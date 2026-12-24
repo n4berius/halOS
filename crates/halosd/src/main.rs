@@ -43,6 +43,7 @@ mod tries;
 mod updates;
 mod usage;
 mod visitor;
+mod webhook;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -146,6 +147,11 @@ fn routes(app: Shared) -> Router {
         .route("/mail/test", post(mail::send_test))
         .route("/phone", get(phone::get).put(phone::set).delete(phone::off))
         .route("/phone/test", post(phone::send_test))
+        .route(
+            "/webhook",
+            get(webhook::get).put(webhook::set).delete(webhook::off),
+        )
+        .route("/webhook/test", post(webhook::send_test))
         .route("/network", get(network::get).put(network::set))
         .route("/network/keep/{code}", post(network::keep))
         .route("/ssh", get(ssh::get).put(ssh::set))
@@ -415,6 +421,7 @@ async fn main() -> Result<()> {
         let send = |a: &Shared| {
             mail::look(a);
             phone::look(a);
+            webhook::look(a);
         };
         send(a);
         // While developing nobody waits for a minute.
