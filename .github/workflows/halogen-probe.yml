@@ -18,17 +18,10 @@ jobs:
           persist-credentials: false
       - run: |
           docker run --rm --network=none --entrypoint sh "$(jq -r .image engines/halogen.json)" -c '
-            cd /
-            ls /opt/halogen /opt/halogen/* /opt/loom* 2>/dev/null | head -80
-            echo "=== files that mention loom"
-            grep -rIl -iE "loom" /opt /usr/local/bin /app 2>/dev/null | grep -vE "\.(loom|json|md)$|site-packages" | head -40
-            echo "=== speech near loom"
-            for f in $(grep -rIl -iE "loom" /opt /usr/local/bin /app 2>/dev/null | grep -E "\.(py|sh)$" | grep -v site-packages); do
-              grep -HniE "speech|not served|\"services\"|\[.services.\]|service.{0,10}kind|chat.completion.{0,20}service" "$f" | head -30
-            done
-            echo "=== in binaries"
-            for f in $(grep -rl "flash_serve-loom\|loom" /opt /usr/local/bin 2>/dev/null | head -30); do
-              case "$f" in *.py|*.sh|*.loom|*.json|*.md) continue;; esac
-              echo "--- $f"; grep -aoE "[[:print:]]{0,80}(speech|Speech)[[:print:]]{0,80}" "$f" | head -15
-            done
+            cat /opt/halogen/loom-build.txt
+            ls -la /usr/local/bin | head -80
+            echo "=== entrypoint, loom parts"
+            grep -niE -B2 -A12 "model\.json|flash_serve-loom" /usr/local/bin/entrypoint.sh | head -150
+            echo "=== routes and speech in flash_serve-loom"
+            grep -aoE "[[:print:]]{0,100}(/v1/audio|audio/speech|speech is|Speech|speech service|not served|not supported|lyrics)[[:print:]]{0,100}" /usr/local/bin/flash_serve-loom | head -80
           '
