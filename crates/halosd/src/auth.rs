@@ -435,7 +435,7 @@ impl App {
     /// Counts one request. Kept in memory, and written now and then.
     pub fn count(&self, who: &Caller, model: &crate::usage::Named, used: crate::usage::Sum) {
         crate::usage::count(self, who, model, used);
-        let tokens = used.input + used.output;
+        let tokens = used.tokens();
         let mut kept = lock(&self.web);
         let Some(web) = kept.as_mut() else { return };
         let mut ids = vec![format!("user:{}", who.name)];
@@ -453,8 +453,8 @@ impl App {
                     ..Default::default()
                 };
             }
-            u.tokens += tokens;
-            u.requests += 1;
+            u.tokens = u.tokens.saturating_add(tokens);
+            u.requests = u.requests.saturating_add(1);
         }
         self.usage_changed.store(true, Ordering::Relaxed);
     }

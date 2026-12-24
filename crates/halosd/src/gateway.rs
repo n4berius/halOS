@@ -205,7 +205,10 @@ fn last(text: &[u8], name: &str) -> Option<u64> {
 /// number.
 fn tokens(head: &[u8], tail: &[u8]) -> Option<(u64, u64)> {
     let get = |n: &str| last(tail, n).or_else(|| last(head, n));
-    let sum = |names: &[&str]| names.iter().filter_map(|n| get(n)).sum::<u64>();
+    let sum = |names: &[&str]| {
+        let all = names.iter().filter_map(|n| get(n));
+        all.fold(0, u64::saturating_add)
+    };
     if let Some(p) = get("prompt_tokens") {
         return Some((p, sum(&["completion_tokens"])));
     }
@@ -492,5 +495,7 @@ mod tests {
             Some((7, 2))
         );
         assert_eq!(tokens(b"", b"data: [DONE]"), None);
+        let huge = br#"{"usage":{"input_tokens":18446744073709551615,"cache_read_input_tokens":9,"output_tokens":1}}"#;
+        assert_eq!(tokens(b"", huge), Some((u64::MAX, 1)));
     }
 }

@@ -44,11 +44,17 @@ impl Sum {
             cached: self.cached.saturating_sub(o.cached),
         }
     }
+    /// The numbers come from the engine, and one that is wrong must not end the counting.
     pub fn add(&mut self, o: Sum) {
-        self.input += o.input;
-        self.output += o.output;
-        self.requests += o.requests;
-        self.cached += o.cached;
+        self.input = self.input.saturating_add(o.input);
+        self.output = self.output.saturating_add(o.output);
+        self.requests = self.requests.saturating_add(o.requests);
+        self.cached = self.cached.saturating_add(o.cached);
+    }
+
+    /// Tokens read and written together.
+    pub fn tokens(&self) -> u64 {
+        self.input.saturating_add(self.output)
     }
 }
 
@@ -201,7 +207,7 @@ impl Totals {
         };
         let from = |first: u64| {
             let days = e.days.range(first..);
-            days.map(|(_, s)| s.input + s.output).sum()
+            days.fold(0, |all: u64, (_, s)| all.saturating_add(s.tokens()))
         };
         match every {
             Every::Day => (from(today), Some((today + 1) * DAY_S)),
@@ -209,7 +215,7 @@ impl Totals {
                 let first = month_start(today);
                 (from(first), Some(month_start(first + 31) * DAY_S))
             }
-            Every::Total => (e.all.input + e.all.output, None),
+            Every::Total => (e.all.tokens(), None),
         }
     }
 
@@ -554,7 +560,7 @@ pub fn to_keep(app: &App) -> Result<Totals> {
 /// A backup from this machine is behind what was counted since, so the larger one stays.
 pub fn put_back(app: &App, old: Totals) -> Result<()> {
     with(app, |t| {
-        let sum = |t: &Totals| t.total.all.input + t.total.all.output;
+        let sum = |t: &Totals| t.total.all.tokens();
         let take = sum(&old) > sum(t);
         if take {
             *t = old;
@@ -647,6 +653,28 @@ mod tests {
             kind: kind.into(),
             scope: "all".into(),
         }
+    }
+
+    #[test]
+    fn a_number_that_is_too_large_doesnt_end_the_counting() {
+        let huge = Sum {
+            input: u64::MAX - 1,
+            output: 5,
+            requests: 1,
+            cached: u64::MAX,
+        };
+        let mut e = Entry::default();
+        e.add(huge, 86400);
+        e.add(huge, 86400);
+        assert_eq!(
+            (e.all.input, e.all.output, e.all.cached),
+            (u64::MAX, 10, u64::MAX)
+        );
+        assert_eq!(e.all.tokens(), u64::MAX);
+        let mut t = Totals::new();
+        t.by.insert("key:k".into(), e);
+        assert_eq!(t.toward("key:k", Every::Day, 86400).0, u64::MAX);
+        assert_eq!(t.toward("key:k", Every::Total, 86400).0, u64::MAX);
     }
 
     #[test]
