@@ -63,7 +63,30 @@ impl Metrics {
         ]
     }
 
-    fn average(points: &[Metrics]) -> Metrics {
+    /// Many readings as one. Speeds are averaged over the time when the engine worked, since an idle
+    /// night says nothing about them, and of replies and queues the most at once counts.
+    fn together(points: &[Metrics]) -> Metrics {
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        Metrics::reduce(points, |i, v| match i {
+            SPEEDS_FROM..COUNTS_FROM => {
+                let worked: Vec<f64> = v.iter().copied().filter(|x| *x > 0.0).collect();
+                if worked.is_empty() {
+                    0.0
+                } else {
+                    mean(&worked)
+                }
+            }
+            COUNTS_FROM..COUNTS_TO => v.iter().copied().fold(0.0, f64::max),
+            _ => mean(v),
+        })
+    }
+
+    fn highest(points: &[Metrics]) -> Metrics {
+        Metrics::reduce(points, |_, v| v.iter().copied().fold(f64::MIN, f64::max))
+    }
+
+    /// Each value by its place in `fields`, from the readings that have it.
+    fn reduce(points: &[Metrics], of: impl Fn(usize, &[f64]) -> f64) -> Metrics {
         let mut out = Metrics {
             t: points.last().map_or(0, |p| p.t),
             ..Default::default()
@@ -72,18 +95,169 @@ impl Metrics {
         for (i, slot) in out.fields().into_iter().enumerate() {
             let v: Vec<f64> = all.iter_mut().filter_map(|p| *p.fields()[i]).collect();
             if !v.is_empty() {
-                *slot = Some(v.iter().sum::<f64>() / v.len() as f64);
+                *slot = Some(of(i, &v));
             }
         }
         out
     }
 }
 
-/// A reading as it is kept on the disk: its time, then its values with three digits after the point.
+/// Places in Metrics::fields: decode_tps and prefill_tps, then requests and queued.
+const SPEEDS_FROM: usize = 9;
+const COUNTS_FROM: usize = 11;
+const COUNTS_TO: usize = 13;
+
+/// What was usual in a stretch of time and the highest in it. For one reading both are the same.
+type Pair = (Metrics, Metrics);
+
+fn as_one(pairs: &[Pair]) -> Pair {
+    let (usual, tops): (Vec<Metrics>, Vec<Metrics>) = pairs.iter().cloned().unzip();
+    (Metrics::together(&usual), Metrics::highest(&tops))
+}
+
+/// How the readings are kept: the newest in full, older ones as the average of longer and longer
+/// stretches. (seconds a stretch, how many of them)
+const SECOND: (u64, usize) = (2, 1800);
+const MINUTE: (u64, usize) = (60, 24 * 60);
+const TEN: (u64, usize) = (600, 7 * 24 * 6);
+const HOUR: (u64, usize) = (3600, 31 * 24);
+
+#[derive(Default)]
+struct History {
+    seconds: VecDeque<Pair>,
+    minutes: VecDeque<Pair>,
+    tens: VecDeque<Pair>,
+    hours: VecDeque<Pair>,
+}
+
+/// Makes one reading of each stretch in `from` that is over and that `to` doesn't have.
+fn roll(from: &VecDeque<Pair>, to: &mut VecDeque<Pair>, (step, most): (u64, usize)) {
+    let (Some(newest), last) = (from.back().map(|p| p.0.t), to.back().map_or(0, |p| p.0.t)) else {
+        return;
+    };
+    if newest / step == last / step {
+        return;
+    }
+    let fresh: Vec<Pair> = from
+        .iter()
+        .filter(|p| p.0.t / step > last / step && p.0.t / step < newest / step)
+        .cloned()
+        .collect();
+    to.extend(
+        fresh
+            .chunk_by(|a, b| a.0.t / step == b.0.t / step)
+            .map(as_one),
+    );
+    while to.len() > most {
+        to.pop_front();
+    }
+}
+
+impl History {
+    fn add(&mut self, m: Metrics) {
+        self.seconds.push_back((m.clone(), m));
+        if self.seconds.len() > SECOND.1 {
+            self.seconds.pop_front();
+        }
+        self.roll();
+    }
+
+    fn roll(&mut self) {
+        roll(&self.seconds, &mut self.minutes, MINUTE);
+        roll(&self.minutes, &mut self.tens, TEN);
+        roll(&self.tens, &mut self.hours, HOUR);
+    }
+
+    /// The readings since `first`, about as fine as `step`: before them the coarser ones that go
+    /// back further, and after them what isn't rolled up yet.
+    fn since(&self, first: u64, step: u64) -> Vec<Pair> {
+        let all = [&self.hours, &self.tens, &self.minutes, &self.seconds];
+        let at = match step {
+            0..60 => 3,
+            60..600 => 2,
+            600..3600 => 1,
+            _ => 0,
+        };
+        let mut out: Vec<Pair> = all[at].iter().cloned().collect();
+        for coarser in all[..at].iter().rev() {
+            let from = out.first().map_or(u64::MAX, |p| p.0.t);
+            let mut before: Vec<Pair> = coarser.iter().filter(|p| p.0.t < from).cloned().collect();
+            before.append(&mut out);
+            out = before;
+        }
+        for finer in &all[at + 1..] {
+            let until = out.last().map_or(0, |p| p.0.t);
+            let after: Vec<Pair> = finer.iter().filter(|p| p.0.t > until).cloned().collect();
+            if !after.is_empty() {
+                out.push(as_one(&after));
+            }
+        }
+        out.retain(|p| p.0.t >= first);
+        out
+    }
+
+    /// How far apart two readings are while halOS runs, at a time that long ago.
+    fn reach(&self, t: u64) -> u64 {
+        let from = |q: &VecDeque<Pair>| q.front().is_some_and(|p| p.0.t <= t);
+        if from(&self.seconds) {
+            20
+        } else if from(&self.minutes) {
+            150
+        } else if from(&self.tens) {
+            1300
+        } else {
+            7500
+        }
+    }
+}
+
+/// How long one bar of a chart can be. Longer ones start at midnight, 6:00 and so on.
+const BARS: [u64; 14] = [
+    3, 10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 86400,
+];
+
+struct Bars {
+    from: u64,
+    step: u64,
+    /// Those with readings, by the time they start.
+    shown: Vec<Pair>,
+}
+
+/// Readings as a few wide bars. The chart starts where the readings do. A bar without one gets
+/// the one before if halOS ran on, as `reach` tells. `zone` is what the browser's clock is ahead
+/// of UTC.
+fn bars(points: &[Pair], end: u64, zone: i64, least: u64, reach: impl Fn(u64) -> u64) -> Bars {
+    let start = points.first().map_or(end, |p| p.0.t).min(end);
+    let step = BARS
+        .into_iter()
+        .find(|s| *s >= least && (end - start) / s <= 30)
+        .unwrap_or(BARS[BARS.len() - 1]);
+    let bar = |t: u64| ((t as i64 + zone).div_euclid(step as i64) * step as i64 - zone) as u64;
+    // A few bars at least, so that the first ones aren't as wide as the chart.
+    let from = bar(start.min(end.saturating_sub(11 * step)));
+    let mut shown: Vec<Pair> = vec![];
+    let mut last: Option<Pair> = None;
+    for c in points.chunk_by(|a, b| bar(a.0.t) == bar(b.0.t)) {
+        let t = bar(c[0].0.t);
+        let at = |t, (a, b): Pair| (Metrics { t, ..a }, Metrics { t, ..b });
+        if let Some(l) = &last
+            && c[0].0.t - l.0.t <= reach(l.0.t)
+        {
+            let next = bar(l.0.t) + step;
+            shown.extend((next..t).step_by(step as usize).map(|t| at(t, l.clone())));
+        }
+        shown.push(at(t, as_one(c)));
+        last = c.last().cloned();
+    }
+    Bars { from, step, shown }
+}
+
+/// A reading as it is kept on the disk: its time, then its values.
 type Row = (u64, Vec<Option<f64>>);
 
 fn to_row(mut m: Metrics) -> Row {
-    let short = |v: f64| (v * 1000.0).round() / 1000.0;
+    // Four digits are enough for a chart.
+    let short = |v: f64| format!("{v:.3e}").parse().unwrap_or(v);
     (m.t, m.fields().map(|v| v.map(short)).into())
 }
 
@@ -103,21 +277,75 @@ fn from_row((t, values): Row) -> Option<Metrics> {
     Some(m)
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Tiers {
+        minutes: Vec<(Row, Row)>,
+        tens: Vec<(Row, Row)>,
+        hours: Vec<(Row, Row)>,
+    },
+    /// Until 0.0.6: one a minute, for a week.
+    Minutes(Vec<Row>),
+}
+
+impl History {
+    fn to_save(&self) -> Saved {
+        let rows = |q: &VecDeque<Pair>| {
+            let rows = q.iter().cloned();
+            rows.map(|(a, b)| (to_row(a), to_row(b))).collect()
+        };
+        Saved::Tiers {
+            minutes: rows(&self.minutes),
+            tens: rows(&self.tens),
+            hours: rows(&self.hours),
+        }
+    }
+
+    /// A clock that was wrong must not hold up the readings of today.
+    fn from_saved(saved: Saved, now: u64) -> History {
+        let mut h = History::default();
+        let pairs = |rows: Vec<(Row, Row)>| -> VecDeque<Pair> {
+            rows.into_iter()
+                .filter_map(|(a, b)| Some((from_row(a)?, from_row(b)?)))
+                .filter(|p| p.0.t <= now)
+                .collect()
+        };
+        match saved {
+            Saved::Tiers {
+                minutes,
+                tens,
+                hours,
+            } => {
+                h.minutes = pairs(minutes);
+                h.tens = pairs(tens);
+                h.hours = pairs(hours);
+            }
+            Saved::Minutes(rows) => {
+                h.minutes = pairs(rows.into_iter().map(|r| (r.clone(), r)).collect());
+                h.roll();
+                let more = h.minutes.len().saturating_sub(MINUTE.1);
+                h.minutes.drain(..more);
+            }
+        }
+        h
+    }
+}
+
 fn history_file(app: &App) -> std::path::PathBuf {
     app.env.secure.with_file_name("metrics.json")
 }
 
-/// Keeps the week's readings, so that the charts go on after a restart. They aren't secret.
+/// Keeps the month's readings, so that the charts go on after a restart. They aren't secret.
 pub fn save_history(app: &App) {
-    let rows: Vec<Row> = lock(&app.machine.coarse)
-        .iter()
-        .cloned()
-        .map(to_row)
-        .collect();
-    if rows.is_empty() {
-        return;
-    }
-    let done = serde_json::to_vec(&rows)
+    let saved = {
+        let h = lock(&app.machine.history);
+        if h.minutes.is_empty() {
+            return;
+        }
+        h.to_save()
+    };
+    let done = serde_json::to_vec(&saved)
         .map_err(Into::into)
         .and_then(|t| halos::system::write_file(&history_file(app), &t, 0o600));
     if let Err(e) = done {
@@ -129,14 +357,9 @@ pub fn load_history(app: &App) {
     let Ok(text) = fs::read(history_file(app)) else {
         return;
     };
-    let rows: Vec<Row> = serde_json::from_slice(&text).unwrap_or_default();
-    // A clock that was wrong must not hold up the readings of today.
-    let known = |m: &Metrics| m.t <= now();
-    *lock(&app.machine.coarse) = rows
-        .into_iter()
-        .filter_map(from_row)
-        .filter(known)
-        .collect();
+    if let Ok(saved) = serde_json::from_slice(&text) {
+        *lock(&app.machine.history) = History::from_saved(saved, now());
+    }
 }
 
 /// Counters that only grow, from the reading before.
@@ -152,16 +375,17 @@ struct Counters {
 #[derive(Default)]
 pub struct Machine {
     before: Mutex<Counters>,
-    /// Every 5 seconds for an hour, and every minute for a week.
-    fine: Mutex<VecDeque<Metrics>>,
-    coarse: Mutex<VecDeque<Metrics>>,
+    history: Mutex<History>,
     /// The engine's own metrics as it gave them. It counts some since the last time it was asked,
     /// so halOS asks and everybody else reads this.
     engine_text: Mutex<String>,
 }
 
-const FINE: usize = 720;
-const COARSE: usize = 7 * 24 * 60;
+impl Machine {
+    fn now(&self) -> Option<Metrics> {
+        lock(&self.history).seconds.back().map(|p| p.0.clone())
+    }
+}
 
 fn read(p: impl AsRef<Path>) -> String {
     fs::read_to_string(p).unwrap_or_default()
@@ -280,7 +504,7 @@ fn ask_engine(app: &App) -> Option<String> {
         .ok()
 }
 
-/// Takes one reading. Called every five seconds.
+/// Takes one reading. Called every two seconds.
 pub fn sample(app: &App) {
     let m = &app.machine;
     let text = ask_engine(app).unwrap_or_default();
@@ -295,6 +519,16 @@ pub fn sample(app: &App) {
         get("halogen:prompt_tokens_cached_total").unwrap_or(0.0),
         get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
     );
+    let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
+    let pretend = app
+        .env
+        .fake_memory
+        .map(|_| if working { 110.0 } else { 14.0 });
+    let watts = power::status().watts.or(pretend);
+    // After a longer gap nobody knows what it used meanwhile.
+    if let (Some(w), Some(s)) = (watts, s.filter(|s| *s < 15.0)) {
+        crate::usage::burn(app, w, s, working);
+    }
     let (cached, asked) = (prompt.0 - before.prompt.0, prompt.1 - before.prompt.1);
     let now_ = Metrics {
         t: now(),
@@ -303,7 +537,7 @@ pub fn sample(app: &App) {
         cpu_busy: (s.is_some() && cpu.1 > before.cpu.1)
             .then(|| (cpu.0 - before.cpu.0) / (cpu.1 - before.cpu.1) * 100.0),
         memory_used: memory_used(),
-        power_w: power::status().watts,
+        power_w: watts,
         temp_c: temperature(),
         disk_read: rate(disk, before.disk),
         net_rx: rate(net.0, before.net.0),
@@ -324,38 +558,30 @@ pub fn sample(app: &App) {
     };
     drop(before);
     *lock(&m.engine_text) = text;
-    let mut fine = lock(&m.fine);
-    fine.push_back(now_);
-    if fine.len() > FINE {
-        fine.pop_front();
-    }
-    let mut coarse = lock(&m.coarse);
-    let last = coarse.back().map_or(0, |p| p.t);
-    let minute: Vec<Metrics> = fine.iter().filter(|p| p.t > last).cloned().collect();
-    if minute.len() >= 12 {
-        coarse.push_back(Metrics::average(&minute));
-        if coarse.len() > COARSE {
-            coarse.pop_front();
-        }
-    }
+    lock(&m.history).add(now_);
 }
 
-/// The temperature over the last five minutes, once there are that many readings.
+/// The temperature over the last five minutes, once there are readings for that long.
 pub fn heat(app: &App) -> Option<f64> {
-    let fine = lock(&app.machine.fine);
-    let last: Vec<f64> = fine
+    let h = lock(&app.machine.history);
+    let from = h.seconds.back()?.0.t.saturating_sub(300);
+    if h.seconds.front()?.0.t > from {
+        return None;
+    }
+    let last: Vec<f64> = h
+        .seconds
         .iter()
         .rev()
-        .take(60)
-        .filter_map(|m| m.temp_c)
+        .take_while(|p| p.0.t >= from)
+        .filter_map(|p| p.0.temp_c)
         .collect();
-    (last.len() == 60).then(|| last.iter().sum::<f64>() / 60.0)
+    (!last.is_empty()).then(|| last.iter().sum::<f64>() / last.len() as f64)
 }
 
 /// Whether the engine answers someone, as of the last reading.
 pub fn busy(app: &App) -> bool {
-    let fine = lock(&app.machine.fine);
-    fine.back()
+    app.machine
+        .now()
         .and_then(|m| m.requests)
         .is_some_and(|n| n > 0.0)
 }
@@ -562,12 +788,13 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             .iter()
             .map(|e| engines::summary(&app, e))
             .collect();
-        let now = lock(&app.machine.fine).back().cloned();
+        let now = app.machine.now();
         Ok(Json(json!({
             "engines": engines,
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
+            "own": if admin { crate::own::parts(&app) } else { vec![] },
             "restarting": halos::update::restarting(),
             "version": env!("CARGO_PKG_VERSION"),
         })))
@@ -623,6 +850,9 @@ pub async fn power(
 #[derive(Deserialize)]
 pub struct Range {
     range: Option<String>,
+    /// Seconds that the browser's clock is ahead of UTC.
+    #[serde(default)]
+    zone: i64,
 }
 
 pub async fn metrics(
@@ -630,20 +860,45 @@ pub async fn metrics(
     _: Admin,
     Query(q): Query<Range>,
 ) -> Answer<Json<Value>> {
-    let (from, seconds) = match q.range.as_deref() {
-        Some("7d") => (&app.machine.coarse, 7 * 86400),
-        Some("24h") => (&app.machine.coarse, 86400),
-        _ => (&app.machine.fine, 3600),
+    // How far back, and the shortest bar that the readings from then are good for.
+    let (seconds, least) = match q.range.as_deref() {
+        Some("live") => (90, 3),
+        Some("5m") => (300, 10),
+        Some("30m") => (1800, 30),
+        Some("24h") => (86400, 60),
+        Some("7d") => (7 * 86400, 60),
+        Some("30d") => (30 * 86400, 60),
+        _ => (3600, 30),
     };
-    let first = now().saturating_sub(seconds);
-    let points: Vec<Metrics> = lock(from)
-        .iter()
-        .filter(|p| p.t >= first)
-        .cloned()
-        .collect();
-    let step = points.len().div_ceil(360).max(1);
-    let points: Vec<Metrics> = points.chunks(step).map(Metrics::average).collect();
-    Ok(Json(json!({ "points": points })))
+    let zone = q.zone.clamp(-50_400, 50_400);
+    let h = lock(&app.machine.history);
+    // Up to the last reading, unless that is old: a bar that just began isn't a gap.
+    let last = h.seconds.back().map(|p| p.0.clone());
+    let end = last
+        .as_ref()
+        .map(|m| m.t)
+        .filter(|t| now().saturating_sub(*t) < 20)
+        .unwrap_or_else(now);
+    let first = end.saturating_sub(seconds);
+    // The step that a full range would get.
+    let step = BARS
+        .into_iter()
+        .find(|s| seconds / s <= 30)
+        .unwrap_or(86400);
+    let mut points = h.since(first, step.min(3600).max(least) - 1);
+    let reach = |t| h.reach(t);
+    let mut b = bars(&points, end, zone, least, reach);
+    if b.step < step {
+        // Little history: finer readings for the shorter bars.
+        points = h.since(first, b.step);
+        b = bars(&points, end, zone, least, reach);
+    }
+    let whole = as_one(&points);
+    let (usual, tops): (Vec<Metrics>, Vec<Metrics>) = b.shown.into_iter().unzip();
+    Ok(Json(json!({
+        "from": b.from, "step": b.step, "end": end, "points": usual, "tops": tops, "now": last,
+        "average": whole.0, "highest": whole.1,
+    })))
 }
 
 /// For Prometheus: the machine's readings, then everything the engine tells.
@@ -664,7 +919,7 @@ pub async fn prometheus(State(app): State<Shared>, headers: HeaderMap) -> Answer
             );
         }
     };
-    let m = lock(&app.machine.fine).back().cloned().unwrap_or_default();
+    let m = app.machine.now().unwrap_or_default();
     put("gpu_busy_percent", "How busy the GPU is.", m.gpu_busy);
     put("cpu_busy_percent", "How busy the processor is.", m.cpu_busy);
     put("memory_used_bytes", "Memory in use.", m.memory_used);
@@ -694,6 +949,11 @@ pub async fn prometheus(State(app): State<Shared>, headers: HeaderMap) -> Answer
         "1 while an engine answers requests.",
         Some(f64::from(u8::from(engines::running(&app).is_some()))),
     );
+    put(
+        "engine_asleep",
+        "1 while an engine sleeps until the next request.",
+        Some(f64::from(u8::from(crate::idle::asleep(&app)))),
+    );
     out += &lock(&app.machine.engine_text);
     Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out).into_response())
 }
@@ -716,8 +976,103 @@ mod tests {
             gpu_busy: g,
             ..Default::default()
         };
-        let a = Metrics::average(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
+        let a = Metrics::together(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
         assert_eq!((a.t, a.gpu_busy, a.cpu_busy), (3, Some(15.0), None));
+    }
+
+    #[test]
+    fn idle_time_does_not_slow_the_engine_down() {
+        let p = |tps, n| Metrics {
+            decode_tps: Some(tps),
+            requests: Some(n),
+            ..Default::default()
+        };
+        let all = [p(0.0, 0.0), p(40.0, 2.0), p(0.0, 0.0), p(30.0, 1.0)];
+        let t = Metrics::together(&all);
+        assert_eq!((t.decode_tps, t.requests), (Some(35.0), Some(2.0)));
+        assert_eq!(Metrics::highest(&all).decode_tps, Some(40.0));
+        assert_eq!(Metrics::together(&all[..1]).decode_tps, Some(0.0));
+        assert_eq!(t.prefill_tps, None);
+    }
+
+    fn reading(t: u64, tps: f64) -> Metrics {
+        Metrics {
+            t,
+            gpu_busy: Some(1.0),
+            decode_tps: Some(tps),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_chart_has_a_few_wide_bars_from_where_the_readings_start() {
+        let end = 1_766_500_000;
+        let minutes = |n: u64| -> Vec<Pair> {
+            let all = (0..n).map(|i| reading(end - (n - 1 - i) * 60, 0.0));
+            all.map(|m| (m.clone(), m)).collect()
+        };
+        let show = |n, zone| bars(&minutes(n), end, zone, 60, |_| 150);
+        // Three hours of readings.
+        let b = show(180, 0);
+        assert_eq!((b.step, b.shown.len()), (600, 19));
+        assert_eq!(b.shown[0].0.t, b.from);
+        // A week: six hours a bar, from midnight where the person is.
+        let zone = -5 * 3600;
+        let b = show(7 * 24 * 60, zone);
+        assert_eq!(b.step, 21600);
+        assert!((28..=29).contains(&b.shown.len()), "{}", b.shown.len());
+        assert_eq!((b.from as i64 + zone).rem_euclid(21600), 0);
+        assert!(b.shown.windows(2).all(|w| w[1].0.t - w[0].0.t == b.step));
+        // The first minutes, and nothing at all.
+        let b = show(3, 0);
+        assert!(b.step == 60 && (end - b.from) / b.step >= 11 && b.shown.len() == 3);
+        assert!(show(0, 0).shown.is_empty());
+    }
+
+    #[test]
+    fn only_a_real_pause_leaves_a_gap() {
+        let p = |t| (reading(t, 0.0), reading(t, 0.0));
+        let b = bars(&[p(1000), p(1008), p(1009), p(1060)], 1062, 0, 3, |_| 20);
+        let at: Vec<u64> = b.shown.iter().map(|x| x.0.t).collect();
+        assert_eq!(at, [999, 1002, 1005, 1008, 1059]);
+    }
+
+    #[test]
+    fn older_readings_get_coarser_and_keep_the_highest() {
+        let mut h = History::default();
+        let start = 1_766_448_000; // midnight
+        for i in 0..(3 * 3600 + 690) / 2 {
+            h.add(reading(start + i * 2, if i == 100 { 40.0 } else { 0.0 }));
+        }
+        assert_eq!(h.seconds.len(), SECOND.1);
+        assert_eq!((h.minutes.len(), h.tens.len(), h.hours.len()), (191, 19, 3));
+        assert_eq!(h.hours[0].0.decode_tps, Some(40.0));
+        assert_eq!(h.hours[0].1.decode_tps, Some(40.0));
+        assert_eq!(h.hours[1].1.decode_tps, Some(0.0));
+        // Each part once: the hour that isn't over from the seconds, the rest as minutes.
+        let all = h.since(0, 60);
+        assert_eq!(all.len(), 192);
+        assert!(all.windows(2).all(|w| w[0].0.t < w[1].0.t));
+        let fine = h.since(0, 3);
+        assert!(fine.len() > SECOND.1 + 130 && fine.windows(2).all(|w| w[0].0.t < w[1].0.t));
+
+        let text = serde_json::to_vec(&h.to_save()).unwrap();
+        let back = History::from_saved(serde_json::from_slice(&text).unwrap(), u64::MAX);
+        assert_eq!((back.minutes.len(), back.tens.len()), (191, 19));
+        assert_eq!(back.hours[0].1.decode_tps, Some(40.0));
+    }
+
+    #[test]
+    fn the_history_of_an_older_halos_goes_on() {
+        let start = 1_766_448_000;
+        let rows: Vec<Row> = (0..3 * 1440)
+            .map(|i| to_row(reading(start + i * 60, 5.0)))
+            .collect();
+        let old = serde_json::to_vec(&rows).unwrap();
+        let h = History::from_saved(serde_json::from_slice(&old).unwrap(), u64::MAX);
+        assert_eq!(h.minutes.len(), MINUTE.1);
+        assert_eq!((h.tens.len(), h.hours.len()), (3 * 144 - 1, 71));
+        assert_eq!(h.since(0, 3599).first().unwrap().0.t, start + 540);
     }
 
     #[test]
@@ -729,7 +1084,7 @@ mod tests {
             ..Default::default()
         };
         let back = from_row(to_row(m)).unwrap();
-        assert_eq!((back.t, back.gpu_busy), (5, Some(12.346)));
+        assert_eq!((back.t, back.gpu_busy), (5, Some(12.35)));
         assert_eq!((back.npu_busy, back.cache_hit), (None, Some(1.0)));
         assert!(from_row((5, vec![None])).is_none());
     }

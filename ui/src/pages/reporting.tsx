@@ -1,17 +1,18 @@
 import { useState } from 'preact/hooks'
-import { api, post, type Metrics, type SpeedTest } from '../api'
-import { CHARTS, LineChart, MetricsTable, RANGES, type Range } from '../charts'
+import { api, post, type History, type SpeedTest } from '../api'
+import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, historyOf, type Range } from '../charts'
 import { ago, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
+import { CostPage } from './costs'
 import { Tokens } from './usage'
 
 export function Reporting({ sub }: { sub: string[] }) {
-  const tab = ['engine', 'system', 'tokens', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
+  const tab = ['engine', 'system', 'tokens', 'costs', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
   return (
     <>
-      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['tokens', 'Tokens'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
-      {tab === 'tokens' ? <Tokens /> : tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
+      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['tokens', 'Tokens'], ['costs', 'Costs'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
+      {tab === 'tokens' ? <Tokens /> : tab === 'costs' ? <CostPage /> : tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
     </>
   )
 }
@@ -19,22 +20,24 @@ export function Reporting({ sub }: { sub: string[] }) {
 function Charts({ which }: { which: 'engine' | 'system' }) {
   const [range, setRange] = useState<Range>('1h')
   const [table, setTable] = useState(false)
-  const [shown, setShown] = useState<{ range: Range; points: Metrics[] } | null>(null)
-  const { data, error, loading, reload } = useGet<{ points: Metrics[] }>('/metrics?range=' + range, '', range === '1h' ? 10000 : 60000)
+  const [shown, setShown] = useState<{ range: Range; data: History } | null>(null)
+  const { data, error, loading, reload } = useGet<History>(historyOf(range), '', AGAIN[range])
   const [asked, setAsked] = useState<typeof data>(null)
   // Keep the old charts, faded, until the answer for the new range is here.
-  if (data && data !== asked) { setAsked(data); setShown({ range, points: data.points }) }
+  if (data && data !== asked) { setAsked(data); setShown({ range, data }) }
   const stale = shown?.range !== range
   return (
     <>
-      <div class="r" role="group" aria-label="Time range">
-        {RANGES.map(([id, name]) => <button key={id} type="button" class={'b' + (range === id ? ' p' : '')} aria-pressed={range === id} onClick={() => setRange(id)}>{name}</button>)}
+      <div class="r ranges">
+        <div class="seg" role="group" aria-label="Time range">
+          {RANGES.map(([id, name, long]) => <button key={id} type="button" aria-pressed={range === id} aria-label={long} title={long} onClick={() => setRange(id)}>{name}</button>)}
+        </div>
         <span class="sp" />
         <button type="button" class="b" onClick={() => setTable(!table)}>{table ? 'Show charts' : 'Show as a table'}</button>
       </div>
       {error && <p class="err" role="alert">{error}</p>}
-      {!shown ? <Wait error={error} retry={reload} /> : table ? <MetricsTable defs={CHARTS[which]} points={shown.points} range={shown.range} />
-        : <div class="g2">{CHARTS[which].map((d) => <LineChart key={d.title} def={d} points={shown.points} range={shown.range} loading={stale && loading} />)}</div>}
+      {!shown ? <Wait error={error} retry={reload} /> : table ? <HistoryTable defs={CHARTS[which]} data={shown.data} />
+        : <div class="g2">{CHARTS[which].map((d) => <Chart key={d.title} def={d} data={shown.data} fade={stale && loading} />)}</div>}
     </>
   )
 }

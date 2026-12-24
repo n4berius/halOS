@@ -6,6 +6,8 @@ use halos::config::Choice;
 use halos::engine::{Engine, Format, Model};
 use serde_json::{Value, json};
 
+use crate::app::App;
+
 const GIB: f64 = (1u64 << 30) as f64;
 /// What each request that can run at once takes by itself.
 const SLOT_GIB: f64 = 0.12;
@@ -162,7 +164,33 @@ pub fn installed_gib(usable: u64) -> u64 {
         .unwrap_or(usable)
 }
 
-pub fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64) -> Value {
+/// The estimate for this machine now. What halOS itself uses is measured, and a part of what is kept
+/// for the system.
+pub fn estimate_here(app: &App, e: &Engine, m: Option<&Model>, choice: &Choice) -> Value {
+    with_own(
+        estimate(e, m, choice, app.memory_gib()),
+        crate::own::gib(app),
+    )
+}
+
+fn with_own(mut est: Value, own: f64) -> Value {
+    let Some(all) = est["segments"].as_array_mut() else {
+        return est;
+    };
+    let Some(at) = all.iter().position(|s| s["name"] == "System reserve") else {
+        return est;
+    };
+    let reserve = all[at]["gib"].as_f64().unwrap_or(0.0);
+    let own = own.min(reserve);
+    let round = |n: f64| (n * 1000.0).round() / 1000.0;
+    if own > 0.0 {
+        all[at]["gib"] = json!(round(reserve - own));
+        all.insert(at, json!({ "name": "halOS", "gib": round(own) }));
+    }
+    est
+}
+
+fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64) -> Value {
     let total = memory as f64;
     let answer = |segments: Vec<(&str, f64)>, used: f64, verdict: &str, text: String, fix| {
         let segments: Vec<Value> = segments
@@ -306,6 +334,21 @@ mod tests {
         assert_eq!(v("qwen3.8-27b", 125), "fits");
         assert_eq!(v("qwen3.8-27b", 62), "fits");
         assert_eq!(v("qwen3.8-flash-next", 62), "too_big");
+    }
+
+    #[test]
+    fn halos_itself_is_a_part_of_the_reserve() {
+        let gib = |e: &Value, name: &str| {
+            let all = e["segments"].as_array().unwrap();
+            let s = all.iter().find(|s| s["name"] == name);
+            s.map(|s| s["gib"].as_f64().unwrap())
+        };
+        let e = verdict("qwen3.8-flash-next", &[], 125);
+        let before = gib(&e, "System reserve").unwrap();
+        assert_eq!(with_own(e.clone(), 0.0), e);
+        let e = with_own(e, 0.0625);
+        assert_eq!(gib(&e, "halOS"), Some(0.063));
+        assert!((gib(&e, "System reserve").unwrap() + 0.0625 - before).abs() < 0.01);
     }
 
     #[test]

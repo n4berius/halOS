@@ -2,7 +2,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { post, type EngineSummary, type Estimate, type Job } from './api'
-import { duration, gib } from './format'
+import { bytes, duration, gib } from './format'
 import { dismiss, explain, say, set, useStore } from './store'
 
 type Kids = { children?: ComponentChildren }
@@ -184,7 +184,7 @@ export const CopyLine = ({ text }: { text: string }) => <div class="r nw"><code 
 
 // ---- Memory and disk maps ----
 const COLORS: Record<string, string> = {
-  'Model': 'var(--s1)', 'Conversations': 'var(--s2)', 'Working memory': 'var(--s3)', 'NPU models': 'var(--s4)', 'System reserve': 'var(--s5)', 'Free': 'var(--fr)',
+  'Model': 'var(--s1)', 'Conversations': 'var(--s2)', 'Working memory': 'var(--s3)', 'NPU models': 'var(--s4)', 'halOS': 'var(--s6)', 'System reserve': 'var(--s5)', 'Free': 'var(--fr)',
 }
 export function Segments(p: { parts: { name: string; size: number; text: string; color?: string }[]; height: number; legend?: 'big' | 'small' }) {
   const parts = p.parts.filter((x) => x.size > 0)
@@ -205,7 +205,7 @@ export function Segments(p: { parts: { name: string; size: number; text: string;
   )
 }
 export const MemoryMap = (p: { est: Estimate; height: number; legend?: 'big' | 'small' }) => (
-  <Segments height={p.height} legend={p.legend} parts={p.est.segments.map((s) => ({ name: s.name, size: s.gib, text: gib(s.gib) }))} />
+  <Segments height={p.height} legend={p.legend} parts={p.est.segments.map((s) => ({ name: s.name, size: s.gib, text: s.name === 'halOS' ? bytes(s.gib * 2 ** 30) : gib(s.gib) }))} />
 )
 export const Fit = ({ est }: { est: Estimate }) => est.verdict === 'fits' ? <Chip kind="ok">Fits</Chip> : est.verdict === 'tight' ? <Chip kind="wa">Tight</Chip> : <Chip kind="er">Too big</Chip>
 

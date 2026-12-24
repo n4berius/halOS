@@ -36,7 +36,10 @@ new_page() {
   echo "$answer"
   [ "$answer" = 200 ]
 }
-export -f web web_job_done new_page
+own_memory() {
+  web overview | jq .own | tee /dev/stderr | jq -e 'length == 3 and all(.memory > 0)'
+}
+export -f web web_job_done new_page own_memory
 answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
@@ -130,6 +133,7 @@ case "$stage" in
     ok "it doesn't start before the warning is accepted" "! web engines/whoami/start '{}' && ! halos engine status | grep 'is running on port'"
     ok "the warning can be accepted" "web models/accept '{\"repo\":\"$(jq -r '.models[0].repo' /tmp/whoami.json)\"}'"
     ok "then it starts" "web engines/whoami/start '{}'"
+    ok "the memory of halOS itself is counted" own_memory
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
     ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
     ok "the firmware's menu says halOS instead of Fedora" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]{4}\*? halOS' && ! efibootmgr | grep Fedora"

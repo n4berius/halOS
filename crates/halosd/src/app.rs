@@ -16,8 +16,8 @@ use halos::{config, run, system};
 use serde_json::json;
 
 use crate::{
-    auth, autosave, chats, engines, health, https, jobs, live, loom, machine, models, recovery,
-    speed, updates,
+    auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, models,
+    recovery, speed, updates,
 };
 
 /// An answer that isn't a success, with a sentence for the user.
@@ -82,6 +82,8 @@ pub struct Env {
     pub hugging_face: String,
     pub github_api: String,
     pub github_raw: String,
+    /// The list of public prices. See costs.rs.
+    pub prices: String,
     /// Pretend to be a Strix Halo with this much memory.
     pub fake_memory: Option<u64>,
     /// The Hugging Face stand-in has small files with other hashes: read them from there.
@@ -114,6 +116,7 @@ impl Env {
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
+            prices: var("HALOS_PRICES").unwrap_or(crate::costs::LIST.into()),
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             fake_live: var("HALOS_FAKE_LIVE").is_some(),
@@ -140,12 +143,15 @@ pub struct App {
     /// Requests counted since the last save. See auth::Web.
     pub usage_changed: AtomicBool,
     pub usage: crate::usage::Usage,
+    pub costs: crate::costs::Costs,
+    pub own: crate::own::Own,
     pub jobs: jobs::Jobs,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
     pub health: health::Health,
     pub chats: chats::Chats,
     pub autosave: autosave::Autosave,
+    pub idle: idle::Idle,
     pub speed: speed::Speed,
     pub updates: updates::Updates,
     pub programs: loom::Programs,
@@ -170,12 +176,15 @@ impl App {
             web: Mutex::new(None),
             usage_changed: AtomicBool::new(false),
             usage: Default::default(),
+            costs: Default::default(),
+            own: Default::default(),
             jobs: Default::default(),
             engine: Default::default(),
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
             autosave: Default::default(),
+            idle: Default::default(),
             speed: Default::default(),
             updates: Default::default(),
             programs: Default::default(),
