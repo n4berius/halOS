@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::Shared;
 use crate::app::{Answer, App, Fail, refuse};
 use crate::auth::{Caller, api_caller};
-use crate::usage::{Named, Sum};
+use crate::usage::{Named, Sum, Turn};
 use crate::{engines, idle};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
@@ -169,11 +169,28 @@ fn engine_address(port: u16, path: &str) -> Answer<reqwest::Url> {
     ))
 }
 
-/// In the form apps know from OpenAI, so that they show the reason and don't try again.
+/// In the form apps know from OpenAI, so that they show the reason.
+fn in_their_form(f: &Fail, kind: &str) -> Json<serde_json::Value> {
+    Json(json!({ "error": { "message": f.1, "type": kind, "code": kind } }))
+}
+
+/// Apps shouldn't try again: it stays so until the limit starts anew.
 fn used_up(f: &Fail) -> Response {
-    let kind = "insufficient_quota";
-    let error = json!({ "error": { "message": f.1, "type": kind, "code": kind } });
-    (f.0, [("x-should-retry", "false")], Json(error)).into_response()
+    let error = in_their_form(f, "insufficient_quota");
+    (f.0, [("x-should-retry", "false")], error).into_response()
+}
+
+/// Apps may try again in a moment.
+fn too_many(f: &Fail) -> Response {
+    let error = in_their_form(f, "rate_limit_exceeded");
+    (f.0, [(header::RETRY_AFTER, "1")], error).into_response()
+}
+
+/// What a request holds until its answer is over.
+struct Held {
+    /// Or the engine would fall asleep in the middle of it.
+    _inside: idle::Inside,
+    _turn: Turn,
 }
 
 /// How much a request says it sends.
@@ -191,18 +208,28 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         );
     }
     // Asking for the list of models uses none.
+    let over = || crate::usage::allowed(&app, &who).err();
     if req.method() == Method::POST
-        && let Err(f) = crate::usage::allowed(&app, &who)
+        && let Some(f) = over()
     {
         return Ok(used_up(&f));
     }
-    // It stays until the answer is over, or the engine would fall asleep in the middle of it.
-    let inside = idle::enter(&app, req.method(), req.uri().path());
+    let held = Held {
+        _turn: match crate::usage::turn(&app, &who) {
+            Ok(turn) => turn,
+            Err(f) => return Ok(too_many(&f)),
+        },
+        _inside: idle::enter(&app, req.method(), req.uri().path()),
+    };
     if !idle::must_wait(&app) {
-        return forward(app, who, req, inside).await;
+        return forward(app, who, req, held).await;
     }
     if let Some(r) = idle::answer(&app, req.method(), req.uri().path()) {
         return Ok(r);
+    }
+    // Whoever has no tokens left doesn't wake the engine either, whatever they ask for.
+    if let Some(f) = over() {
+        return Ok(used_up(&f));
     }
     // The start goes on while the request arrives.
     idle::rouse(&app).await?;
@@ -218,7 +245,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let then = {
         let app = app.clone();
         async move {
-            let answer = forward(app, who, req, inside).await;
+            let answer = forward(app, who, req, held).await;
             drop(room);
             answer
         }
@@ -230,7 +257,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     then.await
 }
 
-async fn forward(app: Shared, who: Caller, req: Request, inside: idle::Inside) -> Answer<Response> {
+async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -274,7 +301,7 @@ async fn forward(app: Shared, who: Caller, req: Request, inside: idle::Inside) -
         events: 0,
     });
     let stream = answer.bytes_stream().map(move |b| {
-        let _ = &inside;
+        let _ = &held;
         if let (Some(c), Ok(b)) = (&mut count, &b) {
             c.see(b);
         }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use axum::Json;
@@ -265,6 +265,58 @@ impl Totals {
 #[derive(Default)]
 pub struct Usage {
     kept: Mutex<Kept>,
+    /// Requests that are being answered now, by the ids of `Totals::by`.
+    going: Mutex<BTreeMap<String, usize>>,
+}
+
+/// The most requests that one key or one person may have going at once. The engine answers a
+/// few at a time, and the others would only wait in its line.
+const AT_ONCE: usize = 8;
+
+/// A request that is being answered. It counts until this goes.
+pub struct Turn {
+    app: Arc<App>,
+    ids: Vec<String>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut going = lock(&self.app.usage.going);
+        for id in &self.ids {
+            if let Some(n) = going.get_mut(id) {
+                *n -= 1;
+                if *n == 0 {
+                    going.remove(id);
+                }
+            }
+        }
+    }
+}
+
+/// Lets a request in, unless its key or its owner has enough of them going. A key counts for its
+/// owner too, as with tokens.
+pub fn turn(app: &Shared, who: &Caller) -> Answer<Turn> {
+    let mut ids = Vec::new();
+    if let Some(k) = &who.key {
+        ids.push(("key", format!("key:{k}")));
+    }
+    if who.kind != "service" {
+        ids.push(("account", format!("user:{}", who.name)));
+    }
+    let mut going = lock(&app.usage.going);
+    let full = |(_, id): &&(&str, String)| going.get(id).is_some_and(|n| *n >= AT_ONCE);
+    if let Some((what, _)) = ids.iter().find(full) {
+        return refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("Too many requests at once from this {what}. Wait until one of them is over."),
+        );
+    }
+    let ids: Vec<String> = ids.into_iter().map(|i| i.1).collect();
+    for id in &ids {
+        *going.entry(id.clone()).or_default() += 1;
+    }
+    let app = app.clone();
+    Ok(Turn { app, ids })
 }
 
 #[derive(Default)]
@@ -552,6 +604,39 @@ pub async fn get(State(app): State<Shared>, _: Admin, Query(q): Query<Ask>) -> A
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_so_many_requests_of_one_caller_at_once() {
+        let app = crate::idle::test_app("turns");
+        let caller = |name: &str, key: Option<&str>, kind: &str| Caller {
+            name: name.into(),
+            role: crate::auth::Role::User,
+            key: key.map(str::to_owned),
+            kind: kind.into(),
+            scope: String::new(),
+        };
+        let (sam, app_key) = (
+            caller("sam", None, "user"),
+            caller("sam", Some("k1"), "user"),
+        );
+        let mut going: Vec<Turn> = (0..AT_ONCE)
+            .map(|_| turn(&app, &app_key).unwrap())
+            .collect();
+        let e = turn(&app, &app_key).err().unwrap();
+        assert_eq!(e.0, StatusCode::TOO_MANY_REQUESTS);
+        assert!(e.1.contains("this key"), "{}", e.1);
+        // The key's requests are its owner's too, in the browser and with another key.
+        let e = turn(&app, &sam).err().unwrap();
+        assert!(e.1.contains("this account"), "{}", e.1);
+        assert!(turn(&app, &caller("sam", Some("k2"), "user")).is_err());
+        // Others aren't held up, and a service token stands for nobody.
+        assert!(turn(&app, &caller("kim", None, "user")).is_ok());
+        assert!(turn(&app, &caller("sam", Some("s1"), "service")).is_ok());
+        going.pop();
+        going.push(turn(&app, &sam).unwrap());
+        drop(going);
+        assert!(lock(&app.usage.going).is_empty());
+    }
     use crate::auth::Role;
 
     fn who(name: &str, key: Option<&str>, kind: &str) -> Caller {
