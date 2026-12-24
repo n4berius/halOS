@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::{Shared, engines, machine};
+use crate::{Shared, engines, machine, selftest};
 
 /// Results that are kept, newest first.
 const KEEP: usize = 20;
@@ -232,6 +232,12 @@ pub async fn start(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             return refuse(
                 StatusCode::CONFLICT,
                 "The model is answering someone right now, which would spoil the test. Try again in a moment.",
+            );
+        }
+        if selftest::runs(&app) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "The self-test is running. Try again when it is done.",
             );
         }
         {

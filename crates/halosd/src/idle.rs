@@ -13,13 +13,14 @@ use axum::extract::State;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt};
+use halos::engine::Engine;
 use halos::system;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::Admin;
-use crate::{Shared, engines, machine, speed};
+use crate::{Shared, engines, machine, selftest, speed};
 
 /// The longest time that can be set, in minutes: a week.
 const LONGEST: u64 = 7 * 24 * 60;
@@ -106,6 +107,11 @@ pub fn asleep(app: &App) -> bool {
     lock(&app.idle.now).asleep.is_some()
 }
 
+/// A request woke it and the start isn't over. It begins a moment after the sleep ends.
+pub fn waking(app: &App) -> bool {
+    lock(&app.idle.now).waking
+}
+
 /// While halOS puts it to sleep, what the container does says nothing.
 pub fn stopping(app: &App) -> bool {
     lock(&app.idle.now).stopping
@@ -167,15 +173,20 @@ pub fn look(app: &Shared) {
     let Some((e, _)) = engines::running(app).filter(|_| time > 0) else {
         return;
     };
-    if machine::busy(app) || speed::runs(app) {
+    if machine::busy(app) || speed::runs(app) || selftest::runs(app) {
         lock(&app.idle.now).last_use = now();
         return;
     }
-    if !quiet(app, time) {
-        return;
+    if quiet(app, time) && put_to_sleep(app, &e, time) {
+        println!("halosd: {} sleeps after {minutes} minutes", e.name);
     }
-    let Some(models) = engines::models_list(app, &e) else {
-        return;
+}
+
+/// Stops the running engine `e` as asleep, if nobody has used it for `time` seconds. True: it
+/// sleeps now.
+pub(crate) fn put_to_sleep(app: &App, e: &Engine, time: u64) -> bool {
+    let Some(models) = engines::models_list(app, e) else {
+        return false;
     };
     let nap = Nap {
         engine: e.id.clone(),
@@ -200,11 +211,7 @@ pub fn look(app: &Shared) {
         }
         true
     });
-    let mut n = lock(&app.idle.now);
-    if !std::mem::take(&mut n.stopping) {
-        return;
-    }
-    println!("halosd: {} sleeps after {minutes} minutes", e.name);
+    std::mem::take(&mut lock(&app.idle.now).stopping)
 }
 
 /// Answers from what the engine said before it fell asleep. None: this needs the engine.
