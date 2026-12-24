@@ -19,6 +19,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -773,6 +774,31 @@ def from_the_network(saved):
         run.stop()
 
 
+def over_a_restart():
+    """An engine that sleeps still sleeps after halosd starts again, and a request wakes it."""
+    with tempfile.TemporaryDirectory() as d:
+        run = Run(HALOS_DEV_DIR=d)
+        try:
+            run.start()
+            t = Test(run.base, run.hf, None)
+            for part in (t.setup, t.download, t.use):
+                part()
+            step("halOS starts again while the engine sleeps")
+            state = lambda: t.engine()["state"]
+            t.admin.api("PUT", "/sleep", {"minutes": 4})
+            wait("the engine to fall asleep", lambda: state() == "asleep", 30)
+            run.stop()  # at once, so also in the middle of stopping the engine
+            run = Run(HALOS_DEV_DIR=d)
+            run.start()
+            t.base = t.admin.base = run.base
+            e = t.engine()
+            check(e["state"] == "asleep" and e["model_name"], f"it should still sleep: {e}")
+            r = t.admin.raw("POST", "/v1/chat/completions", {"model": e["model_name"], "messages": [{"role": "user", "content": "Good morning"}]})
+            check(r.status == 200 and state() == "running", f"it should wake: {r.status} {state()}")
+        finally:
+            run.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base")
@@ -790,6 +816,8 @@ def main():
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
+            run.stop()  # it has the engine's port
+            over_a_restart()
         print("Every step passed.")
         code = 0
     except Failed as e:
