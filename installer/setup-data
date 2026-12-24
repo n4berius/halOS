@@ -1,26 +1,58 @@
 #!/bin/bash
 # Prepares the user's two partitions at the end of an install.
 # Usage: setup-data <secure partition> <models partition> <keep: yes or no>
+#        setup-data check <secure partition>
 #
 # The encrypted one is made with a random key. This machine's TPM then gets a key of its own and
 # the random one is wiped, so no password for it exists anywhere. The TPM's key isn't tied to the
 # firmware's measurements: updates would lock it. It protects a disk taken out of the machine.
+#
+# check changes nothing. It fails if the partition has settings that nothing here could open, so
+# that an install that keeps them can stop before it writes anything.
 set -uo pipefail
-secure="$1" models="$2" keep="$3"
 say() { echo "$*"; }
 fail() { say "$*"; exit 1; }
+
+# Whether this machine's TPM opens it, or it has a recovery key that a person can type.
+can_open() {
+  cryptsetup open --test-passphrase --token-only --token-type systemd-tpm2 "$1" > /dev/null 2>&1 && return 0
+  systemd-cryptenroll "$1" 2> /dev/null | awk '$2 == "recovery" { found = 1 } END { exit !found }'
+}
+# Whether there are settings to keep. Ones that could never be opened again stop everything.
+kept() {
+  cryptsetup isLuks "$1" || return 1
+  can_open "$1" || fail "The settings on this disk can't be kept: this machine's TPM doesn't open them, and they have no recovery key. They were not changed. Put the disk back into the machine it came from, or erase it and start new."
+}
+
+if [ "${1:-}" = check ]; then
+  kept "$2"
+  exit 0
+fi
+secure="$1" models="$2" keep="$3"
 
 if [ "$keep" != yes ] || [ -z "$(blkid -p -s TYPE -o value "$models")" ]; then
   mkfs.xfs -q -f -L halos-models "$models" || fail "The models disk couldn't be made."
 fi
-if [ "$keep" = yes ] && cryptsetup isLuks "$secure"; then
+if [ "$keep" = yes ] && kept "$secure"; then
   say "The models and settings are kept."
   exit 0
 fi
 
 key="$(umask 077; mktemp /run/halos-key.XXXXXX)"
-trap 'rm -f "$key"' EXIT
+half_made=""
+# An encrypted area that stopped half way has no key that anybody knows. It goes again, so that
+# the next try starts new, also one that keeps what is on the disk.
+tidy() {
+  rm -f "$key"
+  [ -n "$half_made" ] || return 0
+  cryptsetup close halos-secure-new 2> /dev/null
+  cryptsetup erase -q "$secure" 2> /dev/null
+  wipefs -aq "$secure"
+  say "The encrypted area was cleared again, so the next try starts new."
+}
+trap tidy EXIT
 head -c 64 /dev/urandom > "$key"
+half_made=yes
 cryptsetup luksFormat -q --type luks2 --key-file "$key" "$secure" || fail "The encrypted area couldn't be made."
 cryptsetup open --key-file "$key" "$secure" halos-secure-new || fail "The encrypted area couldn't be opened."
 mkfs.xfs -q -L halos-secure /dev/mapper/halos-secure-new || fail "The encrypted area couldn't be formatted."
@@ -43,4 +75,5 @@ else
   chvt 1 || true
 fi
 systemd-cryptenroll --unlock-key-file="$key" --wipe-slot=password "$secure" || fail "The install's own key couldn't be removed."
+half_made=""
 say "The encrypted area is ready."
