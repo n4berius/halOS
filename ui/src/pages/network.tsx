@@ -1,6 +1,7 @@
 // The machine's address on the network.
 import { useEffect, useState } from 'preact/hooks'
 import { ApiError, post, put, type Network, type Port } from '../api'
+import { isKeepCode } from '../path'
 import { say, useGet } from '../store'
 import { Bar, Chip, Dialog, Field, Form, Wait } from '../ui'
 
@@ -111,6 +112,7 @@ function Moving({ url, code, close }: { url: string; code: string; close: () => 
 
 /** Tells halOS that its new address works. Needs no sign-in: the code is enough. */
 export async function keep(code: string): Promise<boolean> {
+  if (!isKeepCode(code)) return false
   for (let i = 0; i < 40; i++) {
     try { await post('/network/keep/' + code); return true } catch (e) {
       if (e instanceof ApiError && e.status === 404) return false // the old address is back

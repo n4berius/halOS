@@ -7,6 +7,7 @@
 
 ## 0.0.8
 
+- **Security:** the pages check more strictly where they send their requests. Please update.
 - Makes updates and security patches a smaller download. Folder dates alone made about 180 MB of a patch.
 
 ## 0.0.7
