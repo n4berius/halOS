@@ -32,6 +32,7 @@ mod recovery;
 mod shares;
 mod speed;
 mod ssh;
+mod tries;
 mod updates;
 mod usage;
 mod visitor;
@@ -210,17 +211,30 @@ fn routes(app: Shared) -> Router {
         .with_state(app)
 }
 
-/// A browser sends the sign-in along from pages at other ports of this address too, such as an
-/// engine's own. Those may not change anything.
+/// halOS's own page sends this with every request. A page of another site would have to ask
+/// before it may add it, and halOS never says yes.
+pub const OWN_PAGE: &str = "x-halos";
+
+/// Only halOS's own page may change something with the browser's sign-in. A browser sends the
+/// sign-in along from pages at other ports of this address too, such as an engine's own, and
+/// from pages at names beside this one.
 async fn same_page(req: Request, next: Next) -> Response {
-    if !req.method().is_safe() && from_other_port(req.headers()) {
-        return Fail(
-            StatusCode::FORBIDDEN,
-            "This request comes from another page.".into(),
-        )
-        .into_response();
+    if !req.method().is_safe() && !from_own_page(req.headers()) {
+        return not_own_page().into_response();
     }
     next.run(req).await
+}
+
+pub fn not_own_page() -> Fail {
+    Fail(
+        StatusCode::FORBIDDEN,
+        "This request doesn't come from halOS's own page. Load the page again, then try once more."
+            .into(),
+    )
+}
+
+pub fn from_own_page(headers: &HeaderMap) -> bool {
+    headers.contains_key(OWN_PAGE) && !from_other_port(headers)
 }
 
 fn from_other_port(headers: &HeaderMap) -> bool {
@@ -439,5 +453,44 @@ fn wait_for_stand_in(app: &Shared) {
     }
     if let Err(e) = app.learn_fake_files() {
         eprintln!("halosd: {e:#}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_own_page_changes_something() {
+        let from = |with: &[(&'static str, &str)]| {
+            let mut m = HeaderMap::new();
+            for (k, v) in with {
+                m.insert(*k, v.parse().unwrap());
+            }
+            from_own_page(&m)
+        };
+        let host = ("host", "halos.example.org");
+        assert!(from(&[host, (OWN_PAGE, "1")]));
+        assert!(from(&[
+            host,
+            (OWN_PAGE, "1"),
+            ("origin", "https://HALOS.example.org")
+        ]));
+        // A proxy in front of halOS has another name.
+        assert!(from(&[
+            ("host", "127.0.0.1:8080"),
+            (OWN_PAGE, "1"),
+            ("origin", "https://ai.example.org")
+        ]));
+        // A form on any other page comes without it, whatever its name.
+        assert!(!from(&[host]));
+        assert!(!from(&[host, ("origin", "http://halos.example.org")]));
+        assert!(!from(&[host, ("origin", "http://other.example.org")]));
+        // An engine's own page, at another port of this name.
+        assert!(!from(&[
+            host,
+            (OWN_PAGE, "1"),
+            ("origin", "http://halos.example.org:8731")
+        ]));
     }
 }

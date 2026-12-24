@@ -4,9 +4,11 @@
 //! over SSH. Everybody else exists only in web.json, in the encrypted area.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::process::Command;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use argon2::Argon2;
@@ -22,6 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
 use crate::factors::{self, Factors};
+use crate::tries::{self, Turn};
 use crate::usage::Limit;
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
@@ -30,6 +33,8 @@ const COOKIE: &str = "halos_session";
 const SESSION_S: u64 = 30 * 86400;
 /// Sign-ins without a password that are kept.
 const MOST_OPEN: usize = 200;
+/// Keys one person can have.
+const MOST_KEYS: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -111,6 +116,14 @@ pub struct Key {
     pub expires: Option<u64>,
     #[serde(default)]
     pub limit: Option<Limit>,
+    /// An admin chose the limit, so the key's owner can't get rid of it with the key. Keys from
+    /// before halOS kept this count as an admin's.
+    #[serde(default = "yes")]
+    pub limit_by_admin: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -435,7 +448,7 @@ impl App {
     /// Counts one request. Kept in memory, and written now and then.
     pub fn count(&self, who: &Caller, model: &crate::usage::Named, used: crate::usage::Sum) {
         crate::usage::count(self, who, model, used);
-        let tokens = used.input + used.output;
+        let tokens = used.tokens();
         let mut kept = lock(&self.web);
         let Some(web) = kept.as_mut() else { return };
         let mut ids = vec![format!("user:{}", who.name)];
@@ -453,8 +466,8 @@ impl App {
                     ..Default::default()
                 };
             }
-            u.tokens += tokens;
-            u.requests += 1;
+            u.tokens = u.tokens.saturating_add(tokens);
+            u.requests = u.requests.saturating_add(1);
         }
         self.usage_changed.store(true, Ordering::Relaxed);
     }
@@ -772,21 +785,40 @@ pub struct LoginForm {
     code: Option<String>,
 }
 
-/// One at a time, and a wrong one takes a second: guessing gets nowhere.
-async fn slowly(right: impl FnOnce() -> Answer<bool> + Send + 'static) -> Answer<bool> {
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one = ONE.lock().await;
-    let right = blocking(right).await?;
-    if !right {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+/// A few at a time: looking at a password is work.
+async fn checked(right: impl FnOnce() -> Answer<bool> + Send + 'static) -> Answer<bool> {
+    static ROOM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _one = ROOM.acquire().await;
+    blocking(right).await
+}
+
+/// Looks at a password when its turn has come. A wrong one stays counted, so that guessing gets
+/// nowhere. See tries.rs. The turn of a right one is for the caller to end.
+async fn tried(
+    kind: &str,
+    name: &str,
+    from: Option<IpAddr>,
+    right: impl FnOnce() -> Answer<bool> + Send + 'static,
+) -> Answer<Option<Turn>> {
+    let turn = tries::begin(kind, name, from)?;
+    tokio::time::sleep(turn.wait).await;
+    match checked(right).await {
+        Ok(true) => Ok(Some(turn)),
+        Ok(false) => Ok(None),
+        Err(e) => {
+            turn.undo();
+            Err(e)
+        }
     }
-    Ok(right)
 }
 
 /// Before something that decides who gets into the account.
 pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Answer<()> {
-    let (app, name) = (app.clone(), name.to_owned());
-    if slowly(move || password_is(&app, &name, &password)).await? {
+    let (a, n) = (app.clone(), name.to_owned());
+    // Whoever asks has signed in, so the tries count for the account, wherever they come from.
+    let right = move || password_is(&a, &n, &password);
+    if let Some(turn) = tried("confirm", name, None, right).await? {
+        turn.right();
         return Ok(());
     }
     refuse(
@@ -795,13 +827,16 @@ pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Ans
     )
 }
 
-pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answer<Response> {
+pub async fn login(
+    State(app): State<Shared>,
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+    Body(b): Body<LoginForm>,
+) -> Answer<Response> {
     let (a, name) = (app.clone(), b.name.clone());
     // Where a passkey is wanted, the right password looks like a wrong one: it still opens SSH.
-    let right = slowly(move || {
-        Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?)
-    });
-    if !right.await? {
+    let right =
+        move || Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?);
+    let Some(turn) = tried("sign-in", &b.name, Some(visitor.from), right).await? else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             match factors::passkeys_at(&app) {
@@ -811,7 +846,9 @@ pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answe
                 }
             },
         );
-    }
+    };
+    // Wrong codes have a count of their own. See factors::code_is.
+    turn.right();
     let code = b.code.unwrap_or_default();
     let (a, name) = (app.clone(), b.name.clone());
     if blocking(move || Ok(factors::read(&a, &name)?.wants_code())).await? {
@@ -819,7 +856,7 @@ pub async fn login(State(app): State<Shared>, Body(b): Body<LoginForm>) -> Answe
             return Ok(Json(json!({ "code_needed": true })).into_response());
         }
         let (a, name) = (app.clone(), b.name.clone());
-        if !slowly(move || factors::code_is(&a, &name, &code)).await? {
+        if !checked(move || factors::code_is(&a, &name, &code)).await? {
             return refuse(
                 StatusCode::UNAUTHORIZED,
                 "That code isn't right. Each one works once and for about a minute.",
@@ -845,16 +882,49 @@ pub struct Unlock {
     key: String,
 }
 
+/// How long after one try of a recovery key the next may come.
+const UNLOCK_EVERY: Duration = Duration::from_secs(2);
+/// Held during a try, with the time the last one ended.
+static UNLOCKING: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Anybody may try a recovery key, and each try is work for the drive. So one at a time, with a
+/// pause between them, for everybody together.
+fn unlock_turn(
+    last: &'static Mutex<Option<Instant>>,
+    now: Instant,
+) -> Answer<MutexGuard<'static, Option<Instant>>> {
+    let turn = match last.try_lock() {
+        Ok(t) => Some(t),
+        Err(TryLockError::Poisoned(t)) => Some(t.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    };
+    let rested = |t: &Instant| now.saturating_duration_since(*t) >= UNLOCK_EVERY;
+    match turn {
+        Some(t) if t.as_ref().is_none_or(rested) => Ok(t),
+        _ => refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            "A recovery key was tried a moment ago. Wait two seconds, then try again.",
+        ),
+    }
+}
+
 pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
     blocking(move || {
-        if !app.env.open() {
-            halos::vault::open_with_key(&b.key).map_err(bad)?;
-        }
-        crate::jobs::load(&app);
-        crate::https::load(&app)?;
-        Ok(Json(session_json(&app, None)))
+        let mut turn = unlock_turn(&UNLOCKING, Instant::now())?;
+        let opened = open_with(&app, &b.key);
+        *turn = Some(Instant::now());
+        opened
     })
     .await
+}
+
+fn open_with(app: &Arc<App>, key: &str) -> Answer<Json<Value>> {
+    if !app.env.open() {
+        halos::vault::open_with_key(key).map_err(bad)?;
+    }
+    crate::jobs::load(app);
+    crate::https::load(app)?;
+    Ok(Json(session_json(app, None)))
 }
 
 fn set_password(app: &App, name: &str, password: &str) -> Answer<()> {
@@ -1008,6 +1078,13 @@ pub async fn change_user(
                 "The main admin always stays an admin.",
             );
         }
+        // It is the machine's own password too, for its display and SSH.
+        if name == ADMIN && b.password.is_some() {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "Only halos_admin can change its own password, on its own page or at the machine's display.",
+            );
+        }
         if let Some(Some(l)) = &b.limit {
             l.check()?;
         }
@@ -1084,6 +1161,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
         "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit),
+        "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
 }
 
@@ -1163,12 +1241,22 @@ pub async fn add_key(
         last_used: None,
         expires: b.expires,
         limit: b.limit,
+        limit_by_admin: me.role == Role::Admin,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 format!("There is no user {}.", key.owner),
+            );
+        }
+        if w.keys.iter().filter(|k| k.owner == key.owner).count() >= MOST_KEYS {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} has {MOST_KEYS} keys already. Revoke one that isn't used any more first.",
+                    key.owner
+                ),
             );
         }
         w.keys.push(key.clone());
@@ -1199,6 +1287,7 @@ pub async fn change_key(
             return refuse(StatusCode::NOT_FOUND, "That key was removed already.");
         };
         k.limit = b.limit;
+        k.limit_by_admin = true;
         Ok(Json(json!({})))
     })
 }
@@ -1209,12 +1298,19 @@ pub async fn remove_key(
     Path(id): Path<String>,
 ) -> Answer<Json<Value>> {
     app.change_web(|w| {
-        let before = w.keys.len();
-        w.keys
-            .retain(|k| k.id != id || (me.role != Role::Admin && k.owner != me.name));
-        if w.keys.len() == before {
+        let admin = me.role == Role::Admin;
+        let mine = |k: &&Key| k.id == id && (admin || k.owner == me.name);
+        let Some(k) = w.keys.iter().find(mine) else {
             return refuse(StatusCode::NOT_FOUND, "That key is gone already.");
+        };
+        // Or a new key without the limit would take its place.
+        if !admin && k.limit.is_some() && k.limit_by_admin {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "An admin put a limit on this key, so only an admin can revoke it. Ask one of them.",
+            );
         }
+        w.keys.retain(|k| k.id != id);
         w.usage.remove(&format!("key:{id}"));
         Ok(())
     })?;
@@ -1307,6 +1403,19 @@ mod tests {
     }
 
     #[test]
+    fn a_recovery_key_is_tried_one_at_a_time_with_a_pause() {
+        static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+        let start = Instant::now();
+        let mut first = unlock_turn(&LAST, start).ok().unwrap();
+        let busy = unlock_turn(&LAST, start).err().unwrap();
+        assert_eq!(busy.0, StatusCode::TOO_MANY_REQUESTS);
+        *first = Some(start);
+        drop(first);
+        assert!(unlock_turn(&LAST, start + Duration::from_secs(1)).is_err());
+        assert!(unlock_turn(&LAST, start + UNLOCK_EVERY).is_ok());
+    }
+
+    #[test]
     fn a_website_cannot_pose_as_a_halos_without_a_password() {
         let from = |host: &str| {
             let mut m = HeaderMap::new();
@@ -1329,5 +1438,13 @@ mod tests {
         ] {
             assert!(!from(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_key_from_before_keeps_its_limit() {
+        let old = r#"{"id":"a","name":"n","kind":"user","owner":"sam","scope":"models","hint":"h",
+            "hash":"x","created":1,"last_used":null,"limit":{"every":"day","tokens":5}}"#;
+        let k: Key = serde_json::from_str(old).unwrap();
+        assert!(k.limit.is_some() && k.limit_by_admin);
     }
 }

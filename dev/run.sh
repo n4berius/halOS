@@ -12,6 +12,7 @@
 #   HALOS_FAKE_WORN=95            pretend to have a drive that has used this many percent of its life
 #   HALOS_LISTEN_TLS=ADDRESS      serve HTTPS there too, once it has a certificate. See dev/https_test.py
 #   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
+#   HALOS_ENGINES_DIR=DIR         read the engine files from here (default: engines/), for another engine port
 #   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd
 #   FAKE_HF_PORT=18090  FAKE_HF_RATE=8000000 (bytes/s for each download, 0 = no limit)  FAKE_HF_FAIL_EVERY=0
 #   FAKE_LOAD_S=6  FAKE_PULL_S=4  and the other FAKE_* settings in dev/podman and dev/fake_halogen.py
@@ -36,7 +37,7 @@ dir=${HALOS_DEV_DIR:-} temporary=
 if [ -z "$dir" ]; then dir=$(mktemp -d "${TMPDIR:-/tmp}/halos-dev.XXXXXX"); temporary=1; fi
 mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
 export FAKE_PODMAN_DIR=$dir/podman FAKE_NMCLI_FILE=$dir/network.json PATH=$here/bin:$PATH
-export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=$root/engines
+export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=${HALOS_ENGINES_DIR:-$root/engines}
 export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
 export HALOS_GITHUB_API=$HALOS_HF_ENDPOINT/gh HALOS_GITHUB_RAW=$HALOS_HF_ENDPOINT/gh
 export HALOS_PRICES=$HALOS_HF_ENDPOINT/prices

@@ -34,3 +34,5 @@ export function ago(t: number | null): string {
   return date(t)
 }
 export const plain = (n: number, w: string) => num(n) + ' ' + w + (n === 1 ? '' : 's')
+/** An address halOS was told, by its settings or by another site, becomes a link only if it leads to a web page. */
+export const web = (url: string | null | undefined) => (url && /^https?:\/\//i.test(url) ? url : undefined)

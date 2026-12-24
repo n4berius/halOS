@@ -11,12 +11,15 @@ use tokio::net::TcpListener;
 pub struct Visitor {
     /// In the local network, or this machine itself. Behind a proxy it is the proxy that counts.
     pub near: bool,
+    /// Its address. One home shares the first half of an IPv6 address, so that half stands for it.
+    pub from: IpAddr,
 }
 
 impl Visitor {
     pub fn new(from: SocketAddr, to: io::Result<SocketAddr>) -> Visitor {
         Visitor {
             near: is_near(from.ip(), to.ok().map(|a| a.ip())),
+            from: network(from.ip()),
         }
     }
 }
@@ -24,6 +27,16 @@ impl Visitor {
 impl Connected<IncomingStream<'_, TcpListener>> for Visitor {
     fn connect_info(s: IncomingStream<'_, TcpListener>) -> Visitor {
         Visitor::new(*s.remote_addr(), s.io().local_addr())
+    }
+}
+
+fn network(from: IpAddr) -> IpAddr {
+    match from.to_canonical() {
+        IpAddr::V6(a) => {
+            let s = a.segments();
+            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        a => a,
     }
 }
 
@@ -44,6 +57,15 @@ fn is_near(from: IpAddr, to: Option<IpAddr>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_home_is_one_address() {
+        let of = |a: &str| network(a.parse().unwrap()).to_string();
+        assert_eq!(of("::ffff:192.168.1.5"), "192.168.1.5");
+        assert_eq!(of("203.0.113.9"), "203.0.113.9");
+        assert_eq!(of("2001:db8:1:2:aaaa::1"), of("2001:db8:1:2::5"));
+        assert_ne!(of("2001:db8:1:3::5"), of("2001:db8:1:2::5"));
+    }
 
     #[test]
     fn the_local_network_is_near_and_the_internet_is_not() {

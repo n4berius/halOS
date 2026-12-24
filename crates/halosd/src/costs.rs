@@ -253,7 +253,7 @@ fn read_list(v: &Value) -> Result<Vec<Listed>> {
             let million = |k: &str| {
                 let p: f64 = m["pricing"][k].as_str()?.parse().ok()?;
                 // Without the traces of binary fractions.
-                (p >= 0.0).then_some((p * 1e12).round() / 1e6)
+                (p.is_finite() && p >= 0.0).then_some((p * 1e12).round() / 1e6)
             };
             let price = Price {
                 input: million("prompt")?,
@@ -360,7 +360,7 @@ pub async fn get(
             if u.requests == 0 {
                 continue;
             }
-            let n = u.input + u.output;
+            let n = u.tokens();
             if most.as_ref().is_none_or(|x| n > x.0) && m.id != crate::gateway::HELPERS {
                 most = Some((n, m.clone()));
             }
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn the_list_leaves_out_what_is_free_or_a_variant() {
         let m = |id: &str, prompt: &str| json!({ "id": id, "pricing": { "prompt": prompt, "completion": prompt } });
-        let v = json!({ "data": [m("a/b", "0.00000002"), m("a/b:batch", "0.00000001"), m("a/free", "0"), m("auto", "-1")] });
+        let v = json!({ "data": [m("a/b", "0.00000002"), m("a/b:batch", "0.00000001"), m("a/free", "0"), m("auto", "-1"), m("a/endless", "1e999"), m("a/none", "NaN")] });
         let l = read_list(&v).unwrap();
         assert_eq!(l.len(), 1);
         assert_eq!((l[0].id.as_str(), l[0].price.input), ("a/b", 0.02));

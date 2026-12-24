@@ -43,7 +43,14 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
       - run: python3 tests/installer/questions.py
-      - run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+      - run: python3 tests/installer/data.py
+      # The Rust that rust-toolchain.toml names. A release from before that file gets the newest.
+      - run: |
+          if [ -f rust-toolchain.toml ]; then
+            rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
+          else
+            rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
+          fi
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -157,5 +164,18 @@ jobs:
             skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done
           version="${PATCH:-$version}"
+          digest="$(skopeo inspect --format '{{.Digest}}' oci:image:edge)"
           echo "To release this build, its maker approves this in signing/approve.html:"
-          signing/approval.py request image "$version" "$(skopeo inspect --format '{{.Digest}}' oci:image:edge)" | tee -a "$GITHUB_STEP_SUMMARY"
+          signing/approval.py request image "$version" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir record
+          echo "$digest" > record/digest
+          echo "${tags[0]}" > record/tag
+      # For the Release workflow: the image that this run tested and published, whatever its tag
+      # names later.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest
+          path: record
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

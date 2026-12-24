@@ -1,6 +1,7 @@
 // HTTPS with a certificate from Let's Encrypt.
 import { useState } from 'preact/hooks'
 import { del, put, type Https } from '../api'
+import { web } from '../format'
 import { ask, say, useGet } from '../store'
 import { Bar, Chip, Dialog, Field, Form, Wait } from '../ui'
 
@@ -19,7 +20,7 @@ export function HttpsPanel() {
         <div class="grow">
           <div class="r"><h2>HTTPS</h2>{data.url && <Chip kind="ok">On</Chip>}</div>
           {data.url
-            ? <p class="mut sm lead">Encrypts what you type and read, at <a href={data.url}>{data.url}</a>. The certificate is good until {day} and renews by itself.</p>
+            ? <p class="mut sm lead">Encrypts what you type and read, at <a href={web(data.url)}>{data.url}</a>. The certificate is good until {day} and renews by itself.</p>
             : <p class="mut sm lead">Encrypts what you type and read on your network, with a free certificate from Let’s Encrypt. You need a name from a domain you own, or a free one from DuckDNS.</p>}
         </div>
         {data.name && <button type="button" class="b" disabled={data.busy} onClick={() => ask({ title: 'Turn off HTTPS?', text: 'The page stays open at the http address. The certificate and the saved key of your DNS provider are deleted.' + back, ok: 'Turn off', danger: true, run: async () => { await del('/https'); reload() } })}>Turn off</button>}
@@ -53,7 +54,7 @@ function Setup({ now, close, begun }: { now: Https; close: () => void; begun: ()
           <option value="http">Another provider (port 80 must be open)</option>
         </select></label>
         {p && <>
-          <p class="mut sm">{p.help} <a href={p.link} target="_blank" rel="noreferrer">Open {p.name}</a></p>
+          <p class="mut sm">{p.help} <a href={web(p.link)} target="_blank" rel="noreferrer">Open {p.name}</a></p>
           {p.fields.map((f) => <Field key={p.id + f.id} label={f.label} type={f.secret ? 'password' : 'text'} required={!kept} value={keys[f.id] ?? ''} set={(v) => setKeys((k) => ({ ...k, [f.id]: v }))} help={kept ? 'Leave it empty to keep the saved one.' : undefined} />)}
         </>}
         {by === 'http' && <p class="note wa sm">This way only works if the internet can reach this machine: the name must point to your public address, and your router must pass port 80 on to this machine. With one of the providers above, nothing has to be open.</p>}

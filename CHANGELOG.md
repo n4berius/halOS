@@ -2,6 +2,18 @@
 
 ## 0.0.9
 
+- **Security:** closes what two reviews of halOS found. Please update. The details follow once most machines have it.
+- Only halos_admin changes its own password. Other admins can't any more.
+- Wrong passwords make the next try for that account wait longer each time, up to 15 minutes. One person's wrong tries no longer hold up everyone else's sign-in.
+- Every install from a browser asks for the code on the machine's display, also one that keeps your data.
+- A new recovery key that replaces an older one asks for your password.
+- New limits for each person: 50 API keys, 256 MB of saved chats, and 8 requests at a time for each key. An API key with a limit from an admin is revoked by an admin.
+- Counts the tokens of a request whose app hangs up before the answer is over.
+- A request that wakes a sleeping model may be 32 MB at most.
+- Restoring a settings backup brings an engine version only if halOS's maker approved it. Backups from before 0.0.9 bring everything else back, and the machine keeps its engine version.
+- Ends a rare standstill of halOS with "sleep when idle" on.
+- The installer no longer keeps encrypted settings that nothing can open, and says when the display waits with the recovery key.
+- After this update, load open pages of halOS again once. Scripts that sign in with a password and a cookie must send the header `x-halos: 1`; API keys work as before.
 - Groups models by what they are a version of, such as Qwen4-35B-A3B, NemoChonk or Flint, on this machine and under Find models. The groups fold.
 - No longer offers a model you already have under Find models. Its other versions are one click away, and the ones you have are marked.
 

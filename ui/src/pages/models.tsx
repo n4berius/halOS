@@ -1,7 +1,7 @@
 import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
-import { bytes, date, gib, num, plain } from '../format'
+import { bytes, date, gib, num, plain, web } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
@@ -161,7 +161,7 @@ function UpdateModel({ m, free, close }: { m: InstalledModel; free: number; clos
   }
   return (
     <Dialog title={'Update ' + m.name} close={close}>
-      <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {changes && <a href={changes} target="_blank" rel="noreferrer">See the changes</a>}</p>
+      <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {web(changes) && <a href={web(changes)} target="_blank" rel="noreferrer">See the changes</a>}</p>
       {download > free ? <><p class="note wa">There is not enough room on the drive. {bytes(free)} is free. Delete a model you no longer use first.</p><div class="r"><button type="button" class="b" onClick={close}>Close</button></div></> : (
         <Form ok={!runs ? 'Download' : at ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
           {runs && <><p>The engine restarts to use it, so replies being written then stop.</p><WhenFields now="Restart as soon as it is downloaded" at={at} set={setAt} /></>}
