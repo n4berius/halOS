@@ -179,6 +179,24 @@ fn model_name(app: &App) -> String {
         .unwrap_or_default()
 }
 
+/// The maker, model and board, as far as the firmware says something of its own.
+fn made_by(parts: [String; 3]) -> Option<String> {
+    let empty = [
+        "",
+        "Default string",
+        "System manufacturer",
+        "System Product Name",
+        "To be filled by O.E.M.",
+    ];
+    let [maker, model, board] = parts.map(|p| {
+        let p = p.trim();
+        (!empty.contains(&p)).then(|| p.to_owned())
+    });
+    let board = board.map(|b| format!("board {b}"));
+    let all: Vec<String> = [maker, model, board].into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
 // ---- Chat, and what to see while the machine works ---------------------------------------------
 
 #[derive(Default)]
@@ -418,6 +436,14 @@ impl Run<'_> {
         let s = machine::system_json(app);
         let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         self.report.machine = format!("{}, {} GB", text(&s["chip"]), s["memory_gib"]);
+        // Which maker's machine it is, for whoever gets the report. No serial numbers.
+        if !app.env.dev() {
+            let dmi = |f| fs::read_to_string(format!("/sys/class/dmi/id/{f}")).unwrap_or_default();
+            let parts = [dmi("sys_vendor"), dmi("product_name"), dmi("board_name")];
+            if let Some(made) = made_by(parts) {
+                self.report.machine = format!("{}, {made}", self.report.machine);
+            }
+        }
         if s["gpu"]["supported"] == true {
             let name = text(&s["gpu"]["name"]);
             self.add("Graphics", Outcome::Works, format!("Found {name}."));
@@ -874,6 +900,16 @@ mod tests {
         w.extend((data.len() as u32).to_le_bytes());
         w.extend(data);
         w
+    }
+
+    #[test]
+    fn only_what_the_firmware_really_says_is_named() {
+        let of = |p: [&str; 3]| made_by(p.map(String::from));
+        let all = of(["AMD\n", "Ryzen AI Halo\n", "X1\n"]);
+        assert_eq!(all.as_deref(), Some("AMD Ryzen AI Halo board X1"));
+        let some = of(["Default string", "Mini", ""]);
+        assert_eq!(some.as_deref(), Some("Mini"));
+        assert_eq!(of(["", "System Product Name", "Default string"]), None);
     }
 
     #[test]
