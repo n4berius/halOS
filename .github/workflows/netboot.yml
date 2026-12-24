@@ -81,9 +81,11 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
-          sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          # In a file of its own: the usual one would belong to root then, and the tests couldn't read it.
+          login=/root/ghcr.json
+          sudo podman login --authfile "$login" ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           tag="${RELEASE#v}"; tag="${tag:-main}"
-          sudo podman pull "ghcr.io/n4berius/halos:$tag"
+          sudo podman pull -q --authfile "$login" "ghcr.io/n4berius/halos:$tag"
           sudo podman tag "ghcr.io/n4berius/halos:$tag" ghcr.io/n4berius/halos:edge
       - name: Make the network files
         run: |
