@@ -114,10 +114,10 @@ case "$stage" in
     kept
     add_key after
     # It started by itself after the update. Somebody who starts it has to accept the warning.
-    ok "the model without refusals still runs" "for _ in \$(seq 40); do halos engine status | grep 'is running' && exit; sleep 3; done; exit 1"
+    ok "the model without refusals still runs" "for _ in \$(seq 40); do curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two' && exit; sleep 3; done; exit 1"
     ok "it has its maker's name and the warning" "web overview | tee /dev/stderr | jq -e \"$mine .model.name == \\\"Mine\\\" and .model.refusals_removed and (.model.accepted | not))\""
     ok "it stops" "web engines/whoami/stop '{}'"
-    ok "it doesn't start before the warning is accepted" "! web engines/whoami/start '{}' && ! halos engine status | grep 'is running'"
+    ok "it doesn't start before the warning is accepted" "! web engines/whoami/start '{}' && ! halos engine status | grep 'is running on port'"
     ok "the warning can be accepted" "web models/accept '{\"repo\":\"$(jq -r '.models[0].repo' /tmp/whoami.json)\"}'"
     ok "then it starts" "web engines/whoami/start '{}'"
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
@@ -194,7 +194,7 @@ case "$stage" in
 esac
 case "$stage" in replace* | fresh) ;; *)
 for _ in $(seq 40); do
-  if halos engine status 2> /dev/null | grep 'is running' > /dev/null; then break; fi
+  if halos engine status 2> /dev/null | grep 'is running on port' > /dev/null; then break; fi
   sleep 3
 done
 ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'" ;;
