@@ -43,6 +43,8 @@ The network start gets its own files, so it can be a version behind the latest r
 
 The start menu shows for five seconds. After an update it also has the version before, in case the new one doesn't start.
 
+Between versions there can be security patches, with a number such as 0.0.7.1. They bring Fedora's security fixes and nothing else. On a machine with an older version, a patch brings the newer version too. Turn on **Install security patches by themselves** on the **Updates** page if you don't want to think about them.
+
 ## Secure Boot
 
 **The limit is netboot.xyz's, not halOS's.** Its normal files, including the ones that a netboot.xyz server of your own hands out, aren't signed, so a machine with Secure Boot on refuses them. netboot.xyz also has a signed USB image, `netboot.xyz-sb.img`. It is signed only with Microsoft's 2011 key, and newer machines can refuse that too. The AMD Ryzen AI Halo it was tried on did.

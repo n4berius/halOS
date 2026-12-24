@@ -3,6 +3,9 @@
 ## 0.0.7
 
 - Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
+- Updates from this version on download only the parts that changed. This one still downloads everything once.
+- Security patches: between versions, halOS can get only Fedora's security fixes, with a number such as 0.0.7.1. The Updates page shows them, and a switch there installs them by themselves at night. It is off until you turn it on.
+- The bell tells you about a new version of halOS too, not only of the engines.
 
 ## 0.0.6
 

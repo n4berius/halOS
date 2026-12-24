@@ -1,11 +1,12 @@
 name: Release
-# Publishes an Image run that passed its test, as the version in Cargo.toml: the USB image as a
-# release, and the system image as the update that installed machines get.
+# Publishes an Image run that passed its test, as the version in Cargo.toml, or a Patch run, as a
+# security patch: the USB image as a release, and the system image as the update that installed
+# machines get.
 on:
   workflow_dispatch:
     inputs:
       run:
-        description: The number of the Image run, from its address
+        description: The number of the Image or Patch run, from its address
         required: true
 
 permissions:
@@ -26,9 +27,22 @@ jobs:
         id: built
         run: |
           gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
-          jq -e '.conclusion == "success" and (.head_branch | . == "main" or startswith("claude/release-")) and .path == ".github/workflows/image.yml"' run.json \
-            || { echo "That isn't an Image run on main or a release branch that passed."; exit 1; }
-          jq -r '"commit=" + .head_sha' run.json >> "$GITHUB_OUTPUT"
+          jq -e '.conclusion == "success"' run.json > /dev/null || { echo "That run didn't pass."; exit 1; }
+          if jq -e '.head_branch == "main" and .path == ".github/workflows/patch.yml"' run.json > /dev/null; then
+            # What scripts/patch-look.sh wrote: commit=, version= and from=.
+            gh run download "$RUN" -n patch -D "$RUNNER_TEMP/patch"
+            grep -xE 'commit=[0-9a-f]{40}|version=[0-9.]+|from=[0-9.]+' "$RUNNER_TEMP/patch/about" >> "$GITHUB_OUTPUT"
+            version="$(sed -n 's/^version=//p' "$RUNNER_TEMP/patch/about")"; from="$(sed -n 's/^from=//p' "$RUNNER_TEMP/patch/about")"
+            echo "tag=$version-$RUN" >> "$GITHUB_OUTPUT"
+            [ "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = "v$from" ] \
+              || { echo "This patch is for $from, which isn't the newest version anymore."; exit 1; }
+            exit
+          fi
+          jq -e '(.head_branch | . == "main" or startswith("claude/release-")) and .path == ".github/workflows/image.yml"' run.json \
+            || { echo "That isn't an Image run on main or a release branch, nor a Patch run."; exit 1; }
+          commit="$(jq -r .head_sha run.json)"
+          version="$(gh api "repos/$GH_REPO/contents/Cargo.toml?ref=$commit" -H 'Accept: application/vnd.github.raw' | sed -n 's/^version = "\(.*\)"/\1/p')"
+          printf '%s\n' "commit=$commit" "version=$version" "tag=$version-${commit::7}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.built.outputs.commit }}
@@ -36,24 +50,25 @@ jobs:
       - name: Publish
         env:
           COMMIT: ${{ steps.built.outputs.commit }}
+          version: ${{ steps.built.outputs.version }}
         run: |
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           gh run download "$RUN" -n halos-usb-image -D usb
           mv usb/halos.img "halos-$version.img"
           sha256sum "halos-$version.img" > "halos-$version.img.sha256"
-          awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          if [ -e "$RUNNER_TEMP/patch/notes.md" ]; then cp "$RUNNER_TEMP/patch/notes.md" notes.md
+          else awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md; fi
           grep . notes.md > /dev/null || { echo "CHANGELOG.md says nothing about $version."; exit 1; }
           gh release create "v$version" "halos-$version.img" "halos-$version.img.sha256" \
-            --target "$COMMIT" --title "halOS $version" --notes-file notes.md
+            --target "$COMMIT" --title "halOS $version" --notes-file notes.md --latest
       # Last, so that the release notes are there when machines see the update.
       - name: Offer it to installed machines and network installs
         env:
           TOKEN: ${{ github.token }}
-          COMMIT: ${{ steps.built.outputs.commit }}
+          BUILT: ${{ steps.built.outputs.tag }}
+          version: ${{ steps.built.outputs.version }}
         run: |
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # As it is, so that a machine installed from this USB image isn't offered it as an update.
           for tag in "$version" edge; do
-            skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos:$version-${COMMIT::7}" "docker://ghcr.io/n4berius/halos:$tag"
+            skopeo copy --preserve-digests "docker://ghcr.io/n4berius/halos:$BUILT" "docker://ghcr.io/n4berius/halos:$tag"
           done

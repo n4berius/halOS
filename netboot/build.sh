@@ -8,6 +8,10 @@ cd "$(dirname "$0")/.."
 base="${1:?usage: netboot/build.sh <address> [menu]}"
 image="${HALOS_IMAGE:-ghcr.io/n4berius/halos:edge}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+# A security patch has a version of its own.
+if [ "${2:-}" != menu ]; then
+  version="$(podman image inspect "$image" --format '{{index .Labels "org.opencontainers.image.version"}}')"
+fi
 out=output/netboot
 mkdir -p "$out"
 if [ "${2:-}" != menu ]; then

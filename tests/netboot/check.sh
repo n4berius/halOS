@@ -29,7 +29,14 @@ web_job_done() {
   echo "$said"
   return 1
 }
-export -f web web_job_done
+new_page() {
+  local answer
+  answer="$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $(cat /var/lib/halos/etag)" \
+    -H 'If-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT' http://127.0.0.1/)"
+  echo "$answer"
+  [ "$answer" = 200 ]
+}
+export -f web web_job_done new_page
 answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
@@ -102,6 +109,8 @@ case "$stage" in
     entries > /var/lib/halos/entries
     sign_in
     add_key before
+    # What a browser remembers of the page.
+    curl -sI http://127.0.0.1/ | tr -d '\r' | sed -n 's/^etag: //Ip' > /var/lib/halos/etag
     no_refusals
     ;;
   update)
@@ -112,6 +121,7 @@ case "$stage" in
     ;;
   after)
     kept
+    ok "a browser that knows the old page gets the new one" new_page
     add_key after
     # It started by itself after the update. Somebody who starts it has to accept the warning.
     ok "the model without refusals still runs" "for _ in \$(seq 40); do curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two' && exit; sleep 3; done; exit 1"
