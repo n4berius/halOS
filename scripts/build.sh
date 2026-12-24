@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the system image and the USB image. Needs root and Podman.
 # Usage: scripts/build.sh [image|usb]     (nothing: both)
+#        scripts/build.sh patch <image> <version>     the image with Fedora's security fixes
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=versions.env
@@ -8,12 +9,35 @@ cd "$(dirname "$0")/.."
 TARGET=ghcr.io/n4berius/halos:edge
 step="${1:-all}"
 base="${HALOS_BASE:-$FEDORA_BOOTC_IMAGE}"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+
+# Splits the image into a layer for each package, so that an update downloads only what changed.
+# There must be more layers than packages: otherwise they are grouped by how often each one changed
+# lately, and the groups differ from week to week. The fixed date keeps equal files in equal layers.
+split() { # image, name of the result
+  rm -rf output/split; mkdir -p output/split
+  CHUNKAH_CONFIG_STR="$(podman inspect "$1")" SOURCE_DATE_EPOCH=1767225600 \
+    podman run --rm --security-opt label=disable --mount "type=image,source=$1,target=/chunkah" -v "$PWD/output/split:/out" \
+      -e CHUNKAH_CONFIG_STR -e SOURCE_DATE_EPOCH "$CHUNKAH_IMAGE" build --max-layers 450 --output oci:/out/image
+  podman rmi -f "$1" > /dev/null
+  skopeo copy -q oci:output/split/image "containers-storage:$2"
+  rm -rf output/split
+  echo "$2 has $(podman inspect "$2" | jq '.[0].RootFS.Layers | length') layers"
+}
 
 if [ "$step" = image ] || [ "$step" = all ]; then
-  podman build -t "$TARGET" -f image/Containerfile \
+  podman build -t localhost/halos-whole -f image/Containerfile --build-arg "HALOS_VERSION=$version" \
     --build-arg "FEDORA_BOOTC_IMAGE=$base" --build-arg "RUST_IMAGE=$RUST_IMAGE" --build-arg "NODE_IMAGE=$NODE_IMAGE" \
-    --label "org.opencontainers.image.version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" \
+    --label "org.opencontainers.image.version=$version" \
     --label org.opencontainers.image.source=https://github.com/n4berius/halOS .
+  split localhost/halos-whole "$TARGET"
+fi
+if [ "$step" = patch ]; then
+  podman build -t localhost/halos-whole -f image/Patch.containerfile \
+    --build-arg "HALOS_IMAGE=${2:?which image?}" --build-arg "HALOS_VERSION=${3:?which version?}" \
+    --label "org.opencontainers.image.version=$3" \
+    --label org.opencontainers.image.source=https://github.com/n4berius/halOS .
+  split localhost/halos-whole "$TARGET"
 fi
 if [ "$step" = usb ] || [ "$step" = all ]; then
   netboot/build.sh https://github.com/n4berius/halOS/releases/download/edge

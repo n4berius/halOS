@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type PowerModes, type Update, type Updates } from '../api'
 import { ask, refresh, say, useGet } from '../store'
-import { Btn, Chip, Dialog, Form, Wait } from '../ui'
+import { Btn, Chip, Dialog, Form, Toggle, Wait } from '../ui'
 
 export const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 // What a datetime-local field takes: this browser's time, without a zone.
@@ -23,7 +23,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
   const items = data.items.filter((u) => (!only || u.id === only) && !(u.id === 'halos' && data.live))
   return (
     <section class="pn c">
-      <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} {data.live ? 'halOS itself has no updates until you install it.' : 'Nothing installs by itself.'}</p></div>
+      <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} {data.live ? 'halOS itself has no updates until you install it.' : data.auto_patches ? 'Only security patches install by themselves.' : 'Nothing installs by itself.'}</p></div>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check now</Btn></div>
       <div class="rows">
         {items.map((u) => {
@@ -31,11 +31,11 @@ export function UpdatesPanel({ only }: { only?: string }) {
           return (
             <div key={u.id} class="r">
               <div class="grow">
-                <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{u.available ? next + ' is out' : next + ' is ready'}</Chip> : data.checked ? <Chip kind="ok">Up to date</Chip> : <Chip>Not checked yet</Chip>}</div>
+                <div class="r"><b>{u.name} {u.version}</b>{next ? <Chip kind="in2">{(u.patch ? 'Security patch ' : '') + next + (u.available ? ' is out' : ' is ready')}</Chip> : data.checked ? <Chip kind="ok">Up to date</Chip> : <Chip>Not checked yet</Chip>}</div>
                 {u.restart_at && <p class="sm">Restarts into it {day(u.restart_at)}.</p>}
                 {u.busy ? <p class="mut sm"><span class="spin" /> {u.message}. You can keep working.</p> : u.message && <p class="err sm">{u.message}</p>}
               </div>
-              {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}
+              {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}
               {u.restart_at && <Btn label={'Cancel the restart of ' + u.name} run={async () => { await post(`/updates/${u.id}/cancel`); reload() }}>Cancel restart</Btn>}
               {u.previous && !u.busy && <button type="button" class="b" aria-label={`Go back to ${u.name} ${u.previous}`} onClick={() => ask({
                 title: `Go back to ${u.name} ${u.previous}?`,
@@ -50,6 +50,12 @@ export function UpdatesPanel({ only }: { only?: string }) {
           )
         })}
       </div>
+      {!data.live && (!only || only === 'halos') && (
+        <div class="r">
+          <div class="grow"><b>Install security patches by themselves</b><p class="mut sm">They bring Fedora’s security fixes and no new features. halOS downloads one when it is out and restarts at 3 in the night, which stops replies being written then. New versions still wait for you.</p></div>
+          <Toggle on={data.auto_patches} label="Install security patches by themselves" set={(on) => put('/updates/patches', { on }).then(reload, (e) => say(e.message, true))} />
+        </div>
+      )}
       {open && <Install u={open} close={() => setOpen(null)} done={reload} />}
     </section>
   )
@@ -83,7 +89,7 @@ function Install({ u, close, done }: { u: Update; close: () => void; done: () =>
   }
   return (
     <Dialog title={`Update ${u.name} to ${next}`} close={close}>
-      <p class="mut">{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">What’s new</a>}</p>
+      <p class="mut">{u.patch && 'It brings Fedora’s security fixes and changes nothing else in halOS. '}{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {u.notes_url && <a href={u.notes_url} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}</p>
       <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
         <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} />
       </Form>

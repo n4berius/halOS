@@ -6,18 +6,24 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, ensure};
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1, UnparsedPublicKey};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use halos::engine::Engine;
 use halos::system::{self, run, write_file};
+use halos::update::newer;
 use halos::{power, unit, update};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::{Body, Shared, engines};
+
+/// The public keys that approve updates. See signing/README.md.
+const KEYS: &str = "/usr/share/halos/keys";
 
 /// The newest engine files. A new version of an engine needs no new halOS.
 const FEED: &str = "https://raw.githubusercontent.com/n4berius/halOS/main/engines";
@@ -30,14 +36,17 @@ pub struct Updates {
     /// What is going on or went wrong, by engine or "halos".
     busy: Mutex<BTreeMap<String, (bool, String)>>,
     checked: Mutex<Option<u64>>,
+    /// The newer halOS found at the last look.
+    system: Mutex<Option<String>>,
     /// While developing there is no systemd to wait for the time.
     later: Mutex<BTreeMap<String, u64>>,
     pretend_downloaded: Mutex<bool>,
 }
 
-pub fn newer(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> Vec<u64> { v.split('.').map(|p| p.parse().unwrap_or(0)).collect() };
-    parts(a) > parts(b)
+/// Whether `new` is `here` with security fixes only. Such a version has a fourth number.
+pub fn is_patch(new: &str, here: &str) -> bool {
+    let release = |v: &str| v.split('.').take(3).collect::<Vec<_>>().join(".");
+    new.split('.').count() == 4 && release(new) == release(here) && newer(new, here)
 }
 
 fn job(id: &str) -> update::Job {
@@ -48,19 +57,78 @@ fn job(id: &str) -> update::Job {
     }
 }
 
-/// halOS's own state. A computer of a developer pretends that 9.9.9 is out.
+/// halOS's own state. A computer of a developer pretends that 9.9.9 is out, or $HALOS_PRETEND_UPDATE.
 fn system_status(app: &App, ask: bool) -> Result<update::Status> {
     if !app.env.dev() {
         return update::status(ask);
     }
     let here = *lock(&app.updates.pretend_downloaded);
-    let next = || Some("9.9.9".to_owned());
+    let next = || {
+        std::env::var("HALOS_PRETEND_UPDATE")
+            .ok()
+            .or(Some("9.9.9".into()))
+    };
     Ok(update::Status {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: halos::version().into(),
         available: if here { None } else { next() },
         downloaded: if here { next() } else { None },
         previous: Some("0.0.0".into()),
+        ..update::Status::default()
     })
+}
+
+fn keys() -> Vec<String> {
+    let dir = std::env::var("HALOS_KEYS_DIR").unwrap_or_else(|_| KEYS.into());
+    ["main", "spare"]
+        .iter()
+        .filter_map(|k| std::fs::read_to_string(format!("{dir}/{k}.pem")).ok())
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Approval {
+    text: String,
+    signature: String,
+}
+
+#[derive(Deserialize)]
+struct Approved {
+    #[serde(rename = "type")]
+    kind: String,
+    sha256: String,
+}
+
+/// Checks that halOS's maker approved exactly this engine file. It says which program runs here.
+fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
+    let a: Approval = serde_json::from_str(approval)?;
+    let bytes = a.signature.as_bytes();
+    let signature = bytes
+        .chunks(2)
+        .map(|c| Ok(u8::from_str_radix(std::str::from_utf8(c)?, 16)?))
+        .collect::<Result<Vec<u8>>>()?;
+    let known = keys.iter().any(|pem| {
+        let Ok((_, key)) = x509_parser::pem::parse_x509_pem(pem.as_bytes()) else {
+            return false;
+        };
+        // The key itself is at the end, after what kind of key it is.
+        let Some(point) = key.contents.last_chunk::<65>() else {
+            return false;
+        };
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, point)
+            .verify(a.text.as_bytes(), &signature)
+            .is_ok()
+    });
+    ensure!(known, "the approval isn't by halOS's key");
+    let what: Approved = serde_json::from_str(&a.text)?;
+    let hash: String = Sha256::digest(file.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    ensure!(
+        what.kind == "halOS engine file" && what.sha256 == hash,
+        "the approval is for another file"
+    );
+    Ok(())
 }
 
 /// Asks for newer versions of everything.
@@ -68,18 +136,34 @@ pub fn look(app: &Shared) -> Result<()> {
     let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
     let agent = halos::model::agent();
     let mut failed = None;
-    for e in app.engines() {
-        let text = agent
-            .get(format!("{feed}/{}.json", e.id))
+    let keys = keys();
+    let read = |url: String| {
+        agent
+            .get(url)
             .call()
-            .and_then(|mut r| r.body_mut().read_to_string());
+            .and_then(|mut r| r.body_mut().read_to_string())
+    };
+    for e in app.engines() {
+        let address = format!("{feed}/{}.json", e.id);
+        let text = read(address.clone());
         match text {
             Ok(t) => {
                 let new = Engine::parse(&t).ok();
                 let mut found = lock(&app.updates.found);
                 found.remove(&e.id);
-                if new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
-                    found.insert(e.id.clone(), t);
+                if !new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
+                    continue;
+                }
+                drop(found);
+                // The file can be there before its approval, so this is no error for the user.
+                let checked = read(format!("{address}.sig"))
+                    .map_err(anyhow::Error::from)
+                    .and_then(|a| approved(&keys, &t, &a));
+                match checked {
+                    Ok(()) => {
+                        lock(&app.updates.found).insert(e.id.clone(), t);
+                    }
+                    Err(err) => eprintln!("halosd: a newer {} isn't offered: {err:#}", e.id),
                 }
             }
             // An engine the user added has no newer file there.
@@ -87,25 +171,65 @@ pub fn look(app: &Shared) -> Result<()> {
             Err(err) => failed = Some(anyhow::Error::from(err)),
         }
     }
-    if let Err(e) = system_status(app, true) {
-        failed = Some(e);
+    match system_status(app, true) {
+        Ok(s) => *lock(&app.updates.system) = s.available,
+        Err(e) => failed = Some(e),
     }
     *lock(&app.updates.checked) = Some(now());
     match failed {
+        Some(e) if e.is::<update::NotApproved>() => Err(update::NotApproved.into()),
         Some(e) => Err(e.context("halOS couldn't look for updates. Check the internet connection")),
         None => Ok(()),
     }
 }
 
-/// (id, name, version) of engines with something newer, for the bell. halOS itself is asked for
-/// only on its page, since that starts another program.
+/// (id, name, version) of what has something newer, for the bell.
 pub fn news(app: &App) -> Vec<(String, String, String)> {
+    let system = lock(&app.updates.system).clone();
     let found = lock(&app.updates.found);
-    found
-        .values()
-        .filter_map(|t| Engine::parse(t).ok())
-        .map(|e| (e.id, e.name, e.version))
+    system
+        .map(|v| (HALOS.into(), "halOS".into(), v))
+        .into_iter()
+        .chain(
+            found
+                .values()
+                .filter_map(|t| Engine::parse(t).ok())
+                .map(|e| (e.id, e.name, e.version)),
+        )
         .collect()
+}
+
+/// Installs a security patch that the last look found, if an admin turned that on: it downloads now,
+/// and the machine restarts at three in the night.
+pub fn install_patch(app: &Shared) -> Result<()> {
+    if !app.web(|w| w.auto_patches).unwrap_or(false) || crate::live::is_live(app) {
+        return Ok(());
+    }
+    let s = system_status(app, false)?;
+    let Some(new) = s.available.filter(|v| is_patch(v, &s.version)) else {
+        return Ok(());
+    };
+    // Somebody went back from this one, or chose a time already.
+    if s.previous.as_ref() == Some(&new) || waits_until(app, HALOS).is_some() {
+        return Ok(());
+    }
+    let night = run(Command::new("date").args(["-d", "tomorrow 03:00", "+%s"]))?;
+    let night: u64 = night.trim().parse()?;
+    println!("halosd: installing the security patch {new}");
+    // A refusal means that somebody is installing it right now.
+    let _ = in_background(app.clone(), HALOS.into(), "Downloading", move |app, id| {
+        download_system(app)?;
+        restart(app, id, Some(night))
+    });
+    Ok(())
+}
+
+fn download_system(app: &App) -> Result<()> {
+    if app.env.dev() {
+        *lock(&app.updates.pretend_downloaded) = true;
+        return Ok(());
+    }
+    update::download(false)
 }
 
 pub fn to_machine_time(at: u64) -> Result<String> {
@@ -130,7 +254,7 @@ pub fn time_of(job: update::Job) -> Option<u64> {
 fn row(app: &App, id: &str, name: &str, version: &str) -> Value {
     let busy = lock(&app.updates.busy).get(id).cloned();
     json!({
-        "id": id, "name": name, "version": version, "available": null, "downloaded": null, "previous": null,
+        "id": id, "name": name, "version": version, "available": null, "downloaded": null, "previous": null, "patch": false,
         "notes_url": "", "restart_at": waits_until(app, id),
         "busy": busy.as_ref().is_some_and(|b| b.0),
         "message": busy.map_or(String::new(), |b| b.1),
@@ -144,6 +268,7 @@ fn list(app: &App) -> Value {
             let mut r = row(app, HALOS, "halOS", &s.version);
             if let Some(v) = s.downloaded.as_ref().or(s.available.as_ref()) {
                 r["notes_url"] = json!(format!("{}{v}", update::NOTES));
+                r["patch"] = json!(is_patch(v, &s.version));
             }
             r["available"] = json!(s.available);
             r["downloaded"] = json!(s.downloaded);
@@ -152,7 +277,7 @@ fn list(app: &App) -> Value {
             all.push(r);
         }
         Err(e) => {
-            let mut r = row(app, HALOS, "halOS", env!("CARGO_PKG_VERSION"));
+            let mut r = row(app, HALOS, "halOS", halos::version());
             r["message"] = json!(sentence(&e));
             all.push(r);
         }
@@ -180,7 +305,10 @@ fn list(app: &App) -> Value {
         }
         all.push(r);
     }
-    json!({ "checked": *lock(&app.updates.checked), "items": all, "live": crate::live::is_live(app) })
+    json!({
+        "checked": *lock(&app.updates.checked), "items": all, "live": crate::live::is_live(app),
+        "auto_patches": app.web(|w| w.auto_patches).unwrap_or(false),
+    })
 }
 
 fn download_engine(app: &Shared, id: &str) -> Result<()> {
@@ -371,11 +499,7 @@ pub async fn install(
         in_background(app, id, "Downloading", move |app, id| {
             if id == HALOS {
                 if !newest_is_here(app)? {
-                    if app.env.dev() {
-                        *lock(&app.updates.pretend_downloaded) = true;
-                    } else {
-                        update::download()?;
-                    }
+                    download_system(app)?;
                 }
             } else if lock(&app.updates.found).contains_key(id) {
                 download_engine(app, id)?;
@@ -434,6 +558,25 @@ fn in_background(
         };
     });
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct Patches {
+    on: bool,
+}
+
+/// Whether security patches install by themselves.
+pub async fn set_patches(State(app): State<Shared>, _: Admin, Body(b): Body<Patches>) -> Json_ {
+    blocking(move || {
+        app.change_web(|w| {
+            w.auto_patches = b.on;
+            Ok(())
+        })?;
+        // One may be waiting already.
+        install_patch(&app).map_err(bad)?;
+        Ok(Json(json!({})))
+    })
+    .await
 }
 
 /// To the version before the last update, at once.
@@ -536,9 +679,26 @@ pub fn engine_dirs(secure: &std::path::Path) -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// The files and keys of a test that signing/approval.py made with OpenSSL.
+    const PEM: &str = include_str!("../testdata/key.pem");
+    const FILE: &str = include_str!("../testdata/engine.json");
+    const APPROVAL: &str = include_str!("../testdata/engine.json.sig");
+
     #[test]
-    fn versions_are_compared_by_number() {
-        assert!(newer("0.24.10", "0.24.9") && newer("0.25.0", "0.24.9"));
-        assert!(!newer("0.24.1", "0.24.1") && !newer("0.9.0", "0.10.0"));
+    fn a_patch_has_the_same_release() {
+        assert!(is_patch("0.0.7.1", "0.0.7") && is_patch("0.0.7.12", "0.0.7.9"));
+        assert!(!is_patch("0.0.7.1", "0.0.6") && !is_patch("0.0.8", "0.0.7"));
+        assert!(!is_patch("0.0.7.1", "0.0.7.1") && !is_patch("0.0.7.1", "0.0.7.2"));
+        assert!(newer("0.0.8", "0.0.7.3") && newer("0.0.7.10", "0.0.7.9"));
+    }
+
+    #[test]
+    fn an_engine_file_needs_an_approval_for_exactly_it() {
+        let keys = [PEM.to_owned()];
+        approved(&keys, FILE, APPROVAL).unwrap();
+        assert!(approved(&[], FILE, APPROVAL).is_err());
+        assert!(approved(&keys, &FILE.replace("1.2.3", "1.2.4"), APPROVAL).is_err());
+        assert!(approved(&keys, FILE, &APPROVAL.replace("1.2.3", "1.2.4")).is_err());
+        assert!(approved(&keys, FILE, "{}").is_err() && approved(&keys, FILE, "").is_err());
     }
 }

@@ -649,7 +649,7 @@ fn system_json(app: &App) -> Value {
         .and_then(|u| u.parse().ok())
         .unwrap_or(0.0);
     json!({
-        "version": env!("CARGO_PKG_VERSION"), "hostname": hostname(), "uptime_s": uptime as u64,
+        "version": halos::version(), "hostname": hostname(), "uptime_s": uptime as u64,
         "name": name, "chip": chip, "memory_gib": installed, "usable_gib": usable,
         "gpu": { "present": version.is_some(), "name": if version.is_some() { gpu_name } else { String::new() },
                  "supported": version == Some(110501) },
@@ -679,11 +679,20 @@ pub fn alerts(app: &App) -> Vec<Value> {
         }
     }
     for (id, name, version) in updates::news(app) {
+        let patch = id == "halos" && updates::is_patch(&version, halos::version());
         add(
             format!("update-{id}-{version}"),
             "info",
-            format!("{name} {version} is out"),
-            "See what's new and choose when to restart.".into(),
+            if patch {
+                format!("Security patch {version} is out")
+            } else {
+                format!("{name} {version} is out")
+            },
+            if patch {
+                "It brings Fedora's security fixes to halOS, and changes nothing else.".into()
+            } else {
+                "See what's new and choose when to restart.".into()
+            },
             "/system/updates",
         );
     }
@@ -787,7 +796,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "now": now,
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "restarting": halos::update::restarting(),
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": halos::version(),
         })))
     })
     .await

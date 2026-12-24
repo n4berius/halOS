@@ -1,0 +1,57 @@
+name: Patch
+# Each week: if Fedora has security fixes for the last release, builds it with them, tests the install,
+# the update and the way back, and stops. A patch reaches machines only through the Release workflow,
+# with this run's number, once it is approved.
+on:
+  schedule:
+    - cron: "23 6 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      from: ${{ steps.look.outputs.from }}
+      patch: ${{ steps.look.outputs.patch }}
+      commit: ${{ steps.look.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for security fixes
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/patch-look.sh patch >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.look.outputs.patch
+        with:
+          name: patch
+          path: patch
+          retention-days: 14
+
+  image:
+    needs: look
+    if: needs.look.outputs.patch
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      commit: ${{ needs.look.outputs.commit }}
+      from: ${{ needs.look.outputs.from }}
+      patch: ${{ needs.look.outputs.patch }}
+
+  update:
+    needs: [look, image]
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/update.yml
+    with:
+      commit: ${{ needs.look.outputs.commit }}
+      run: ${{ github.run_id }}

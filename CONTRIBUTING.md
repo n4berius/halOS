@@ -21,10 +21,20 @@ Example: `fix(installer): erase disks that LVM keeps busy`
 
 Commits from before 23 December 2026 don't follow this. They stay as they are.
 
+A newer file in `engines/` reaches machines only after halOS's maker approves it on the page of the **Engines** workflow. See [signing](signing/README.md).
+
 ## Releases
 
 1. Give what is new its lines in `CHANGELOG.md`, under the version in `Cargo.toml`.
 2. Run the **Update** workflow with the number of an Image run on `main` that passed. It updates the last release to that build in a virtual machine, and goes back.
-3. Run the **Release** workflow with the same number. Installed machines are then offered that build. Other builds on `main` never reach them.
+3. Run the **Release** workflow with the same number. It waits until halOS's maker presses **Approve** on its page. See [signing](signing/README.md). Installed machines are then offered that build. Other builds on `main` never reach them.
    To release a single fix without the rest of `main`, make a branch `claude/release-<version>` from the last tag and start the **Image** workflow on it. The other steps stay the same. Then merge the branch into `main`.
 4. Raise the version in `Cargo.toml` with the next change, so that two builds with different content don't share a number.
+
+## Security patches
+
+The **Patch** workflow runs every Wednesday. If Fedora has security fixes for the newest release, it takes that release's image, installs only those fixes, and gives it a fourth number, such as `0.0.7.1`. halOS's own programs stay as they are. The run tests the install, the update and the way back, and publishes nothing.
+
+To publish a patch, run the **Release** workflow with the number of the Patch run. Each patch waits for the owner's approval, like a release. If one waits for longer than a week, the next run builds it again with the newer fixes.
+
+The system image has a layer for each package, so that machines download only what changed. Image and Update runs print how much that is.

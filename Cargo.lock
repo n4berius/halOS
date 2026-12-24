@@ -968,6 +968,7 @@ version = "0.0.7"
 dependencies = [
  "anyhow",
  "argon2",
+ "aws-lc-rs",
  "axum",
  "bytes",
  "chacha20poly1305",

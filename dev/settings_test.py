@@ -17,6 +17,9 @@ import time
 
 from api_test import HERE, PASSWORD, Client, Failed, Run, check, step, wait
 
+with open(os.path.join(HERE, "..", "Cargo.toml")) as f:
+    # Security patches have a fourth number.
+    PATCH = next(l for l in f if l.startswith("version")).split('"')[1] + ".1"
 USER, SECRET = "me@example.org", "app password"
 
 
@@ -174,14 +177,29 @@ def address(a, base):
 
 class Feed(http.server.BaseHTTPRequestHandler):
     text = "{}"
+    keys = None
+    approved = False
+
+    @classmethod
+    def approval(cls):
+        """What a person does with signing/approve.html, by a key of this test."""
+        file = os.path.join(cls.keys, "engine.json")
+        with open(file, "w") as f:
+            f.write(cls.text)
+        tool = lambda *a: subprocess.run([os.path.join(HERE, "..", "signing", "approval.py"), *a], check=True,
+                                         capture_output=True, text=True, env={**os.environ, "KEYS": cls.keys}).stdout.strip()
+        tool("engine", file, tool("test-sign", os.path.join(cls.keys, "secret"), tool("request", "engine", file)))
+        with open(file + ".sig") as f:
+            return f.read()
 
     def log_message(self, *a):
         pass
 
     def do_GET(self):
-        self.send_response(200)
+        sig = self.path.endswith(".sig")
+        self.send_response(404 if sig and not self.approved else 200)
         self.end_headers()
-        self.wfile.write(self.text.encode())
+        self.wfile.write((self.approval() if sig and self.approved else self.text).encode())
 
 
 def ways_in(a, base, dir_):
@@ -211,6 +229,9 @@ def versions(a):
     a.api("POST", "/updates/halogen/back")
     wait("the reason", lambda: "no earlier version" in row("halogen")["message"], 5)
     a.api("POST", "/updates/check")
+    check(row("halogen")["available"] is None, f"nobody approved it, so it can't be offered: {row('halogen')}")
+    Feed.approved = True
+    a.api("POST", "/updates/check")
     check(row("halogen")["available"] == "99.1.0", f"it should be offered: {row('halogen')}")
     for _ in range(2):
         a.api("POST", "/updates/halogen/install", {})
@@ -222,6 +243,20 @@ def versions(a):
     check(row("halos")["previous"] == "0.0.0", "halOS has an earlier version")
     a.api("POST", "/updates/halos/back")
     wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)
+
+
+def patches(a):
+    step("Let security patches install by themselves")
+    row = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halos")
+    check(row()["patch"] and row()["available"] == PATCH, f"the patch should be offered: {row()}")
+    check(any(PATCH in x["title"] for x in a.api("GET", "/overview")["alerts"]), "the bell should name the patch")
+    check(not a.api("GET", "/updates")["auto_patches"] and not row()["restart_at"], "nothing installs by itself at first")
+    a.api("PUT", "/updates/patches", {"on": True})
+    u = wait("the patch", lambda: (u := row())["restart_at"] and u, 10)
+    check(u["downloaded"] == PATCH and time.localtime(u["restart_at"]).tm_hour == 3, f"it should restart into it at night: {u}")
+    a.api("PUT", "/updates/patches", {"on": False})
+    a.api("POST", "/updates/halos/cancel")
+    check(not row()["restart_at"], "the restart is called off")
 
 
 def iommu(a):
@@ -259,13 +294,20 @@ def main():
         try:
             file, trusted = certificate(d, "trusted")
             _, stranger = certificate(d, "stranger")
+            Feed.keys = os.path.join(d, "keys")
+            os.mkdir(Feed.keys)
+            secret = os.path.join(Feed.keys, "secret")
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", secret], check=True)
+            for k in ("main", "spare"):
+                subprocess.run(["openssl", "ec", "-in", secret, "-pubout", "-out", os.path.join(Feed.keys, k + ".pem")], check=True, capture_output=True)
             feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
             threading.Thread(target=feed.serve_forever, daemon=True).start()
-            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}")
+            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_PRETEND_UPDATE=PATCH, HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}", HALOS_KEYS_DIR=Feed.keys)
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
             versions(a)
+            patches(a)
             ways_in(a, run.base, os.path.join(d, "halos"))
             iommu(a)
             address(a, run.base)

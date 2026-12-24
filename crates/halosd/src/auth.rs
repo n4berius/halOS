@@ -72,6 +72,8 @@ pub struct Web {
     /// When each person last signed in here.
     pub last_login: BTreeMap<String, u64>,
     pub autosave: Option<crate::autosave::Plan>,
+    /// Whether security patches of halOS install by themselves, at night.
+    pub auto_patches: bool,
     /// How long nobody uses the engine before it sleeps. 0: never.
     pub sleep_minutes: u64,
     /// How long the last start took, by model.
@@ -637,7 +639,7 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
         "open": open_to_all(app),
         // Where a passkey works, if anybody has one.
         "passkey_at": factors::passkeys_at(app),
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": halos::version(),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
     })

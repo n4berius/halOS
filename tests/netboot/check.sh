@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure|replace|replaced [web]
-# For an update and the way back: check.sh fresh|before|update|after|return|again [version]
+# For an update and the way back: check.sh fresh|before|update|after|return|again|refuse|older|unsigned [version]
 # Functions that only run inside ok look unused. The number depends on the version.
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
@@ -29,12 +29,22 @@ web_job_done() {
   echo "$said"
   return 1
 }
-export -f web web_job_done
+new_page() {
+  local answer
+  answer="$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $(cat /var/lib/halos/etag)" \
+    -H 'If-Modified-Since: Thu, 01 Jan 1970 00:00:00 GMT' http://127.0.0.1/)"
+  echo "$answer"
+  [ "$answer" = 200 ]
+}
+own_memory() {
+  web overview | jq .own | tee /dev/stderr | jq -e 'length == 3 and all(.memory > 0)'
+}
+export -f web web_job_done new_page own_memory
 answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
 ok "the display shows the menu" "systemctl is-active halos-menu"
-case "$stage" in installed | replaced | before | update | after | return | again) live="" ;; *) live=yes ;; esac
+case "$stage" in installed | replaced | before | update | after | return | again | refuse | older | unsigned) live="" ;; *) live=yes ;; esac
 if [ -n "$live" ]; then
   ok "it knows it isn't installed" "halos live | jq -e .live"
   ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
@@ -43,8 +53,21 @@ if [ -n "$live" ]; then
   ok "updates explain themselves" "halos update && ! halos update download 2> /tmp/why && grep network /tmp/why"
 fi
 
+trust() { # two keys of the test
+  mkdir -p /etc/halos-test; cp /tmp/*.pem /etc/halos-test/
+  jq --arg a "/etc/halos-test/$1.pem" --arg b "/etc/halos-test/$2.pem" \
+    '.transports.docker["ghcr.io/n4berius/halos"][0].keyPaths = [$a, $b]' /etc/containers/policy.json > /run/policy.json
+  cat /run/policy.json > /etc/containers/policy.json
+  # Where the approval is read depends on the real address, not on the one the image is known by.
+  printf 'docker:\n  10.0.2.2:5000:\n    use-sigstore-attachments: true\n' > /etc/containers/registries.d/test.yaml
+}
 # The test's registry in place of ghcr.io.
 registry() {
+  # From 0.0.7 on a machine asks for an approval. The test's keys take the place of halOS's.
+  if [ -d /usr/share/halos/keys ]; then
+    ok "updates of halOS need its approval" "jq -e '.transports.docker[\"ghcr.io/n4berius/halos\"] == [{type: \"sigstoreSigned\", keyPaths: [\"/usr/share/halos/keys/main.pem\", \"/usr/share/halos/keys/spare.pem\"], signedIdentity: {type: \"matchRepository\"}}]' $([ -e /usr/etc ] && echo /usr)/etc/containers/policy.json"
+    trust main spare
+  fi
   printf '[[registry]]\nprefix = "ghcr.io/n4berius"\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
 }
 web_install() { # keep, erase
@@ -102,9 +125,12 @@ case "$stage" in
     entries > /var/lib/halos/entries
     sign_in
     add_key before
+    # What a browser remembers of the page.
+    curl -sI http://127.0.0.1/ | tr -d '\r' | sed -n 's/^etag: //Ip' > /var/lib/halos/etag
     no_refusals
     ;;
   update)
+    registry
     sign_in
     ok "the web page offers version $how" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
     ok "the update starts" "web updates/halos/install '{}'"
@@ -112,6 +138,7 @@ case "$stage" in
     ;;
   after)
     kept
+    ok "a browser that knows the old page gets the new one" new_page
     add_key after
     # It started by itself after the update. Somebody who starts it has to accept the warning.
     ok "the model without refusals still runs" "for _ in \$(seq 40); do curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two' && exit; sleep 3; done; exit 1"
@@ -120,11 +147,38 @@ case "$stage" in
     ok "it doesn't start before the warning is accepted" "! web engines/whoami/start '{}' && ! halos engine status | grep 'is running on port'"
     ok "the warning can be accepted" "web models/accept '{\"repo\":\"$(jq -r '.models[0].repo' /tmp/whoami.json)\"}'"
     ok "then it starts" "web engines/whoami/start '{}'"
+    ok "the memory of halOS itself is counted" own_memory
     ok "the web page offers the way back" "web updates | tee /dev/stderr | jq -e \"$row | .previous != null and .available == null\""
     ok "the start menu waits, and has both versions" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h ^title /boot/loader/entries/*.conf | tee /dev/stderr | grep -c . | grep -x 2"
     ok "the firmware's menu says halOS instead of Fedora" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]{4}\*? halOS' && ! efibootmgr | grep Fedora"
     ok "it has the same entries in the same order" "entries | diff /var/lib/halos/entries -"
     ok "the start menu names the new one" "grep -hF 'title halOS $how' /boot/loader/entries/*.conf"
+    ;;
+  # A version that nobody approved, or someone else did.
+  refuse)
+    registry
+    sign_in
+    ok "the web page says why there is no update" "! web updates/check '{}' && curl -s -b /tmp/cookies -H 'Content-Type: application/json' -d '{}' http://127.0.0.1/api/updates/check | tee /dev/stderr | grep \"isn't approved with halOS's key\""
+    ok "it isn't downloaded" "! halos update download 2> /tmp/why && grep \"isn't approved\" /tmp/why"
+    ok "nothing waits for a restart" "bootc status --format=json | jq -e '.status.staged == null'"
+    ok "it stays on version $how" "bootc status --format=json | jq -e '.status.booted.image.version == \"$how\"'"
+    exit "$failed"
+    ;;
+  # An older version that was approved once, offered again by someone else.
+  older)
+    registry
+    sign_in
+    ok "an older version isn't offered" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available == null and .downloaded == null\""
+    ok "it isn't used" "! halos update download 2> /tmp/why && grep \"isn't newer\" /tmp/why && ! halos update apply"
+    exit "$failed"
+    ;;
+  unsigned)
+    registry
+    ok "it is refused at first" "! halos update download"
+    ok "it can be taken without an approval" "halos update download --unsigned"
+    ok "it waits for a restart" "bootc status --format=json | jq -e '.status.staged.image.version == \"$how\"'"
+    ok "the next one needs an approval again" "! grep policy.json /proc/self/mounts && jq -e '.transports.docker[\"ghcr.io/n4berius/halos\"][0].type == \"sigstoreSigned\"' /etc/containers/policy.json && ! bootc upgrade --check"
+    exit "$failed"
     ;;
   return)
     sign_in
@@ -188,6 +242,11 @@ case "$stage" in
     ok "the other system's volumes are on" "lsblk -nro TYPE /dev/vda | grep -x lvm"
     ok "the disk's data is seen" "halos live disks | jq -e '.[0].has == \"data\"'"
     registry
+    # An image that nobody approved isn't installed either.
+    trust stranger stranger
+    answers disk=vda keep=no erase=yes
+    ok "an image that nobody approved isn't installed" "! said=\"\$(systemd-run -q --wait --pipe halos live install /run/halos/answers 2>&1)\" && echo \"\$said\" && grep -i signature <<< \"\$said\""
+    trust main spare
     web_install false true
     ;;
   replaced) its_own ;;

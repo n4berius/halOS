@@ -20,6 +20,7 @@ COPY ui ./
 RUN npm run build
 
 FROM ${FEDORA_BOOTC_IMAGE} AS os
+ARG HALOS_VERSION
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
 RUN dnf -y --setopt=install_weak_deps=False install \
       amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils \
@@ -56,10 +57,18 @@ RUN set -eu; \
       firewall-offline-cmd --add-service=http --add-service=https; \
     fi; \
     rm -rf /tmp/crates; \
+    : 'Updates of halOS need the approval of one of its two keys. Other images stay as Fedora has them.'; \
+    for k in main spare; do openssl pkey -pubin -noout -in "/usr/share/halos/keys/$k.pem"; done; \
+    policy=/etc/containers/policy.json; [ -e "$policy" ] || cp "/usr/share/containers/policy.json" "$policy"; \
+    jq '.transports.docker["ghcr.io/n4berius/halos"] = [{type: "sigstoreSigned", \
+      keyPaths: ["/usr/share/halos/keys/main.pem", "/usr/share/halos/keys/spare.pem"], \
+      signedIdentity: {type: "matchRepository"}}]' "$policy" > /tmp/policy; \
+    cat /tmp/policy > "$policy"; rm /tmp/policy; \
     : 'What the start menu and the list of the firmware call it. The ID stays, for tools that ask.'; \
-    sed -i "s/^NAME=.*/NAME=halOS/; s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; \
+    : 'Without the version, because the first system below has a copy, and would change with each one.'; \
+    sed -i "s/^NAME=.*/NAME=halOS/; s/^PRETTY_NAME=.*/PRETTY_NAME=halOS/" /usr/lib/os-release; \
     rm -f /etc/system-release; echo 'halOS release' > /etc/system-release; \
-    halos version; halos engine list > /dev/null
+    halos engine list > /dev/null
 
 RUN set -eu; \
     mkdir -p "$(realpath /root)"; \
@@ -67,11 +76,15 @@ RUN set -eu; \
     : 'To copy models from a share. Only as a client: nothing here serves files.'; \
     for m in cifs nfsv4; do modinfo -k "$kver" "$m" > /dev/null; done; \
     systemctl mask nfs-server.service rpcbind.service rpcbind.socket; \
-    DRACUT_NO_XATTR=1 dracut --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
+    DRACUT_NO_XATTR=1 dracut --reproducible --no-hostonly -f "/usr/lib/modules/$kver/initramfs.img" "$kver"; \
+    echo "$HALOS_VERSION" > /usr/share/halos/version; \
+    sed -i "s/^PRETTY_NAME=.*/PRETTY_NAME=\"$(halos version)\"/" /usr/lib/os-release; halos version; \
     rm -rf /sysroot/ostree /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
+    : 'A folder shared by packages is in the layer of each, with a date. The newest one makes that the date of the package.'; \
+    find / -xdev -type d -exec touch {} +; \
     bootc container lint
 
-# One layer: files removed above take no space.
+# One layer, so that files removed above take no space. scripts/build.sh splits it again, by package.
 FROM scratch
 COPY --from=os / /
 LABEL containers.bootc=1 ostree.bootable=true

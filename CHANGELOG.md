@@ -6,9 +6,13 @@
 - Has a page to connect an app, with settings to copy for Open WebUI, Claude Code, OpenCode, Continue, Cline and Zed, and a key made on the spot.
 - Draws the charts under Reporting as wide bars with a line for the highest values, without gaps. They go from live to the last 30 days.
 - Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
+- Updates from this version on download only the parts that changed. This one still downloads everything once.
+- Security patches: between versions, halOS can get only Fedora's security fixes, with a number such as 0.0.7.1. The Updates page shows them, and a switch there installs them by themselves at night. It is off until you turn it on.
+- The bell tells you about a new version of halOS too, not only of the engines.
 - Limits how many tokens an API key, a service token or a user may use: a day, a month, or once and for all. Under Credentials.
 - Shows what your tokens cost in electricity, next to what the same tokens would have cost from an online service. Set the price of a kWh and your currency under Reporting, Costs. halOS measures the power at the chip, and takes the public prices from openrouter.ai once a day. A model that isn't listed there gets the price of the one it is named after or made from, or of one of similar size, and you can set your own.
 - Shows in the memory bar how much halOS itself uses, with a list of its parts on the dashboard.
+- **Security:** installs only versions of halOS and its engines that its maker approved, one by one. This starts with the update after this one. A machine also refuses an update that is older than what it has.
 
 ## 0.0.6
 

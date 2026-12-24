@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::{Admin, Kept};
-use crate::{Body, Shared, engines, https, models, updates};
+use crate::{Body, Shared, engines, https, models};
 
 /// Goes up when an older halOS couldn't read the file any more.
 const FORMAT: u32 = 1;
@@ -85,7 +85,7 @@ fn seal(content: &Content, password: &str) -> Result<Sealed> {
         .map_err(|_| anyhow::anyhow!("the backup couldn't be locked"))?;
     Ok(Sealed {
         halos_backup: FORMAT,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: halos::version().into(),
         created: now(),
         salt,
         nonce: nonce_text,
@@ -141,7 +141,7 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         // An engine that is newer here stays.
         if app
             .engine(&e.id)
-            .is_ok_and(|here| !updates::newer(&e.version, &here.version))
+            .is_ok_and(|here| !halos::update::newer(&e.version, &here.version))
         {
             continue;
         }
