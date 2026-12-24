@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for systemd's hostnamectl: keeps the name in $HALOS_HOSTNAME_FILE.
+[ "$1" = set-hostname ] && [ "$#" = 2 ] || { echo "the stand-in doesn't know: $*" >&2; exit 2; }
+echo "$2" > "$HALOS_HOSTNAME_FILE"

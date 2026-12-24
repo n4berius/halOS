@@ -66,7 +66,7 @@ function About({ s }: { s: System }) {
         <dl class="rows">
           {([
             ['Version', s.version],
-            ['Name', s.hostname],
+            ['Name', <>{s.hostname} <a href="#/system/network">Change</a></>],
             ['Running for', duration(s.uptime_s)],
             ['Addresses', s.addresses.length ? s.addresses.map((a) => <div key={a}><a href={web(a)}>{a}</a></div>) : 'Not on a network'],
           ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}

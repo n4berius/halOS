@@ -35,6 +35,34 @@ fn local_name_in(out: &str) -> Option<String> {
     (!name.is_empty() && name.chars().all(plain)).then(|| format!("{name}.local"))
 }
 
+/// The machine's name, such as halos.
+pub fn hostname() -> String {
+    let at = path("HALOS_HOSTNAME_FILE", "/proc/sys/kernel/hostname");
+    fs::read_to_string(at).unwrap_or_default().trim().to_owned()
+}
+
+/// A name that can be asked for on a network: letters, digits and hyphens. Without a dot, so that
+/// NAME.local works.
+pub fn check_name(name: &str) -> Result<()> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    ensure!(
+        (1..=63).contains(&name.len())
+            && name.chars().all(plain)
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && name != "localhost",
+        "a name has up to 63 small letters, digits and hyphens, and doesn't start or end with a hyphen"
+    );
+    Ok(())
+}
+
+/// Renames the machine. Its name on the network, NAME.local, follows at once.
+pub fn set_name(name: &str) -> Result<()> {
+    check_name(name)?;
+    run(Command::new("hostnamectl").args(["set-hostname", name]))?;
+    Ok(())
+}
+
 /// What nmcli is told about an address: pairs of a property and its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings(Vec<(&'static str, String)>);
@@ -231,6 +259,7 @@ pub struct Port {
     pub cable: bool,
     /// In Mbit/s.
     pub speed: Option<u32>,
+    /// Its own hardware address, also while a bond makes it use another.
     pub mac: String,
     pub driver: String,
     /// The bond it is part of. The address is then the bond's.
@@ -245,6 +274,8 @@ pub struct Bond {
     pub mode: Mode,
     pub ports: Vec<String>,
     pub speed: Option<u32>,
+    /// The hardware address the router sees, taken from one of the ports.
+    pub mac: String,
     /// The switch doesn't take part, so only one port carries traffic.
     pub no_lacp: bool,
     #[serde(flatten)]
@@ -325,10 +356,25 @@ fn no_partner(kernel: &str) -> bool {
         .any(|mac| mac.trim() != "00:00:00:00:00:00")
 }
 
+/// The ports' own hardware addresses, from the kernel's words about a bond: (port, address).
+fn own_macs(kernel: &str) -> Vec<(String, String)> {
+    let mut all = Vec::new();
+    let mut port = "";
+    for line in kernel.lines() {
+        if let Some(p) = line.strip_prefix("Slave Interface:") {
+            port = p.trim();
+        } else if let Some(mac) = line.strip_prefix("Permanent HW addr:") {
+            all.push((port.to_owned(), mac.trim().to_owned()));
+        }
+    }
+    all
+}
+
 pub fn overview() -> Result<Overview> {
     let names = ports()?;
     let all = connections()?;
     let mut bonds = Vec::new();
+    let mut macs = Vec::new();
     for name in devices("bond")? {
         // A bond that someone else made has no profile to read, and is left alone.
         let Ok(mode) = mode_of(&name, &all) else {
@@ -336,7 +382,11 @@ pub fn overview() -> Result<Overview> {
         };
         let kernel =
             fs::read_to_string(path("HALOS_PROC_BONDING", "/proc/net/bonding").join(&name));
+        if let Ok(k) = &kernel {
+            macs.extend(own_macs(k));
+        }
         bonds.push(Bond {
+            mac: sys(&name, "address"),
             mode,
             ports: members(&name, &names, &all),
             speed: speed(&name),
@@ -354,7 +404,10 @@ pub fn overview() -> Result<Overview> {
         ports.push(Port {
             cable: sys(&name, "carrier") == "1",
             speed: speed(&name),
-            mac: sys(&name, "address"),
+            mac: macs
+                .iter()
+                .find(|(p, _)| *p == name)
+                .map_or_else(|| sys(&name, "address"), |(_, m)| m.clone()),
             driver: sys_link(&name, "device/driver").unwrap_or_default(),
             ip: match bond {
                 Some(_) => Address::default(),
@@ -738,6 +791,36 @@ mod tests {
         for bad in ["", "s \"\"", "s \"a b\"", "u 5"] {
             assert_eq!(local_name_in(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_name_is_checked() {
+        for good in ["halos", "halos-2", "a", "9"] {
+            assert!(check_name(good).is_ok(), "{good}");
+        }
+        let long = "a".repeat(64);
+        for bad in [
+            "",
+            "Halos",
+            "my box",
+            "a.local",
+            "-a",
+            "a-",
+            "localhost",
+            "a_b",
+            &long,
+        ] {
+            assert!(check_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_port_in_a_bond_keeps_its_own_address() {
+        let kernel = "Slave Interface: enp1s0\nMII Status: up\nPermanent HW addr: 02:00:00:00:00:01\n\nSlave Interface: enp3s0\nPermanent HW addr: 02:00:00:00:00:03\n";
+        assert_eq!(
+            own_macs(kernel)[1],
+            ("enp3s0".to_owned(), "02:00:00:00:00:03".to_owned())
+        );
     }
 
     #[test]

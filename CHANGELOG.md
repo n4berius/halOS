@@ -3,6 +3,7 @@
 ## 0.1.2
 
 - Several network ports: System, Network shows each port with its speed. Combine ports so that one cable may fail, or for more total speed with a switch that supports LACP, and take them apart again. A port can have a fixed address without a router, for a cable straight to another machine.
+- Change the machine's name under System, Network, or in the menu on the display. NAME.local follows at once, and an install from a network or USB start keeps the name.
 - Every change of the network, also to an automatic address, goes back by itself unless you keep it within two minutes, or if the machine restarts first. The menu on the display can keep it, go back, or reset the network.
 
 ## 0.0.10

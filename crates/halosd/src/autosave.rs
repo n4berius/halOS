@@ -64,20 +64,18 @@ impl Plan {
     }
 }
 
-/// The files that are too many, oldest first. Only this machine's own: START-2026-12-31.json
-fn too_many(names: &[String], start: &str, keep: usize) -> Vec<String> {
-    let mut mine: Vec<String> = names
-        .iter()
-        .filter(|n| {
-            n.strip_prefix(start)
-                .and_then(|r| r.strip_suffix(".json"))
-                .is_some_and(|d| {
-                    d.len() == 10 && d.bytes().all(|c| c.is_ascii_digit() || c == b'-')
-                })
-        })
-        .cloned()
-        .collect();
-    mine.sort();
+/// The files that are too many, oldest first. Only this machine's own, under any name it had:
+/// NAME-MARK-settings-2026-12-31.json
+fn too_many(names: &[String], mark: &str, keep: usize) -> Vec<String> {
+    let own = format!("-{mark}-settings-");
+    let day = |n: &str| -> Option<String> {
+        let rest = n.strip_suffix(".json")?;
+        let (start, day) = rest.split_at_checked(rest.len().checked_sub(10)?)?;
+        let is_day = day.bytes().all(|c| c.is_ascii_digit() || c == b'-');
+        (is_day && start.ends_with(&own)).then(|| day.to_owned())
+    };
+    let mut mine: Vec<String> = names.iter().filter(|n| day(n).is_some()).cloned().collect();
+    mine.sort_by_key(|n| day(n));
     mine.truncate(mine.len().saturating_sub(keep));
     mine
 }
@@ -99,7 +97,7 @@ fn save(app: &App, p: &Plan) -> Result<()> {
         .into_iter()
         .map(|i| i.name)
         .collect();
-    for old in too_many(&names, &p.start(), p.keep) {
+    for old in too_many(&names, &p.mark, p.keep) {
         if let Err(e) = there.remove(&p.file(&old)) {
             eprintln!("halosd: {old}: {e:#}");
         }
@@ -254,7 +252,7 @@ mod tests {
         ]
         .map(String::from)
         .into();
-        let old = |keep| too_many(&names, "halos-aa-settings-", keep);
+        let old = |keep| too_many(&names, "aa", keep);
         assert_eq!(old(2), ["halos-aa-settings-2026-12-01.json"]);
         assert!(old(3).is_empty() && old(9).is_empty());
     }

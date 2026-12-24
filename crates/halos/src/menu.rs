@@ -293,8 +293,23 @@ fn network() -> Result<String> {
         let ports = b.ports.join(" and ");
         println!("  {}  {} ({ports}) {}", devices.len(), b.name, b.ip.address);
     }
+    println!(
+        "  n  Change this machine's name, now {}",
+        network::hostname()
+    );
     println!("  r  Reset: no combined ports, and every address from your router");
     let typed = ask("  Which one? ")?.unwrap_or_default();
+    if typed == "n" {
+        let name = ask("  New name (Enter: leave it): ")?.unwrap_or_default();
+        let name = name.trim().to_lowercase();
+        if name.is_empty() {
+            return Ok(NOTHING.into());
+        }
+        network::set_name(&name)?;
+        return Ok(format!(
+            "This machine is now {name}, or {name}.local on your network."
+        ));
+    }
     if typed == "r" {
         network::reset()?;
         return Ok("The network is reset.".into());

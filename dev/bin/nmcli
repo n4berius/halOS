@@ -11,6 +11,7 @@ import uuid
 
 FILE = os.environ["FAKE_NMCLI_FILE"]
 SYS = os.environ["HALOS_SYS_NET"]
+BONDING = os.environ["HALOS_PROC_BONDING"]
 # name: cable, speed in Mbit/s, hardware address
 PORTS = {
     "enp1s0": (True, 10000, "02:00:00:00:00:01"),
@@ -52,10 +53,18 @@ def master_of(s, device):
 
 def files(s):
     shutil.rmtree(SYS, ignore_errors=True)
+    shutil.rmtree(BONDING, ignore_errors=True)
+    os.makedirs(BONDING)
     bonds = {s["connections"][u]["ifname"]: u for u in s["active"].values() if s["connections"][u]["type"] == "bond"}
     for name, (cable, speed, mac) in PORTS.items():
         os.makedirs(f"{SYS}/{name}/device")
         os.symlink("/drivers/fake", f"{SYS}/{name}/device/driver")
+        bond = master_of(s, name)
+        if bond:
+            used = s["connections"][s["active"][bond]].get("ethernet.cloned-mac-address") or mac
+            with open(f"{BONDING}/{bond}", "a") as out:
+                print(f"Slave Interface: {name}\nPermanent HW addr: {mac}\n", file=out)
+            mac = used
         for f, v in [("carrier", "1" if cable else "0"), ("speed", speed or -1), ("address", mac)]:
             with open(f"{SYS}/{name}/{f}", "w") as out:
                 print(v, file=out)

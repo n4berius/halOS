@@ -67,6 +67,22 @@ pub struct Combine {
 }
 
 #[derive(Deserialize)]
+pub struct Name {
+    name: String,
+}
+
+/// The machine stays at its address, so nothing has to be taken back.
+pub async fn rename(_: Admin, Body(w): Body<Name>) -> Answer<Json<Value>> {
+    blocking(move || {
+        let name = w.name.trim().to_lowercase();
+        network::check_name(&name).map_err(bad)?;
+        network::set_name(&name)?;
+        Ok(Json(json!({ "name": name })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
 pub struct Split {
     bond: String,
 }
@@ -106,6 +122,8 @@ pub async fn get(
             "ports": all.ports,
             "bonds": all.bonds,
             "via": via,
+            "hostname": network::hostname(),
+            "live": app.env.fake_live || halos::live::is_live(),
             "name": network::local_name(),
             "changing": *lock(&app.network.busy) || pending.is_some(),
             "pending": pending,

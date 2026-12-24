@@ -34,6 +34,7 @@ export function NetworkPanel() {
       <h2>Network</h2>
       {data.error && !data.changing && <div class="note er" role="alert"><b>The old settings are back.</b> {data.error}</div>}
       {data.changing && !moving && <Trying data={data} lost={!!error} done={reload} />}
+      <Name data={data} changed={reload} />
       {!data.ports.length && <p class="mut">No wired network port was found.</p>}
       <div class="rows">
         {data.bonds.map((b) => (
@@ -42,6 +43,7 @@ export function NetworkPanel() {
               <b>{b.name}</b> {b.connected ? <Chip kind="ok">{b.speed ? rate(b.speed) : 'Connected'}</Chip> : <Chip>No connection</Chip>} {data.via === b.name && <Chip>This page</Chip>}
               <p class="mut sm">{b.ports.join(' and ')} combined, {b.mode === 'speed' ? 'for more total speed' : 'so that one cable may fail'}</p>
               {b.connected && <p class="mut sm">{describe(b)}</p>}
+              {b.mac && <p class="mut sm">MAC address {b.mac}. Your router knows the combined ports by this one.</p>}
               {b.no_lacp && <p class="note wa sm">The switch isn’t set up for this, so only one cable carries traffic. Turn on link aggregation (LACP, 802.3ad) for these ports on the switch.</p>}
             </div>
             <button type="button" class="b" disabled={data.changing} aria-label={'Change ' + b.name} onClick={() => setOpen(b)}>Change address</button>
@@ -53,7 +55,7 @@ export function NetworkPanel() {
             <div class="grow">
               <b>{p.name}</b> {p.cable ? <Chip kind="ok">{p.speed ? rate(p.speed) : 'Connected'}</Chip> : <Chip>No cable</Chip>} {data.via === p.name && <Chip>This page</Chip>}
               {p.bond ? <p class="mut sm">Part of {p.bond}</p> : p.connected && <p class="mut sm">{describe(p)}</p>}
-              <p class="mut sm">{[p.driver, p.mac].filter(Boolean).join(', ')}</p>
+              <p class="mut sm">{p.mac && `MAC address ${p.mac}`}{p.driver && `. Driver ${p.driver}`}</p>
             </div>
             {!p.bond && <button type="button" class="b" disabled={data.changing} aria-label={'Change ' + p.name} onClick={() => setOpen(p)}>Change address</button>}
           </div>
@@ -84,6 +86,49 @@ const rate = (mbit: number) => mbit < 1000 ? `${mbit} Mbit/s` : `${mbit / 1000} 
 
 function describe(a: Address) {
   return `${a.address || 'No address'}, ${a.automatic ? 'given by your router' : 'fixed'}${a.gateway ? `. Router ${a.gateway}` : ''}${a.dns ? `. DNS server ${a.dns}` : ''}`
+}
+
+function Name({ data, changed }: { data: Network; changed: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [name, setName] = useState(data.hostname)
+  const [renamed, setRenamed] = useState('')
+  const wanted = name.trim().toLowerCase()
+  // The page was opened at the old .local name, which is gone now.
+  const gone = renamed !== '' && location.hostname.endsWith('.local')
+  const there = `${location.protocol}//${renamed}.local${location.port ? ':' + location.port : ''}/#/system/network`
+  return (
+    <>
+      <div class="r">
+        <p class="grow">This machine is called <b>{data.hostname}</b>. On your network, <b>{data.name ?? data.hostname + '.local'}</b> opens it.</p>
+        <button type="button" class="b" onClick={() => { setName(data.hostname); setOpen(true) }}>Change name</button>
+      </div>
+      {gone && <div class="note wa" role="alert">This page was opened under the old name. Go on at <a href={there}>{renamed}.local</a>, and sign in again there.</div>}
+      {open && (
+        <Dialog title="Name of this machine" close={() => setOpen(false)}>
+          <Form ok="Change name" busy="Changing" disabled={!wanted || wanted === data.hostname} onCancel={() => setOpen(false)} run={async () => {
+            const r = await put<{ name: string }>('/network/name', { name: wanted })
+            setOpen(false)
+            setRenamed(r.name)
+            say('This machine is now ' + r.name)
+            // The network takes a moment to learn the new name.
+            setTimeout(changed, 1500)
+          }}>
+            <Field label="Name" value={name} set={setName} help="Small letters, digits and hyphens." />
+            {wanted && wanted !== data.hostname && <>
+              <p>It will be at <b>{wanted}.local</b>. {data.hostname}.local stops working, so change it in bookmarks and apps that use it.</p>
+              <ul class="mut sm">
+                <li>The IP address stays the same.</li>
+                <li>A domain of your own, HTTPS and passkeys keep working.</li>
+                <li>Your router shows the new name once the machine next renews its address, or after a restart.</li>
+                <li>An authenticator app keeps showing the old name. Its codes still work.</li>
+                {data.live && <li>halOS runs without being installed, so a restart brings the name “halos” back. Installing keeps the new name.</li>}
+              </ul>
+            </>}
+          </Form>
+        </Dialog>
+      )}
+    </>
+  )
 }
 
 /** A change that waits to be kept. Reaching this page to press the button shows that it works. */

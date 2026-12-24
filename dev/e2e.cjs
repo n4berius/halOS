@@ -815,6 +815,15 @@ async function main() {
         await visible(dialog(page).getByText(/didn't take the email/))
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
       })
+      await step('Change the name of the machine, after reading what changes', async () => {
+        await at.tab(page, 'Network').click()
+        await button(panel('Network'), 'Change name').click()
+        await dialog(page).getByLabel('Name', { exact: true }).fill('attic')
+        await visible(dialog(page).getByText('attic.local', { exact: true }))
+        await shot('name')
+        await at.dialogOk(page, 'Change name').click()
+        await visible(panel('Network').getByText(/This machine is called/).filter({ hasText: 'attic' }))
+      })
       await step('Change the address: the page moves there by itself', async () => {
         await at.tab(page, 'Network').click()
         await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()

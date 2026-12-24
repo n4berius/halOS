@@ -587,7 +587,7 @@ pub fn busy(app: &App) -> bool {
 }
 
 pub fn hostname() -> String {
-    read("/proc/sys/kernel/hostname").trim().to_owned()
+    halos::network::hostname()
 }
 
 /// The version of the GPU's instruction set, such as 110501 for Strix Halo.

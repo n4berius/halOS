@@ -249,6 +249,7 @@ export interface Mail { account: MailAccount | null; error: string }
 // ---- Network (admin) ----
 // GET  /api/network -> Network
 // PUT  /api/network {device, automatic, address, gateway, dns} -> {code}                        a port's or bond's address
+// PUT  /api/network/name {name} -> {name}                                                       the machine's name; NAME.local follows at once
 // POST /api/network/bond {ports, mode: 'failover'|'speed', automatic, address, gateway, dns} -> {code}
 // POST /api/network/split {bond} -> {code}
 //      Each of the three goes back after two minutes unless someone sends, with the new settings in use:
@@ -257,11 +258,13 @@ export interface Mail { account: MailAccount | null; error: string }
 export interface Address { connected: boolean; automatic: boolean; address: string; gateway: string; dns: string }
 export interface Port extends Address { name: string; cable: boolean; speed: number | null; mac: string; driver: string; bond: string | null } // speed in Mbit/s
 export type BondMode = 'failover' | 'speed'
-export interface Bond extends Address { name: string; mode: BondMode; ports: string[]; speed: number | null; no_lacp: boolean }
+export interface Bond extends Address { name: string; mode: BondMode; ports: string[]; speed: number | null; mac: string; no_lacp: boolean }
 export interface Network {
   ports: Port[]; bonds: Bond[]
   via: string | null // the port or bond this page comes in on
   name: string | null // such as halos.local
+  hostname: string
+  live: boolean // started from the network or a USB drive: the name is forgotten at the next such start
   changing: boolean; pending: { code: string; ready: boolean; seconds_left: number | null } | null; error: string
 }
 

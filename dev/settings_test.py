@@ -184,6 +184,15 @@ def address(a, base):
     check(port() == old, f"the router gives it again: {port()}")
 
 
+def name(a):
+    step("The machine's name is changed, and a name that can't work is refused")
+    for bad in ["", "my box", "a.local", "-a"]:
+        a.api("PUT", "/network/name", {"name": bad}, expect=400)
+    check(a.api("PUT", "/network/name", {"name": " Attic "}) == {"name": "attic"}, "in small letters")
+    check(a.api("GET", "/network")["hostname"] == "attic", "the network page shows it")
+    check(a.api("GET", "/system")["hostname"] == "attic", "and the system page")
+
+
 def bonds(a):
     step("Ports are combined and taken apart, and both go back if nobody keeps them")
     look = lambda: a.api("GET", "/network")
@@ -210,6 +219,7 @@ def bonds(a):
     check((bond["name"], bond["mode"], bond["ports"], bond["speed"]) == ("bond0", "speed", ["enp1s0", "enp3s0"], 20000), f"bond: {bond}")
     check(bond["address"] == "127.0.0.1/8" and bond["automatic"], f"the router knows it as the first port: {bond}")
     check([p["bond"] for p in n["ports"]] == ["bond0", None, "bond0"], f"ports: {n}")
+    check([p["mac"][-2:] for p in n["ports"]] == ["01", "02", "03"] and bond["mac"].endswith("01"), f"each keeps its own hardware address: {n}")
     a.api("PUT", "/network", {"device": "enp1s0", "automatic": True}, expect=409)
     a.api("POST", "/network/bond", two, expect=409)
 
@@ -407,6 +417,7 @@ def main():
             iommu(a)
             address(a, run.base)
             bonds(a)
+            name(a)
             mail(a, trusted, stranger)
             restored_engines(a, os.path.join(d, "halos"))
             print("Every step passed.")
