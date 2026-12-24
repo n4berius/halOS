@@ -174,6 +174,11 @@ pub fn look(app: &Shared) {
         }
         n.asleep = Some(nap.clone());
         n.stopping = true;
+        // Before the engine stops: a restart of halosd in between must not take it for stopped.
+        let text = serde_json::to_vec(&nap).unwrap_or_default();
+        if let Err(err) = system::write_file(&file(app), &text, 0o600) {
+            eprintln!("halosd: can't note that {} sleeps: {err:#}", e.name);
+        }
         true
     });
     let mut n = lock(&app.idle.now);
@@ -181,12 +186,6 @@ pub fn look(app: &Shared) {
         return;
     }
     println!("halosd: {} sleeps after {minutes} minutes", e.name);
-    if n.asleep.is_some() {
-        let text = serde_json::to_vec(&nap).unwrap_or_default();
-        if let Err(err) = system::write_file(&file(app), &text, 0o600) {
-            eprintln!("halosd: can't note that {} sleeps: {err:#}", e.name);
-        }
-    }
 }
 
 /// Answers from what the engine said before it fell asleep. None: this needs the engine.
