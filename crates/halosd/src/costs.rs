@@ -116,7 +116,7 @@ pub struct Costs {
 // ---- Finding a price -------------------------------------------------------------------------------
 
 /// The parts of a model's name: "peonist-ai/halogen-qwen4-35b-a3b-ht5" is qwen4, 35b, a3b.
-fn parts(name: &str) -> Vec<String> {
+pub fn parts(name: &str) -> Vec<String> {
     let name = name.rsplit('/').next().unwrap_or(name).to_lowercase();
     let format = |p: &str| {
         let number = |s: Option<&str>| {
@@ -131,7 +131,7 @@ fn parts(name: &str) -> Vec<String> {
 }
 
 /// Billions of weights: all of them, and those in use at a time if that is another number.
-fn size(parts: &[String]) -> (Option<f64>, Option<f64>) {
+pub fn size(parts: &[String]) -> (Option<f64>, Option<f64>) {
     let read = |p: &str| {
         let (n, by) = match p.strip_suffix('t') {
             Some(n) => (n, 1000.0),

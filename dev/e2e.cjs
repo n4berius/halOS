@@ -626,10 +626,14 @@ async function main() {
     })
 
     const WARNING = 'WARNING: This model has had its refusals removed'
-    if (!MOCK) await step('Community makers fold, show five first, and scroll', async () => {
+    if (!MOCK) await step('Community models by family: they fold, show five first, and scroll', async () => {
       await page.goto(base + '/#/models/find')
-      const maker = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*johnlockejrr/ }) })
+      const family = (name) => page.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp('^\\W*' + name) }) })
+      const maker = family('Other models')
       const rows = maker.getByRole('button', { name: /^See versions/ })
+      await visible(family('Qwen3.8-Flash-Next'))
+      check(await page.getByRole('button', { name: /^See versions/ }).count() === 0, 'They are open at first')
+      await maker.getByRole('button', { name: /Other models/ }).click()
       await visible(rows.first())
       check(await rows.count() === 5, 'Not five at first: ' + await rows.count())
       await shot('makers')
@@ -639,8 +643,28 @@ async function main() {
       await page.setViewportSize({ width: 390, height: 844 })
       await shot('makers-phone')
       await page.setViewportSize({ width: 1280, height: 900 })
-      await maker.getByRole('button', { name: /johnlockejrr/ }).first().click()
+      await maker.getByRole('button', { name: /Other models/ }).click()
       check(await rows.first().isHidden(), 'It does not fold')
+    })
+    if (!MOCK) await step('A model that is here is not offered again, and its other versions are', async () => {
+      const repo = 'peonist-ai/halogen-qwen3.8-flash-next'
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('searchbox').fill('flash-next')
+      await button(page, 'Search').click()
+      const family = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*Qwen3.8-Flash-Next/ }) })
+      await visible(family.getByText('You already have one of these.'))
+      check(await page.getByRole('button', { name: 'See versions of ' + repo, exact: true }).count() === 0, 'It is offered again')
+      await shot('find-family')
+      await family.getByRole('button', { name: /^Show what you have/ }).click()
+      await button(page, 'Other versions of ' + repo).click()
+      const here = family.locator('label').filter({ hasText: 'On this machine' })
+      await visible(here)
+      check(await here.getByRole('radio').isDisabled(), 'The version that is here can be downloaded again')
+      await visible(family.getByRole('button', { name: /^Download/ }))
+      await shot('find-versions')
+      await page.goto(base + '/#/models/installed')
+      await visible(page.getByRole('heading', { name: 'Room for models' }))
+      await shot('installed')
     })
     if (!MOCK) await step('A model without refusals: the banner, and a warning to accept', async () => {
       await page.goto(base + '/#/models/recommended')

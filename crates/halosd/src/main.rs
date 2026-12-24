@@ -12,6 +12,7 @@ mod dns;
 mod engines;
 mod estimate;
 mod factors;
+mod family;
 mod gateway;
 mod health;
 mod https;
