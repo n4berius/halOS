@@ -52,6 +52,9 @@ struct Now {
     waking: bool,
 }
 
+/// The order of the two locks: whoever holds the engine's `live` may take `now`, as
+/// `engines::keep` does. Never the other way round: nothing here asks engines.rs for anything
+/// while it holds `now`, or the two would wait for each other for good.
 #[derive(Default)]
 pub struct Idle {
     now: Mutex<Now>,
@@ -135,6 +138,18 @@ pub fn awake(app: &App) {
     lock(&app.idle.now).waking = false;
 }
 
+/// Whether nobody has used the engine for `time` seconds. `since` is when it was ready.
+fn due(n: &Now, since: Option<u64>, time: u64, at: u64) -> bool {
+    let from = n.last_use.max(since.unwrap_or(0));
+    n.inside == 0 && at.saturating_sub(from) >= time
+}
+
+/// The same, asked from outside. The engine is asked first: see the order at `Idle`.
+pub(crate) fn quiet(app: &App, time: u64) -> bool {
+    let since = engines::running_since(app);
+    due(&lock(&app.idle.now), since, time, now())
+}
+
 /// Puts the engine to sleep once its time is over. Called every few seconds.
 pub fn look(app: &Shared) {
     let Ok(minutes) = app.web(|w| w.sleep_minutes) else {
@@ -149,11 +164,7 @@ pub fn look(app: &Shared) {
         lock(&app.idle.now).last_use = now();
         return;
     }
-    let long = |n: &Now| {
-        let from = n.last_use.max(engines::running_since(app).unwrap_or(0));
-        n.inside == 0 && now().saturating_sub(from) >= time
-    };
-    if !long(&lock(&app.idle.now)) {
+    if !quiet(app, time) {
         return;
     }
     let Some(models) = engines::models_list(app, &e) else {
@@ -168,8 +179,9 @@ pub fn look(app: &Shared) {
     };
     engines::put_to_sleep(app, || {
         // From here on a request either came before, and it stays awake, or it wakes it.
+        let since = engines::running_since(app);
         let mut n = lock(&app.idle.now);
-        if !long(&n) {
+        if !due(&n, since, time, now()) {
             return false;
         }
         n.asleep = Some(nap.clone());
@@ -376,9 +388,46 @@ pub async fn set(
     Ok(Json(json!({})))
 }
 
+/// An App of its own in a new folder, with nothing in it.
+#[cfg(test)]
+pub(crate) fn test_app(name: &str) -> Shared {
+    let mut env = crate::app::Env::read();
+    env.secure = std::env::temp_dir().join(format!("halos-test-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&env.secure);
+    fs::create_dir_all(&env.secure).unwrap();
+    env.engine_dirs = vec![env.secure.join("engines")];
+    env.models = env.secure.join("models");
+    env.podman = Some("true".into());
+    Arc::new(App::new(env).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn looking_at_the_engine_and_at_its_sleep_dont_wait_for_each_other() {
+        let app = test_app("order");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let end = std::time::Instant::now() + Duration::from_secs(1);
+        for turn in 0..2 {
+            let (app, tx) = (app.clone(), tx.clone());
+            std::thread::spawn(move || {
+                while std::time::Instant::now() < end {
+                    if turn == 0 {
+                        quiet(&app, 60);
+                    } else {
+                        engines::keep(&app, 0, &Default::default());
+                    }
+                }
+                let _ = tx.send(());
+            });
+        }
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(20))
+                .expect("the two wait for each other");
+        }
+    }
 
     #[test]
     fn a_list_of_models_wakes_nobody() {

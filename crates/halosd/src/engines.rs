@@ -194,6 +194,18 @@ fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
     Some((name_in(&v)?, context_in(&v)))
 }
 
+/// Keeps what a look at the container found, unless a start or stop came in between, or halOS is
+/// putting it to sleep. This holds `live` while it asks idle.rs, which is the one order of the two
+/// locks: see `idle::Idle`.
+pub(crate) fn keep(app: &App, round: u64, live: &Live) -> bool {
+    let mut kept = lock(&app.engine.live);
+    if app.engine.round.load(Ordering::SeqCst) != round || idle::stopping(app) {
+        return false;
+    }
+    *kept = live.clone();
+    true
+}
+
 /// Looks at the container again. Called every two seconds, and after each change.
 pub fn watch(app: &App) {
     let round = app.engine.round.load(Ordering::SeqCst);
@@ -240,15 +252,9 @@ pub fn watch(app: &App) {
         },
         seen,
     };
-    let mut kept = lock(&app.engine.live);
-    if app.engine.round.load(Ordering::SeqCst) != round {
+    if !keep(app, round, &live) {
         return;
     }
-    if idle::stopping(app) {
-        return;
-    }
-    *kept = live.clone();
-    drop(kept);
     if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
         // Started without this service, such as for an update at a set time.
         idle::over(app, false);
