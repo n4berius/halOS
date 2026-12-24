@@ -1,6 +1,6 @@
-import type { EngineDetail, EngineSummary, InstalledModel, Metrics, Models } from '../api'
+import type { EngineDetail, EngineSummary, History, InstalledModel, Models } from '../api'
 import { Alerts } from '../app'
-import { CHARTS, LineChart } from '../charts'
+import { CHARTS, Chart, historyOf } from '../charts'
 import { Progress, StartStop, use } from '../engine'
 import { bytes, duration } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
@@ -9,10 +9,9 @@ import { Tally } from './usage'
 
 export function Dashboard() {
   const { overview } = useStore()
-  const metrics = useGet<{ points: Metrics[] }>('/metrics?range=1h', '', 10000)
+  const metrics = useGet<History>(historyOf('1h'), '', 10000)
   const e = theEngine(overview)
   if (!overview) return <Wait />
-  const points = metrics.data?.points ?? []
   return (
     <div class="dash">
       {e && (e.model ? <Status e={e} /> : <NextStep e={e} />)}
@@ -25,10 +24,10 @@ export function Dashboard() {
           <a class="b" href="#/credentials/keys">Create an API key</a>
         </section>
       <Tally />
-      <LineChart def={CHARTS.engine[0]} points={points} range="1h" />
-      <LineChart def={CHARTS.system[0]} points={points} range="1h" />
+      <Chart def={CHARTS.engine[0]} data={metrics.data} />
+      <Chart def={CHARTS.system[0]} data={metrics.data} />
       {/* Memory, power and temperature, where there is room for them. */}
-      {[3, 4, 5].map((i) => <div key={i} class="more"><LineChart def={CHARTS.system[i]} points={points} range="1h" /></div>)}
+      {[3, 4, 5].map((i) => <div key={i} class="more"><Chart def={CHARTS.system[i]} data={metrics.data} /></div>)}
     </div>
   )
 }

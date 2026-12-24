@@ -167,11 +167,22 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 
 /* Charts */
 .plot { position: relative; height: 130px; margin-right: 52px; touch-action: pan-y; border-radius: 4px; }
-.plot svg { display: block; width: 100%; height: 130px; overflow: visible; }
+.chart { display: flex; flex-direction: column; gap: 12px; }
+.chart .now { font-size: 22px; white-space: nowrap; }
+.chart .keys { gap: 4px 16px; color: var(--mut); margin-top: -4px; }
+.chart .keys span, .plot .tip .key { display: inline-flex; align-items: center; gap: 6px; }
+.chart .key { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.chart .ends { justify-content: space-between; align-items: flex-start; } .chart .ends span { white-space: nowrap; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.plot .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.plot .grid { position: absolute; left: 0; right: 0; border-top: 1px solid var(--ln); }
+.plot .band { position: absolute; top: 0; bottom: 0; background: var(--ink); opacity: .1; border-radius: 3px; }
+.plot .slot { position: absolute; bottom: 0; height: 100%; display: flex; align-items: flex-end; gap: 1px; padding: 0 1px; }
+.plot .slot i { flex: 1; min-width: 0; border-radius: 3px 3px 0 0; }
+.plot .dot { position: absolute; width: 6px; height: 6px; margin: 0 0 -3px -3px; border-radius: 50%; pointer-events: none; }
 .plot .tick { position: absolute; left: calc(100% + 8px); transform: translateY(-50%); font-size: 12px; color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.plot .cross { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink); pointer-events: none; }
 .plot .tip { position: absolute; top: 4px; padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--pn); pointer-events: none; white-space: nowrap; z-index: 2; font-size: 14px; line-height: 1.4; }
-.plot .tip div { display: flex; gap: 6px; align-items: center; }
+.plot .tip div { display: flex; gap: 6px; align-items: center; } .plot .tip b { margin-left: auto; }
 .lkey { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--mut); background: var(--pn); }
 .plot + .r { margin-right: 52px; }
@@ -267,7 +278,6 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 }
 /* On a phone each table row becomes a small card, with the column name before each value. */
 @media (max-width: 640px) {
-  .plot + .r { flex-wrap: wrap; } .plot + .r .stats { order: 1; width: 100%; }
   .t.cards { min-width: 0; display: block; }
   .narrow { display: flex; }
   .t.cards thead { display: none; }

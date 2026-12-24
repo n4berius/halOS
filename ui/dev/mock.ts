@@ -1,8 +1,8 @@
 // An in-memory stand-in for halosd, for working on the UI without a machine: `npm run dev:mock`.
-// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom"} jumps to a state. Any password works except "wrong".
+// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, Metrics, Setting, UsageRow, User } from '../src/api'
+import type { CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -212,9 +212,23 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /speed') return { step: null, error: '', results: [['performance', false, 1968, 74], ['balanced', false, 1720, 71], ['balanced', true, 1702, 70]].map(([power, npu, read_tps, write_tps], i) => ({ at: now() - 900 * (i + 1), engine: 'Halogen', version: '0.24.1', model: 'Qwen3.8-Flash-Next', npu, power, iommu: true, read_tps, read_tokens: 8012, write_tps, write_tokens: 400 })) }
   if (r === 'POST /speed' || r === 'DELETE /speed') return {}
   if (r === 'GET /metrics') {
-    if (w.scene === 'first' || w.scene === 'empty') return { points: [] }
-    const span = { '1h': 3600, '24h': 86400, '7d': 604800 }[q.get('range')!]!
-    return { points: Array.from({ length: 360 }, (_, i) => metric(now() - span + ((i + 1) * span) / 360, w.engine.state !== 'running')).filter((_, i) => i < 90 || i > 110) }
+    if (w.scene === 'first' || w.scene === 'empty') return { from: now() - 720, end: now(), step: 60, points: [], tops: [], average: metric(0, true), highest: metric(0, true), now: null }
+    const range = q.get('range')!, zone = Number(q.get('zone') ?? 0)
+    // "sparse": installed a few hours ago and asked three times since.
+    const sparse = w.scene === 'sparse'
+    const span = Math.min({ '1h': 3600, '24h': 86400, '7d': 604800 }[range]!, sparse ? 4.3 * 3600 : Infinity)
+    const step = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600].find((s) => span / s <= 30)!
+    const from = Math.floor((now() - span + zone) / step) * step - zone
+    const points: Metrics[] = [], tops: Metrics[] = []
+    for (let t = from, i = 0; t < now(); t += step, i++) {
+      if (!sparse && i > 6 && i < 9) continue
+      const off = w.engine.state !== 'running', m = metric(t, off), quiet = sparse && ![3, 4, 17, 25].includes(i)
+      if (quiet) Object.assign(m, { decode_tps: 0, prefill_tps: 0, requests: 0, queued: 0, cache_hit: null, gpu_busy: 1, npu_busy: 0, power_w: 14, disk_read: 2e5, pool_used: i > 3 ? 7 : 0, temp_c: 41, net_rx: 3e4, net_tx: 2e4 })
+      points.push(m)
+      tops.push(Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v === null || k === 't' || quiet ? v : k.endsWith('busy') || k === 'cache_hit' || k === 'pool_used' ? Math.min(100, v * 1.3) : k === 'requests' || k === 'queued' ? v : v * 1.25])) as unknown as Metrics)
+    }
+    const over = (list: Metrics[], f: (v: number[]) => number) => Object.fromEntries(Object.keys(list[0]).map((k) => { const v = list.map((m) => m[k as 't']).filter((x) => x !== null && (x > 0 || !k.endsWith('tps'))); return [k, v.length ? f(v) : null] })) as unknown as Metrics
+    return { from, end: now(), step, points, tops, average: over(points, (v) => v.reduce((x, y) => x + y, 0) / v.length), highest: over(tops, (v) => Math.max(...v)), now: points.at(-1)! } satisfies History
   }
 
   const E = '/engines/halogen'

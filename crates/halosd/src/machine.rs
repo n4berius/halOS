@@ -63,7 +63,30 @@ impl Metrics {
         ]
     }
 
-    fn average(points: &[Metrics]) -> Metrics {
+    /// Many readings as one. Speeds are averaged over the time when the engine worked, since an idle
+    /// night says nothing about them, and of replies and queues the most at once counts.
+    fn together(points: &[Metrics]) -> Metrics {
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        Metrics::reduce(points, |i, v| match i {
+            SPEEDS_FROM..COUNTS_FROM => {
+                let worked: Vec<f64> = v.iter().copied().filter(|x| *x > 0.0).collect();
+                if worked.is_empty() {
+                    0.0
+                } else {
+                    mean(&worked)
+                }
+            }
+            COUNTS_FROM..COUNTS_TO => v.iter().copied().fold(0.0, f64::max),
+            _ => mean(v),
+        })
+    }
+
+    fn highest(points: &[Metrics]) -> Metrics {
+        Metrics::reduce(points, |_, v| v.iter().copied().fold(f64::MIN, f64::max))
+    }
+
+    /// Each value by its place in `fields`, from the readings that have it.
+    fn reduce(points: &[Metrics], of: impl Fn(usize, &[f64]) -> f64) -> Metrics {
         let mut out = Metrics {
             t: points.last().map_or(0, |p| p.t),
             ..Default::default()
@@ -72,11 +95,48 @@ impl Metrics {
         for (i, slot) in out.fields().into_iter().enumerate() {
             let v: Vec<f64> = all.iter_mut().filter_map(|p| *p.fields()[i]).collect();
             if !v.is_empty() {
-                *slot = Some(v.iter().sum::<f64>() / v.len() as f64);
+                *slot = Some(of(i, &v));
             }
         }
         out
     }
+}
+
+/// Places in Metrics::fields: decode_tps and prefill_tps, then requests and queued.
+const SPEEDS_FROM: usize = 9;
+const COUNTS_FROM: usize = 11;
+const COUNTS_TO: usize = 13;
+
+/// How long one bar of a chart can be. Longer ones start at midnight, 6:00 and so on.
+const BARS: [u64; 10] = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600];
+
+/// Readings as a few wide bars: when the first one starts, how long each is, and those with
+/// readings, whose time is their start: the usual value and the highest. The chart starts where the
+/// readings do.
+/// `zone` is what the browser's clock is ahead of UTC.
+fn bars(
+    points: &[Metrics],
+    first: u64,
+    end: u64,
+    zone: i64,
+) -> (u64, u64, Vec<(Metrics, Metrics)>) {
+    let start = points.first().map_or(first, |p| p.t.max(first)).min(end);
+    let step = BARS
+        .into_iter()
+        .find(|s| (end - start) / s <= 30)
+        .unwrap_or(BARS[BARS.len() - 1]);
+    let bar = |t: u64| (t as i64 + zone).div_euclid(step as i64) * step as i64 - zone;
+    // A few bars at least, so that the first ones aren't as wide as the chart.
+    let from = bar(start.min(end.saturating_sub(11 * step)));
+    let shown = points
+        .chunk_by(|a, b| bar(a.t) == bar(b.t))
+        .map(|c| {
+            let t = bar(c[0].t).max(0) as u64;
+            let at = |m| Metrics { t, ..m };
+            (at(Metrics::together(c)), at(Metrics::highest(c)))
+        })
+        .collect();
+    (from.max(0) as u64, step, shown)
 }
 
 /// A reading as it is kept on the disk: its time, then its values with three digits after the point.
@@ -333,7 +393,7 @@ pub fn sample(app: &App) {
     let last = coarse.back().map_or(0, |p| p.t);
     let minute: Vec<Metrics> = fine.iter().filter(|p| p.t > last).cloned().collect();
     if minute.len() >= 12 {
-        coarse.push_back(Metrics::average(&minute));
+        coarse.push_back(Metrics::together(&minute));
         if coarse.len() > COARSE {
             coarse.pop_front();
         }
@@ -613,6 +673,9 @@ pub async fn power(
 #[derive(Deserialize)]
 pub struct Range {
     range: Option<String>,
+    /// Seconds that the browser's clock is ahead of UTC.
+    #[serde(default)]
+    zone: i64,
 }
 
 pub async fn metrics(
@@ -620,20 +683,36 @@ pub async fn metrics(
     _: Admin,
     Query(q): Query<Range>,
 ) -> Answer<Json<Value>> {
-    let (from, seconds) = match q.range.as_deref() {
-        Some("7d") => (&app.machine.coarse, 7 * 86400),
-        Some("24h") => (&app.machine.coarse, 86400),
-        _ => (&app.machine.fine, 3600),
+    let seconds = match q.range.as_deref() {
+        Some("7d") => 7 * 86400,
+        Some("24h") => 86400,
+        _ => 3600,
     };
-    let first = now().saturating_sub(seconds);
-    let points: Vec<Metrics> = lock(from)
-        .iter()
-        .filter(|p| p.t >= first)
-        .cloned()
+    let end = now();
+    let first = end.saturating_sub(seconds);
+    let fine: Vec<Metrics> = lock(&app.machine.fine).iter().cloned().collect();
+    let coarse: Vec<Metrics> = lock(&app.machine.coarse).iter().cloned().collect();
+    // The last hour in full, or what the minutes don't have yet. The minutes also go back to before
+    // a restart.
+    let points: Vec<Metrics> = if seconds == 3600 {
+        let since = fine.first().map_or(u64::MAX, |p| p.t);
+        let before = coarse.into_iter().filter(|p| p.t < since);
+        before.chain(fine.iter().cloned()).collect()
+    } else {
+        let until = coarse.last().map_or(0, |p| p.t);
+        let after = fine.iter().filter(|p| p.t > until).cloned();
+        coarse.into_iter().chain(after).collect()
+    };
+    let points: Vec<Metrics> = points
+        .into_iter()
+        .filter(|p| p.t >= first && p.t <= end)
         .collect();
-    let step = points.len().div_ceil(360).max(1);
-    let points: Vec<Metrics> = points.chunks(step).map(Metrics::average).collect();
-    Ok(Json(json!({ "points": points })))
+    let (from, step, shown) = bars(&points, first, end, q.zone.clamp(-50_400, 50_400));
+    let (usual, tops): (Vec<Metrics>, Vec<Metrics>) = shown.into_iter().unzip();
+    Ok(Json(json!({
+        "from": from, "step": step, "end": end, "points": usual, "tops": tops, "now": fine.last(),
+        "average": Metrics::together(&points), "highest": Metrics::highest(&points),
+    })))
 }
 
 /// For Prometheus: the machine's readings, then everything the engine tells.
@@ -706,8 +785,53 @@ mod tests {
             gpu_busy: g,
             ..Default::default()
         };
-        let a = Metrics::average(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
+        let a = Metrics::together(&[p(1, Some(10.0)), p(2, None), p(3, Some(20.0))]);
         assert_eq!((a.t, a.gpu_busy, a.cpu_busy), (3, Some(15.0), None));
+    }
+
+    #[test]
+    fn idle_time_does_not_slow_the_engine_down() {
+        let p = |tps, n| Metrics {
+            decode_tps: Some(tps),
+            requests: Some(n),
+            ..Default::default()
+        };
+        let all = [p(0.0, 0.0), p(40.0, 2.0), p(0.0, 0.0), p(30.0, 1.0)];
+        let t = Metrics::together(&all);
+        assert_eq!((t.decode_tps, t.requests), (Some(35.0), Some(2.0)));
+        assert_eq!(Metrics::highest(&all).decode_tps, Some(40.0));
+        assert_eq!(Metrics::together(&all[..1]).decode_tps, Some(0.0));
+        assert_eq!(t.prefill_tps, None);
+    }
+
+    #[test]
+    fn a_chart_has_a_few_wide_bars_from_where_the_readings_start() {
+        let end = 1_766_500_000;
+        let minutes = |n: u64| -> Vec<Metrics> {
+            (0..n)
+                .map(|i| Metrics {
+                    t: end - (n - 1 - i) * 60,
+                    gpu_busy: Some(1.0),
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let week = end - 7 * 86400;
+        // Three hours of readings in a view of a week.
+        let (from, step, b) = bars(&minutes(180), week, end, 0);
+        assert_eq!((step, b.len()), (600, 19));
+        assert_eq!(b[0].0.t, from);
+        // A full week: six hours a bar, from midnight where the person is.
+        let zone = -5 * 3600;
+        let (from, step, b) = bars(&minutes(7 * 24 * 60), week, end, zone);
+        assert_eq!(step, 21600);
+        assert!((28..=29).contains(&b.len()), "{}", b.len());
+        assert_eq!((from as i64 + zone).rem_euclid(21600), 0);
+        assert!(b.windows(2).all(|w| w[1].0.t - w[0].0.t == step));
+        // The first minutes, and nothing at all.
+        let (from, step, b) = bars(&minutes(3), week, end, 0);
+        assert!(step == 60 && (end - from) / step >= 11 && b.len() == 3);
+        assert_eq!(bars(&[], end - 3600, end, 0).2.len(), 0);
     }
 
     #[test]
