@@ -21,7 +21,11 @@ Security patches, such as 0.0.7.1, work the same way. With `practice` in place o
 
 ## Approve an engine file
 
-A changed file in `engines/` on main starts the **Engines** workflow, which waits for the same click. Then it puts the approval beside the file, as `<file>.sig`. Until that fits the file, machines don't offer the new version.
+The **Engines** workflow looks for a newer Halogen every six hours. If there is one, it waits for the same click, and its page shows what is new. After the click, the changed file and its approval, `<file>.sig`, go to main together. Until then nothing changes for any machine.
+
+It stops with an error if Halogen's licence changed or its container starts in another way. Then somebody has to look first, and change `engines/halogen.json` by hand.
+
+A file changed by hand on main waits for the click too. Until its approval fits, machines don't offer the new version.
 
 ## Set up GitHub
 

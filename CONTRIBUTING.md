@@ -21,7 +21,7 @@ Example: `fix(installer): erase disks that LVM keeps busy`
 
 Commits from before 23 December 2026 don't follow this. They stay as they are.
 
-A newer file in `engines/` reaches machines only after halOS's maker approves it on the page of the **Engines** workflow. See [signing](signing/README.md).
+The **Engines** workflow finds new versions of Halogen by itself (`scripts/engine-news.py`). A new version or a changed file in `engines/` reaches machines only after halOS's maker approves it there. See [signing](signing/README.md).
 
 ## Releases
 

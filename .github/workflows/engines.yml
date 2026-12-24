@@ -1,16 +1,14 @@
 name: Engines
-# A changed engine file on main waits here for halOS's maker to press "Approve". Then its approval is
-# put beside it, and machines offer the new version. See signing/README.md.
+# Looks for a newer Halogen, which then waits here for halOS's maker to press "Approve". After that the
+# new engine file and its approval go to main together, and machines offer the version. A file that
+# somebody changed on main waits for the same click. See signing/README.md.
 on:
+  schedule:
+    - cron: "41 1,7,13,19 * * *"
   push:
     branches: [main]
-    paths: ["engines/*.json"]
+    paths: ["engines/*.json", ".github/workflows/engines.yml", "scripts/engine-news.py"]
   workflow_dispatch:
-
-concurrency:
-  group: engines
-  # A newer change takes the place of one that still waits.
-  cancel-in-progress: true
 
 permissions: {}
 
@@ -20,11 +18,13 @@ env:
 
 jobs:
   prepare:
-    name: Look for engine files without an approval
+    name: Look for engine files to approve
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 30
+    # One after the other, so that two can't ask for the same file.
+    concurrency: engines-prepare
     permissions:
-      actions: read
+      actions: write # to cancel a run that waits with an older version
       contents: read
     outputs:
       files: ${{ steps.look.outputs.files }}
@@ -34,19 +34,42 @@ jobs:
         with:
           persist-credentials: false
       - run: signing/environment.sh
+      - name: Look for a newer Halogen
+        run: scripts/engine-news.py /tmp/notes.md
       - id: look
         run: |
           mapfile -t files < <(signing/approval.py engine-missing engines/*.json)
           [ "${#files[@]}" -gt 0 ] || { echo "Every engine file has its approval."; exit; }
-          echo "files=${files[*]}" >> "$GITHUB_OUTPUT"
-          echo "request=$(signing/approval.py request engine "${files[@]}")" >> "$GITHUB_OUTPUT"
+          request="$(signing/approval.py request engine "${files[@]}")"
+          name="engines-$(sha256sum <<< "$request" | cut -c 1-16)"
+          # Another run may wait for the click already: with the same files, that one is enough. With
+          # others, this one takes its place.
+          for run in $(gh api "repos/$GH_REPO/actions/workflows/engines.yml/runs?status=waiting&per_page=100" --jq '.workflow_runs[].id'); do
+            if [ "$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=$name" --jq .total_count)" != 0 ]; then
+              echo "Run $run waits for the approval of these files already."; exit
+            fi
+            gh api -X POST "repos/$GH_REPO/actions/runs/$run/cancel" > /dev/null
+          done
+          { echo "files=${files[*]}"; echo "request=$request"; echo "name=$name"; } >> "$GITHUB_OUTPUT"
           {
             echo "# Approve to offer these to every machine with halOS"
             for f in "${files[@]}"; do
               jq -r '"\n**\(.name // .id) \(.version)**, image `\(.image)`"' "$f"
-              echo "([its changes](https://github.com/$GH_REPO/commits/$GITHUB_SHA/$f))"
+              echo "([halOS's changes to its file](https://github.com/$GH_REPO/commits/$GITHUB_SHA/$f))"
             done
+            echo
+            cat /tmp/notes.md 2> /dev/null || true
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check that halOS can read them
+        if: steps.look.outputs.files
+        run: cargo test --locked -p halos engine
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.look.outputs.files
+        with:
+          name: ${{ steps.look.outputs.name }}
+          path: engines/*.json
+          if-no-files-found: error
+          retention-days: 35
 
   approve:
     name: Approve engine files
@@ -74,7 +97,7 @@ jobs:
           echo "approval=$approval" >> "$GITHUB_OUTPUT"
 
   publish:
-    name: Put the approval beside the file
+    name: Offer them to machines
     needs: [prepare, approve]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -82,15 +105,25 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Without a name, it is the only artifact of this run.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: approved
+          merge-multiple: true
       - env:
           FILES: ${{ needs.prepare.outputs.files }}
           APPROVAL: ${{ needs.approve.outputs.approval }}
         run: |
           # The names have no spaces: they are those of engines/*.json.
-          for f in $FILES; do signing/approval.py engine "$f" "$APPROVAL"; git add "$f.sig"; done
+          for f in $FILES; do
+            cp "approved/${f#engines/}" "$f"
+            signing/approval.py engine "$f" "$APPROVAL"
+            git add "$f" "$f.sig"
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore(engines): add the approval of the newest files"
-          # Something else may have reached main while this waited.
+          git commit -m "feat(engines): offer the approved versions"
+          # Something else may have reached main while this waited. If that was one of these files, it
+          # stops here, or the next look finds that the approval doesn't fit and asks again.
           git pull --rebase origin main
           git push origin HEAD:main
