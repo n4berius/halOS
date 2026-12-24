@@ -105,7 +105,7 @@ pub struct Saved(pub Limit);
 struct Stored {
     tokens: u64,
     every: Every,
-    /// Since 0.0.10.
+    /// Since 0.1.0.
     #[serde(default)]
     now: Option<Limit>,
 }
