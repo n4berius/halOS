@@ -452,7 +452,10 @@ impl Run<'_> {
                 self.add(&title, Outcome::Problem, format!("{text} {}", d.problem));
             }
         }
-        if silent > 0 {
+        if silent > 0 && self.app.env.dev() {
+            // halosd runs as root on a machine, and as whoever develops it here.
+            self.skip("Drive health", "The drives can't be asked from here.");
+        } else if silent > 0 {
             self.add(
                 "Drive health",
                 Outcome::Problem,
