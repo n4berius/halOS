@@ -215,7 +215,7 @@ fn welcome() -> Result<Option<()>> {
 
 fn show_code() {
     if let Some(c) = live::erase_code() {
-        println!("  To erase a drive from the browser, type this code there: {c}");
+        println!("  To install halOS or erase a drive from the browser, type this code there: {c}");
     }
 }
 

@@ -195,7 +195,7 @@ export interface Estimate {
 // GET  /api/live -> Live
 // GET  /api/live/disks -> {disks: LiveDisk[]}   takes a moment
 // POST /api/live/begin {what: 'keep' | 'install', disk, keep, erase, code?} -> {}
-//   exactly one of keep (only where has is "halos") and erase, which takes the code on the machine's display
+//   exactly one of keep (only where has is "halos") and erase. An install and an erase take the code on the machine's display
 export type Live = { live: false } | {
   live: true
   install: boolean // started to install halOS, so that comes first

@@ -143,7 +143,7 @@ fn check_code(app: &App, typed: &str) -> Answer<()> {
 pub struct Begin {
     /// "keep": models and settings on a drive. "install": halOS too.
     what: String,
-    /// From the machine's display. Only for erasing.
+    /// From the machine's display. For every install, and for erasing.
     #[serde(default)]
     code: String,
     #[serde(flatten)]
@@ -173,7 +173,8 @@ pub async fn begin(
                 "Say whether to keep or to erase what is on the drive.",
             );
         }
-        if b.request.erase {
+        // An install writes halOS's own partitions anew, also when the models and settings stay.
+        if install || b.request.erase {
             check_code(&app, &b.code)?;
         }
         if app.env.dev() {

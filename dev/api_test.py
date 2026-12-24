@@ -773,6 +773,12 @@ def from_the_network(saved):
         check(a.api("GET", "/live")["disk"] == "nvme0n1", "the settings should be on the drive")
         a.api("POST", "/live/begin", {**drive, "what": "install"})
         wait("the install", done("install"), 20)
+        step("An install that keeps what is on a drive needs the code from the display too")
+        kept = {"disk": "nvme1n1", "what": "install", "keep": True, "erase": False}
+        a.api("POST", "/live/begin", kept, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "0000"}, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "1234"})
+        wait("the install", done("install"), 20)
     finally:
         run.stop()
 
