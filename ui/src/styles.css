@@ -37,6 +37,15 @@ h1:focus { outline: none; }
 .nav :focus-visible { outline-color: #8ba8ff; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 12px 18px; font-size: 22px; font-weight: 700; letter-spacing: -.02em; color: #fff; }
 .links { display: flex; flex-direction: column; gap: 4px; }
+/* Seasonal touches (seasonal.tsx): behind the menu's text. Each piece falls once, then rests. */
+.greet { display: flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.3; font-weight: 500; letter-spacing: 0; color: var(--side-text); white-space: nowrap; }
+.fall { flex: 1 1 0; position: relative; z-index: -1; pointer-events: none; container-type: size; }
+.fall.side { position: absolute; inset: 0 0 34%; }
+.fall > div { position: absolute; inset: 0; }
+.fall i { position: absolute; animation: fall 7s var(--late) cubic-bezier(.3, .3, .5, 1) backwards; }
+.fall i svg { display: block; transform: rotate(var(--turn)); }
+@keyframes fall { from { transform: translate(-14px, -100vh) rotate(-200deg); } 50% { translate: 12px 0; } }
+@container (max-height: 70px) { .fall > div { display: none; } }
 .nav .foot { margin-top: auto; padding: 16px 12px 0; color: var(--side-text); display: grid; gap: 12px; justify-items: start; }
 .nav .foot b { color: #fff; }
 .nav .foot .b { background: none; color: #fff; border-color: #4a4f59; }
@@ -202,6 +211,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .plot .dot { position: absolute; width: 6px; height: 6px; margin: 0 0 -3px -3px; border-radius: 50%; pointer-events: none; }
 .plot .tick { position: absolute; left: calc(100% + 8px); transform: translateY(-50%); font-size: 12px; color: var(--mut); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .plot .tip { position: absolute; bottom: calc(100% + 6px); padding: 6px 10px; border-radius: 6px; background: var(--ink); color: var(--pn); pointer-events: none; white-space: nowrap; z-index: 2; font-size: 14px; line-height: 1.4; }
+@media (max-width: 859px) { .plot .tip { bottom: auto; top: calc(100% + 4px); } } /* not over the title */
 .plot .tip div { display: flex; gap: 6px; align-items: center; } .plot .tip b { margin-left: auto; padding-left: 8px; }
 .lkey { width: 14px; height: 3px; border-radius: 2px; flex: none; }
 .plot .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--mut); background: var(--pn); }
@@ -275,6 +285,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .brand { padding: 4px; flex: 1; }
   .nav .menu { display: inline-flex; background: none; color: #fff; border-color: #4a4f59; }
   .links { display: none; padding-top: 8px; } .links.open { display: flex; }
+  .fall { display: none; }
   .nav .foot { display: none; } .links.open + .foot { display: grid; margin-top: 0; }
   .main { flex: 1 0 auto; }
   .set { grid-template-columns: minmax(0, 1fr); }
@@ -314,6 +325,7 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   *, *::before, *::after { transition: none !important; animation-duration: 2.5s !important; scroll-behavior: auto !important; }
   .bar.any div { animation: none; width: 100% !important; opacity: .5; }
   .spin { animation: none; border-right-color: currentColor; opacity: .6; }
+  .fall i { animation: none; }
 }
 
 /* Music and sound effects */

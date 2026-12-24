@@ -417,7 +417,7 @@ export interface User {
 // PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)
 // A person can have 50 keys: then POST answers 409.
 // Over a limit, /v1 answers 429 with OpenAI's code insufficient_quota, error.resets_at and Retry-After
-export type Unit = 'tokens' | 'credits' // a credit is what tokens cost for a US dollar. Amounts of credits are in millionths
+export type Unit = 'tokens' | 'credits' // a credit is a US dollar's worth of tokens. Amounts of credits are in millionths
 export interface Limit {
   unit: Unit
   most: number
@@ -479,7 +479,8 @@ export interface CostSettings {
   currency: string // "USD"
   per_dollar: number // what a US dollar costs in that currency
   per_kwh: number | null // in that currency
-  extra_watts: number // the rest of the machine, all the time
+  extra_watts: number // the rest of the machine, all the time. 0: about as much as others measured
+  paid: number | null // for the machine, in that currency. null: whether it paid for itself isn't shown
   prices: Record<string, Price> // the admin's own, by model
 }
 export interface Energy { busy_wh: number; busy_s: number; idle_wh: number; idle_s: number } // busy: an answer was being written
