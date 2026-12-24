@@ -14,7 +14,10 @@ export interface Session {
   version: string
   hostname: string
   user?: { name: string; role: Role }
+  // For halos_admin only. due: the first sign-in, so the tour starts. offer: a machine from before the tour
+  tour?: 'due' | 'offer' | 'done'
 }
+// POST /api/tour/done                   -> {}        halos_admin skipped or finished the tour
 // POST /api/setup {password}            -> Session   only while halos_admin has no password, signs in
 // POST /api/login {name, password, code?} -> Session, or {code_needed: true} when the account wants a code too.
 //        An account with a passkey that works gets the same 401 as for a wrong password.

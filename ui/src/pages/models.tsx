@@ -67,7 +67,7 @@ function Recommended({ data }: { data: Models }) {
   return (
     <>
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
-      <div class="cols">{data.recommended.map((m) => {
+      <div class="cols" data-tour="models">{data.recommended.map((m) => {
         const here = installedOf(m, data.installed)
         const room = m.download < data.disk.free
         const fits = m.estimate.verdict !== 'too_big'

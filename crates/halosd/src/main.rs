@@ -88,6 +88,7 @@ fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
         .route("/setup", post(auth::setup))
+        .route("/tour/done", post(auth::tour_done))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/unlock", post(auth::unlock))

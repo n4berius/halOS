@@ -242,7 +242,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {audio && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It makes audio. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p><a class="b p" href="#/sounds">Open Music &amp; sounds</a></section>}
       {!ready && !audio && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {!ready && talk.list.length > 0 && <Use most={null} />}
-      {ready && <div class="ask">
+      {ready && <div class="ask" data-tour="chat">
         <Use most={e.context} />
         {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
@@ -378,7 +378,7 @@ function NotReady({ e }: { e: EngineSummary | null }) {
   const admin = isAdmin()
   const starting = e?.state === 'installing' || e?.state === 'starting'
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="chat">
       <h2>{starting ? 'The model is starting' : e?.state === 'failed' ? 'The model did not start' : e?.model ? 'The model is not running' : 'No model yet'}</h2>
       {e && (starting || (admin && e.state === 'failed')) && <Progress e={e} />}
       {starting ? <p class="mut">The chat opens here as soon as it is ready.</p>

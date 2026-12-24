@@ -43,6 +43,17 @@ pub enum Role {
     User,
 }
 
+/// Whether halos_admin saw the tour of the web pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tour {
+    /// The first sign-in: it starts by itself.
+    Due,
+    /// halos_admin used this halOS before there was a tour: it is only offered.
+    Offer,
+    Done,
+}
+
 /// What only the web service needs to keep.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -81,6 +92,8 @@ pub struct Web {
     pub auto_patches: bool,
     /// How long nobody uses the engine before it sleeps. 0: never.
     pub sleep_minutes: u64,
+    /// None: nobody signed in as halos_admin yet, or not since there is a tour.
+    pub tour: Option<Tour>,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
 }
@@ -647,8 +660,14 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
     } else {
         "signed_out"
     };
+    // Only halos_admin takes the tour.
+    let tour = user
+        .as_ref()
+        .filter(|u| u.name == ADMIN)
+        .and_then(|_| app.web(|w| w.tour.unwrap_or(Tour::Offer)).ok());
     json!({
         "state": state,
+        "tour": tour,
         "open": open_to_all(app),
         // Where a passkey works, if anybody has one.
         "passkey_at": factors::passkeys_at(app),
@@ -707,6 +726,14 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
             },
         );
         if !open {
+            if name == ADMIN && w.tour.is_none() {
+                // Before the sign-in below is written down: was there one before?
+                w.tour = Some(if w.last_login.contains_key(ADMIN) {
+                    Tour::Offer
+                } else {
+                    Tour::Due
+                });
+            }
             w.last_login.insert(name.into(), now());
         }
         Ok(w.role(name).unwrap_or(Role::User))
@@ -728,6 +755,21 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
 #[derive(Deserialize)]
 pub struct Setup {
     password: String,
+}
+
+/// halos_admin skipped the tour or came to its end.
+pub async fn tour_done(State(app): State<Shared>, Someone(who): Someone) -> Answer<Json<Value>> {
+    if who.name != ADMIN {
+        return refuse(StatusCode::FORBIDDEN, "The tour is for halos_admin.");
+    }
+    blocking(move || {
+        app.change_web(|w| {
+            w.tour = Some(Tour::Done);
+            Ok(())
+        })?;
+        Ok(Json(json!({})))
+    })
+    .await
 }
 
 /// The first password for halos_admin. Once there is one, only who knows it can change it here.

@@ -23,7 +23,7 @@ function Users() {
   const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out and their API keys stop working. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
   const unlock = (u: User) => ask({ title: 'Remove the passkeys and authenticator app of ' + u.name + '?', text: 'For when they lost their phone or key. They are signed out, and their password alone opens the account again. If they forgot it too, set a new one under Change.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name) + '/factors'); say('Removed'); reload() } })
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="users">
       <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
       <div class="tw"><table class="t cards">
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Sign-in</th><th scope="col">Tokens this month</th><th scope="col">Limit</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>

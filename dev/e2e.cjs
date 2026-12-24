@@ -168,6 +168,8 @@ async function main() {
       await at.passwordAgain(page).fill(PASSWORD)
       await at.finishSetup(page).click()
       await visible(at.title(page, 'Dashboard'))
+      // The tour starts now. dev/tour_test.cjs goes through it.
+      await button(page, 'Skip the tour').click()
     })
 
     await step('Download a recommended model and see progress', async () => {
@@ -704,7 +706,7 @@ async function main() {
       await at.signIn(page).click()
       await visible(at.nav(page, 'My access'))
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
-      check(pages.join() === 'Chat,Connect an app,My access', 'A user should see only Chat, Connect an app and My access, and sees: ' + pages.join(', '))
+      check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
       if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })
@@ -848,4 +850,5 @@ async function main() {
   }
   process.exit(code)
 }
-main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })
+if (require.main === module) main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })
+module.exports = { startAll }
