@@ -1,0 +1,137 @@
+//! The community's packages that make music and sound effects. Their weights come as their maker
+//! published them and have to be converted first, so halOS offers only the ones it has a recipe for,
+//! and only as long as the package's own script is the one the recipe was written from.
+
+use std::collections::BTreeSet;
+
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+
+use crate::convert::{ACE_DECODER, MOSS_DIT, MOSS_VAE};
+
+pub struct Recipe {
+    pub id: &'static str,
+    /// What it makes: the tag it is listed with.
+    pub makes: &'static str,
+    pub about: &'static str,
+    pub repo: &'static str,
+    pub revision: &'static str,
+    /// sha256 of the prepare_weights.py this was written from.
+    pub script: &'static str,
+    /// Where each file goes in the package, where it comes from in the repository, and how it is
+    /// converted on the way.
+    pub files: &'static [(&'static str, &'static str, Option<&'static str>)],
+    /// Its weights have terms of their own to agree to before the download.
+    pub terms: bool,
+}
+
+const RECIPES: [Recipe; 2] = [
+    Recipe {
+        id: "wenis/ace-music-v1-flash",
+        makes: halos::engine::MUSIC,
+        about: "Makes whole songs, with or without singing, from a description. A Loom program made by \
+                wenis. halOS hasn't tested it.",
+        repo: "ACE-Music/ACE-Music-V1-Flash",
+        revision: "24af681c6be59f85cca8213a898de2e0b854ea04",
+        script: "3635022b698854f329c3714048437dc66734f550b04448201c72c1e8f9f79a91",
+        files: &[
+            ("weights/lm/tokenizer.json", "lm/tokenizer.json", None),
+            ("weights/lm/model.safetensors", "lm/model.safetensors", None),
+            (
+                "weights/lm/loop/weights.safetensors",
+                "lm/loop/weights.safetensors",
+                None,
+            ),
+            (
+                "weights/dit/weights.safetensors",
+                "dit/weights.safetensors",
+                None,
+            ),
+            (
+                "parameter/decoder_f16.safetensors",
+                "decoder/weights.safetensors",
+                Some(ACE_DECODER),
+            ),
+        ],
+        terms: true,
+    },
+    Recipe {
+        id: "wenis/moss-soundeffect-v2",
+        makes: halos::engine::SOUND_EFFECTS,
+        about: "Makes sound effects of up to 30 seconds from a description. A Loom program made by \
+                wenis. halOS hasn't tested it.",
+        repo: "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
+        revision: "517659da401f2702565ddafda9379efc7ccfc6ab",
+        script: "987ec89674fb650d7a9ef4ec1c5396b98967a462a01bcdc4f58c586a9209b825",
+        files: &[
+            ("tokenizer.json", "tokenizer/tokenizer.json", None),
+            (
+                "weights/text_encoder/model-00001-of-00002.safetensors",
+                "text_encoder/model-00001-of-00002.safetensors",
+                None,
+            ),
+            (
+                "parameter/dit_bf16.safetensors",
+                "transformer/diffusion_pytorch_model.safetensors",
+                Some(MOSS_DIT),
+            ),
+            (
+                "parameter/vae_decoder_cl.safetensors",
+                "vae/vae_128d_48k.pth",
+                Some(MOSS_VAE),
+            ),
+        ],
+        terms: false,
+    },
+];
+
+/// The version of the repository whose terms are shown.
+pub fn terms_at(repo: &str) -> Option<&'static str> {
+    let r = RECIPES.iter().find(|r| r.terms && r.repo == repo)?;
+    Some(r.revision)
+}
+
+/// The repositories whose terms have to be agreed to.
+pub fn has_terms(repo: &str) -> bool {
+    terms_at(repo).is_some()
+}
+
+/// Whether this is a package that makes audio.
+pub fn is_speech(card: &Value) -> bool {
+    card["presets"]["chat"].is_null() && card["presets"]["default"]["service"] == "speech"
+}
+
+/// The recipe for this package, if the package is still the one it was written for. `script` is
+/// the sha256 of the package's prepare_weights.py.
+pub fn recipe(card: &Value, script: &str) -> Result<&'static Recipe> {
+    let id = card["model"]["id"].as_str().context("no name")?;
+    let r = RECIPES
+        .iter()
+        .find(|r| r.id == id)
+        .context("halOS can't convert the files of this package yet")?;
+    let origin = &card["origins"]["checkpoint"];
+    ensure!(
+        origin["repository"] == r.repo && origin["revision"] == r.revision && script == r.script,
+        "this package changed how its files are made, and this halOS doesn't know the new way yet"
+    );
+    // Every file the package opens must be one the recipe makes.
+    let made: BTreeSet<&str> = r.files.iter().map(|f| f.0).collect();
+    let service = &card["variants"]["default"]["services"]["speech"];
+    let parameters = service["parameters"].as_object().context("no weights")?;
+    for group in parameters.values() {
+        ensure!(
+            group["origin"].is_null(),
+            "its weights are somewhere else now"
+        );
+        for f in group["files"].as_array().context("no weights")? {
+            let p = f["path"].as_str().context("no path")?;
+            ensure!(made.contains(p), "it needs {p}, which halOS doesn't make");
+        }
+    }
+    let tokenizers = service["tokenizers"].as_object().context("no tokenizer")?;
+    for t in tokenizers.values() {
+        let p = t["path"].as_str().context("no path")?;
+        ensure!(made.contains(p), "it needs {p}, which halOS doesn't make");
+    }
+    Ok(r)
+}

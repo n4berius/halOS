@@ -199,7 +199,12 @@ fn newest(app: &Shared, hub: &Hub, e: &Arc<Engine>, m: &Model) -> Result<Option<
             let f = m.files.iter().find(|f| f.path == *path);
             f.map(|f| f.sha256.clone())
         };
-        fs::metadata(dir.join(path)).is_ok_and(|x| x.len() == size)
+        // A converted file has another size than the published one.
+        let converted = new
+            .files
+            .iter()
+            .any(|f| f.path == *path && f.convert.is_some());
+        fs::metadata(dir.join(path)).is_ok_and(|x| converted || x.len() == size)
             && (!added || sha(m) == sha(&new))
     };
     let same: u64 = sizes
@@ -260,6 +265,10 @@ pub fn reuse(app: &App, e: &Engine, m: &Model) -> Result<()> {
             continue;
         }
         fs::create_dir_all(new.parent().context("no folder")?)?;
+        if f.convert.is_some() {
+            // Without its note it would be made again.
+            let _ = fs::hard_link(crate::convert::note(&old), crate::convert::note(&new));
+        }
         fs::hard_link(&old, &new)?;
     }
     Ok(())
@@ -277,7 +286,11 @@ pub fn borrow(app: &App, e: &Engine, m: &Model, to: &Path) -> Result<()> {
             .all_models()
             .filter(|o| o.id != m.id && installed(app, e, o))
             .find_map(|o| {
-                let same = o.files.iter().find(|x| x.sha256 == f.sha256)?;
+                // A converted file isn't the one its hash names.
+                let same = o
+                    .files
+                    .iter()
+                    .find(|x| x.sha256 == f.sha256 && x.convert == f.convert)?;
                 let old = folder_in(&app.env.models, e, o).join(&same.path);
                 fs::symlink_metadata(&old)
                     .is_ok_and(|x| x.is_file())

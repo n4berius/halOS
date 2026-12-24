@@ -273,7 +273,7 @@ impl Hub {
     }
 
     /// The start of a file. A connection that breaks is tried again; a refusal is not.
-    fn read(&self, t: &Tree, path: &str, most: u64) -> Result<Vec<u8>> {
+    pub fn read(&self, t: &Tree, path: &str, most: u64) -> Result<Vec<u8>> {
         if let Some((share, folder)) = &t.on_share {
             return share.read(&format!("{folder}/{path}"), most);
         }
@@ -504,6 +504,7 @@ impl Hub {
                     path: path.clone(),
                     sha256: self.sha256(t, there)?,
                     from: None,
+                    convert: None,
                 },
                 Some(origin) if v.format == Format::Loom => pinned(&lock, path, origin)?,
                 Some(_) => {
@@ -522,6 +523,7 @@ impl Hub {
                             path: f.path.clone(),
                             github: false,
                         })),
+                        convert: None,
                     }
                 }
             });
@@ -666,6 +668,7 @@ fn pinned(lock: &Value, path: &str, origin: &str) -> Result<ModelFile> {
             path: file.into(),
             github: false,
         }),
+        convert: None,
     })
 }
 

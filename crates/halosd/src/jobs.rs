@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::Shared;
 use crate::app::{Answer, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
+use crate::convert;
 use crate::hub::Hub;
 use crate::models::hub;
 
@@ -645,10 +646,20 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         .map(|m| model::bytes_in(&plan.folder(app, &e, m)))
         .sum();
     let (need, free) = (plan.total.saturating_sub(have), free_bytes(models)?);
+    // Converting needs both the published file and the new one for a while.
+    let spare: u64 = if plan
+        .models
+        .iter()
+        .any(|m| m.files.iter().any(|f| f.convert.is_some()))
+    {
+        8 << 30
+    } else {
+        2 << 30
+    };
     ensure!(
-        free > need + (2 << 30),
+        free > need + spare,
         "there isn't enough space. This needs {} GB more and {} GB is free. Delete a model you don't use",
-        (need + (2 << 30)) / 1_000_000_000,
+        (need + spare) / 1_000_000_000,
         free / 1_000_000_000
     );
 
@@ -683,7 +694,24 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
                 _ => (model::url(&app.env.hugging_face, m, f), token.as_deref()),
             };
             let to = dir.join(&f.path);
-            if let Err(err) = fetch(&agent, &url, token, f, &to, j) {
+            let got = match &f.convert {
+                None => fetch(&agent, &url, token, f, &to, j),
+                Some(_) if convert::is_made(&to, &f.sha256) => {
+                    j.moved(fs::metadata(&to)?.len() as i64);
+                    Ok(())
+                }
+                Some(recipe) => {
+                    let source = convert::source(&to);
+                    fetch(&agent, &url, token, f, &source, j).and_then(|()| {
+                        j.set(
+                            "running",
+                            format!("Converting file {} of {}", n + 1, m.files.len()),
+                        );
+                        convert::make(recipe, &f.sha256, &source, &to)
+                    })
+                }
+            };
+            if let Err(err) = got {
                 return Err(match err.downcast::<ureq::Error>() {
                     Ok(u) => hub.explain(u, &m.repo),
                     Err(other) => other.context(f.path.clone()),

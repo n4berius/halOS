@@ -17,6 +17,7 @@ use crate::Shared;
 use crate::app::lock;
 use crate::hub::{Tree, checkpoint_env, is_repo};
 use crate::models::hub;
+use crate::sounds;
 
 const CATALOG: &str = "peonist-ai/textiles";
 const MOST: u64 = 100 << 20;
@@ -56,6 +57,7 @@ fn plain_path(p: &str) -> bool {
 fn belongs(path: &str) -> bool {
     let root = !path.contains('/');
     path.starts_with("program/")
+        || path.starts_with("motif/")
         || path.starts_with("tekken/")
         || (root && !path.ends_with(".md") && path != "provenance.json")
         || (root && path.contains("LICENSE"))
@@ -143,6 +145,9 @@ fn programs(
     commit: &str,
     files: &BTreeMap<&str, u64>,
 ) -> Result<Vec<Program>> {
+    if sounds::is_speech(card) {
+        return Ok(vec![speech(app, e, card, folder, commit, files)?]);
+    }
     let wanted = weights(card)?;
     let prefix = format!("{folder}/");
     let own: Vec<(String, u64)> = files
@@ -197,6 +202,93 @@ fn programs(
     Ok(out)
 }
 
+/// A program that makes audio: its weights are the maker's own, converted after the download.
+fn speech(
+    app: &Shared,
+    e: &Engine,
+    card: &Value,
+    folder: &str,
+    commit: &str,
+    files: &BTreeMap<&str, u64>,
+) -> Result<Program> {
+    let prefix = format!("{folder}/");
+    let script = get(&format!(
+        "{}/{CATALOG}/{commit}/{folder}/prepare_weights.py",
+        app.env.github_raw
+    ))?;
+    let r = sounds::recipe(card, &hex(&Sha256::digest(&script)))?;
+    // The script stays behind, like every tool to make weights.
+    let own: Vec<(String, u64)> = files
+        .iter()
+        .filter_map(|(p, n)| Some((p.strip_prefix(&prefix)?.to_owned(), *n)))
+        .filter(|(p, _)| belongs(p) && plain_path(p) && !p.ends_with(".py"))
+        .filter(|(p, _)| !r.files.iter().any(|f| f.0 == p))
+        .collect();
+    let hub = hub(app);
+    let t = hub.tree(r.repo, Some(r.revision))?;
+    let mut size = own.iter().map(|o| o.1).sum::<u64>();
+    let mut weights = Vec::new();
+    for (path, from, convert) in r.files {
+        size += t
+            .files
+            .get(*from)
+            .with_context(|| format!("{} has no {from}", r.repo))?
+            .size;
+        weights.push(ModelFile {
+            path: (*path).into(),
+            sha256: hub.sha256(&t, from)?,
+            from: (path != from || convert.is_some()).then(|| Source {
+                repo: r.repo.into(),
+                revision: r.revision.into(),
+                path: (*from).into(),
+                github: false,
+            }),
+            convert: convert.map(Into::into),
+        });
+    }
+    let name = card["model"]["name"].as_str().context("no name")?;
+    let author = folder.split('/').nth(1).unwrap_or_default();
+    let mut settings = BTreeMap::new();
+    if e.setting("HALOGEN_LOOM_PRESET").is_ok() {
+        settings.insert("HALOGEN_LOOM_PRESET".into(), "default".into());
+    }
+    let slug: String = format!("loom-{}", r.id)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let model = Model {
+        id: slug,
+        name: name.to_owned(),
+        about: r.about.into(),
+        min_memory_gib: 0,
+        download_gib: size.div_ceil(1 << 30),
+        repo: r.repo.into(),
+        revision: r.revision.into(),
+        env: BTreeMap::from([(
+            checkpoint_env(e).context("no Loom here")?,
+            "{dir}".to_owned(),
+        )]),
+        memory_defaults: vec![MemoryDefaults {
+            max_memory_gib: 1 << 20,
+            settings,
+        }],
+        needs: vec![],
+        format: Format::Loom,
+        memory: Some(loom_memory(size as f64 / (1u64 << 30) as f64)),
+        speed: String::new(),
+        reach: None,
+        tags: vec![r.makes.into(), format!("By {author}")],
+        files: weights,
+    };
+    Ok(Program {
+        model,
+        size,
+        own: own.into_iter().map(|o| o.0).collect(),
+        folder: folder.into(),
+        commit: commit.into(),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn model(
     e: &Engine,
@@ -242,6 +334,7 @@ fn model(
                 path: p.clone(),
                 sha256: hash(p).with_context(|| format!("{p} has no published hash"))?,
                 from: None,
+                convert: None,
             })
         })
         .collect::<Result<_>>()?;
@@ -314,6 +407,7 @@ pub fn ready(app: &Shared, p: &Program) -> Result<Model> {
                 path: there,
                 github: true,
             }),
+            convert: None,
         });
     }
     Ok(m)

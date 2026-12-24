@@ -32,7 +32,18 @@ pub fn needed(app: &App, repo: &str) -> Answer<()> {
     )
 }
 
+/// What the terms of a repository are accepted under.
+pub fn terms_key(repo: &str) -> String {
+    format!("terms:{repo}")
+}
+
 pub fn check(app: &App, m: &Model) -> Answer<()> {
+    if crate::sounds::has_terms(&m.repo) && accepted(app, &terms_key(&m.repo))?.is_none() {
+        return refuse(
+            StatusCode::PRECONDITION_REQUIRED,
+            "Its maker has terms of use. Read and accept them first.",
+        );
+    }
     if m.refusals_removed() {
         needed(app, &m.repo)?;
     }
