@@ -57,38 +57,8 @@ jobs:
           PATH="/tmp/bin:$PATH" scripts/patch-look.sh look; cat look/*
       - name: Patch it
         run: sudo -E scripts/build.sh patch localhost/old-split 0.0.7.1
-      - name: Build the USB image
+      - name: Why so many layers change
         run: |
-          sudo -E scripts/build.sh usb
-          echo "Of this image, a machine with the last release downloads:"
-          sudo scripts/download-size.sh oci:output/old:edge oci:output/image:edge
-          sudo chown -R "$USER" output
-          # Published from output/image once the test has passed, so the storage can go.
-          sudo podman system prune -af > /dev/null
-          ls -lh output output/netboot; df -h /
-      - name: Install, restart and reinstall in a virtual machine
-        run: tests/vm/install.sh output/halos.img test-output
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: vm-test
-          path: |
-            test-output/*.log
-            test-output/*.png
-          if-no-files-found: ignore
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: halos-usb-image
-          path: output/halos.img
-          compression-level: 0
-          retention-days: 14
-      # For the job below.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/claude/release-')
-        with:
-          name: system-image
-          path: output/image
-          compression-level: 0
-          retention-days: 1
-
+          sudo podman push -q --compression-format zstd --compression-level 15 --force-compression ghcr.io/n4berius/halos:edge "oci:$PWD/output/new:edge"
+          sudo scripts/download-size.sh oci:output/old:edge oci:output/new:edge
+          sudo python3 dev-why.py output/old output/new
