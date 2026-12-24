@@ -611,6 +611,18 @@ pub fn running_since(app: &App) -> Option<u64> {
     lock(&app.engine.live).since
 }
 
+/// The main model that is chosen, whether it runs or not.
+pub fn chosen(app: &App) -> Option<crate::usage::Named> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+    Some(crate::usage::Named {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        repo: m.repo.clone(),
+    })
+}
+
 /// The engine that answers requests, if one does.
 pub fn running(app: &App) -> Option<(Arc<Engine>, String)> {
     if lock(&app.engine.live).seen != Seen::Running {

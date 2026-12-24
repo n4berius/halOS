@@ -1,4 +1,4 @@
-//! Tokens since the first day, by person and by key. In a file of its own in the encrypted area: an
+//! Tokens since the first day, by person, key and model, and the energy it took. In a file of its own in the encrypted area: an
 //! older halOS that goes over web.json would drop what it doesn't know.
 
 use std::collections::BTreeMap;
@@ -10,17 +10,18 @@ use std::sync::Mutex;
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::extract::{Query, State};
+use axum::http::StatusCode;
 use halos::system::{self, ADMIN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Shared;
-use crate::app::{Answer, App, lock, now};
+use crate::app::{Answer, App, Fail, lock, now, refuse};
 use crate::auth::{Admin, Caller, Web};
 
 const DAY_S: u64 = 86400;
-/// Days that are kept apart, for the last 7 and the last 30.
-const DAYS: u64 = 30;
+/// Days that are kept apart: a whole month, and the last 7 and 30.
+const DAYS: u64 = 31;
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sum {
@@ -28,13 +29,26 @@ pub struct Sum {
     pub output: u64,
     #[serde(default)]
     pub requests: u64,
+    /// Those of the input that the engine still knew. Since 0.0.7.
+    #[serde(default)]
+    pub cached: u64,
 }
 
 impl Sum {
-    fn add(&mut self, o: Sum) {
+    /// Without another one that is a part of it.
+    pub fn less(self, o: Sum) -> Sum {
+        Sum {
+            input: self.input.saturating_sub(o.input),
+            output: self.output.saturating_sub(o.output),
+            requests: self.requests.saturating_sub(o.requests),
+            cached: self.cached.saturating_sub(o.cached),
+        }
+    }
+    pub fn add(&mut self, o: Sum) {
         self.input += o.input;
         self.output += o.output;
         self.requests += o.requests;
+        self.cached += o.cached;
     }
 }
 
@@ -74,6 +88,86 @@ impl Entry {
     }
 }
 
+/// A model that answered. Its name is kept, because the model can be deleted later.
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
+    pub repo: String,
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct OfModel {
+    #[serde(flatten)]
+    pub model: Named,
+    used: Entry,
+}
+
+/// What the chip used, apart for the time an answer was being written and the rest.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Energy {
+    pub busy_wh: f64,
+    pub busy_s: f64,
+    pub idle_wh: f64,
+    pub idle_s: f64,
+}
+
+impl Energy {
+    fn add(&mut self, o: Energy) {
+        self.busy_wh += o.busy_wh;
+        self.busy_s += o.busy_s;
+        self.idle_wh += o.idle_wh;
+        self.idle_s += o.idle_s;
+    }
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Power {
+    since: Option<u64>,
+    all: Energy,
+    days: BTreeMap<u64, Energy>,
+}
+
+/// The most tokens a key or a person may use.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Limit {
+    pub tokens: u64,
+    pub every: Every,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Every {
+    Day,
+    Month,
+    /// Once and for all.
+    Total,
+}
+
+impl Limit {
+    pub fn check(&self) -> Answer<()> {
+        if (1..=1_000_000_000_000_000).contains(&self.tokens) {
+            return Ok(());
+        }
+        refuse(
+            StatusCode::BAD_REQUEST,
+            "Choose a limit of at least one token.",
+        )
+    }
+}
+
+/// The first day of the month that this day is in, both since 1970 and in UTC.
+fn month_start(day: u64) -> u64 {
+    // After Howard Hinnant's civil_from_days.
+    let doe = (day + 719_468) % 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    day - (doy - (153 * mp + 2) / 5)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Totals {
     since: u64,
@@ -81,6 +175,11 @@ pub struct Totals {
     /// By "user:name", "key:id" and "service:id". What was removed is together in "user:", "key:"
     /// and "service:", so that the rows still add up.
     by: BTreeMap<String, Entry>,
+    /// Since 0.0.7. What was counted before is only in the total.
+    #[serde(default)]
+    models: BTreeMap<String, OfModel>,
+    #[serde(default)]
+    power: Power,
 }
 
 impl Totals {
@@ -89,11 +188,43 @@ impl Totals {
             since: now(),
             total: Entry::default(),
             by: BTreeMap::new(),
+            models: BTreeMap::new(),
+            power: Power::default(),
         }
     }
 
-    fn count(&mut self, who: &Caller, s: Sum, at: u64) {
+    /// Tokens toward a limit, and when they start from nothing again.
+    fn toward(&self, id: &str, every: Every, at: u64) -> (u64, Option<u64>) {
+        let today = at / DAY_S;
+        let Some(e) = self.by.get(id) else {
+            return (0, None);
+        };
+        let from = |first: u64| {
+            let days = e.days.range(first..);
+            days.map(|(_, s)| s.input + s.output).sum()
+        };
+        match every {
+            Every::Day => (from(today), Some((today + 1) * DAY_S)),
+            Every::Month => {
+                let first = month_start(today);
+                (from(first), Some(month_start(first + 31) * DAY_S))
+            }
+            Every::Total => (e.all.input + e.all.output, None),
+        }
+    }
+
+    fn burn(&mut self, e: Energy, at: u64) {
+        self.power.since.get_or_insert(at);
+        self.power.all.add(e);
+        self.power.days.entry(at / DAY_S).or_default().add(e);
+        self.power.days.retain(|d, _| d + DAYS > at / DAY_S);
+    }
+
+    fn count(&mut self, who: &Caller, model: &Named, s: Sum, at: u64) {
         self.total.add(s, at);
+        let m = self.models.entry(model.id.clone()).or_default();
+        m.model = model.clone();
+        m.used.add(s, at);
         let mut ids = Vec::new();
         if who.kind != "service" {
             ids.push(format!("user:{}", who.name));
@@ -174,9 +305,120 @@ fn with<T>(app: &App, f: impl FnOnce(&mut Totals) -> (T, bool)) -> Result<T> {
     Ok(out)
 }
 
-pub fn count(app: &App, who: &Caller, s: Sum) {
-    if let Err(e) = with(app, |t| (t.count(who, s, now()), true)) {
+pub fn count(app: &App, who: &Caller, model: &Named, s: Sum) {
+    if let Err(e) = with(app, |t| (t.count(who, model, s, now()), true)) {
         eprintln!("halosd: can't count tokens: {e:#}");
+    }
+}
+
+/// Watts over the seconds since the last reading.
+pub fn burn(app: &App, watts: f64, seconds: f64, busy: bool) {
+    let wh = watts * seconds / 3600.0;
+    let e = if busy {
+        Energy {
+            busy_wh: wh,
+            busy_s: seconds,
+            ..Default::default()
+        }
+    } else {
+        Energy {
+            idle_wh: wh,
+            idle_s: seconds,
+            ..Default::default()
+        }
+    };
+    if app.env.open()
+        && let Err(e) = with(app, |t| (t.burn(e, now()), true))
+    {
+        eprintln!("halosd: can't count the energy: {e:#}");
+    }
+}
+
+/// A limit and how much of it is used, for the lists. The id is as in `Totals::by`.
+pub fn limit_json(app: &App, id: &str, limit: Option<Limit>) -> Value {
+    let Some(l) = limit else { return Value::Null };
+    let (used, resets) = with(app, |t| (t.toward(id, l.every, now()), false)).unwrap_or_default();
+    json!({ "tokens": l.tokens, "every": l.every, "used": used, "resets": resets })
+}
+
+/// Whether this key and its owner may use more. An answer that is being written goes on to its end.
+pub fn allowed(app: &App, who: &Caller) -> Answer<()> {
+    let limits = app.web(|w| {
+        let mut all = Vec::new();
+        if let Some(k) = w.keys.iter().find(|k| who.key.as_ref() == Some(&k.id)) {
+            let kind = if k.kind == "service" {
+                "service"
+            } else {
+                "key"
+            };
+            all.extend(k.limit.map(|l| ("This key", format!("{kind}:{}", k.id), l)));
+        }
+        if who.kind != "service"
+            && let Some(l) = w.limits.get(&who.name)
+        {
+            all.push(("This account", format!("user:{}", who.name), *l));
+        }
+        all
+    })?;
+    for (what, id, l) in limits {
+        let (used, _) = with(app, |t| (t.toward(&id, l.every, now()), false))?;
+        if used >= l.tokens {
+            let when = match l.every {
+                Every::Day => "for today. It starts again at midnight UTC",
+                Every::Month => "for this month. It starts again on the first of the next month",
+                Every::Total => "for good",
+            };
+            let most = l.tokens;
+            return Err(Fail(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!(
+                    "{what} has used its {most} tokens {when}. An admin can raise the limit in halOS."
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What the costs are worked out from.
+pub struct Spent {
+    pub since: u64,
+    pub total: Sum,
+    pub models: Vec<(Named, Sum)>,
+    pub power_since: Option<u64>,
+    pub energy: Energy,
+}
+
+pub fn spent(app: &App, days: Option<u64>) -> Result<Spent> {
+    let at = now();
+    with(app, |t| {
+        let mut energy = t.power.all;
+        if let Some(n) = days {
+            energy = Energy::default();
+            for (_, e) in t.power.days.range((at / DAY_S + 1).saturating_sub(n)..) {
+                energy.add(*e);
+            }
+        }
+        let models = t.models.values();
+        let s = Spent {
+            since: t.since,
+            total: t.total.over(days, at),
+            models: models
+                .map(|m| (m.model.clone(), m.used.over(days, at)))
+                .collect(),
+            power_since: t.power.since,
+            energy,
+        };
+        (s, false)
+    })
+}
+
+/// By the name of a range in an address. None is all of it.
+pub fn days(range: &str) -> Option<u64> {
+    match range {
+        "7d" => Some(7),
+        "30d" => Some(30),
+        _ => None,
     }
 }
 
@@ -239,15 +481,11 @@ pub fn put_back(app: &App, old: Totals) -> Result<()> {
 #[derive(Deserialize)]
 pub struct Ask {
     #[serde(default)]
-    range: String,
+    pub range: String,
 }
 
 pub async fn get(State(app): State<Shared>, _: Admin, Query(q): Query<Ask>) -> Answer<Json<Value>> {
-    let days = match q.range.as_str() {
-        "7d" => Some(7),
-        "30d" => Some(30),
-        _ => None,
-    };
+    let days = days(&q.range);
     let web = app.web(Web::clone)?;
     let t = to_keep(&app)?;
     let at = now();
@@ -300,14 +538,22 @@ mod tests {
             input,
             output,
             requests: 1,
+            cached: 0,
         };
+        let m = Named::default();
         let day = 20_000 * DAY_S;
-        t.count(&who("sam", None, "user"), s(10, 1), day);
-        t.count(&who("sam", Some("k1"), "user"), s(20, 2), day + 10 * DAY_S);
+        t.count(&who("sam", None, "user"), &m, s(10, 1), day);
+        t.count(
+            &who("sam", Some("k1"), "user"),
+            &m,
+            s(20, 2),
+            day + 10 * DAY_S,
+        );
         t.count(
             &who(ADMIN, Some("p"), "service"),
+            &m,
             s(40, 4),
-            day + 40 * DAY_S,
+            day + 41 * DAY_S,
         );
         assert_eq!((t.total.all.input, t.total.all.output), (70, 7));
         assert_eq!(t.by["user:sam"].all.input, 30);
@@ -318,7 +564,7 @@ mod tests {
         let at = day + 12 * DAY_S;
         assert_eq!(t.by["user:sam"].over(Some(7), at).input, 20);
         assert_eq!(t.by["user:sam"].over(Some(30), at).input, 30);
-        assert_eq!(t.total.over(Some(7), day + 40 * DAY_S).input, 40);
+        assert_eq!(t.total.over(Some(7), day + 41 * DAY_S).input, 40);
         assert_eq!(t.total.days.len(), 1, "old days go");
 
         assert!(t.sweep(|kind, _| kind == "service"));
@@ -327,5 +573,39 @@ mod tests {
         assert!(!t.by.contains_key("user:sam"));
         assert!(!t.sweep(|kind, _| kind == "service"), "once is enough");
         assert_eq!(t.total.all.input, 70);
+    }
+
+    #[test]
+    fn limits_count_the_day_the_month_or_everything() {
+        let day = |y: i64, m: i64, d: i64| {
+            let y = if m <= 2 { y - 1 } else { y };
+            let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+            let yoe = y % 400;
+            ((y / 400) * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468) as u64
+        };
+        assert_eq!(day(1970, 1, 1), 0);
+        for (y, m) in [(2026, 12), (2027, 1), (2028, 2), (2028, 3), (2100, 2)] {
+            for d in 1..=28 {
+                assert_eq!(month_start(day(y, m, d)), day(y, m, 1), "{y}-{m}-{d}");
+            }
+        }
+        assert_eq!(month_start(day(2026, 12, 31)), day(2026, 12, 1));
+
+        let mut t = Totals::new();
+        let sam = who("sam", None, "user");
+        let s = Sum {
+            input: 10,
+            output: 1,
+            ..Default::default()
+        };
+        for d in [day(2026, 11, 30), day(2026, 12, 1), day(2026, 12, 31)] {
+            t.count(&sam, &Named::default(), s, d * DAY_S + 5);
+        }
+        let now = day(2026, 12, 31) * DAY_S + 9;
+        let next_year = Some(day(2027, 1, 1) * DAY_S);
+        assert_eq!(t.toward("user:sam", Every::Day, now), (11, next_year));
+        assert_eq!(t.toward("user:sam", Every::Month, now), (22, next_year));
+        assert_eq!(t.toward("user:sam", Every::Total, now), (33, None));
+        assert_eq!(t.toward("user:max", Every::Total, now), (0, None));
     }
 }
