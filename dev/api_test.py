@@ -160,6 +160,49 @@ def send(base, method, path, body, headers, length=None):
     s.sendall(f"{method} {path} HTTP/1.1\r\n".encode() + "".join(f"{k}: {v}\r\n" for k, v in head.items()).encode() + b"\r\n" + data)
     return s
 
+# Who each address under /api is for, as main.rs's routes() lists them. A new one belongs here too:
+# the test fails until it is.
+ROUTES = {
+    "anyone": """
+    GET /session, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
+    """,
+    "someone": """
+    POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview
+    """,
+    "admin": """
+    DELETE /users/{name}/factors, GET /usage, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
+    PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
+    DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
+    POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
+    GET /speed, POST /speed, DELETE /speed, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/search,
+    GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
+    POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
+    POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
+    GET /engines/{id}/command, POST /engines/{id}/{action}
+    """,
+}
+
+
+def routes():
+    """(method, path, who) for every route, with a name in place of each {part}."""
+    return [(*r.split(), who) for who, text in ROUTES.items() for r in text.replace("\n", " ").split(",") if r.strip()]
+
+
+def routes_of_halosd():
+    """The same from halosd's source: {"GET /session", ...}."""
+    with open(os.path.join(HERE, "..", "crates", "halosd", "src", "main.rs")) as f:
+        text = f.read()
+    text = text[text.index("fn routes("):text.index("from_fn(same_page)")]
+    found = set()
+    for part in re.split(r"\.route\(\s*", text)[1:]:
+        path = re.match(r'"([^"]+)"', part).group(1)
+        found |= {f"{m.upper()} {path}" for m in re.findall(r"\b(get|post|put|delete)\(", part)}
+    return found
+
 
 class Test:
     def __init__(self, base, hf, model):
@@ -609,6 +652,96 @@ class Test:
         a.api("PUT", "/sleep", {"minutes": 0})
         self.running()
 
+    def accounts(self):
+        a = self.admin
+        step("Every address is only for who it is meant for")
+        listed = {f"{m} {p}" for m, p, _ in routes()}
+        check(listed == routes_of_halosd(), f"ROUTES in this test and routes() in main.rs differ: {sorted(listed ^ routes_of_halosd())}")
+        a.api("POST", "/users", {"name": "kim", "password": "kims long password", "role": "user"})
+        nobody, kim = Client(self.base), Client(self.base)
+        kim.api("POST", "/login", {"name": "kim", "password": "kims long password"})
+        before = a.api("GET", "/users"), a.api("GET", "/overview")["engines"][0]["state"]
+        for method, path, who in routes():
+            path, body = re.sub(r"\{\w+\}", "none", path), None if method in ("GET", "DELETE") else {}
+            if who != "anyone":
+                nobody.api(method, path, body, expect=401)
+            if who == "admin":
+                kim.api(method, path, body, expect=403)
+        check((a.api("GET", "/users"), a.api("GET", "/overview")["engines"][0]["state"]) == before, "something changed all the same")
+
+        step("Only halOS's own page changes something with a sign-in")
+        other = Client(self.base)
+        other.open, other.own = a.open, {}  # the same browser, from a page that isn't halOS's
+        new = {"name": "eve", "password": "eves long password", "role": "admin"}
+        ask = {"model": getattr(self, "name", "none"), "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5}
+        check("own page" in other.api("POST", "/users", new, expect=403)["error"], "the sentence should say why")
+        other.api("POST", "/logout", expect=403)
+        other.api("DELETE", "/chats", expect=403)
+        check(other.raw("POST", "/v1/chat/completions", ask).status == 403, "/v1 with the sign-in and without the header")
+        check(a.raw("POST", "/api/users", new, {"Origin": self.base.rsplit(":", 1)[0] + ":1"}).status == 403, "a page at another port")
+        check(a.raw("POST", "/v1/chat/completions", ask, {"Origin": self.base.rsplit(":", 1)[0] + ":1"}).status == 403, "/v1 from a page at another port")
+        check(other.api("GET", "/session")["state"] == "ready" and "eve" not in [u["name"] for u in other.api("GET", "/users")], "reading still works, and nothing changed")
+        check(a.raw("POST", "/v1/chat/completions", ask).status != 403, "the page's own chat")
+        secret = a.api("POST", "/keys", {"name": "an app", "kind": "user"})
+        app = Client(self.base)
+        app.own = {}
+        check(app.raw("POST", "/v1/chat/completions", ask, {"Authorization": "Bearer " + secret["secret"]}).status not in (401, 403), "an app with a key needs no header")
+        check(other.raw("POST", "/v1/chat/completions", ask, {"Authorization": "Bearer " + secret["secret"], "Origin": "http://other.example"}).status not in (401, 403), "a key from any page")
+        a.api("DELETE", "/keys/" + secret["key"]["id"])
+        # Behind a proxy the page has another name than halosd hears.
+        check(a.raw("PUT", "/api/users/kim", {"limit": None}, {"Origin": "https://ai.example.org"}).status == 200, "behind a proxy")
+
+        step("Only halos_admin changes its own password")
+        a.api("POST", "/users", {"name": "ada", "password": "adas long password", "role": "admin"})
+        ada = Client(self.base)
+        ada.api("POST", "/login", {"name": "ada", "password": "adas long password"})
+        r = ada.api("PUT", "/users/halos_admin", {"password": "a password by ada"}, expect=403)
+        check("halos_admin" in r["error"], f"{r}")
+        ada.api("PUT", "/users/halos_admin", {"limit": {"every": "day", "tokens": 10**9}})
+        ada.api("PUT", "/users/halos_admin", {"limit": None})
+        ada.api("PUT", "/users/kim", {"password": "kims other password"})
+        check(a.api("GET", "/session")["state"] == "ready", "halos_admin should still be signed in")
+        Client(self.base).api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+        a.api("POST", "/me/password", {"current": PASSWORD, "password": PASSWORD})
+        kim.api("POST", "/login", {"name": "kim", "password": "kims other password"})
+
+        step("A person has 50 keys at most, and a key with an admin's limit stays")
+        made = [kim.api("POST", "/keys", {"name": f"key {i}", "kind": "user", **({"limit": {"every": "day", "tokens": 5}} if i == 0 else {})})["key"] for i in range(50)]
+        check("50 keys" in kim.api("POST", "/keys", {"name": "one more", "kind": "user"}, expect=409)["error"], "the sentence should say how many")
+        a.api("POST", "/keys", {"name": "from an admin", "kind": "user", "owner": "kim"}, expect=409)
+        a.api("PUT", "/keys/" + made[1]["id"], {"limit": {"every": "day", "tokens": 5}})
+        mine = {k["id"]: k for k in kim.api("GET", "/keys")}
+        check([mine[k["id"]]["limit_by_admin"] for k in made[:3]] == [False, True, False], "who chose each limit")
+        check("admin" in kim.api("DELETE", "/keys/" + made[1]["id"], expect=403)["error"], "the sentence should say who can")
+        kim.api("DELETE", "/keys/" + made[0]["id"])  # with a limit of kim's own
+        kim.api("DELETE", "/keys/" + made[2]["id"])
+        check(len(kim.api("GET", "/keys")) == 48, "two keys should be gone, and the limited one still here")
+        a.api("DELETE", "/keys/" + made[1]["id"])
+        kim.api("POST", "/keys", {"name": "one more", "kind": "user"})
+
+        step("Wrong passwords wait longer each time, for that account from that address only")
+        t, wrong = time.time(), {"name": "kim", "password": "not kims password"}
+        for _ in range(5):
+            nobody.api("POST", "/login", wrong, expect=401)
+        r = nobody.api("POST", "/login", wrong, expect=429)
+        check("Try again in" in r["error"], f"{r}")
+        nobody.api("POST", "/login", {"name": "kim", "password": "kims other password"}, expect=429)
+        Client(self.base).api("POST", "/login", {"name": "ada", "password": "adas long password"})
+        check(kim.api("GET", "/usage/me") is not None, "who is signed in stays so")
+        s = wait("kim's turn", lambda: (r := nobody.raw("POST", "/api/login", {"name": "kim", "password": "kims other password"})).status == 200 and json.loads(r.read()), 10)
+        check(s["user"]["name"] == "kim" and time.time() - t >= 2, f"{s}")
+        nobody.api("POST", "/login", wrong, expect=401)  # counted from the start again
+        for _ in range(5):
+            kim.api("POST", "/me/password", {"current": "not it", "password": "another password"}, expect=403)
+        kim.api("POST", "/me/password", {"current": "kims other password", "password": "another password"}, expect=429)
+        check(Client(self.base).api("POST", "/login", {"name": "kim", "password": "kims other password"})["state"] == "ready", "signing in has its own count")
+
+        step("A recovery key is tried once in two seconds")
+        codes = [nobody.raw("POST", "/api/unlock", {"key": "x"}).status for _ in range(4)]
+        check(codes[0] == 200 and set(codes[1:]) == {429}, f"unlock answered {codes}")
+        for name in ("kim", "ada"):
+            a.api("DELETE", "/users/" + name)
+
     def more(self):
         a = self.admin
         repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
@@ -892,7 +1025,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, t.fair, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
