@@ -389,7 +389,8 @@ export interface RepoInfo {
 
 // ---- Accounts ----
 // GET  /api/users -> User[]            POST /api/users {name, password, role} -> {}
-// PUT  /api/users/{name} {password?, role?, limit?: Limit | null} -> {}     DELETE /api/users/{name} -> {}     (admin)
+// PUT  /api/users/{name} {password?, role?, limit?: Limit | null} -> {}   (no password for halos_admin: 403)
+//     DELETE /api/users/{name} -> {}     (admin)
 // DELETE /api/users/{name}/factors -> {}   removes their passkeys and authenticator app
 export interface User {
   name: string

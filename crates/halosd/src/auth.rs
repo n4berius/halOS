@@ -1081,6 +1081,13 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
     };
     json!({
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
+        // It is the machine's own password too, for its display and SSH.
+        if name == ADMIN && b.password.is_some() {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "Only halos_admin can change its own password, on its own page or at the machine's display.",
+            );
+        }
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
         "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit),

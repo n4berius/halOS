@@ -45,14 +45,15 @@ function UserForm({ user, close, saved }: { user: User | null; close: () => void
   return (
     <Dialog title={user ? 'Change ' + user.name : 'Add a user'} close={close}>
       <Form ok={user ? 'Save' : 'Add user'} busy="Saving" onCancel={close} run={async () => {
-        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && { password }), ...(role !== user.role && { role }), limit: fromForm(limit) })
+        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && !user.main && { password }), ...(role !== user.role && { role }), limit: fromForm(limit) })
         else await post('/users', { name: name.trim(), password, role })
         say(user ? 'Saved' : name.trim() + ' can sign in now')
         saved()
         close()
       }}>
         {!user && <Field label="Name" value={name} set={setName} placeholder="alex" focus />}
-        <Field label={user ? 'New password' : 'Password'} type="password" value={password} set={setPassword} auto="new-password" min={8} required={!user} help={user ? 'Leave it empty to keep the current one.' : 'At least 8 characters. They can change it after they sign in.'} />
+        {!user?.main && <Field label={user ? 'New password' : 'Password'} type="password" value={password} set={setPassword} auto="new-password" min={8} required={!user} help={user ? 'Leave it empty to keep the current one.' : 'At least 8 characters. They can change it after they sign in.'} />}
+        {user?.main && <p class="mut sm">halos_admin changes its own password itself: under Change your password when signed in, or at the machine’s display.</p>}
         {user && <LimitFields form={limit} set={setLimit} help="For their chats and all their API keys together. Service tokens have limits of their own." />}
         {!user?.main && <label class="f">Role<select class="in" value={role} onChange={(e) => setRole(e.currentTarget.value as Role)}><option value="user">User</option><option value="admin">Admin</option></select></label>}
       </Form>
