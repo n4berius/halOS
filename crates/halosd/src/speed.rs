@@ -63,7 +63,7 @@ fn timing(answer: &Value) -> Option<Timing> {
 }
 
 fn rate((tokens, seconds): (u64, f64)) -> Option<f64> {
-    (tokens > 0 && seconds > 0.0).then(|| tokens as f64 / seconds)
+    (tokens > 0 && seconds > 0.0).then_some(tokens as f64 / seconds)
 }
 
 /// Text that no engine has seen before, so nothing of it comes from the prompt cache.
