@@ -90,7 +90,7 @@ fn refused(message: &str) -> bool {
 pub fn status(ask: bool) -> Result<Status> {
     if live::is_live() {
         return Ok(Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::version().into(),
             ..Status::default()
         });
     }
@@ -115,7 +115,7 @@ fn parse(json: &str) -> Result<Status> {
     let staged = &s["staged"]["image"];
     let rollback = &s["rollback"]["image"];
     let cached = &s["booted"]["cachedUpdate"];
-    let running = version(booted).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    let running = version(booted).unwrap_or_else(|| crate::version().into());
     // Never an older one: it is signed too, but may have holes that are fixed by now. Nor another
     // build with the same number, which would only confuse: the notes of both are the same.
     let after_this = |v: &String| newer(v, &running);

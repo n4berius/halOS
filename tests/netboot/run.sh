@@ -162,6 +162,7 @@ update() {
   old="$(version_of --tls-verify=false docker://localhost:5000/halos:edge)"
   new="$(version_of "oci:$files:edge")"
   echo "From $old to $new"
+  echo "Download: $("$here/../../scripts/download-size.sh" "docker://ghcr.io/n4berius/halos:$FROM" "oci:$files:edge")"
   [ "$old" != "$new" ] || { echo "Both have the same version, so nobody could tell them apart." >&2; exit 1; }
   from_net fresh; check fresh fresh; off fresh
   [ -z "$failed" ] || { echo "Something above failed." >&2; exit 1; }

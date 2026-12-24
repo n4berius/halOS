@@ -264,6 +264,7 @@ export interface Network { ports: Port[]; changing: boolean; error: string }
 export interface Updates {
   live: boolean // started from the network, so halOS itself has no updates
   checked: number | null
+  auto_patches: boolean // security patches of halOS install by themselves. PUT /api/updates/patches {on} -> {}
   items: Update[]
 }
 export interface Update {
@@ -273,6 +274,7 @@ export interface Update {
   available: string | null
   downloaded: string | null // waits for a restart
   previous: string | null // an older version to go back to
+  patch: boolean // the newer one has only security fixes
   notes_url: string
   restart_at: number | null
   busy: boolean

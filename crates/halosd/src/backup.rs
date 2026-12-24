@@ -85,7 +85,7 @@ fn seal(content: &Content, password: &str) -> Result<Sealed> {
         .map_err(|_| anyhow::anyhow!("the backup couldn't be locked"))?;
     Ok(Sealed {
         halos_backup: FORMAT,
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: halos::version().into(),
         created: now(),
         salt,
         nonce: nonce_text,

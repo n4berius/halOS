@@ -17,6 +17,9 @@ import time
 
 from api_test import HERE, PASSWORD, Client, Failed, Run, check, step, wait
 
+with open(os.path.join(HERE, "..", "Cargo.toml")) as f:
+    # Security patches have a fourth number.
+    PATCH = next(l for l in f if l.startswith("version")).split('"')[1] + ".1"
 USER, SECRET = "me@example.org", "app password"
 
 
@@ -242,6 +245,20 @@ def versions(a):
     wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)
 
 
+def patches(a):
+    step("Let security patches install by themselves")
+    row = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halos")
+    check(row()["patch"] and row()["available"] == PATCH, f"the patch should be offered: {row()}")
+    check(any(PATCH in x["title"] for x in a.api("GET", "/overview")["alerts"]), "the bell should name the patch")
+    check(not a.api("GET", "/updates")["auto_patches"] and not row()["restart_at"], "nothing installs by itself at first")
+    a.api("PUT", "/updates/patches", {"on": True})
+    u = wait("the patch", lambda: (u := row())["restart_at"] and u, 10)
+    check(u["downloaded"] == PATCH and time.localtime(u["restart_at"]).tm_hour == 3, f"it should restart into it at night: {u}")
+    a.api("PUT", "/updates/patches", {"on": False})
+    a.api("POST", "/updates/halos/cancel")
+    check(not row()["restart_at"], "the restart is called off")
+
+
 def iommu(a):
     step("Turn the IOMMU off and on, now, later and not after all")
     get = lambda: {k: v for k, v in a.api("GET", "/iommu").items()}
@@ -285,11 +302,12 @@ def main():
                 subprocess.run(["openssl", "ec", "-in", secret, "-pubout", "-out", os.path.join(Feed.keys, k + ".pem")], check=True, capture_output=True)
             feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
             threading.Thread(target=feed.serve_forever, daemon=True).start()
-            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}", HALOS_KEYS_DIR=Feed.keys)
+            run = Run(SSL_CERT_FILE=file, HALOS_DEV_DIR=os.path.join(d, "halos"), HALOS_PRETEND_UPDATE=PATCH, HALOS_ENGINE_FEED=f"http://127.0.0.1:{feed.server_port}", HALOS_KEYS_DIR=Feed.keys)
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
             versions(a)
+            patches(a)
             ways_in(a, run.base, os.path.join(d, "halos"))
             iommu(a)
             address(a, run.base)

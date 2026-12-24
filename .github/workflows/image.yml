@@ -5,9 +5,23 @@ on:
     branches: [main]
     paths-ignore: ["**.md"]
   workflow_dispatch:
+  # From patch.yml: the system image is then a published one with Fedora's security fixes.
+  workflow_call:
+    inputs:
+      commit:
+        type: string
+        required: true
+      from:
+        description: The version it fixes
+        type: string
+        required: true
+      patch:
+        description: The version of the patch
+        type: string
+        required: true
 
 concurrency:
-  group: image-${{ github.ref }}
+  group: image-${{ inputs.patch && 'patch' || github.ref }}
   # A newer push waits, so steady work on main can't keep the test from ever finishing.
   cancel-in-progress: false
 
@@ -25,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb image/files/usr/libexec/halos/live-disk tests/vm/*.sh
       - run: python3 tests/installer/questions.py
@@ -44,6 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Free disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
@@ -61,10 +77,17 @@ jobs:
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
       - name: Build the system
-        run: sudo -E scripts/build.sh image
+        env:
+          FROM: ${{ inputs.from }}
+          PATCH: ${{ inputs.patch }}
+        run: |
+          if [ -n "$PATCH" ]; then sudo -E scripts/build.sh patch "ghcr.io/n4berius/halos:$FROM" "$PATCH"
+          else sudo -E scripts/build.sh image; fi
       - name: Build the USB image
         run: |
           sudo -E scripts/build.sh usb
+          echo "Of this image, a machine with the last release downloads:"
+          sudo scripts/download-size.sh docker://ghcr.io/n4berius/halos:edge oci:output/image:edge
           sudo chown -R "$USER" output
           # Published from output/image once the test has passed, so the storage can go.
           sudo podman system prune -af > /dev/null
@@ -108,6 +131,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
           sparse-checkout: |
             Cargo.toml
@@ -120,14 +144,18 @@ jobs:
       - name: Publish the system image
         env:
           TOKEN: ${{ github.token }}
+          PATCH: ${{ inputs.patch }}
         run: |
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
           # As it is, so that a machine installed from this USB image isn't offered it as an update.
           tags=("$version-${GITHUB_SHA::7}")
           [ "$GITHUB_REF" != refs/heads/main ] || tags+=(main)
+          # Each week's build has its own name, so that what was approved can't change.
+          [ -z "$PATCH" ] || tags=("$PATCH-$GITHUB_RUN_ID")
           for tag in "${tags[@]}"; do
             skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done
+          version="${PATCH:-$version}"
           echo "To release this build, its maker approves this in signing/approve.html:"
           signing/approval.py request image "$version" "$(skopeo inspect --format '{{.Digest}}' oci:image:edge)" | tee -a "$GITHUB_STEP_SUMMARY"
