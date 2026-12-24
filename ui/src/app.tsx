@@ -8,6 +8,7 @@ import { useTheme } from './theme'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, part } from './ui'
 import { Account } from './pages/account'
 import { Chat } from './pages/chat'
+import { Connect } from './pages/connect'
 import { Credentials } from './pages/credentials'
 import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
@@ -23,6 +24,7 @@ import { SystemPage } from './pages/system'
 
 interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
 const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Chat }
+const CONNECT: Page = { id: 'connect', name: 'Connect an app', icon: 'M9 7V3M15 7V3M6 7h12v4a6 6 0 01-12 0zM12 17v4', page: Connect }
 const ADMIN: Page[] = [
   { id: 'dashboard', name: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z', page: Dashboard },
   CHAT,
@@ -30,12 +32,13 @@ const ADMIN: Page[] = [
   { id: 'models', name: 'Models', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', page: ModelsPage },
   { id: 'storage', name: 'Storage', icon: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', page: Storage },
   { id: 'credentials', name: 'Credentials', icon: 'M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v4', page: Credentials },
+  CONNECT,
   { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
   { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
 ]
 // Not in the menu: it opens by itself.
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
-const USER: Page[] = [CHAT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
+const USER: Page[] = [CHAT, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
 
 const Logo = () => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><ellipse cx="42" cy="13" rx="15" ry="5.5" transform="rotate(-8 42 13)" stroke="var(--halo)" stroke-width="5.5" /></svg>
 export const Brand = () => <div class="brand"><Logo />halOS</div>

@@ -1,7 +1,7 @@
 import type { EngineDetail, EngineSummary, History, InstalledModel, Models } from '../api'
 import { Alerts } from '../app'
 import { CHARTS, Chart, historyOf } from '../charts'
-import { Progress, StartStop, use } from '../engine'
+import { Progress, StartStop, use, wakeTime } from '../engine'
 import { bytes, duration } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, Wait, left, part } from '../ui'
@@ -21,7 +21,7 @@ export function Dashboard() {
           <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and an API key.</p>
           <CopyLine text={location.origin + '/v1'} />
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
-          <a class="b" href="#/credentials/keys">Create an API key</a>
+          <a class="b" href="#/connect">Set up an app</a>
         </section>
       <Tally />
       <Chart def={CHARTS.engine[0]} data={metrics.data} />
@@ -39,12 +39,12 @@ function Status({ e }: { e: EngineSummary }) {
       <div class="r"><h2>{e.name}</h2><span class="mut">Version {e.version}</span><EngineChip e={e} /></div>
       <div>
         <div class="big">{e.model?.name}</div>
-        <p class="mut" style={{ marginTop: '6px' }}>{e.state === 'running' ? 'Ready to answer.' + (e.since ? ' Running for ' + duration(Date.now() / 1000 - e.since) + '.' : '') : e.state === 'stopped' ? 'Start it to chat or connect apps.' : ''}</p>
+        <p class="mut" style={{ marginTop: '6px' }}>{e.state === 'running' ? 'Ready to answer.' + (e.since ? ' Running for ' + duration(Date.now() / 1000 - e.since) + '.' : '') : e.state === 'asleep' ? `Asleep${e.since ? ' for ' + duration(Date.now() / 1000 - e.since) : ''}, so its memory is free. The next message or request wakes it, which takes ${wakeTime(e)}.` : e.state === 'stopped' ? 'Start it to chat or connect apps.' : ''}</p>
       </div>
       {e.model?.refusals_removed && <RemovedBanner />}
       <Progress e={e} />
       <div class="r">
-        {e.state === 'running' && <a class="b p" href="#/chat">Open chat</a>}
+        {(e.state === 'running' || e.state === 'asleep') && <a class="b p" href="#/chat">Open chat</a>}
         <StartStop e={e} primary />
         <a class="b" href={'#/engines/' + e.id}>Settings</a>
         {e.state === 'failed' && <a class="b" href={'#/engines/' + e.id + '/log'}>See the log</a>}

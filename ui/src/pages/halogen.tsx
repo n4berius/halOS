@@ -1,7 +1,7 @@
 // The engine page. Changes stay in a draft until "Restart and apply", also while you visit another page.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type Updates } from '../api'
-import { Progress, StartStop, restart, use } from '../engine'
+import { Progress, StartStop, restart, use, wakeTime } from '../engine'
 import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, Tabs, Toggle, Wait, part } from '../ui'
@@ -60,7 +60,7 @@ export function Halogen({ sub }: { sub: string[] }) {
   const loom = isLoom(data.model, models.data)
   const visible = data.settings.filter((s) => !s.only || s.only === (loom ? 'loom' : 'native'))
   const wrong = visible.filter((s) => invalid(s, config.values[s.key] ?? ''))
-  const live = ['running', 'starting', 'installing'].includes(now.state)
+  const live = ['running', 'starting', 'installing', 'asleep'].includes(now.state)
   const save = async () => {
     const r = await put<{ restarted: boolean }>(`/engines/${id}/config`, config)
     reset()
@@ -100,7 +100,7 @@ export function Halogen({ sub }: { sub: string[] }) {
       <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', 'GPU and NPU'], ['loom', 'Loom'], ['version', 'Version'], ['log', 'Log and container']]} />
 
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
-        model={<ModelRow detail={data} installed={models.data?.installed ?? []} />} />}
+        model={<><ModelRow detail={data} installed={models.data?.installed ?? []} /><Sleep e={data} keeps={config.values.HALOGEN_CACHE_DIR} has={data.settings.some((s) => s.key === 'HALOGEN_CACHE_DIR')} /></>} />}
       {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} changed={() => { reset(); reload() }} />}
       {tab === 'loom' && <Loom loom={loom} rows={rows(visible.filter((s) => s.only === 'loom'))} models={models.data} detail={data} />}
       {tab === 'version' && <UpdatesPanel only={data.id} />}
@@ -142,6 +142,25 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
         </select>
       </div>
       {detail.model.refusals_removed && <div style={{ paddingBottom: '14px' }}><RemovedBanner /></div>}
+    </section>
+  )
+}
+
+const TIMES: [number, string][] = [[0, 'Never'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [120, 'After 2 hours'], [240, 'After 4 hours'], [480, 'After 8 hours']]
+/** Not part of the draft: it is saved at once, and the engine goes on. */
+function Sleep({ e, keeps, has }: { e: EngineDetail; keeps: string | undefined; has: boolean }) {
+  const { data, reload } = useGet<{ minutes: number }>('/sleep')
+  if (!e.model || !data) return null
+  return (
+    <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Sleep when idle</h2>
+      <div class="set">
+        <div><b>Stop when nobody uses it</b><p class="mut sm">The engine gives its memory back, and the next message or request wakes it. Waking takes {wakeTime(e)}{e.load_seconds ? ', like the last start' : ''}. Apps wait that long for their first answer, and some give up sooner.</p>
+          {has && keeps !== '1' && data.minutes > 0 && <p class="sm">Turn on “Keep conversations over a restart” below, so a long chat goes on quickly after waking.</p>}</div>
+        <select class="in" aria-label="Sleep when idle" value={data.minutes} onChange={(x) => { const minutes = Number(x.currentTarget.value); put('/sleep', { minutes }).then(() => { say(minutes ? 'Saved' : 'The engine stays awake'); reload() }, (err) => { say(explain(err), true); reload() }) }}>
+          {!TIMES.some(([n]) => n === data.minutes) && <option value={data.minutes}>After {data.minutes} minutes</option>}
+          {TIMES.map(([n, t]) => <option key={n} value={n}>{t}</option>)}
+        </select>
+      </div>
     </section>
   )
 }
