@@ -16,7 +16,7 @@ version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
 # lately, and the groups differ from week to week. The fixed date keeps equal files in equal layers.
 split() { # image, name of the result
   rm -rf output/split; mkdir -p output/split
-  CHUNKAH_CONFIG_STR="$(podman inspect "$1")" SOURCE_DATE_EPOCH=1767225600 \
+  CHUNKAH_CONFIG_STR="$(podman image inspect "$1" --format '{{json .Config}}')" SOURCE_DATE_EPOCH=1767225600 \
     podman run --rm --security-opt label=disable --mount "type=image,source=$1,target=/chunkah" -v "$PWD/output/split:/out" \
       -e CHUNKAH_CONFIG_STR -e SOURCE_DATE_EPOCH "$CHUNKAH_IMAGE" build --max-layers 450 --output oci:/out/image
   podman rmi -f "$1" > /dev/null
