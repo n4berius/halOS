@@ -1,6 +1,6 @@
 # What's new
 
-## 0.0.12
+## 0.1.2
 
 - Gets the memory limits right on machines whose firmware keeps a large part of the memory for graphics, and warns about that setting.
 - A page in halOS's repository about other Strix Halo machines (docs/hardware.md), with a form to report how halOS runs on yours.
