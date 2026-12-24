@@ -30,6 +30,7 @@ mod models;
 mod network;
 mod newer;
 mod own;
+mod pool;
 mod recovery;
 mod shares;
 mod sounds;
@@ -151,6 +152,19 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/pool", get(pool::get).put(pool::set))
+        .route(
+            "/pool/join",
+            post(pool::start_joining).delete(pool::stop_joining),
+        )
+        .route("/pool/leave", post(pool::leave))
+        .route("/pool/allow", post(pool::allow))
+        .route("/pool/workers", post(pool::add))
+        .route(
+            "/pool/workers/{id}",
+            put(pool::move_worker).delete(pool::remove),
+        )
+        .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
@@ -349,6 +363,7 @@ async fn main() -> Result<()> {
         idle::load(&start);
         engines::first_look(&start);
         jobs::load(&start);
+        pool::load(&start);
         if let Err(e) = https::load(&start) {
             eprintln!("halosd: {e:#}");
         }
@@ -362,9 +377,12 @@ async fn main() -> Result<()> {
         let open = a.env.open();
         if !OPEN.swap(open, Ordering::Relaxed) && open {
             jobs::load(a);
+            pool::load(a);
             let _ = https::load(a);
         }
     });
+    pool::settle(&app).await;
+    tokio::spawn(pool::watch_workers(app.clone()));
     machine::load_history(&app);
     every(&app, Duration::from_secs(30 * 60), |a| {
         machine::save_history(a)

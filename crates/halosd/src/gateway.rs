@@ -13,10 +13,12 @@ use futures_util::stream::unfold;
 use serde_json::json;
 
 use crate::Shared;
-use crate::app::{Answer, App, Fail, lock, refuse};
+use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::auth::{Caller, api_caller};
+use crate::pool::link::FromLead;
+use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{engines, idle};
+use crate::{engines, idle, pool};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -278,9 +280,9 @@ fn too_many(f: &Fail) -> Response {
 
 /// What a request holds until its answer is over.
 struct Held {
-    /// Or the engine would fall asleep in the middle of it.
-    _inside: idle::Inside,
-    _turn: Turn,
+    _turn: Option<Turn>,
+    _inside: Option<idle::Inside>,
+    _going: Option<route::Going>,
 }
 
 /// How much a request says it sends.
@@ -296,6 +298,15 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
+    // The lead has already asked who it is, checked the limits, and counts the tokens.
+    if req.extensions().get::<FromLead>().is_some() {
+        let held = Held {
+            _turn: None,
+            _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
+            _going: None,
+        };
+        return here(app, None, req, held).await;
+    }
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
         return refuse(
@@ -308,6 +319,12 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     if who.key.is_none() && !req.method().is_safe() && !crate::from_own_page(req.headers()) {
         return Err(crate::not_own_page());
     }
+    if let Some(lead) = pool::works_for(&app) {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("This machine works for {lead}. Use the models there."),
+        );
+    }
     // Asking for the list of models uses none.
     let over = || crate::usage::used_up(&app, &who);
     if req.method() == Method::POST
@@ -315,13 +332,77 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         return Ok(used_up(&o));
     }
-    let held = Held {
-        _turn: match crate::usage::turn(&app, &who) {
-            Ok(turn) => turn,
-            Err(f) => return Ok(too_many(&f)),
-        },
-        _inside: idle::enter(&app, req.method(), req.uri().path()),
+    let turn = match crate::usage::turn(&app, &who) {
+        Ok(turn) => turn,
+        Err(f) => return Ok(too_many(&f)),
     };
+    let mut req = req;
+    let mut room = None;
+    if route::elsewhere(&app) {
+        if req.method() == Method::GET && req.uri().path() == "/v1/models" {
+            return Ok(Json(all_models(app).await?).into_response());
+        }
+        if req.method() == Method::POST && is_json(req.headers()) {
+            // Read whole, to see which model it asks for.
+            let (parts, body) = req.into_parts();
+            let (body, held_room) = match idle::whole(&app, body, length(&parts.headers)).await {
+                Ok(read) => read,
+                Err(refused) => return Ok(refused),
+            };
+            room = Some(held_room);
+            let mine = name_here(app.clone()).await?;
+            let to = route::choose(&app, &body, &mine);
+            req = Request::from_parts(parts, Body::from(body));
+            match to {
+                To::Here => {}
+                To::Off(name) => {
+                    return refuse(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!("{name}, which has this model, doesn't answer."),
+                    );
+                }
+                To::Worker(far) => return there(app, who, req, turn, *far).await,
+            }
+        }
+    }
+    let held = Held {
+        _turn: Some(turn),
+        _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
+        _going: None,
+    };
+    let answer = here(app, Some(who), req, held).await;
+    drop(room);
+    answer
+}
+
+/// What apps call the model on this machine, running or asleep.
+async fn name_here(app: Shared) -> Answer<String> {
+    blocking(move || {
+        let active = app.config().ok().and_then(|c| c.active);
+        let e = active.and_then(|id| app.engine(&id).ok());
+        Ok(e.map_or(String::new(), |e| engines::summary(&app, &e).model_name))
+    })
+    .await
+}
+
+async fn all_models(app: Shared) -> Answer<serde_json::Value> {
+    blocking(move || {
+        let name = app.config().ok().and_then(|c| c.active);
+        let e = name.and_then(|id| app.engine(&id).ok());
+        let mine = e.map(|e| engines::summary(&app, &e)).map(|s| s.model_name);
+        let list = match mine.filter(|n| !n.is_empty()) {
+            Some(n) => {
+                serde_json::json!({ "object": "list", "data": [{ "id": n, "object": "model" }] })
+            }
+            None => serde_json::Value::Null,
+        };
+        Ok(route::with_workers(&app, list))
+    })
+    .await
+}
+
+/// Answered by this machine's engine, which may have to wake first.
+async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     if !idle::must_wait(&app) {
         return forward(app, who, req, held).await;
     }
@@ -329,7 +410,9 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         return Ok(r);
     }
     // Whoever has no tokens left doesn't wake the engine either, whatever they ask for.
-    if let Some(o) = over()? {
+    if let Some(who) = &who
+        && let Some(o) = crate::usage::used_up(&app, who)?
+    {
         return Ok(used_up(&o));
     }
     // The start goes on while the request arrives.
@@ -358,14 +441,13 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     then.await
 }
 
-async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<Response> {
+async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "No engine is running. Start one in halOS first.",
         );
     };
-    let counts = req.method() == Method::POST;
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
@@ -374,7 +456,61 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
-    let asked = is_json(&parts.headers).then(|| Arc::new(Mutex::new(Prompt::default())));
+    let request = app.http.request(parts.method.clone(), to).headers(headers);
+    let counted = who.filter(|_| parts.method == Method::POST);
+    let sent = Sent {
+        app,
+        who: counted,
+        model,
+        name: e.name.clone(),
+        json: is_json(&parts.headers),
+    };
+    send(sent, request, body, held).await
+}
+
+/// Passed on to a worker, which answers it as its own.
+async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> Answer<Response> {
+    let (parts, body) = req.into_parts();
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let to = format!("{}{path}", far.base);
+    // The same care as for this machine: nothing outside the model API.
+    engine_address(1, path)?;
+    let request = far
+        .client
+        .request(parts.method.clone(), to)
+        .headers(passed_on(&parts.headers));
+    let sent = Sent {
+        app,
+        who: Some(who),
+        model: far.model,
+        name: far.name,
+        json: true,
+    };
+    let held = Held {
+        _turn: Some(turn),
+        _inside: None,
+        _going: Some(far.going),
+    };
+    send(sent, request, body, held).await
+}
+
+struct Sent {
+    app: Shared,
+    /// None: nothing is counted.
+    who: Option<Caller>,
+    model: Named,
+    /// Who should have answered, if it doesn't.
+    name: String,
+    json: bool,
+}
+
+async fn send(
+    sent: Sent,
+    request: reqwest::RequestBuilder,
+    body: Body,
+    held: Held,
+) -> Answer<Response> {
+    let asked = sent.json.then(|| Arc::new(Mutex::new(Prompt::default())));
     let seen = asked.clone();
     let body = body.into_data_stream().inspect(move |part| {
         if let (Some(seen), Ok(part)) = (&seen, part) {
@@ -382,10 +518,10 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         }
     });
     // From here on it counts, also if the client leaves before the engine answers.
-    let mut count = counts.then(|| Count {
-        app: app.clone(),
+    let mut count = sent.who.map(|who| Count {
+        app: sent.app.clone(),
         who,
-        model,
+        model: sent.model,
         head: vec![],
         tail: vec![],
         events: 0,
@@ -393,21 +529,15 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         was: Was::Sent,
     });
     let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
-    let sent = app
-        .http
-        .request(parts.method, to)
-        .headers(headers)
-        .body(reqwest::Body::wrap_stream(body))
-        .send()
-        .await;
-    let answer = match sent {
+    let answered = request.body(reqwest::Body::wrap_stream(body)).send().await;
+    let answer = match answered {
         Ok(a) => a,
         Err(err) => {
             set(Was::Refused);
-            eprintln!("halosd: {}: {err}", e.id);
+            eprintln!("halosd: {}: {err}", sent.name);
             return refuse(
                 StatusCode::BAD_GATEWAY,
-                format!("{} didn't answer. It may be restarting.", e.name),
+                format!("{} didn't answer. It may be restarting.", sent.name),
             );
         }
     };

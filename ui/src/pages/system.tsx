@@ -6,6 +6,7 @@ import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
+import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
 import { SignInPanel } from './signin'
@@ -26,6 +27,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
         {tab === 'general' && <>
           {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
           <PowerPanel />
+          <PoolPanel />
           <PowerOff />
         </>}
         {tab === 'updates' && <UpdatesPanel />}
