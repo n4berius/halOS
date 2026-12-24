@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::estimate::{default_value, estimate};
+use crate::estimate::{default_value, estimate_here};
 use crate::{Body, Shared, idle, models};
 
 /// What the watcher last saw of the container.
@@ -699,6 +699,18 @@ pub fn running_since(app: &App) -> Option<u64> {
     lock(&app.engine.live).since
 }
 
+/// The main model that is chosen, whether it runs or not.
+pub fn chosen(app: &App) -> Option<crate::usage::Named> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+    Some(crate::usage::Named {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        repo: m.repo.clone(),
+    })
+}
+
 /// The engine that answers requests, if one does.
 pub fn running(app: &App) -> Option<(Arc<Engine>, String)> {
     if lock(&app.engine.live).seen != Seen::Running {
@@ -911,7 +923,7 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     out["settings"] = json!(settings);
     out["modes"] = json!(modes);
     out["npu_models"] = json!(npu);
-    out["estimate"] = estimate(&e, m, &c, memory);
+    out["estimate"] = estimate_here(app, &e, m, &c);
     Ok(out)
 }
 
@@ -933,7 +945,7 @@ pub async fn estimate_route(
         let e = app.engine(&id).map_err(bad)?;
         let c = choice(&e, w).map_err(bad)?;
         let m = c.model.as_deref().and_then(|m| e.model(m).ok());
-        Ok(Json(estimate(&e, m, &c, app.memory_gib())))
+        Ok(Json(estimate_here(&app, &e, m, &c)))
     })
     .await
 }
@@ -1011,7 +1023,7 @@ pub async fn use_model(
         };
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        let est = estimate(&e, Some(m), &c, app.memory_gib());
+        let est = estimate_here(&app, &e, Some(m), &c);
         if m.format == Format::Native
             && let Some(fix) = est["fix"].as_object()
         {

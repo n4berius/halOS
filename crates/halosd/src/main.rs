@@ -7,6 +7,7 @@ mod autosave;
 mod backup;
 mod chats;
 mod copies;
+mod costs;
 mod dns;
 mod engines;
 mod estimate;
@@ -25,6 +26,7 @@ mod mail;
 mod models;
 mod network;
 mod newer;
+mod own;
 mod recovery;
 mod shares;
 mod speed;
@@ -98,13 +100,15 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/costs", get(costs::get).put(costs::set))
+        .route("/costs/prices", post(costs::read_again))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(
             "/users/{name}",
             put(auth::change_user).delete(auth::remove_user),
         )
         .route("/keys", get(auth::keys).post(auth::add_key))
-        .route("/keys/{id}", delete(auth::remove_key))
+        .route("/keys/{id}", put(auth::change_key).delete(auth::remove_key))
         .route("/chats", get(chats::all).delete(chats::remove_all))
         .route(
             "/chats/{id}",
@@ -346,9 +350,14 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(2), |a| {
         machine::sample(a);
+        own::sample(a);
         updates::note_power(a);
     });
     every(&app, Duration::from_secs(10 * 60), |a| health::look(a));
+    every(&app, Duration::from_secs(60 * 60), |a| {
+        std::thread::sleep(Duration::from_secs(90));
+        costs::due(a);
+    });
     every(&app, Duration::from_secs(5 * 60), |a| {
         // First, so that the network has time to come up.
         std::thread::sleep(Duration::from_secs(60));

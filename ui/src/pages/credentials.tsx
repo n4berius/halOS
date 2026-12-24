@@ -4,7 +4,7 @@ import { ago, tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { HuggingFace } from './huggingface'
-import { KeyTable, NewKey } from './keys'
+import { KeyTable, LimitFields, LimitUse, NewKey, fromForm, toForm } from './keys'
 
 export function Credentials({ sub }: { sub: string[] }) {
   const tab = ['users', 'keys', 'tokens', 'huggingface'].includes(sub[0]) ? sub[0] : 'users'
@@ -26,9 +26,9 @@ function Users() {
     <section class="pn c">
       <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
       <div class="tw"><table class="t cards">
-        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Sign-in</th><th scope="col">Tokens this month</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Sign-in</th><th scope="col">Tokens this month</th><th scope="col">Limit</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
         <tbody>{data.map((u) => (
-          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Sign-in">{[u.passkeys > 0 && 'Passkey', u.totp && 'Code'].filter(Boolean).join(', ') || 'Password'}</td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td><td data-l="Last sign-in">{ago(u.last_login)}</td>
+          <tr key={u.name}><th scope="row">{u.name}</th><td data-l="Role"><Chip kind={u.role === 'admin' ? 'in2' : ''}>{u.main ? 'Main admin' : u.role === 'admin' ? 'Admin' : 'User'}</Chip></td><td data-l="Sign-in">{[u.passkeys > 0 && 'Passkey', u.totp && 'Code'].filter(Boolean).join(', ') || 'Password'}</td><td data-l="Tokens this month">{tokens(u.tokens_month)}</td><td data-l="Limit"><LimitUse limit={u.limit} /></td><td data-l="Last sign-in">{ago(u.last_login)}</td>
             <td><div class="r nw"><button type="button" class="b" aria-label={'Change ' + u.name} onClick={() => setEdit(u)}>Change</button>{!u.main && (u.passkeys > 0 || u.totp) && <button type="button" class="b" aria-label={'Reset the sign-in of ' + u.name} onClick={() => unlock(u)}>Reset sign-in</button>}{!u.main && <button type="button" class="b d" aria-label={'Remove ' + u.name} onClick={() => remove(u)}>Remove</button>}</div></td></tr>
         ))}</tbody>
       </table></div>
@@ -40,11 +40,12 @@ function Users() {
 function UserForm({ user, close, saved }: { user: User | null; close: () => void; saved: () => void }) {
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
+  const [limit, setLimit] = useState(toForm(user?.limit))
   const [role, setRole] = useState<Role>(user?.role ?? 'user')
   return (
     <Dialog title={user ? 'Change ' + user.name : 'Add a user'} close={close}>
       <Form ok={user ? 'Save' : 'Add user'} busy="Saving" onCancel={close} run={async () => {
-        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && { password }), ...(role !== user.role && { role }) })
+        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && { password }), ...(role !== user.role && { role }), limit: fromForm(limit) })
         else await post('/users', { name: name.trim(), password, role })
         say(user ? 'Saved' : name.trim() + ' can sign in now')
         saved()
@@ -52,6 +53,7 @@ function UserForm({ user, close, saved }: { user: User | null; close: () => void
       }}>
         {!user && <Field label="Name" value={name} set={setName} placeholder="alex" focus />}
         <Field label={user ? 'New password' : 'Password'} type="password" value={password} set={setPassword} auto="new-password" min={8} required={!user} help={user ? 'Leave it empty to keep the current one.' : 'At least 8 characters. They can change it after they sign in.'} />
+        {user && <LimitFields form={limit} set={setLimit} help="For their chats and all their API keys together. Service tokens have limits of their own." />}
         {!user?.main && <label class="f">Role<select class="in" value={role} onChange={(e) => setRole(e.currentTarget.value as Role)}><option value="user">User</option><option value="admin">Admin</option></select></label>}
       </Form>
     </Dialog>

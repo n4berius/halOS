@@ -5,14 +5,15 @@ import { start } from '../engine'
 import { ago, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
+import { CostPage } from './costs'
 import { Tokens } from './usage'
 
 export function Reporting({ sub }: { sub: string[] }) {
-  const tab = ['engine', 'system', 'tokens', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
+  const tab = ['engine', 'system', 'tokens', 'costs', 'speed', 'prometheus'].includes(sub[0]) ? sub[0] : 'engine'
   return (
     <>
-      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['tokens', 'Tokens'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
-      {tab === 'tokens' ? <Tokens /> : tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
+      <Tabs base="/reporting" now={tab} label="Reporting sections" items={[['engine', 'Engine'], ['system', 'System'], ['tokens', 'Tokens'], ['costs', 'Costs'], ['speed', 'Speed test'], ['prometheus', 'Prometheus']]} />
+      {tab === 'tokens' ? <Tokens /> : tab === 'costs' ? <CostPage /> : tab === 'speed' ? <Speed /> : tab === 'prometheus' ? <Prometheus /> : <Charts which={tab as 'engine' | 'system'} />}
     </>
   )
 }

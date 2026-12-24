@@ -6,6 +6,9 @@
 - Has a page to connect an app, with settings to copy for Open WebUI, Claude Code, OpenCode, Continue, Cline and Zed, and a key made on the spot.
 - Draws the charts under Reporting as wide bars with a line for the highest values, without gaps. They go from live to the last 30 days.
 - Shows the new pages after an update. Until now a browser could keep the old ones until you pressed Ctrl+Shift+R. An open page now loads again by itself, and keeps the message you are writing.
+- Limits how many tokens an API key, a service token or a user may use: a day, a month, or once and for all. Under Credentials.
+- Shows what your tokens cost in electricity, next to what the same tokens would have cost from an online service. Set the price of a kWh and your currency under Reporting, Costs. halOS measures the power at the chip, and takes the public prices from openrouter.ai once a day. A model that isn't listed there gets the price of the one it is named after or made from, or of one of similar size, and you can set your own.
+- Shows in the memory bar how much halOS itself uses, with a list of its parts on the dashboard.
 
 ## 0.0.6
 

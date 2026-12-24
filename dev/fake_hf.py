@@ -369,6 +369,14 @@ class Handler(BaseHTTPRequestHandler):
         p = [unquote(x) for x in u.path.strip("/").split("/")]
         if p == ["_fake"]:
             return self.control()
+        if p == ["prices"]:  # as openrouter.ai has it
+            price = lambda i, o, c=None: {"prompt": f"{i / 1e6:.10f}", "completion": f"{o / 1e6:.10f}", **({"input_cache_read": f"{c / 1e6:.10f}"} if c else {})}
+            return self.send_json(200, {"data": [
+                {"id": "qwen/qwen4-35b-a3b", "hugging_face_id": "Qwen/Qwen4-35B-A3B", "pricing": price(0.02, 0.15, 0.002)},
+                {"id": "qwen/qwen4-35b-a3b:batch", "hugging_face_id": "Qwen/Qwen4-35B-A3B", "pricing": price(0.01, 0.07)},
+                {"id": "qwen/qwen3.8-27b", "hugging_face_id": "Qwen/Qwen3.8-27B", "pricing": price(0.2, 1.25)},
+                {"id": "qwen/qwen3.8-flash", "hugging_face_id": None, "pricing": price(0.15, 0.47)},
+                {"id": "nvidia/nemotron-3-super-120b-a12b", "hugging_face_id": "", "pricing": price(0.1, 0.4)}]})
         if p[0] == "gh":
             files = textiles()
             if p[-1] == "main":

@@ -519,6 +519,16 @@ pub fn sample(app: &App) {
         get("halogen:prompt_tokens_cached_total").unwrap_or(0.0),
         get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
     );
+    let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
+    let pretend = app
+        .env
+        .fake_memory
+        .map(|_| if working { 110.0 } else { 14.0 });
+    let watts = power::status().watts.or(pretend);
+    // After a longer gap nobody knows what it used meanwhile.
+    if let (Some(w), Some(s)) = (watts, s.filter(|s| *s < 15.0)) {
+        crate::usage::burn(app, w, s, working);
+    }
     let (cached, asked) = (prompt.0 - before.prompt.0, prompt.1 - before.prompt.1);
     let now_ = Metrics {
         t: now(),
@@ -527,7 +537,7 @@ pub fn sample(app: &App) {
         cpu_busy: (s.is_some() && cpu.1 > before.cpu.1)
             .then(|| (cpu.0 - before.cpu.0) / (cpu.1 - before.cpu.1) * 100.0),
         memory_used: memory_used(),
-        power_w: power::status().watts,
+        power_w: watts,
         temp_c: temperature(),
         disk_read: rate(disk, before.disk),
         net_rx: rate(net.0, before.net.0),
@@ -775,6 +785,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
+            "own": if admin { crate::own::parts(&app) } else { vec![] },
             "restarting": halos::update::restarting(),
             "version": env!("CARGO_PKG_VERSION"),
         })))

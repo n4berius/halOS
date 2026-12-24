@@ -2,7 +2,7 @@
 // POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
+import type { Costs, CostModel, CostSettings, Limit, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -37,13 +37,15 @@ const world = () => ({
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
-  users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60 }] as User[],
+  users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
+  costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, prices: {} } as CostSettings,
 })
 let w = world()
 
 const main = (c: Base): InstalledModel => ({ id: c.id, name: c.name, source: 'huggingface', update: null, updating: false, previous: null, repo: c.repo, size: c.download, engine: 'halogen', in_use: false, kind: 'main', format: c.format, tags: c.tags, refusals_removed: false, accepted: null })
+const used = (l: Limit | null | undefined, n: number): UsedLimit | null => (l ? { ...l, used: n, resets: l.every === 'total' ? null : now() + (l.every === 'day' ? 5 * 3600 : 8 * 86400) } : null)
 function scene(name: string) {
   w = world()
   w.scene = name
@@ -64,10 +66,13 @@ function scene(name: string) {
     { id: 'j4', kind: 'model', title: 'Turn speech into text', state: 'failed', done: 0.4 * GB, total: 1.4 * GB, rate: 0, message: 'The connection to Hugging Face was lost.', model: 'npu-asr', updated: now() - 9999 },
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
-  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, passkeys: 0, totp: true })
-  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0 })
+  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
+  Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ tokens: 2e6, every: 'month' }, 410000) })
+  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
+  w.keys[0].limit = used({ tokens: 200000, every: 'day' }, 143200)
+  w.keys[2].limit = used({ tokens: 1e6, every: 'month' }, 1e6)
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
   if (name === 'failed') Object.assign(w.engine, { state: 'failed', since: null, message: 'The model needs more memory than this machine has free. Lower "Memory for conversations" and try again.' })
 }
@@ -85,7 +90,7 @@ function estimate(c: Config): Estimate {
   const verdict = used > total ? 'too_big' : free < 4 ? 'tight' : 'fits'
   return {
     total_gib: total, used_gib: used, verdict,
-    segments: [['Model', m.gib], ['Conversations', pool], ['Working memory', loom ? 0 : 12.4], ['NPU models', npu], ['System reserve', reserve], ['Free', free]].map(([name, gib]) => ({ name: name as string, gib: gib as number })),
+    segments: [['Model', m.gib], ['Conversations', pool], ['Working memory', loom ? 0 : 12.4], ['NPU models', npu], ['halOS', 0.067], ['System reserve', reserve - 0.067], ['Free', free]].map(([name, gib]) => ({ name: name as string, gib: gib as number })),
     text: verdict === 'fits' ? 'This leaves enough room for the system.' : 'This would not leave enough room for the system. halOS can lower the memory for conversations until it fits.',
     fix: verdict === 'fits' ? null : { HALOGEN_KV_POOL_POSITIONS: '262144' },
   }
@@ -127,7 +132,7 @@ const summary = () => {
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
   const idle = Math.sin(t / 700) > 0.7
-  return { t, gpu_busy: s(60, 38, 1), npu_busy: s(12, 14, 2), cpu_busy: s(14, 9, 3), memory_used: s(96, 3, 9) * 2 ** 30, power_w: s(78, 30, 1), temp_c: s(66, 9, 4), disk_read: s(0.4e9, 0.9e9, 2), net_rx: s(40e6, 38e6, 2), net_tx: s(9e6, 9e6, 3), decode_tps: idle || empty ? null : s(88, 20, 1), prefill_tps: idle || empty ? null : s(1650, 300, 2), requests: empty ? null : Math.round(s(1.6, 2, 2)), queued: empty ? null : Math.round(s(0, 1.2, 2)), pool_used: empty ? null : s(46, 24, 5), cache_hit: idle || empty ? null : s(86, 9, 3) }
+  return { t, gpu_busy: s(60, 38, 1), npu_busy: s(12, 14, 2), cpu_busy: s(14, 9, 3), memory_used: s(96, 3, 9) * 2 ** 30, power_w: s(78, 30, 1), temp_c: s(66, 9, 4), disk_read: s(0.4e9, 0.9e9, 2), net_rx: s(40e6, 38e6, 2), net_tx: s(9e6, 9e6, 3), decode_tps: empty ? null : idle ? 0 : s(88, 20, 1), prefill_tps: empty ? null : idle ? 0 : s(1650, 300, 2), requests: empty ? null : Math.round(s(1.6, 2, 2)), queued: empty ? null : Math.round(s(0, 1.2, 2)), pool_used: empty ? null : s(46, 24, 5), cache_hit: idle || empty ? null : s(86, 9, 3) }
 }
 const disk = () => ({ total: 2000 * GB, free: 2000 * GB - 24 * GB - w.installed.reduce((a, m) => a + m.size, 0), cache: 0, models: w.installed.reduce((a, m) => a + m.size, 0) })
 
@@ -149,19 +154,20 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], now: null, restarting: false, version: '0.1.0',
+    engines: [summary()], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
     alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
-    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0 }
+    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, limit: used(b.limit, 0) }
     w.keys.push(key)
     return { secret: 'hal_SAMPLEnotarealkey0123456789abcdef', key }
   }
   let m: RegExpMatchArray | null
+  if (admin && (m = r.match(/^PUT \/keys\/(.+)$/))) { const k = w.keys.find((k) => k.id === m![1])!; k.limit = used(b.limit, k.limit?.used ?? 0); return {} }
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
-  if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212 }
+  if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
   if (r === 'GET /sleep') return { minutes: w.sleep }
@@ -173,6 +179,27 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     const sum = (f: 'input' | 'output' | 'requests') => rows.filter((x) => x.kind !== 'key').reduce((n, x) => n + x[f], 0)
     return { since: now() - 40 * 86400, total: { input: sum('input'), output: sum('output'), requests: sum('requests') }, rows }
   }
+
+  if (r === 'GET /costs') {
+    const range = q.get('range'), days = range === '7d' ? 7 : 30, part = { '7d': 0.2, '30d': 0.6 }[range!] ?? 1
+    const none = w.scene === 'first' || w.scene === 'empty'
+    const model = (id: string, name: string, repo: string, n: number, price: CostModel['price']): CostModel => ({ id, name, repo, input: Math.round(n * 0.88 * part), cached: Math.round(n * 0.5 * part), output: Math.round(n * 0.12 * part), requests: Math.round((n * part) / 4200), price: w.costs.prices[id] ? { price: w.costs.prices[id], like: '', how: 'yours' } : price })
+    const models = none ? [] : [
+      model('qwen38-flash-next', 'Qwen3.8-Flash-Next', 'peonist-ai/sample', 61e6, { price: { input: 0.15, output: 0.47 }, like: 'qwen/qwen3.8-flash', how: 'name' }),
+      model('qwen4-35b-ht4', 'Qwen4-35B-A3B (4-bit)', 'peonist-ai/sample', 22e6, { price: { input: 0.02, output: 0.15 }, like: 'qwen/qwen4-35b-a3b', how: 'same' }),
+      model('nemochonk', 'NemoChonk Nano 95B-A7B', 'Quat3rnion/nemochonk', 9e6, { price: { input: 0.12, output: 0.5 }, like: 'openai/gpt-oss-120b', how: 'size' }),
+      model('helpers', 'NPU models', '', 3e6, null),
+    ]
+    const today = Math.floor(now() / 86400)
+    return {
+      settings: w.costs, since: now() - 40 * 86400, models, power_since: none ? null : now() - 40 * 86400, sensor: true,
+      energy: none ? { busy_wh: 0, busy_s: 0, idle_wh: 0, idle_s: 0 } : { busy_wh: 7200 * part, busy_s: 230000 * part, idle_wh: 9800 * part, idle_s: 2600000 * part },
+      days: Array.from({ length: days }, (_, i) => { const k = none ? 0 : Math.max(0, 1 + Math.sin(i * 1.7)) / 45; return { day: today - days + 1 + i, energy: { busy_wh: 7200 * k, busy_s: 230000 * k, idle_wh: none ? 0 : 280, idle_s: none ? 0 : 74000 }, models: { 'qwen38-flash-next': { input: 53e6 * k, output: 7e6 * k, cached: 30e6 * k } } } }),
+      list: { at: now() - 4 * 3600, models: 312, error: '' },
+    } satisfies Costs
+  }
+  if (r === 'PUT /costs') { w.costs = b as unknown as CostSettings; return {} }
+  if (r === 'POST /costs/prices') return {}
 
   if ((m = r.match(/^POST \/alerts\/(.+)\/dismiss$/))) { w.dismissed.push(m[1]); return {} }
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
@@ -202,8 +229,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /users') return w.users
   if (r === 'GET /me/factors') return { passkeys: [], https: null, totp: false, recovery_left: 0 }
-  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, passkeys: 0, totp: false }); return {} }
-  if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else if (b.role) w.users.find((u) => u.name === m![2])!.role = b.role; return {} }
+  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, limit: null, passkeys: 0, totp: false }); return {} }
+  if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else { const u = w.users.find((u) => u.name === m![2])!; if (b.role) u.role = b.role; if ('limit' in b) u.limit = used(b.limit, u.tokens_month) } return {} }
   if (r === 'GET /chats') return w.chats.map(({ messages: _, ...c }: any) => c)
   if (r === 'DELETE /chats') { w.chats = []; return {} }
   if ((m = r.match(/^(GET|PUT|DELETE) \/chats\/(.+)$/))) {

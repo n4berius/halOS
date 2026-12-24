@@ -1,16 +1,16 @@
 // My access: all that a person without admin rights sees besides the chat.
 import { useState } from 'preact/hooks'
-import type { Key } from '../api'
+import type { Key, UsedLimit } from '../api'
 import { plain, tokens } from '../format'
 import { theEngine, useGet, useStore } from '../store'
 import { CopyLine, EngineChip, Wait } from '../ui'
 import { Account } from './account'
-import { KeyTable, NewKey } from './keys'
+import { KeyTable, LimitUse, NewKey } from './keys'
 import { SignInPanel } from './signin'
 
 export function MyAccess() {
   const { overview } = useStore()
-  const usage = useGet<{ tokens_month: number; requests_month: number }>('/usage/me', '', 30000)
+  const usage = useGet<{ tokens_month: number; requests_month: number; limit: UsedLimit | null }>('/usage/me', '', 30000)
   const keys = useGet<Key[]>('/keys')
   const [adding, setAdding] = useState(false)
   const e = theEngine(overview)
@@ -26,7 +26,7 @@ export function MyAccess() {
         </section>
         <section class="pn c">
           <h2>Your use this month</h2>
-          {usage.data ? <><div class="big">{tokens(usage.data.tokens_month)} tokens</div><p class="mut">From {plain(usage.data.requests_month, 'request')}. A token is about three quarters of a word.</p></> : <p class={usage.error ? 'err' : 'mut'}>{usage.error || 'Loading'}</p>}
+          {usage.data ? <><div class="big">{tokens(usage.data.tokens_month)} tokens</div><p class="mut">From {plain(usage.data.requests_month, 'request')}. A token is about three quarters of a word.</p>{usage.data.limit && <LimitUse limit={usage.data.limit} />}</> : <p class={usage.error ? 'err' : 'mut'}>{usage.error || 'Loading'}</p>}
         </section>
       </div>
       {keys.data ? (
