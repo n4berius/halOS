@@ -163,5 +163,18 @@ jobs:
             skopeo copy --preserve-digests oci:image:edge "docker://ghcr.io/n4berius/halos:$tag"
           done
           version="${PATCH:-$version}"
+          digest="$(skopeo inspect --format '{{.Digest}}' oci:image:edge)"
           echo "To release this build, its maker approves this in signing/approve.html:"
-          signing/approval.py request image "$version" "$(skopeo inspect --format '{{.Digest}}' oci:image:edge)" | tee -a "$GITHUB_STEP_SUMMARY"
+          signing/approval.py request image "$version" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir record
+          echo "$digest" > record/digest
+          echo "${tags[0]}" > record/tag
+      # For the Release workflow: the image that this run tested and published, whatever its tag
+      # names later.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest
+          path: record
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14

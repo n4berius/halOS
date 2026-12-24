@@ -66,6 +66,19 @@ jobs:
             gh api "repos/$GH_REPO/actions/runs/$RUN" > run.json
             last="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
             skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+            # The image that the run tested and published is the one it wrote down. Its tag must
+            # still name that image: if it names another by now, something is wrong, and nothing
+            # is released.
+            built() {
+              rm -rf record
+              gh run download "$RUN" -n image-digest -D record \
+                || { echo "Run $RUN didn't write down which image it published. Start the Image workflow again, and release that run."; exit 1; }
+              digest="$(cat record/digest)"
+              [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Run $RUN wrote down no image."; exit 1; }
+              [ "$(cat record/tag)" = "$1" ] || { echo "Run $RUN published $(cat record/tag), not $1."; exit 1; }
+              now="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$1")"
+              [ "$now" = "$digest" ] || { echo "The tag $1 names $now now, but run $RUN published $digest."; exit 1; }
+            }
             if jq -e '.path == ".github/workflows/patch.yml"' run.json > /dev/null; then
               jq -e '.conclusion == "success" and .head_branch == "main" and .head_repository.full_name == .repository.full_name' run.json > /dev/null \
                 || { echo "That Patch run didn't pass, or wasn't on main."; exit 1; }
@@ -78,7 +91,7 @@ jobs:
               commit="$(about commit)" version="$(about version)" fixes="$(about from)"
               [[ "$commit $version" =~ ^[0-9a-f]{40}\ [0-9]+(\.[0-9]+){3}$ ]] || { echo "The patch doesn't say what it is."; exit 1; }
               [ "$last" = "v$fixes" ] || { echo "It is for $fixes, but the newest version is $last."; exit 1; }
-              digest="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$version-$RUN")"
+              built "$version-$RUN"
               {
                 echo "# Security patch $version"
                 echo
@@ -97,7 +110,7 @@ jobs:
               gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$commit" -H 'Accept: application/vnd.github.raw' > built.md
               version="$(sed -n 's/^version = "\(.*\)"/\1/p' built.toml)"
               [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Cargo.toml has no version."; exit 1; }
-              digest="$(skopeo inspect --format '{{.Digest}}' "docker://ghcr.io/n4berius/halos:$version-${commit::7}")"
+              built "$version-${commit::7}"
               {
                 echo "# halOS $version"
                 echo
