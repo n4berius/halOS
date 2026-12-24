@@ -548,6 +548,10 @@ import { checked } from './path'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
+// halosd changes something for a signed-in browser only when the request has this header: pages of
+// other sites can't send it. Everything but GET needs it, under /api and, with the cookie, under /v1.
+export const OWN = { 'x-halos': '1' }
+
 }
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   // A path that could lead elsewhere is never asked for. It counts as a place halOS doesn't have.
@@ -555,7 +559,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   try { to = checked(path) } catch (e) { throw new ApiError(404, (e as Error).message) }
   const r = await fetch('/api' + to, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: body === undefined ? OWN : { ...OWN, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(() => { throw new ApiError(0, 'This page can’t reach halOS right now. Check that the machine is on.') })
   const data = await r.json().catch(() => ({}))

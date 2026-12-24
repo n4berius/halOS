@@ -34,11 +34,13 @@ class Client:
 
     def __init__(self, base):
         self.base = base
+        # halosd changes something for a signed-in browser only with this header, which its page sends.
+        self.own = {"X-Halos": "1"}
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
 
     def raw(self, method, path, body=None, headers=None, timeout=60):
         data = None if body is None else json.dumps(body).encode()
-        r = urllib.request.Request(self.base + path, data, {**({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
+        r = urllib.request.Request(self.base + path, data, {**self.own, **({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
         try:
             return self.open(r, timeout=timeout)
         except urllib.error.HTTPError as e:

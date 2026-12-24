@@ -291,6 +291,11 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             "This key is only for metrics. Make one for models.",
         );
     }
+    // The browser's sign-in counts only from halOS's own page, as for the rest of halOS. An app
+    // with a key is no page.
+    if who.key.is_none() && !req.method().is_safe() && !crate::from_own_page(req.headers()) {
+        return Err(crate::not_own_page());
+    }
     // Asking for the list of models uses none.
     let over = || crate::usage::allowed(&app, &who).err();
     if req.method() == Method::POST

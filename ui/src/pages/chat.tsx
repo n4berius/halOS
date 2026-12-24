@@ -1,6 +1,6 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
-import { api, get, type EngineSummary, type Models, type SavedChat } from '../api'
+import { api, get, OWN, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use, wakeTime } from '../engine'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
@@ -80,7 +80,7 @@ async function answer(model: string, earlier = NONE) {
   const abort = (talk.abort = new AbortController())
   redraw()
   try {
-    const r = await fetch('/v1/chat/completions', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) })
+    const r = await fetch('/v1/chat/completions', { method: 'POST', signal: abort.signal, headers: { ...OWN, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) })
     if (r.status === 401) signedOut()
     if (!r.ok || !r.body) throw new Error(words((await r.json().catch(() => ({}))).error) || 'The engine did not answer (' + r.status + ').')
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()

@@ -78,7 +78,7 @@ on_display() {
   wait_off 180 "$1"
 }
 web() { # path, JSON to send, method
-  curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' \
+  curl -sf -m 20 -b "$out/cookies" -c "$out/cookies" -H 'Content-Type: application/json' -H 'x-halos: 1' \
     "http://127.0.0.1:18080/api/$1" ${2:+-d "$2"} ${3:+-X "$3"}
 }
 answers() { # name of the serial log
