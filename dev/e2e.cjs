@@ -254,6 +254,7 @@ async function main() {
       await page.getByRole('textbox', { name: 'What sound?' }).fill('Rain on a tin roof')
       await page.getByRole('button', { name: 'Make sound' }).click()
       await visible(page.getByRole('link', { name: 'Save' }), 60)
+      await shot('sounds')
       // The chat model is still the one that answers.
       await at.tab(page, 'Chat').click()
       check(await at.message(page).isEnabled(), 'Chat stopped working')

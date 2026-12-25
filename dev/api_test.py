@@ -169,7 +169,7 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -178,7 +178,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
     POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
@@ -966,6 +966,31 @@ class Test:
         check(all(found[t]["result"] == "works" for t in ("Chat", "Sleep and wake", "Music and sounds", "Back as before")), f"with sound: {found}")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
         check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
+        step("The audio extra: its terms first, then sounds beside the chat model")
+        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"]}
+        song, effect = extra()["Music"], extra()["Sound effects"]
+        check(song["state"] == effect["state"] == "available" and song["terms"] and not effect["terms"], f"audio: {extra()}")
+        ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
+        check(a.raw("POST", "/v1/audio/speech", ask).status == 404, "a model that isn't downloaded")
+        a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
+        a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
+        for m in (song, effect):
+            self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
+        check(all(m["state"] == "installed" for m in extra().values()), f"audio: {extra()}")
+        check(len(a.api("GET", "/overview")["audio"]) == 2, "the overview")
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", ask)
+        sound = r.read()
+        check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
+        check(asked() == count + 1, "the request was not counted")
+        check(a.raw("POST", "/v1/audio/speech", {**ask, "options": {"abc_file": "/etc/passwd"}}).status == 400, "only known options")
+        check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        check(a.api("GET", "/self-test")["swap_for_sound"] is None, "nothing has to be swapped")
+        found = self.self_test(sleep=False, sound=False)
+        check(found["Music and sounds"]["result"] == "works" and "beside" in found["Music and sounds"]["text"], f"beside: {found}")
+        for m in (song, effect):
+            a.api("DELETE", f"/audio/{m['id']}")
+        check(all(m["state"] == "available" for m in extra().values()), f"deleted: {extra()}")
         step("A newer version of a model: offered only when its files changed, and back again")
         row = lambda: next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         look = lambda **o: (self.fake(**o), a.api("POST", "/models/check"), row())[2]

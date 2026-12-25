@@ -10,6 +10,7 @@
 - When the model is busy, higher presets go first. Each step up is worth a minute of waiting, so nobody waits forever. It can be turned off under Credentials, Limits.
 - Music & sounds is a section of the Chat page now, and no longer has a place of its own in the menu. Old links to it still work.
 - Gets ready for Hy4.1-Flash as a Loom package: halOS counts only what it holds in memory (about 91 GiB for the model), not the 118 GiB of tables it reads off the drive, and lists its versions together. Its maker has not published the model yet. Not tried on real hardware.
+- Music and sound effects work again, as an extra that is off until you use it. It runs on a second engine, [audio.cpp](https://github.com/0xShug0/audio.cpp), beside your chat model, so chat goes on. Download ACE Music V1 Flash (6.8 GB) or MOSS SoundEffect v2.0 (4.0 GB) under Chat, Music & sounds; apps ask at `/v1/audio/speech`. A song needs about 20 GB of memory while it is made. Not yet tried on real hardware.
 
 ## 0.1.0
 

@@ -475,6 +475,26 @@ async fn produce(app: &Shared, m: &Model, request: Value) -> Answer<Bytes> {
     Ok(body)
 }
 
+/// The model to try the sound maker with: an effect is quicker to make than a song.
+pub fn to_try(app: &App) -> Option<Model> {
+    let e = audio::engine();
+    let mut all = downloaded(app, &e);
+    all.sort_by_key(|m| is_music(m));
+    all.first().map(|m| (*m).clone())
+}
+
+/// A short sound, for the self-test. It counts for nobody.
+pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
+    let options = if is_music(m) {
+        json!({ "duration_sec": 10, "lyrics": "[Instrumental]" })
+    } else {
+        json!({ "duration_sec": 2 })
+    };
+    let request = json!({ "model": m.id, "input": "rain on a tin roof",
+                          "response_format": "wav", "options": options });
+    produce(app, m, request).await.map_err(|f| f.1)
+}
+
 /// Makes the sound and counts that it was made.
 async fn counted(app: Shared, who: Caller, m: Model, request: Value) -> Answer<Bytes> {
     let sound = produce(&app, &m, request).await?;
