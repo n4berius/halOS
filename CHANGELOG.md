@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.1
+
+- Lead and worker machines, for advanced use and off until you turn it on under System: one halOS leads others, which run their models for it, and apps keep using one address. Pair them with a one-time code. Every prompt and reply passes through the lead, which can cost a little bandwidth. Not yet tried on two real machines.
+
 ## 0.1.0
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
