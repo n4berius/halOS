@@ -71,6 +71,26 @@ function scene(name: string) {
   w.image = true
   const m = name === 'loom' ? CATALOG[3] : CATALOG[0]
   w.config = { model: m.id, values: { HALOGEN_KV_SLOTS: '2' }, extra: { HALOGEN_KEEPALIVE_TIMEOUT: '300' }, mode: 'both', npu_models: ['npu-embed'] }
+  if (name === 'full') {
+    const one = (name: string, repo: string, gb: number, more: Partial<InstalledModel> = {}): InstalledModel => ({ id: repo + name, name, source: 'huggingface', update: null, updating: false, previous: null, repo, size: gb * GB, engine: 'halogen', in_use: false, kind: 'main', family: family(name + repo), format: 'native', tags: [], refusals_removed: false, accepted: null, makes: null, ...more })
+    const npu = (name: string, gb: number, in_use: boolean) => one(name, 'peonist-ai/' + name, gb, { kind: 'npu', family: '', in_use })
+    w.installed = [
+      one('Qwen3.8-Flash-Next', 'peonist-ai/halogen-qwen3.8-flash-next', 113, { id: w.config.model ?? CATALOG[0].id }),
+      one('Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen3.8-Flash-Next-HGN', 113),
+      one('Qwen3.8-Flash-Next-heretic', 'Quat3rnion/Qwen3.8-Flash-Next-heretic', 108, { refusals_removed: true, accepted: { by: 'halos_admin', at: now() - 86400 } }),
+      one('Qwen4-35B-A3B (4-bit)', 'peonist-ai/halogen-qwen4-35b-a3b-ht4', 37.5, { update: { download: 2 * GB, changes: '' } }),
+      one('Qwen4-35B-A3B (5-bit)', 'peonist-ai/halogen-qwen4-35b-a3b-ht5', 42.2),
+      one('Qwen4-35B-A3B GGUF (Q4_K_M)', 'unsloth/Qwen4-35B-A3B-GGUF', 22.1, { engine: 'llama', previous: 21.8 * GB }),
+      one('NemoChonk', 'johnlockejrr/NemoChonk-Loom', 71, { format: 'loom' }),
+      one('gpt-oss 20B', 'ggml-org/gpt-oss-20b-GGUF', 12.1, { engine: 'llama' }),
+      one('Gemma 4 E4B', 'ggml-org/gemma-4-E4B-it-GGUF', 5.4, { engine: 'llama' }),
+      one('ACE Music v1 Flash', 'wenis/ace-music-v1-flash', 9.8, { format: 'loom', makes: 'Music' }),
+      one('MOSS SoundEffect', 'wenis/moss-soundeffect', 6.3, { format: 'loom', makes: 'Sound effects' }),
+      npu('Qwen3-Embedding-0.6B', 0.7, true), npu('Qwen3-Reranker-0.6B', 0.7, true), npu('Qwen3Guard-Gen-0.6B', 0.8, false), npu('Qwen3-ASR-0.6B', 0.9, true),
+      one('my-old-model.gguf', '', 8.1, { source: 'local', engine: null, family: '' }),
+    ]
+    w.config.npu_models = w.installed.filter((m) => m.in_use).map((m) => m.id)
+  }
   w.engine = { ...w.engine, state: 'running', since: now() - 11000 }
   w.jobs = [
     { id: 'j1', kind: 'model', title: 'Qwen3.8-27B', state: 'running', done: 4.1 * GB, total: 13.7 * GB, rate: 62e6, message: '', model: 'qwen38-27b', updated: now() },

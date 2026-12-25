@@ -162,6 +162,21 @@ input[type="file"].in { padding: 8px; }
 .t .group th { padding: 22px 0 8px; font-size: 16px; }
 .t thead + tbody .group th { padding-top: 14px; }
 .t.num td { font-variant-numeric: tabular-nums; }
+/* Downloaded models: one short row each, versions of one model indented under its name. */
+.ml { list-style: none; margin: 0; padding: 0; }
+.mr { display: grid; grid-template-columns: minmax(0, 1fr) 90px 260px; gap: 4px 16px; align-items: center; padding: 10px 12px; border-top: 1px solid var(--ln); }
+.mr.on { background: var(--acs); border-radius: var(--radius-s); }
+.mr-size { text-align: right; font-variant-numeric: tabular-nums; }
+.mr-do { justify-content: flex-end; }
+.mr-warn, .mr-more { grid-column: 1 / -1; }
+.mr-warn { color: var(--er); font-size: 14px; }
+.tags { gap: 4px 8px; }
+.fam > .r { padding: 10px 12px 6px; border-top: 1px solid var(--ln); gap: 10px; }
+.fam .ml { margin-left: 12px; border-left: 3px solid var(--ln); }
+@media (max-width: 640px) {
+  .mr { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 4px; }
+  .mr-do { grid-column: 1 / -1; justify-content: flex-start; }
+}
 .sort { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
 .sort:hover, [aria-sort$=ending] .sort { color: var(--ink); }
 .sort span { width: 12px; font-size: 10px; }
