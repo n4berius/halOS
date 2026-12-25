@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Stand-in for lsblk where halOS looks for USB drives: each folder in $FAKE_USB, named
+format_label, is one. Everything else goes to the real one."""
+import json
+import os
+import sys
+
+if "UUID" not in " ".join(sys.argv) or "FAKE_USB" not in os.environ:
+    os.execv("/usr/bin/lsblk", ["lsblk", *sys.argv[1:]])
+disks = []
+root = os.environ["FAKE_USB"]
+for name in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+    fs, _, label = name.partition("_")
+    disks.append({"type": "disk", "tran": "usb", "path": os.path.join(root, name), "size": 64_000_000_000,
+                  "model": "Pretend stick", "fstype": fs, "label": label, "uuid": label + "-1234", "mountpoints": [None]})
+print(json.dumps({"blockdevices": disks}))

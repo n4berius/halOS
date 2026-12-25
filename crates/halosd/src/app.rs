@@ -86,6 +86,8 @@ pub struct Env {
     pub github_raw: String,
     /// The list of public prices. See costs.rs.
     pub prices: String,
+    /// The exchange rates. See costs.rs.
+    pub rates: String,
     /// Pretend to be a Strix Halo with this much memory.
     pub fake_memory: Option<u64>,
     /// The Hugging Face stand-in has small files with other hashes: read them from there.
@@ -127,6 +129,7 @@ impl Env {
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
             prices: var("HALOS_PRICES").unwrap_or(crate::costs::LIST.into()),
+            rates: var("HALOS_RATES").unwrap_or(crate::costs::RATES.into()),
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             fake_live: var("HALOS_FAKE_LIVE").is_some(),
@@ -171,6 +174,7 @@ pub struct App {
     pub updates: updates::Updates,
     pub programs: loom::Programs,
     pub shares: crate::shares::Shares,
+    pub ejected: crate::usb::Ejected,
     pub newer: crate::newer::Newer,
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
@@ -213,6 +217,7 @@ impl App {
             updates: Default::default(),
             programs: Default::default(),
             shares: Default::default(),
+            ejected: Default::default(),
             newer: Default::default(),
             recovery: Default::default(),
             live: Default::default(),

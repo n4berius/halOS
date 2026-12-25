@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 
 use crate::config::Choice;
-use crate::engine::{CACHE, Engine, Format, Model};
+use crate::engine::{CACHE, Engine, Format, Model, is_plain_word};
 use crate::model::cache_dir;
 use crate::system::MODELS;
 
@@ -135,6 +135,7 @@ pub fn quadlet(
     engine: &Engine,
     model: Option<&Model>,
     choice: &Choice,
+    env: &BTreeMap<String, String>,
     env_path: &str,
 ) -> Result<String> {
     let mut u = String::new();
@@ -192,8 +193,19 @@ pub fn quadlet(
         let dir = cache_dir(Path::new(MODELS), &engine.id);
         writeln!(u, "Volume={}:{CACHE}:rw,z", dir.display())?;
     }
-    if !engine.command.is_empty() {
-        writeln!(u, "Exec={}", engine.command.join(" "))?;
+    let mut command = engine.command.clone();
+    for (name, flag) in &engine.arguments {
+        if let Some(v) = env.get(name) {
+            // The user's own text could end up here, and systemd reads some signs as its own.
+            ensure!(
+                is_plain_word(v),
+                "{name} can't have spaces, quotes, $, % or \\"
+            );
+            command.extend([flag.clone(), v.clone()]);
+        }
+    }
+    if !command.is_empty() {
+        writeln!(u, "Exec={}", command.join(" "))?;
     }
     write!(
         u,
@@ -297,12 +309,43 @@ mod tests {
     }
 
     #[test]
+    fn settings_become_arguments_where_an_engine_takes_no_variables() {
+        let e = Engine::parse(include_str!("../../../engines/tessera.json")).unwrap();
+        let m = e.model("gemma-4-e4b-tessera").unwrap();
+        let mut c = choice(&m.id, &[("ARG_KV", "on")]);
+        let env = variables(&e, Some(m), &c, "k", 128).unwrap();
+        let u = quadlet(&e, Some(m), &c, &env, "/e").unwrap();
+        for want in [
+            "Exec=serve --host 0.0.0.0 --port 8736 ",
+            "--model /models/gemma-4-e4b-tessera",
+            "--served-model-name gemma-4-e4b",
+            "--manifest bit309",
+            "--max-model-len 32768",
+            "--kv-dtype fp8",
+        ] {
+            assert!(u.contains(want), "{want}:\n{u}");
+        }
+        assert!(!u.contains("--mtp"), "{u}");
+
+        c.settings.clear();
+        let mut env = variables(&e, Some(m), &c, "k", 128).unwrap();
+        assert!(
+            !quadlet(&e, Some(m), &c, &env, "/e")
+                .unwrap()
+                .contains("--kv-dtype")
+        );
+        env.insert("ARG_NAME".into(), "two words".into());
+        assert!(quadlet(&e, Some(m), &c, &env, "/e").is_err());
+    }
+
+    #[test]
     fn the_container_is_closed_in() {
         let e = halogen();
         let u = quadlet(
             &e,
             Some(&e.models[0]),
             &Choice::default(),
+            &Default::default(),
             "/run/halos/engine/env",
         )
         .unwrap();
@@ -326,7 +369,7 @@ mod tests {
         let line = "Volume=/var/lib/halos/models/.cache/halogen:/cache:rw,z\n";
         let mut c = choice("qwen3.8-27b", &[]);
         let m = chosen_model(&e, &c).unwrap();
-        let unit = |c: &Choice| quadlet(&e, m, c, "/e").unwrap();
+        let unit = |c: &Choice| quadlet(&e, m, c, &Default::default(), "/e").unwrap();
         assert!(!unit(&c).contains("/cache"));
         assert!(
             !variables(&e, m, &c, "k", 128)
@@ -403,14 +446,18 @@ mod tests {
         let e = halogen();
         let mut c = choice("qwen3.8-27b", &[]);
         let m = chosen_model(&e, &c).unwrap();
-        assert!(!quadlet(&e, m, &c, "/e").unwrap().contains("accel"));
+        assert!(
+            !quadlet(&e, m, &c, &Default::default(), "/e")
+                .unwrap()
+                .contains("accel")
+        );
         assert!(
             !variables(&e, m, &c, "k", 128)
                 .unwrap()
                 .contains_key("HALOGEN_NPU_MODELS")
         );
         c.npu_models = e.npu.as_ref().unwrap().suggested.clone();
-        let u = quadlet(&e, m, &c, "/e").unwrap();
+        let u = quadlet(&e, m, &c, &Default::default(), "/e").unwrap();
         assert!(u.contains("AddDevice=/dev/accel/accel0\n"));
         assert!(u.contains("Volume=/var/lib/halos/models/npu:/models/npu:ro,z\n"));
         let env = variables(&e, m, &c, "k", 128).unwrap();

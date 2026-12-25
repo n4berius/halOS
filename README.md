@@ -34,11 +34,11 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Recommends models that fit your machine's memory, and shows how much each one needs.
 - Downloads only what you pick, from Hugging Face, and checks every file.
 - Shows when a model has a newer version, and updates it when you say so.
-- Copies models you already have from an SMB or NFS share.
+- Copies models to and from an SMB or NFS share or a USB drive, and shows which ones each side has.
 - Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
-- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, and [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files.
+- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files, and, as an experiment, [Tessera](https://github.com/kindlingai/tessera).
 - Makes and changes pictures beside the chat model, with [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp).
 - Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.

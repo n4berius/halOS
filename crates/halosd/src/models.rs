@@ -98,7 +98,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
-                    "makes": m.makes(),
+                    "makes": m.makes(), "fixed": crate::sends::stays(m),
                 }));
             }
             if npu || from_user {
@@ -162,11 +162,19 @@ fn list(app: &Shared) -> Answer<Value> {
         Some("tight") => 1,
         _ => 2,
     });
+    // An experimental engine's models come after all others, and are never the suggestion.
+    let experimental = |m: &Value| {
+        let id = m["engine"].as_str().unwrap_or_default();
+        app.engine(id).is_ok_and(|e| e.experimental)
+    };
+    recommended.sort_by_key(experimental);
     if let Some(m) = recommended.first_mut()
+        && !experimental(m)
         && m["estimate"]["verdict"] != "too_big"
     {
         m["best"] = json!(true);
     }
+    crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
 }
 
@@ -229,7 +237,9 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let engines = app.engines();
         let families = Families::new(&app, &engines);
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
-        found.map(|r| Json(json!({ "results": r }))).map_err(bad)
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        Ok(Json(json!({ "results": found })))
     })
     .await
 }
@@ -247,6 +257,7 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             let mut models = hub.by(&engines, &families, m).map_err(bad)?;
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
+            crate::costs::tag(&app, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))
@@ -369,6 +380,12 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
             return refuse(
                 StatusCode::CONFLICT,
                 "It is still downloading. Cancel the download instead.",
+            );
+        }
+        if app.jobs.sending(&id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "It is being copied to a share. Wait or cancel that first.",
             );
         }
         let conf = app.config()?;

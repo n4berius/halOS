@@ -31,6 +31,9 @@ pub struct Engine {
     /// The engine can run models that make music or sound effects. An engine update turns it on.
     #[serde(default)]
     pub audio: bool,
+    /// New and not proven on this hardware: shown with a label, listed last and never suggested.
+    #[serde(default)]
+    pub experimental: bool,
     /// The port the engine's API answers on, inside the container and on the machine.
     pub port: u16,
     pub health: Health,
@@ -50,6 +53,10 @@ pub struct Engine {
     /// Arguments after the image name. Empty: the image's own command.
     #[serde(default)]
     pub command: Vec<String>,
+    /// For a program that takes no variables: the value of each of these is added to the command,
+    /// after its flag.
+    #[serde(default)]
+    pub arguments: BTreeMap<String, String>,
     /// Fixed variables users can't change.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
@@ -435,7 +442,7 @@ fn is_device(s: &str) -> bool {
 }
 
 /// Text systemd and Podman read as it stands, with nothing to escape.
-fn is_plain_word(s: &str) -> bool {
+pub(crate) fn is_plain_word(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_graphic() && !"\"'\\$%".contains(c))
@@ -502,6 +509,12 @@ impl Engine {
             self.command.iter().all(|a| is_plain_word(a)),
             "command arguments can't have spaces, quotes, $, % or \\"
         );
+        for (k, v) in &self.arguments {
+            ensure!(
+                is_env_name(k) && v.starts_with("--") && is_plain_word(v),
+                "bad argument {k:?}"
+            );
+        }
         for w in &self.writable {
             ensure!(
                 w.len() > 1

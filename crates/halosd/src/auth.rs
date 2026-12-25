@@ -75,6 +75,9 @@ pub struct Web {
     /// Who wants more than their limit.
     pub asks: BTreeMap<String, crate::asks::Asked>,
     pub costs: crate::costs::Settings,
+    /// The currency a person chose to see money in. Since 0.1.5.
+    #[serde(default)]
+    pub currencies: BTreeMap<String, String>,
     /// Whose token that is, as Hugging Face said when it was saved.
     pub hf_account: Option<crate::hub::Account>,
     pub dismissed: Vec<String>,
@@ -94,6 +97,8 @@ pub struct Web {
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
     pub copies: Vec<crate::jobs::Saved>,
+    /// And copies to a share.
+    pub sends: Vec<crate::jobs::Saved>,
     pub shares: Vec<crate::shares::Share>,
     /// When each person last signed in here.
     pub last_login: BTreeMap<String, u64>,
@@ -1236,6 +1241,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
+        "cost_month": crate::usage::month_cost(app, &format!("{kind}:{}", k.id)),
         "limit": crate::usage::limit_json(app, w, &format!("{kind}:{}", k.id), k.limit.as_ref()),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
@@ -1396,7 +1402,10 @@ pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer
         let u = w.usage(&format!("user:{}", me.name));
         let limit = w.limits.get(&me.name);
         let limit = crate::usage::limit_json(&app, w, &format!("user:{}", me.name), limit);
-        Json(json!({ "tokens_month": u.tokens, "requests_month": u.requests, "limit": limit }))
+        Json(
+            json!({ "tokens_month": u.tokens, "requests_month": u.requests, "limit": limit,
+            "cost_month": crate::usage::month_cost(&app, &format!("user:{}", me.name)) }),
+        )
     })
 }
 

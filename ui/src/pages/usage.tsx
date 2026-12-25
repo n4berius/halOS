@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Usage, UsageRow } from '../api'
 import { ago, date, num, plain } from '../format'
+import { Cost } from '../money'
 import { useGet } from '../store'
 import { Chip, Wait } from '../ui'
 
@@ -27,9 +28,9 @@ function Rolling({ n }: { n: number }) {
 
 const Numbers = ({ t }: { t: Usage['total'] }) => (
   <dl class="tally">
-    <div><dt>Total tokens</dt><dd class="big"><Rolling n={t.input + t.output} /></dd></div>
-    <div><dt>Input</dt><dd><Rolling n={t.input} /></dd></div>
-    <div><dt>Output</dt><dd><Rolling n={t.output} /></dd></div>
+    <div><dt>Total tokens</dt><dd class="big"><Rolling n={t.input + t.output} /><Cost micro={t.input_cost + t.output_cost} /></dd></div>
+    <div><dt>Input</dt><dd><Rolling n={t.input} /><Cost micro={t.input_cost} /></dd></div>
+    <div><dt>Output</dt><dd><Rolling n={t.output} /><Cost micro={t.output_cost} /></dd></div>
   </dl>
 )
 
@@ -45,7 +46,7 @@ export function Tally() {
   const { data, error, reload } = useGet<Usage>('/usage?range=all', '', 10000)
   return (
     <section class="pn c">
-      <div class="r"><h2>Tokens so far</h2><span class="sp" /><a href="#/reporting/tokens">See who used them</a></div>
+      <div class="r"><h2>Tokens</h2><span class="sp" /><a href="#/reporting/tokens">See who used them</a></div>
       {!data ? <Wait error={error} retry={reload} /> : <>
         <Numbers t={data.total} />
         <p class="mut">{inBooks(data.total.output)} Counted since {date(data.since)}.</p>
@@ -113,7 +114,7 @@ export function Tokens() {
             <tr key={r.id || 'removed'}>
               <th scope="row">{r.removed ? <Chip>Removed</Chip> : r.name}</th>
               {kind === 'key' && <td data-l="Owner">{r.owner}</td>}
-              <td data-l="Input">{num(r.input)}</td><td data-l="Output">{num(r.output)}</td><td data-l="Total"><b>{num(r.input + r.output)}</b></td><td data-l="Requests">{num(r.requests)}</td><td data-l="Last used">{ago(r.last_used)}</td>
+              <td data-l="Input">{num(r.input)}<Cost micro={r.input_cost} /></td><td data-l="Output">{num(r.output)}<Cost micro={r.output_cost} /></td><td data-l="Total"><b>{num(r.input + r.output)}</b><Cost micro={r.input_cost + r.output_cost} /></td><td data-l="Requests">{num(r.requests)}</td><td data-l="Last used">{ago(r.last_used)}</td>
             </tr>
           ))}</tbody>
         </table></div> : <p class="mut">{kind === 'key' ? 'No API keys yet.' : 'No service tokens yet.'}</p>}

@@ -32,6 +32,17 @@ pub fn needed(app: &App, repo: &str) -> Answer<()> {
     )
 }
 
+/// The same model under another name, such as one from a share that couldn't be traced back.
+pub fn carry(app: &App, from: &str, to: &str) -> Answer<()> {
+    if let Some(a) = accepted(app, from)? {
+        app.change_web(|w| {
+            w.accepted.entry(to.to_lowercase()).or_insert(a);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 /// What the terms of a repository are accepted under.
 pub fn terms_key(repo: &str) -> String {
     format!("terms:{repo}")

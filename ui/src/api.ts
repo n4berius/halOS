@@ -3,6 +3,8 @@
 // that can be shown to the user as it is" }. A 401 means: go back to the sign-in page.
 // Sizes are bytes unless the name ends in _gib. Times are Unix seconds.
 
+import type { Quote } from './money'
+
 export type Role = 'admin' | 'user'
 
 // GET /api/session (never 401)
@@ -146,6 +148,8 @@ export interface EngineSummary {
   description: string
   version: string // image tag, "0.24.1"
   issues_url: string // the engine project's issues on GitHub, or empty
+  /** New and not proven here. */
+  experimental: boolean
   /** It can run models that make audio. */
   audio: boolean
   state: EngineState
@@ -168,7 +172,10 @@ export interface Job {
   total: number // 0 when unknown
   rate: number // bytes per second
   message: string // e.g. "Checking files", or the error
-  copy?: boolean // from a share, not a download
+  copy?: boolean // to or from a share, not a download
+  share?: string | null // the share it copies to or from
+  sends?: string | null // the model on its way to the share
+  fetches?: { path: string; name: string } | null // the one on its way from it
   model?: string // InstalledModel.id it will become
   repo?: string | null // null until halOS knows it
   updated: number
@@ -428,6 +435,7 @@ export interface Models {
   disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */; room: number /* the most that is free on one drive */ }
 }
 export interface CatalogModel {
+  price?: Quote | null // per million tokens, in US dollars
   id: string
   name: string
   text: string
@@ -445,6 +453,8 @@ export interface CatalogModel {
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
+  price?: Quote | null // per million tokens, in US dollars
+  fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
   name: string
   source: 'huggingface' | 'openface' | 'local'
@@ -469,21 +479,28 @@ export interface InstalledModel {
 // DELETE /api/models/{id}/previous -> {}
 // Folders on other machines
 // GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
-export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
+export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string; write: boolean }
 export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
 // GET /api/backup/auto -> AutoBackup, or {share: ""} while they are off   PUT /api/backup/auto AutoBackupForm -> AutoBackup (kept once a first backup worked)
 // POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
 export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
 export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
-// GET /api/shares/{id}/files?path= -> ShareFolder
-export interface ShareFolder {
-  folders: string[]
-  files: { name: string; size: number }[]
-  models: ShareModel[] // what an engine here can run
-  note: string // why there are none, if there is a reason
+// GET /api/usb -> Drive[], the drives in USB ports. Each id also works where a share's does.
+// POST /api/usb/{id}/eject or /open -> {}
+export interface Drive { id: string; name: string; size: number; format: string; problem: string; ejected: boolean }
+// GET /api/shares/{id}/models -> ShareModels
+export interface ShareModels {
+  write: boolean
+  free: number | null
+  models: ShareModel[] // on the share, and an engine here can run them
+  present: string[] // ids of this machine's models that are on the share, by names and sizes
+  note: string
+  more: boolean // there was more than halOS looks through
 }
-export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
 export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
+// POST /api/shares/{id}/send/check {models: id[]} -> {size, free}: may halOS write there, is there room
+// POST /api/shares/{id}/send {model: id} -> {job}
 // POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
 
 // POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
@@ -491,6 +508,7 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
 export interface SearchHit {
+  price?: Quote | null // per million tokens, in US dollars
   repo: string
   downloads: number
   updated: string
@@ -573,11 +591,12 @@ export interface Key {
   limit: UsedLimit | null
   limit_by_admin: boolean // an admin chose the limit: only an admin can revoke the key
   tokens_month: number
+  cost_month: number // millionths of a US dollar
 }
 // GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
 export interface Usage {
   since: number
-  total: { input: number; output: number; requests: number }
+  total: { input: number; output: number; requests: number; input_cost: number; output_cost: number } // costs: millionths of a US dollar
   rows: UsageRow[] // use of an API key is in its own row and in its owner's
 }
 export interface UsageRow {
@@ -589,10 +608,22 @@ export interface UsageRow {
   input: number
   output: number
   requests: number
+  input_cost: number
+  output_cost: number
   last_used: number | null
 }
 // GET /api/usage/me -> {tokens_month, requests_month, limit: UsedLimit | null}
 
+// GET /api/money -> Money    PUT /api/money {currency: "EUR" | null} -> {}   the currency this person sees
+export interface Money {
+  default: string // halOS's currency, which the admin chose
+  own: string | null
+  rates: Record<string, number> // what a US dollar costs, by currency
+  read: Record<string, number> // the same without the admin's own rate
+}
+// The model API's answers have usage.cost, in US dollars, where the model has a price (report.rs).
+// The lists of models have "price": Quote | null.
+//
 // GET /api/costs?range=7d|30d|all -> Costs    PUT /api/costs CostSettings -> {}    (admin)
 // POST /api/costs/prices -> {}   reads the public price list again. halOS does that once a day
 export interface Price { input: number; output: number; cached?: number | null } // US dollars for a million tokens
@@ -612,7 +643,7 @@ export interface CostModel {
   input: number
   cached: number // of those, still known to the engine
   output: number
-  requests: number
+  requests: number; input_cost: number; output_cost: number
   // like: the model on the list whose price this is, found by its name, by what it was made from, or by its size
   price: { price: Price; like: string; how: 'yours' | 'same' | 'name' | 'base' | 'size' } | null
 }
@@ -623,7 +654,7 @@ export interface Costs {
   power_since: number | null
   energy: Energy // measured at the chip, so without the rest of the machine
   sensor: boolean
-  days: { day: number /* since 1970, in UTC */; energy: Energy; models: Record<string, { input: number; output: number; cached: number }> }[]
+  days: { day: number /* since 1970, in UTC */; energy: Energy; models: Record<string, { input: number; output: number; cached: number; input_cost: number; output_cost: number }> }[]
   list: { at: number; models: number; error: string }
 }
 

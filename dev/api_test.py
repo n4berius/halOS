@@ -178,7 +178,7 @@ ROUTES = {
     """,
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
-    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /images
     """,
     "admin": """
@@ -190,8 +190,8 @@ ROUTES = {
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
-    POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
-    POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
+    POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
+    POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}
     """,
@@ -574,7 +574,7 @@ class Test:
         for t in many:
             t.join(120)
         check(results == [200] * 14, f"all get their answer: {results}")
-        step("What it cost here, and what it would have cost elsewhere")
+        step("What it cost here, and what the tokens cost")
         sam.api("GET", "/costs", expect=403)
         check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")
         a.api("POST", "/costs/prices")
@@ -582,6 +582,23 @@ class Test:
         m = next(x for x in c["models"] if x["id"] == a.api("GET", "/overview")["engines"][0]["model"]["id"])
         check(m["requests"] > 3 and m["input"] >= m["cached"] and m["price"]["price"]["output"] > 0 and m["price"]["how"] in ("same", "name", "size", "base"), f"model: {m}")
         total = usage()["total"]
+        check(total["input_cost"] > 0 and total["output_cost"] > 0 and m["input_cost"] + m["output_cost"] > 0, f"costs of the tokens: {total} {m}")
+        price = m["price"]["price"]
+        for streamed in (False, True):
+            r = a.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5, "stream": streamed, **({"stream_options": {"include_usage": True}} if streamed else {})}).read().decode()
+            body = json.loads(r) if not streamed else next(e for e in (json.loads(l[6:]) for l in r.splitlines() if l.startswith("data: {")) if e.get("usage"))
+            u = body["usage"]
+            known = u.get("prompt_tokens_details", {}).get("cached_tokens", 0)
+            want = ((u["prompt_tokens"] - known) * price["input"] + known * (price.get("cached") if price.get("cached") is not None else price["input"]) + u["completion_tokens"] * price["output"]) / 1e6
+            check(abs(u["cost"] - want) < 1e-9, f"usage.cost: {u}, {price}")
+        money = sam.api("GET", "/money")
+        check(money["rates"]["GBP"] == 0.6 and money["own"] is None, f"money: {money}")
+        sam.api("PUT", "/money", {"currency": "GBP"})
+        check(sam.api("GET", "/money")["own"] == "GBP" and a.api("GET", "/money")["own"] is None, "each has their own currency")
+        sam.api("PUT", "/money", {"currency": "pounds"}, expect=400)
+        check(sam.api("GET", "/usage/me")["cost_month"] > 0, "a person sees what their tokens cost")
+        total = usage()["total"]
+        c = a.api("GET", "/costs?range=all")
         check(sum(x["input"] + x["output"] for x in c["models"]) == total["input"] + total["output"], f"the models should add up: {c['models']} {total}")
         e = c["energy"]
         check(e["idle_wh"] > 0 and e["idle_s"] > 0 and c["settings"]["per_kwh"] is None and c["list"]["models"] == 4, f"costs: {c}")

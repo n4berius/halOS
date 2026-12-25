@@ -586,6 +586,8 @@ pub struct Summary {
     name: String,
     description: String,
     pub version: String,
+    /// New and not proven here.
+    experimental: bool,
     /// Where problems with the engine itself are reported, or empty.
     issues_url: String,
     /// It can run models that make audio.
@@ -713,6 +715,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         name: e.name.clone(),
         description: e.about.clone(),
         version: e.version.clone(),
+        experimental: e.experimental,
         issues_url: e.issues_url(),
         audio: can_make_audio(app, e),
         state,
@@ -1235,6 +1238,7 @@ mod tests {
             name: "Halogen".into(),
             description: String::new(),
             version: String::new(),
+            experimental: false,
             issues_url: String::new(),
             audio: false,
             state,

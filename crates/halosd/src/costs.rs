@@ -1,5 +1,5 @@
-//! What the machine's electricity cost, and what its tokens would have cost from an online service:
-//! for limits in credits, and for whether the machine paid for itself. Prices are public ones, found by the model's name, or the admin's own.
+//! What the machine's electricity cost, and what each model's tokens cost: for the numbers beside them,
+//! limits in credits and whether the machine paid for itself. Prices are public ones, found by the model's name, or the admin's own.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse};
-use crate::auth::Admin;
+use crate::auth::{Admin, Someone};
 use crate::usage::{self, Named};
 use crate::{Body, Shared};
 
 /// A public list that needs no account. halOS sends nothing but the request for it.
 pub const LIST: &str = "https://openrouter.ai/api/v1/models";
+/// The European Central Bank's rates of each working day. No account either.
+pub const RATES: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 const DAY_S: u64 = 86400;
 
 /// US dollars for a million tokens.
@@ -35,7 +37,8 @@ pub struct Price {
 #[serde(default)]
 pub struct Settings {
     pub currency: String,
-    /// What a US dollar costs in that currency.
+    /// What a US dollar costs in that currency, if the admin wrote it. 1: halOS takes the rate it
+    /// read.
     pub per_dollar: f64,
     /// In that currency.
     pub per_kwh: Option<f64>,
@@ -114,6 +117,8 @@ struct List {
     models: Vec<Listed>,
     /// What a repository was made from, as Hugging Face says. Empty: it doesn't say.
     bases: BTreeMap<String, String>,
+    /// What a US dollar costs, by currency.
+    rates: BTreeMap<String, f64>,
 }
 
 #[derive(Default)]
@@ -258,28 +263,150 @@ const USUAL: Price = Price {
     cached: None,
 };
 
-/// The admin's price or the closest public one, as on the page. False: there is none, and this is
-/// the usual one.
-pub fn price(app: &App, m: &Named) -> (Price, bool) {
+/// The admin's price or the closest public one, as on the page. None: there is none.
+pub fn known(app: &App, m: &Named) -> Option<Price> {
     if let Ok(Some(p)) = app.web(|w| w.costs.prices.get(&m.id).copied()) {
-        return (p, true);
+        return Some(p);
     }
     // No service sells the small models by this kind of token.
     if m.id == crate::gateway::HELPERS {
-        return (USUAL, false);
+        return None;
     }
-    match find(&list(app), m) {
-        Some((l, _)) => (l.price, true),
-        None => (USUAL, false),
+    find(&list(app), m).map(|(l, _)| l.price)
+}
+
+/// The same, or else the usual one, and then false.
+pub fn price(app: &App, m: &Named) -> (Price, bool) {
+    known(app, m).map_or((USUAL, false), |p| (p, true))
+}
+
+/// What reading and writing cost, in millionths of a dollar. A price for a million tokens is that
+/// many of them for one.
+pub fn split(p: Price, s: &usage::Sum) -> (u64, u64) {
+    let cached = s.cached.min(s.input);
+    let read = (s.input - cached) as f64 * p.input + cached as f64 * p.cached.unwrap_or(p.input);
+    (
+        read.round() as u64,
+        (s.output as f64 * p.output).round() as u64,
+    )
+}
+
+/// What a request counts against a limit in credits, in millionths of a dollar.
+pub fn worth(app: &App, m: &Named, s: &usage::Sum) -> u64 {
+    let (input, output) = split(price(app, m).0, s);
+    input.saturating_add(output)
+}
+
+// ---- Prices beside the models ----------------------------------------------------------------------
+
+fn quote(list: &List, own: &BTreeMap<String, Price>, m: &Named) -> Value {
+    if let Some(p) = own.get(&m.id) {
+        return json!({ "input": p.input, "output": p.output, "like": "", "how": How::Yours });
+    }
+    match find(list, m) {
+        Some((l, how)) => {
+            json!({ "input": l.price.input, "output": l.price.output, "like": l.id, "how": how })
+        }
+        None => Value::Null,
     }
 }
 
-/// Millionths of a dollar. A price for a million tokens is that many of them for one.
-pub fn worth(app: &App, m: &Named, s: &usage::Sum) -> u64 {
-    let (p, _) = price(app, m);
-    let cached = s.cached.min(s.input);
-    let read = (s.input - cached) as f64 * p.input + cached as f64 * p.cached.unwrap_or(p.input);
-    (read + s.output as f64 * p.output).round() as u64
+/// Puts a "price" into each model of a list, by its "id", "name" and "repo".
+pub fn tag<'a>(app: &App, models: impl IntoIterator<Item = &'a mut Value>) {
+    let own = app.web(|w| w.costs.prices.clone()).unwrap_or_default();
+    let list = list(app);
+    for m in models {
+        let text = |k: &str| m[k].as_str().unwrap_or_default().to_owned();
+        let named = Named {
+            id: text("id"),
+            name: text("name"),
+            repo: text("repo"),
+        };
+        // Sounds and the small models on the NPU aren't counted in tokens.
+        let priced = m["makes"].is_null() && m["kind"] != "npu";
+        m["price"] = if priced {
+            quote(&list, &own, &named)
+        } else {
+            Value::Null
+        };
+    }
+}
+
+// ---- Currencies ------------------------------------------------------------------------------------
+
+/// What a US dollar costs, by currency: the ECB says it in euros.
+fn read_rates(xml: &str) -> BTreeMap<String, f64> {
+    let after = |part: &str, name: &str| {
+        let (_, rest) = part.split_once(name)?;
+        let quote = rest.chars().next().filter(|c| ['\'', '"'].contains(c))?;
+        rest[1..].split(quote).next().map(str::to_owned)
+    };
+    let mut per_euro: BTreeMap<String, f64> = xml
+        .split("<Cube ")
+        .filter_map(|c| {
+            let code = after(c, "currency=")?;
+            let rate: f64 = after(c, "rate=")?.parse().ok()?;
+            (code.len() == 3 && rate.is_finite() && rate > 0.0).then_some((code, rate))
+        })
+        .collect();
+    let Some(&dollar) = per_euro.get("USD") else {
+        return BTreeMap::new();
+    };
+    per_euro.insert("EUR".into(), 1.0);
+    let six = |n: f64| (n * 1e6).round() / 1e6;
+    per_euro
+        .into_iter()
+        .map(|(c, r)| (c, six(r / dollar)))
+        .collect()
+}
+
+/// The rates for everyone: those halOS read, and the admin's own for halOS's currency.
+fn rates(list: &List, s: &Settings) -> BTreeMap<String, f64> {
+    let mut all = list.rates.clone();
+    if s.per_dollar != 1.0 {
+        all.insert(s.currency.clone(), s.per_dollar);
+    }
+    all.insert("USD".into(), 1.0);
+    all
+}
+
+/// Which currency this person sees, and what a dollar costs in it.
+pub async fn money(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
+    blocking(move || {
+        let (s, own) = app.web(|w| (w.costs.clone(), w.currencies.get(&me.name).cloned()))?;
+        let list = list(&app);
+        let mut auto = list.rates.clone();
+        auto.insert("USD".into(), 1.0);
+        Ok(Json(
+            json!({ "default": s.currency, "own": own, "rates": rates(&list, &s), "read": auto }),
+        ))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Chosen {
+    /// None: halOS's currency.
+    currency: Option<String>,
+}
+
+pub async fn choose_money(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Body(c): Body<Chosen>,
+) -> Answer<Json<Value>> {
+    if let Some(code) = &c.currency
+        && !(code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase()))
+    {
+        return refuse(StatusCode::BAD_REQUEST, "Choose a currency.");
+    }
+    app.change_web(|w| {
+        match c.currency {
+            Some(code) => w.currencies.insert(me.name.clone(), code),
+            None => w.currencies.remove(&me.name),
+        };
+        Ok(Json(json!({})))
+    })
 }
 
 // ---- The list --------------------------------------------------------------------------------------
@@ -330,18 +457,30 @@ fn list(app: &App) -> List {
     .clone()
 }
 
+fn text_of(url: &str) -> Result<String> {
+    let mut r = halos::model::agent().get(url).call()?;
+    let text = r.body_mut().with_config().limit(32 << 20);
+    Ok(text.read_to_string()?)
+}
+
 fn look(app: &Shared) -> Result<()> {
-    let mut r = halos::model::agent().get(&app.env.prices).call()?;
-    let text = r
-        .body_mut()
-        .with_config()
-        .limit(32 << 20)
-        .read_to_string()?;
+    let text = text_of(&app.env.prices)?;
     let mut l = List {
         at: now(),
         models: read_list(&serde_json::from_str(&text)?)?,
         bases: list(app).bases,
+        rates: list(app).rates,
     };
+    // Without them the prices are still of use, and the last rates stay.
+    match text_of(&app.env.rates) {
+        Ok(xml) => {
+            let read = read_rates(&xml);
+            if !read.is_empty() {
+                l.rates = read;
+            }
+        }
+        Err(e) => eprintln!("halosd: the exchange rates couldn't be read: {e:#}"),
+    }
     let hub = crate::models::hub(app);
     for (m, _) in usage::spent(app, None)?.models {
         let online = crate::hub::is_repo(&m.repo) && !m.repo.starts_with(crate::copies::FROM_SHARE);
@@ -380,6 +519,7 @@ pub async fn get(
 ) -> Answer<Json<Value>> {
     blocking(move || {
         let s = app.web(|w| w.costs.clone())?;
+        usage::price_old(&app);
         let spent = usage::spent(&app, usage::days(&q.range))?;
         let list = list(&app);
         let row = |m: &Named, u: usage::Sum, priced_as: &Named| {
@@ -391,7 +531,8 @@ pub async fn get(
                 },
             };
             json!({ "id": m.id, "name": m.name, "repo": m.repo, "input": u.input, "cached": u.cached,
-                    "output": u.output, "requests": u.requests, "price": price })
+                    "output": u.output, "requests": u.requests, "input_cost": u.input_cost,
+                    "output_cost": u.output_cost, "price": price })
         };
         let mut known = usage::Sum::default();
         let mut models = Vec::new();
@@ -414,6 +555,26 @@ pub async fn get(
             } else {
                 row(m, *u, m)
             });
+        }
+        // Those that haven't answered yet have a price too.
+        let conf = app.config()?;
+        for e in app.engines() {
+            for m in e.all_models() {
+                let spent = models.iter().any(|x| x["id"] == m.id.as_str());
+                if !spent
+                    && m.makes().is_none()
+                    && !e.is_npu_model(&m.id)
+                    && crate::models::installed(&app, &e, m)
+                    && conf.current().is_none_or(|id| id == e.id)
+                {
+                    let named = Named {
+                        id: m.id.clone(),
+                        name: m.name.clone(),
+                        repo: m.repo.clone(),
+                    };
+                    models.push(row(&named, usage::Sum::default(), &named));
+                }
+            }
         }
         // Counted before halOS noted the model. The price is that of the one that runs, or ran most.
         let before = spent.total.less(known);
@@ -459,12 +620,10 @@ pub async fn read_again(State(app): State<Shared>, _: Admin) -> Answer<Json<Valu
     .await
 }
 
-/// Whether it is time to read the list: a day has gone by, and there is something to price.
+/// Whether it is time to read the list: a day has gone by. Models have their price in the lists
+/// before they answer, too.
 pub fn due(app: &Shared) {
-    if app.env.open()
-        && list(app).at + DAY_S <= now()
-        && usage::spent(app, None).is_ok_and(|s| s.total.requests > 0)
-    {
+    if app.env.open() && list(app).at + DAY_S <= now() {
         look_again(app);
     }
 }
@@ -561,6 +720,14 @@ mod tests {
             like(&list, "m/no-size", ""),
             is("qwen/qwen3.8-27b", How::Base)
         );
+    }
+
+    #[test]
+    fn rates_are_turned_into_dollars() {
+        let xml = r#"<Cube><Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/><Cube currency="GBP" rate="0.75"/><Cube currency='XXX' rate='0'/></Cube></Cube>"#;
+        let r = read_rates(xml);
+        assert_eq!((r["EUR"], r["GBP"], r.get("XXX")), (0.8, 0.6, None));
+        assert!(read_rates("<html>").is_empty());
     }
 
     #[test]

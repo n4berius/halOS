@@ -2,6 +2,7 @@ import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
 import { bytes, gib, num, plain, web } from '../format'
+import { ModelPrice } from '../money'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
@@ -29,7 +30,7 @@ function wanted(name: string, removed: string | false, body: Parameters<typeof d
 function RunsOn({ engine }: { engine: string | null }) {
   const { overview } = useStore()
   const e = overview?.engines.find((x) => x.id === engine)
-  return e ? <Chip>Runs on {e.name}</Chip> : null
+  return e ? <><Chip>Runs on {e.name}</Chip>{e.experimental && <Chip kind="wa">Experimental</Chip>}</> : null
 }
 
 /** Two versions can have the same name from their maker. Then the repository tells them apart. */
@@ -42,8 +43,8 @@ export function ModelsPage({ sub }: { sub: string[] }) {
   const busy = activeJobs(overview).filter((j) => j.kind === 'model').length
   return (
     <>
-      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'From a share'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
-      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
+      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'SMB/NFS/USB'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
+      {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare data={data} reload={reload} /> : !data ? <Wait error={error} retry={reload} />
         : tab === 'find' ? <Find free={data.disk.room} here={data.installed} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
     </>
@@ -87,6 +88,7 @@ function Recommended({ data }: { data: Models }) {
               <span><span class="mut">Memory in use</span> <b>{num(m.estimate.used_gib)} of {gib(m.estimate.total_gib)}</b></span>
               {m.speed && <span><span class="mut">Writes at about</span> <b>{m.speed}</b></span>}
               <span><span class="mut">Download</span> <b>{bytes(m.download)}</b></span>
+              {m.price && <ModelPrice price={m.price} />}
             </div>
             {m.estimate.verdict !== 'fits' && <p class="sm">{m.estimate.text}</p>}
             {m.state === 'available' && !room && <p class="note wa">There is not enough room on the drive. {bytes(data.disk.room)} is free. Delete a model you no longer use first.</p>}
@@ -96,7 +98,7 @@ function Recommended({ data }: { data: Models }) {
       {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
       {terms && <Terms model={terms} close={() => setTerms(null)} />}
       <WantToken />
-      <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>
+      <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory. A price per million tokens is what a model’s use is counted as. You don’t pay it.</p>
     </>
   )
 }
@@ -134,8 +136,9 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     return (
       <li key={m.id} class={'mr' + (m.in_use && m.kind === 'main' ? ' on' : '')}>
         <div class="mr-what">
-          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
+          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{engine?.experimental && <Chip kind="wa">Experimental</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
           <div class="mut sm" title={m.repo}>{[maker(m), m.kind === 'main' && !m.makes && engine?.name].filter(Boolean).join(' · ')}</div>
+          {m.price && <div class="mut sm"><ModelPrice price={m.price} /></div>}
         </div>
         <span class="mr-size">{bytes(m.size)}</span>
         <div class="r nw mr-do">
@@ -232,7 +235,7 @@ function Downloads({ models }: { models: Models | null }) {
           <div class="r"><div class="r grow"><h2>{j.title}</h2><Chip kind={JOB[j.state][1]}>{j.copy && j.state === 'running' ? 'Copying' : JOB[j.state][0]}</Chip></div>
             {j.kind === 'model' && j.state === 'running' && <Btn busy="Pausing" run={act(j, 'pause')}>Pause</Btn>}
             {j.kind === 'model' && (j.state === 'paused' || j.state === 'failed') && <Btn kind="p" busy="Resuming" run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
-            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
+            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: j.sends ? 'The part that is already copied there is deleted.' : 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
             {m?.kind === 'main' && m.engine && (m.in_use ? <Chip kind="ok">In use</Chip> : <Btn kind="p" busy="Starting" run={() => use(m, theEngine(overview))}>Use this model</Btn>)}
             {m?.kind === 'npu' && <a class="b p" href="#/engines/halogen/hardware">Set up</a>}
             {!live && <Btn run={async () => { await api('DELETE', '/jobs/' + encodeURIComponent(j.id)); await refresh() }}>Clear</Btn>}
@@ -359,7 +362,7 @@ function HitRows({ hits, free, here }: { hits: SearchHit[] } & Finding) {
       return (
         <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
           <div class="r">
-            <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{name}</b><div class="mut sm">by {maker}, {plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
+            <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{name}</b><div class="mut sm">by {maker}, {plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div>{h.price && <div class="mut sm"><ModelPrice price={h.price} /></div>}</div>
             {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
             {h.gated && <Chip kind="wa">Needs access</Chip>}
             {h.runs ? <RunsOn engine={h.engine} /> : <Chip>No engine for it</Chip>}
