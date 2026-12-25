@@ -366,6 +366,7 @@ export interface Network {
 // ---- Updates and power (admin) ----
 // GET  /api/updates -> Updates                POST /api/updates/check -> Updates   asks the internet
 // POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
+// POST /api/updates/{id}/install {version, at?} -> {}   that approved version of an engine, older ones included
 // POST /api/updates/{id}/back -> {}           to `previous`, at once
 // POST /api/updates/{id}/cancel -> {}         no restart at that time; the download stays
 export interface Updates {
@@ -381,6 +382,7 @@ export interface Update {
   available: string | null
   downloaded: string | null // waits for a restart
   previous: string | null // an older version to go back to
+  versions: string[] // engines: what halOS's maker approved, newest first. install {version, at?} takes one
   patch: boolean // the newer one has only security fixes
   notes_url: string
   restart_at: number | null
