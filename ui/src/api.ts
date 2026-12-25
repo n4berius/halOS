@@ -14,6 +14,37 @@ export interface Session {
   version: string
   hostname: string
   user?: { name: string; role: Role }
+  works_for: string | null // this machine is a worker of that one
+  machines: boolean // adding machines is turned on
+}
+// Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
+// GET /api/pool -> Pool     PUT /api/pool {on} -> Pool
+// POST /api/pool/join -> Pool (with a code)     DELETE /api/pool/join -> Pool
+// POST /api/pool/workers {address, code} -> Pool     DELETE /api/pool/workers/{id} -> Pool
+// POST /api/pool/leave {password} -> Pool     on a worker
+// PUT  /api/pool/workers/{id} {address} -> Pool     when a worker got a new one
+// ANY  /api/pool/workers/{id}/do/{path}: the worker's own /api/{path}, for the few paths it allows
+export interface Pool {
+  on: boolean
+  works_for: string | null
+  code: string | null // waiting for a lead
+  lead_address: string | null // on a worker: where its lead may call from
+  new_address: string | null // the lead called from somewhere else. POST /api/pool/allow {address} -> Pool
+  workers: Machine[]
+}
+export interface Machine {
+  id: string
+  name: string
+  address: string
+  online: boolean
+  needs_update: boolean
+  version: string
+  engine: string | null
+  model: string | null
+  model_name: string
+  state: string
+  watts: number | null
+  requests: number
 }
 // POST /api/setup {password}            -> Session   only while halos_admin has no password, signs in
 // POST /api/login {name, password, code?} -> Session, or {code_needed: true} when the account wants a code too.

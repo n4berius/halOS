@@ -162,6 +162,7 @@ pub struct App {
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
     pub iommu: crate::iommu::Pretend,
+    pub pool: crate::pool::Pool,
     pub https: https::Https,
     pub mail: crate::mail::Mail,
     pub network: crate::network::Network,
@@ -173,6 +174,8 @@ pub struct App {
 
 impl App {
     pub fn new(env: Env) -> Result<App> {
+        // The HTTP client wants it, also for plain HTTP.
+        https::prepare();
         Ok(App {
             env,
             web: Mutex::new(None),
@@ -197,6 +200,7 @@ impl App {
             recovery: Default::default(),
             live: Default::default(),
             iommu: Default::default(),
+            pool: Default::default(),
             https: Default::default(),
             mail: Default::default(),
             network: Default::default(),
