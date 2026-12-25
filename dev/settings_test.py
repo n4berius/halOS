@@ -331,13 +331,14 @@ class Feed(http.server.BaseHTTPRequestHandler):
     text = "{}"
     keys = None
     approved = False
+    older = {}  # version -> engine file, for the versions that can be chosen
 
     @classmethod
-    def approval(cls):
+    def approval(cls, text=None):
         """What a person does with signing/approve.html, by a key of this test."""
         file = os.path.join(cls.keys, "engine.json")
         with open(file, "w") as f:
-            f.write(cls.text)
+            f.write(text or cls.text)
         tool = lambda *a: subprocess.run([os.path.join(HERE, "..", "signing", "approval.py"), *a], check=True,
                                          capture_output=True, text=True, env={**os.environ, "KEYS": cls.keys}).stdout.strip()
         tool("engine", file, tool("test-sign", os.path.join(cls.keys, "secret"), tool("request", "engine", file)))
@@ -349,9 +350,16 @@ class Feed(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         sig = self.path.endswith(".sig")
-        self.send_response(404 if sig and not self.approved else 200)
+        text = self.text
+        if self.path.endswith(".list"):
+            text, sig = "\n".join(self.older), False
+        elif "/versions/" in self.path:
+            text = self.older.get(self.path.rsplit("/", 1)[1].split(".json")[0])
+        found = text is not None and (self.approved or not sig)
+        self.send_response(200 if found else 404)
         self.end_headers()
-        self.wfile.write((self.approval() if sig and self.approved else self.text).encode())
+        if found:
+            self.wfile.write((self.approval(text) if sig else text).encode())
 
 
 def ways_in(a, base, dir_):
@@ -392,6 +400,21 @@ def versions(a):
         a.api("POST", "/updates/halogen/back")
         u = wait("the old version", idle(old), 30)
         check(u["previous"] is None and u["available"] == "99.1.0" and not u["message"], f"the new one should be offered again: {u}")
+    step("Choose an older approved version of an engine, and it stays")
+    Feed.older = {v: json.dumps({**new, "version": v}) for v in ("0.1.0", old)}
+    a.api("POST", "/updates/check")
+    check(row("halogen")["versions"] == sorted([old, "0.1.0"], key=lambda v: [int(n) for n in v.split(".")], reverse=True), f"{row('halogen')}")
+    a.api("POST", "/updates/halogen/install", {"version": "0.1.0"})
+    u = wait("the chosen version", idle("0.1.0"), 30)
+    a.api("POST", "/updates/check")
+    u = row("halogen")
+    check(u["version"] == "0.1.0" and u["available"] == "99.1.0", f"a newer one is offered and not taken: {u}")
+    a.api("POST", "/updates/halogen/install", {"version": "7.7.7"})
+    wait("the reason", lambda: "couldn't get that version" in row("halogen")["message"].lower(), 10)
+    a.api("POST", "/updates/halogen/install", {"version": old})
+    wait("the version from before", idle(old), 30)
+    Feed.older = {}
+    a.api("POST", "/updates/check")
     check(row("halos")["previous"] == "0.0.0", "halOS has an earlier version")
     a.api("POST", "/updates/halos/back")
     wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)

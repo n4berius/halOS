@@ -60,6 +60,7 @@ combine() { # failover or speed
 }
 export -f combine
 ok "the web service runs" "systemctl is-active halosd"
+ok "USB drives can be read" "modinfo exfat ntfs3 vfat ext4"
 ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
 ok "the network can reach them" "firewall-cmd --query-service=http"
