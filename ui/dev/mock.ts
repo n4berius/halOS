@@ -148,7 +148,7 @@ function metric(t: number, empty: boolean): Metrics {
   const idle = Math.sin(t / 700) > 0.7
   return { t, gpu_busy: s(60, 38, 1), npu_busy: s(12, 14, 2), cpu_busy: s(14, 9, 3), memory_used: s(96, 3, 9) * 2 ** 30, power_w: s(78, 30, 1), temp_c: s(66, 9, 4), disk_read: s(0.4e9, 0.9e9, 2), net_rx: s(40e6, 38e6, 2), net_tx: s(9e6, 9e6, 3), decode_tps: empty ? null : idle ? 0 : s(88, 20, 1), prefill_tps: empty ? null : idle ? 0 : s(1650, 300, 2), requests: empty ? null : Math.round(s(1.6, 2, 2)), queued: empty ? null : Math.round(s(0, 1.2, 2)), pool_used: empty ? null : s(46, 24, 5), cache_hit: idle || empty ? null : s(86, 9, 3) }
 }
-const disk = () => ({ total: 2000 * GB, free: 2000 * GB - 24 * GB - w.installed.reduce((a, m) => a + m.size, 0), cache: 0, models: w.installed.reduce((a, m) => a + m.size, 0) })
+const disk = () => ({ total: 2000 * GB, free: 2000 * GB - 24 * GB - w.installed.reduce((a, m) => a + m.size, 0), cache: 0, models: w.installed.reduce((a, m) => a + m.size, 0), room: 2000 * GB - 24 * GB - w.installed.reduce((a, m) => a + m.size, 0) })
 
 class Fail extends Error { constructor(public status: number, m: string) { super(m) } }
 type Body = Record<string, never> & Record<string, unknown>
@@ -227,6 +227,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^POST \/alerts\/(.+)\/dismiss$/))) { w.dismissed.push(m[1]); return {} }
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
+  if (r === 'GET /system/drives') return { drives: [], spare: [] }
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), drives: [{ id: 'nvme0', name: 'Samsung SSD 990 PRO 2TB', temp_c: 41, worn: 2, hours: 612, lost: 0, problem: '' }], addresses: ['http://halos.local', 'http://192.168.1.40'] }
   if (r === 'POST /system/power') return {}
   if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null, passkeys: 0 }

@@ -16,7 +16,7 @@
 halOS is an operating system that turns an AMD Strix Halo machine into an LLM server. You manage it from a browser, and you don't need to know Linux.
 
 > [!WARNING]
-> **Work in progress.** halOS has been installed on one real machine so far, an AMD Ryzen AI Halo with 128 GB. Halogen runs there and answers in Chat. Most other features have only been tested in virtual machines and with stand-ins. [What has been tested](INSTALL.md#what-has-been-tested) has the list for installing.
+> **Work in progress.** halOS has been installed on one real machine so far, an AMD Ryzen AI Halo with 128 GB. Halogen runs there and answers in Chat. Most other features have only been tested in virtual machines and with stand-ins. [What has been tested](INSTALL.md#what-has-been-tested) has the list for installing, and [the hardware page](docs/hardware.md) the list of machines.
 
 <a href="docs/ui.md">
   <picture>

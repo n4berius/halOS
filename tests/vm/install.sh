@@ -9,6 +9,8 @@ password='vm test password'
 mkdir "$out/tpm"
 cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd "$out/vars.fd"
 qemu-img create -q -f qcow2 "$out/disk.qcow2" 200G
+# A second drive, which the installed system takes for more models.
+qemu-img create -q -f qcow2 "$out/second.qcow2" 200G
 python3 "$here/engine.py" "$out/whoami.json"
 
 vm() { # name of the serial log, more arguments...
@@ -19,6 +21,7 @@ vm() { # name of the serial log, more arguments...
     -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
     -drive "if=pflash,format=raw,unit=1,file=$out/vars.fd" \
     -drive "file=$out/disk.qcow2,if=virtio,discard=unmap" \
+    -drive "file=$out/second.qcow2,if=virtio,discard=unmap" \
     -chardev "socket,id=tpm,path=$out/tpm/sock" -tpmdev emulator,id=tpm0,chardev=tpm -device tpm-tis,tpmdev=tpm0 \
     -nic "user,model=virtio-net-pci,restrict=${offline:-off},hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080" \
     -vga virtio -display none -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &

@@ -641,7 +641,7 @@ pub(crate) fn system_json(app: &App) -> Value {
     let mut version = gpu_version();
     let mut npu = Path::new("/dev/accel/accel0").exists();
     let usable = app.memory_gib();
-    let mut installed = installed_gib(usable);
+    let mut installed = installed_gib(usable + halos::system::graphics_memory_gib());
     if let Some(m) = app.env.fake_memory {
         (name, chip) = (
             "Pretend Strix Halo".into(),
@@ -772,7 +772,8 @@ pub fn alerts(app: &App) -> Vec<Value> {
         );
     }
     let (total, free) = models::space(&app.env.models);
-    if total > 0 && free < 20 << 30 && !app.env.dev() && !crate::live::in_memory(app) {
+    let room = crate::drives::room(app, free);
+    if total > 0 && room < 20 << 30 && !app.env.dev() && !crate::live::in_memory(app) {
         add(
             "disk-low".into(),
             "warning",
@@ -782,6 +783,19 @@ pub fn alerts(app: &App) -> Vec<Value> {
                 free / 1_000_000_000
             ),
             "/models/installed",
+        );
+    }
+    let gone = crate::drives::missing(app);
+    if !gone.is_empty() {
+        add(
+            format!("drive-missing-{}", short_hash(&gone.join("/"))),
+            "warning",
+            "A drive for models is missing".into(),
+            format!(
+                "These models are on it and can't be used: {}. Put the drive back, or download them again.",
+                gone.join(", ")
+            ),
+            "/storage",
         );
     }
     for (id, level, title, text) in health::problems(app) {
@@ -797,10 +811,25 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    if let Some((id, title, text)) = set_aside(halos::system::graphics_memory_gib()) {
+        add(id, "warning", title, text, "/system");
+    }
     all.extend(crate::asks::alerts(app));
     let dismissed = app.web(|w| w.dismissed.clone()).unwrap_or_default();
     all.retain(|a| !dismissed.iter().any(|d| a["id"] == d.as_str()));
     all
+}
+
+/// What to say when the firmware keeps much of the memory for graphics only, as some machines do
+/// as they are sold. Id, title and text.
+fn set_aside(gib: u64) -> Option<(String, String, String)> {
+    (gib >= 8).then(|| {
+        (
+            format!("graphics-memory-{gib}"),
+            format!("The firmware keeps {gib} GB for graphics only"),
+            "Models can't count on that memory. In the machine's firmware settings, set the graphics memory to the smallest size. It is often called UMA frame buffer or dedicated graphics memory.".into(),
+        )
+    })
 }
 
 fn short_hash(s: &str) -> String {

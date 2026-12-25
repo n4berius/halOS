@@ -2,6 +2,9 @@
 
 ## 0.1.3
 
+- A second drive can hold more models: add it on the Storage page. If it is taken out or fails, only its models are gone.
+- Gets the memory limits right on machines whose firmware keeps a large part of the memory for graphics, and warns about that setting.
+- A page in halOS's repository about other Strix Halo machines (docs/hardware.md), with a form to report how halOS runs on yours.
 - Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Choose the official server, ntfy.sh, or local only with your own ntfy server. Only a short headline goes, and nothing can be approved from the phone.
 - Alerts to a webhook: halOS posts them as JSON to an address you choose, such as a Discord or Slack webhook or your home automation. With the same choice of kinds and a test button.
 - Copying a model from a share could stop with "This model isn't on the share any more", although it was there. It happened with folders made by Hugging Face's own tools, when something else on the machine moved a file at that moment.

@@ -76,6 +76,8 @@ pub enum Content {
     Data,
     /// halOS is on it, so its models and settings can be kept.
     Halos,
+    /// An installed halOS kept more models on it.
+    Models,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

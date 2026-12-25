@@ -6,6 +6,8 @@ You need:
 - a network cable to your router
 - another computer or a phone with a browser
 
+[Which machines halOS runs on](docs/hardware.md) says what is known about yours. If your machine keeps a lot of memory for graphics, set that to the smallest size in its firmware settings.
+
 **The drive you choose is erased.** The one exception is a drive that has halOS on it already: there you can keep your models and settings.
 
 ## Which way?

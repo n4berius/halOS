@@ -95,7 +95,7 @@ export function LivePanel() {
   )
 }
 
-const HAS: Record<LiveDisk['has'], string> = { nothing: 'Empty', data: 'Has data on it', halos: 'Has halOS on it' }
+const HAS: Record<LiveDisk['has'], string> = { nothing: 'Empty', data: 'Has data on it', halos: 'Has halOS on it', models: 'Has halOS models on it' }
 
 function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; close: () => void; begun: () => void }) {
   const { data, error, reload } = useGet<{ disks: LiveDisk[] }>('/live/disks')

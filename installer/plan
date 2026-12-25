@@ -1,16 +1,19 @@
 #!/bin/bash
 # Asks which disk to use, prepares the disk, and writes plain values for
 # live-disk, which does the rest: the disk, whether its data is kept, and the kernel's
-# arguments, a line each. Usage: plan install|data|list <file to write>
+# arguments, a line each. Usage: plan install|data|list|spare|extra <file to write>
 #
 # install: the whole system. data: only the user's two parts matter. list: writes the disks as JSON
 # and stops. HALOS_ANSWERS names a file with the answers; without it, plan asks on the terminal.
+#
+# The last two are for an installed system. spare: writes the disks that nothing uses, as list does.
+# extra: erases one of them and makes it a drive for models. It takes the answers only.
 #
 # The disk has five parts. The first three (EFI, boot, root) are the system, which a reinstall
 # replaces. The last two are the user's data, which a reinstall can keep: halos-secure (encrypted)
 # and halos-models, found by those names later on.
 set -uo pipefail
-what="${1:?usage: plan install|data|list <file to write>}" out="${2:?which file?}"
+what="${1:?usage: plan install|data|list|spare|extra <file to write>}" out="${2:?which file?}"
 export LC_ALL=C
 MIN_BYTES=100000000000
 
@@ -36,16 +39,19 @@ skip=" "
 for src in /dev/disk/by-partlabel/halos-live "$(findmnt -nvo SOURCE /run/initramfs/live)"; do
   if [ -b "$src" ]; then skip+="$(lsblk -ndo PKNAME "$src") $(basename "$(realpath "$src")") "; fi
 done
+used() { lsblk -nro MOUNTPOINTS "/dev/$1" | grep -v '^\[SWAP\]$' | grep . > /dev/null; }
 disks=()
 declare -A size=() model=()
 while IFS=$'\x1f' read -r name bytes mdl; do
   case "$skip" in *" $name "*) continue ;; esac
   [ "$bytes" -ge "$MIN_BYTES" ] || continue
+  # An installed system offers only disks of which nothing is mounted: never the one it is on.
+  case "$what" in spare|extra) ! used "$name" || continue ;; esac
   disks+=("$name"); size[$name]="$bytes"; model[$name]="$mdl"
 done < <(lsblk -J -b -d -o NAME,TYPE,TRAN,RM,RO,SIZE,MODEL | jq -r '.blockdevices[]
   | select(.type == "disk" and .tran != "usb" and (.rm or .ro | not) and (.name | test("^(zram|ram|loop|sr|fd)") | not))
   | [.name, (.size | tostring), ((.model // "disk") | gsub("[^ -~]"; ""))] | join("\u001f")')
-[ "${#disks[@]}" -gt 0 ] || [ "$what" = list ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
+[ "${#disks[@]}" -gt 0 ] || [ "$what" = list ] || [ "$what" = spare ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
 
 part() { # disk name, number
   lsblk -nrpo PARTN,PATH "/dev/$1" | awk -v n="$2" '$1 == n { print $2 }'
@@ -54,18 +60,74 @@ part() { # disk name, number
 has_halos() {
   [ "$(lsblk -nro PARTN,PARTLABEL "/dev/$1" | awk '$1 >= 4 { printf "%s ", $2 }')" = "halos-secure halos-models " ]
 }
+has_models() { lsblk -nro PARTLABEL "/dev/$1" | grep '^halos-extra-' > /dev/null; }
 content() {
   if has_halos "$1"; then echo "has halOS on it"
+  elif has_models "$1"; then echo "has halOS models on it"
   elif [ -n "$(wipefs -n --noheadings "/dev/$1")" ]; then echo "has data on it"
   else echo "empty"; fi
 }
 
-if [ "$what" = list ]; then
+if [ "$what" = list ] || [ "$what" = spare ]; then
   for d in "${disks[@]}"; do
     has=data
-    case "$(content "$d")" in empty) has=nothing ;; *halOS*) has=halos ;; esac
+    case "$(content "$d")" in empty) has=nothing ;; *models*) has=models ;; *halOS*) has=halos ;; esac
     jq -n --arg name "$d" --arg model "${model[$d]}" --argjson bytes "${size[$d]}" --arg has "$has" '$ARGS.named'
   done | jq -s . > "$out"
+  exit 0
+fi
+
+# Linux switches on what an earlier system left on a disk, such as LVM, RAID or swap. That keeps
+# the disk busy. Switches it off, from the top down.
+let_go() {
+  local d
+  for d in $(lsblk -nrpo KNAME "/dev/$disk" | tac); do
+    swapoff "$d" 2> /dev/null
+    case "$d" in
+      /dev/dm-*) dmsetup remove --retry "$d" ;;
+      /dev/md*) echo clear > "/sys/block/${d#/dev/}/md/array_state" ;;
+    esac
+  done
+}
+# Erases nothing until all of the disk is free.
+empty_disk() {
+  local try p parts left said why
+  parts="$(lsblk -nrpo KNAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1 }')"
+  # While this is locked, udev leaves the disk alone. Otherwise each look at a part makes it switch
+  # the RAID or LVM on again.
+  exec 8< "/dev/$disk"
+  flock -w 30 8 || stop "Something else is working on the disk $disk. Try again in a minute."
+  for try in 1 2 3 4 5; do
+    said="$(let_go 2>&1)"
+    left=""
+    # By its result: it also says something when all is well.
+    for p in $parts "/dev/$disk"; do why="$(wipefs --no-act -aq "$p" 2>&1)" || left+="$why"$'\n'; done
+    [ -n "$left" ] || break
+    sleep "$try"
+  done
+  [ -z "$left" ] || stop "Something still uses the disk $disk, so it can't be erased:" "$said" "$left" \
+    "$(lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS "/dev/$disk")"
+  changed="The disk $disk is partly erased. Start the install again to finish it."
+  [ "$what" != extra ] || changed="The disk $disk is partly erased. Add it again to finish it."
+  for p in $parts "/dev/$disk"; do wipefs -aq "$p" || stop "The disk couldn't be erased."; done
+}
+
+if [ "$what" = extra ]; then
+  disk="${answer[disk]:-}"
+  [ -n "${size[$disk]:-}" ] || stop "There is no usable disk '$disk'. A disk that is in use can't be added."
+  [ "${answer[erase]:-}" = yes ] || stop "Everything on $disk would be erased, and the answers don't agree to that."
+  id="${answer[id]:-}"
+  [[ "$id" =~ ^[0-9a-f]{8}$ ]] || stop "The answers name no id for the drive."
+  empty_disk
+  echo "name=halos-extra-$id, type=linux" | sfdisk -q --wipe always --wipe-partitions always --label gpt "/dev/$disk" \
+    || stop "The disk couldn't be prepared."
+  exec 8<&-
+  udevadm settle
+  made="$(part "$disk" 1)"
+  wipefs -aq "$made" || stop "The disk couldn't be prepared."
+  mkfs.xfs -q -f -L halos-extra "$made" || stop "The disk couldn't be formatted."
+  udevadm settle
+  printf '%s\n' "$disk" > "$out" || stop "The plan couldn't be written."
   exit 0
 fi
 
@@ -124,40 +186,6 @@ if [ -z "${HALOS_ANSWERS:-}" ] && [ "$keep" != yes ]; then
   [ "$REPLY" = erase ] || stop "Stopped."
 fi
 
-# Linux switches on what an earlier system left on a disk, such as LVM, RAID or swap. That keeps
-# the disk busy. Switches it off, from the top down.
-let_go() {
-  local d
-  for d in $(lsblk -nrpo KNAME "/dev/$disk" | tac); do
-    swapoff "$d" 2> /dev/null
-    case "$d" in
-      /dev/dm-*) dmsetup remove --retry "$d" ;;
-      /dev/md*) echo clear > "/sys/block/${d#/dev/}/md/array_state" ;;
-    esac
-  done
-}
-# Erases nothing until all of the disk is free.
-empty_disk() {
-  local try p parts left said why
-  parts="$(lsblk -nrpo KNAME,TYPE "/dev/$disk" | awk '$2 == "part" { print $1 }')"
-  # While this is locked, udev leaves the disk alone. Otherwise each look at a part makes it switch
-  # the RAID or LVM on again.
-  exec 8< "/dev/$disk"
-  flock -w 30 8 || stop "Something else is working on the disk $disk. Try again in a minute."
-  for try in 1 2 3 4 5; do
-    said="$(let_go 2>&1)"
-    left=""
-    # By its result: it also says something when all is well.
-    for p in $parts "/dev/$disk"; do why="$(wipefs --no-act -aq "$p" 2>&1)" || left+="$why"$'\n'; done
-    [ -n "$left" ] || break
-    sleep "$try"
-  done
-  [ -z "$left" ] || stop "Something still uses the disk $disk, so it can't be erased:" "$said" "$left" \
-    "$(lsblk -o NAME,TYPE,FSTYPE,SIZE,MOUNTPOINTS "/dev/$disk")"
-  changed="The disk $disk is partly erased. Start the install again to finish it."
-  for p in $parts "/dev/$disk"; do wipefs -aq "$p" || stop "The disk couldn't be erased."; done
-}
-
 if [ "$keep" != yes ]; then
   if [ "${size[$disk]}" -ge 900000000000 ]; then root=100 secure=100; else root=50 secure=16; fi
   empty_disk
@@ -177,10 +205,18 @@ S
 fi
 
 # On Strix Halo the GPU may use nearly all memory. Halogen's guide gives 124 of 128 GiB and 62 of
-# 64, which is 31/32. What the system sees is a little less than what is installed.
+# 64, which is 31/32. What the system sees is a little less than what is installed, and much less
+# if the firmware keeps a large part for graphics only. That part counts too, so that the limits
+# still fit after the firmware setting is changed.
 kargs="iommu=pt"
 if lspci -n -d 1002:1586 | grep . > /dev/null; then
-  installed=$(( ($(awk '/^MemTotal/ { print $2 }' /proc/meminfo) / 1048576 + 31) / 32 * 32 ))
+  graphics=0
+  for f in "${HALOS_SYS:-/sys}"/bus/pci/devices/*/mem_info_vram_total; do
+    d="${f%/*}"
+    [ -r "$f" ] && [ "$(cat "$d/vendor") $(cat "$d/device")" = "0x1002 0x1586" ] && graphics="$(cat "$f")"
+  done
+  seen=$(awk '/^MemTotal/ { print $2 }' "${HALOS_MEMINFO:-/proc/meminfo}")
+  installed=$(( ((seen / 1024 + graphics / 1048576) / 1024 + 31) / 32 * 32 ))
   gtt=$(( installed * 1024 * 31 / 32 ))
   kargs+=" amdgpu.gttsize=$gtt ttm.pages_limit=$((gtt * 256))"
 fi

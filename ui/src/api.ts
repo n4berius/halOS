@@ -173,9 +173,14 @@ export interface System {
   usable_gib: number // what the system sees
   gpu: { present: boolean; name: string; supported: boolean }
   npu: { present: boolean }
-  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */; room: number /* the most that is free on one drive */ }
   drives: Drive[] // the NVMe drives that tell their health
   addresses: string[] // "http://halos.local", "http://192.168.1.40"
+}
+// GET /api/system/drives -> Drives (admin). POST {disk, password} erases a spare one and adds it.
+export interface Drives {
+  drives: { id: string; name: string | null; total: number; free: number; models: number }[] // more drives for models
+  spare: { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' | 'models' }[] // not in use
 }
 export interface Drive {
   id: string
@@ -257,7 +262,7 @@ export type Live = { live: false } | {
   disk: string | null // where they are otherwise
   job: { state: 'none' | 'running' | 'done' | 'failed'; what: 'keep' | 'install' | null; log: string[] }
 }
-export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' }
+export interface LiveDisk { name: string; model: string; bytes: number; has: 'nothing' | 'data' | 'halos' | 'models' }
 
 // ---- SSH (admin) ----
 // GET /api/ssh -> Ssh     PUT /api/ssh {on} -> {}
@@ -395,7 +400,7 @@ export interface Iommu {
 export interface Models {
   recommended: CatalogModel[] // best first
   installed: InstalledModel[]
-  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */ }
+  disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */; room: number /* the most that is free on one drive */ }
 }
 export interface CatalogModel {
   id: string

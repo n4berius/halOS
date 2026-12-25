@@ -12,6 +12,7 @@ mod convert;
 mod copies;
 mod costs;
 mod dns;
+mod drives;
 mod engines;
 mod estimate;
 mod factors;
@@ -170,6 +171,7 @@ fn routes(app: Shared) -> Router {
         .route("/overview", get(machine::overview))
         .route("/system", get(machine::system))
         .route("/system/power", post(machine::power))
+        .route("/system/drives", get(drives::get).post(drives::post))
         .route(
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),

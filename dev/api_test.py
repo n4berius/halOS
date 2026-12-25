@@ -176,7 +176,7 @@ ROUTES = {
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
-    POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
@@ -311,6 +311,26 @@ class Test:
         check(self.model, f"job.model is {done.get('model')!r}, which is not among the installed: {[x['id'] for x in m['installed']]}")
         check(self.model["engine"] == "halogen" and self.model["size"] > 0 and not self.model["in_use"], f"installed: {self.model}")
         check(m["disk"]["models"] > 0, "disk.models is 0")
+
+    def second_drive(self):
+        """Adds the pretend second drive, before anything is downloaded."""
+        a = self.admin
+        step("A second drive for models: it takes the password, and then new models go there")
+        d = a.api("GET", "/system/drives")
+        check(d["drives"] == [] and len(d["spare"]) == 1, f"drives: {d}")
+        disk = d["spare"][0]["name"]
+        a.api("POST", "/system/drives", {"disk": disk, "password": ""}, expect=400)
+        a.api("POST", "/system/drives", {"disk": disk, "password": "not the password"}, expect=403)
+        a.api("POST", "/system/drives", {"disk": "sda", "password": PASSWORD}, expect=400)
+        d = a.api("POST", "/system/drives", {"disk": disk, "password": PASSWORD})
+        check(len(d["drives"]) == 1 and d["spare"] == [], f"drives after adding: {d}")
+
+    def on_the_second_drive(self):
+        a = self.admin
+        step("The model is on the second drive")
+        d = a.api("GET", "/system/drives")["drives"][0]
+        check(d["models"] > 0, f"nothing is on the second drive: {d}")
+        check(self.model["size"] > 0, f"installed: {self.model}")
 
     def use(self):
         a = self.admin
@@ -1235,7 +1255,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
