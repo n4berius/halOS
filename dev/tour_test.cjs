@@ -28,7 +28,8 @@ async function main() {
   const at = async (number, title) => {
     await card().getByText(`Tour, step ${number} of`).waitFor()
     await heading(title).waitFor()
-    await page.locator('[data-toured]').first().waitFor()
+    // By its name: the outline of the step before can still be there for a moment.
+    await page.locator(`[data-toured][data-tour="${TARGETS[title]}"]`).waitFor()
     check(await page.locator('[data-toured]').count() === 1, title + ': one thing is outlined')
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
     check(wide <= 0, `${title}: the page is ${wide} px wider than the window`)
@@ -39,6 +40,7 @@ async function main() {
     await button('Sign in').click()
   }
   const signOut = async () => { await button('Account').click(); await button('Sign out').click(); await heading('Sign in').waitFor() }
+  const TARGETS = { 'Welcome to halOS': 'status', 'Pick a model': 'models', 'Start it': 'status', 'Ask it something': 'chat', 'Save your recovery key': 'recovery', Updates: 'updates', 'People and limits': 'users', HTTPS: 'https', 'Back up your settings': 'backup', 'That’s the tour': 'tour-again' }
   const STEPS = ['Welcome to halOS', 'Pick a model', 'Start it', 'Ask it something', 'Save your recovery key', 'Updates', 'People and limits', 'HTTPS', 'Back up your settings', 'That’s the tour']
 
   try {
