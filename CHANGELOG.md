@@ -4,6 +4,7 @@
 
 - More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
 - The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
+- On a phone, the model families under Find models are readable again, and headings, model names and notes beside buttons no longer shrink into a narrow column.
 
 ## 0.1.5
 
