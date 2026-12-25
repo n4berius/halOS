@@ -9,12 +9,14 @@ import { HttpsPanel } from './https'
 import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
+import { PhonePanel } from './phone'
+import { WebhookPanel } from './webhook'
 import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
 import { SelfTestPanel } from './selftest'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Email alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test']]
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
   const { session } = useStore()
@@ -39,7 +41,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
           <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
           <SshPanel />
         </>}
-        {tab === 'alerts' && <MailPanel />}
+        {tab === 'alerts' && <><PhonePanel /><MailPanel /><WebhookPanel /></>}
         {tab === 'backup' && <>
           <Recovery name={name} />
           <BackupPanel name={name} />

@@ -34,7 +34,9 @@ mod mail;
 mod models;
 mod network;
 mod newer;
+mod outbox;
 mod own;
+mod phone;
 mod pool;
 mod recovery;
 mod selftest;
@@ -46,6 +48,7 @@ mod tries;
 mod updates;
 mod usage;
 mod visitor;
+mod webhook;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -148,6 +151,13 @@ fn routes(app: Shared) -> Router {
         .route("/https", get(https::get).put(https::set).delete(https::off))
         .route("/mail", get(mail::get).put(mail::set).delete(mail::off))
         .route("/mail/test", post(mail::send_test))
+        .route("/phone", get(phone::get).put(phone::set).delete(phone::off))
+        .route("/phone/test", post(phone::send_test))
+        .route(
+            "/webhook",
+            get(webhook::get).put(webhook::set).delete(webhook::off),
+        )
+        .route("/webhook/test", post(webhook::send_test))
         .route("/network", get(network::get).put(network::set))
         .route("/network/keep/{code}", post(network::keep))
         .route("/ssh", get(ssh::get).put(ssh::set))
@@ -438,11 +448,16 @@ async fn main() -> Result<()> {
         https::keep_fresh(a);
     });
     every(&app, Duration::from_secs(60), |a| {
-        mail::look(a);
+        let send = |a: &Shared| {
+            mail::look(a);
+            phone::look(a);
+            webhook::look(a);
+        };
+        send(a);
         // While developing nobody waits for a minute.
         while a.env.dev() {
             std::thread::sleep(Duration::from_secs(1));
-            mail::look(a);
+            send(a);
         }
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());

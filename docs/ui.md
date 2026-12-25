@@ -54,7 +54,7 @@ Speed, waiting requests, memory and temperatures from live to the last 30 days, 
 
 ## System
 
-The hardware and performance modes, with tabs for updates, the network and HTTPS, email alerts, and backups.
+The hardware and performance modes, with tabs for updates, the network and HTTPS, alerts, and backups.
 
 ![The System page](images/ui/system.webp)
 

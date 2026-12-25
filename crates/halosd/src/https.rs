@@ -156,6 +156,13 @@ pub fn keep_fresh(app: &Shared) {
     }
 }
 
+/// Where HTTPS answers, if it does.
+pub fn url(app: &App) -> Option<String> {
+    lock(&app.https.shown.0).as_ref()?;
+    let s = read(app).ok()??;
+    (!s.certified.is_empty()).then(|| format!("https://{}", s.certified))
+}
+
 /// For the list of alerts.
 pub fn problem(app: &App) -> Option<String> {
     let s = read(app).ok()??;
