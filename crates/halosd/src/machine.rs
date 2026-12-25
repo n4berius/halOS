@@ -533,7 +533,12 @@ pub fn sample(app: &App) {
             (cached, read_total + cached)
         }
     };
-    let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
+    // Loom counts by model, and one runs.
+    let processing =
+        get("llamacpp:requests_processing").or_else(|| get("loom_serve_model_active_requests"));
+    let waiting =
+        get("llamacpp:requests_deferred").or_else(|| get("loom_serve_model_queued_requests"));
+    let working = processing.is_some_and(|n| n > 0.0);
     let watts = watts(app, working);
     // After a longer gap nobody knows what it used meanwhile.
     if let (Some(w), Some(s)) = (watts, s.filter(|s| *s < 15.0)) {
@@ -554,9 +559,9 @@ pub fn sample(app: &App) {
         net_tx: rate(net.1, before.net.1),
         decode_tps: get("llamacpp:predicted_tokens_seconds"),
         prefill_tps: get("llamacpp:prompt_tokens_seconds"),
-        requests: get("llamacpp:requests_processing"),
+        requests: processing,
         // Those that halOS holds back wait for the same.
-        queued: get("llamacpp:requests_deferred").map(|n| n + app.line.waiting() as f64),
+        queued: waiting.map(|n| n + app.line.waiting() as f64),
         pool_used: get("llamacpp:kv_cache_usage_ratio").map(|r| r * 100.0),
         cache_hit: (asked > 0.0 && cached >= 0.0).then(|| (cached / asked * 100.0).min(100.0)),
     };

@@ -28,6 +28,9 @@ pub struct Engine {
     /// What changed in this version, for people to read.
     #[serde(default)]
     pub notes_url: String,
+    /// Not yet proven on real machines, and shown so.
+    #[serde(default)]
+    pub experimental: bool,
     /// The engine can run models that make music or sound effects. An engine update turns it on.
     #[serde(default)]
     pub audio: bool,

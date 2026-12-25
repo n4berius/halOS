@@ -1,6 +1,6 @@
 import { Progress, StartStop } from '../engine'
 import { useStore } from '../store'
-import { EngineChip, Wait } from '../ui'
+import { Chip, EngineChip, Wait } from '../ui'
 
 export function Engines() {
   const { overview } = useStore()
@@ -12,7 +12,7 @@ export function Engines() {
         <section key={e.id} class="pn c">
           <div class="r">
             <div class="grow">
-              <div class="r"><h2>{e.name}</h2><EngineChip e={e} /></div>
+              <div class="r"><h2>{e.name}</h2><EngineChip e={e} />{e.experimental && <Chip kind="wa">Experimental</Chip>}</div>
               <p class="mut" style={{ marginTop: '4px' }}>{e.description}</p>
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}</p>
             </div>

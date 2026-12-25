@@ -123,6 +123,7 @@ export interface EngineSummary {
   name: string
   description: string
   version: string // image tag, "0.24.1"
+  experimental?: boolean // not yet proven on real machines
   /** It can run models that make audio. */
   audio: boolean
   state: EngineState

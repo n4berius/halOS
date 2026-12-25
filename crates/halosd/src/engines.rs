@@ -580,6 +580,7 @@ pub struct Summary {
     name: String,
     description: String,
     pub version: String,
+    experimental: bool,
     /// It can run models that make audio.
     pub audio: bool,
     pub state: &'static str,
@@ -705,6 +706,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         name: e.name.clone(),
         description: e.about.clone(),
         version: e.version.clone(),
+        experimental: e.experimental,
         audio: can_make_audio(app, e),
         state,
         active: current,
@@ -1226,6 +1228,7 @@ mod tests {
             name: "Halogen".into(),
             description: String::new(),
             version: String::new(),
+            experimental: false,
             audio: false,
             state,
             active: true,

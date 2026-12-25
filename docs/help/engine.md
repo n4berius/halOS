@@ -1,6 +1,8 @@
 # Engine settings
 
-The engine is the program that runs a model. halOS has two: **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+The engine is the program that runs a model. halOS has three: **Halogen**, **llama.cpp** for GGUF files, which most models on Hugging Face come as, and **Loom**, AMD's own server for Loom programs. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+
+**Loom** is experimental: it has not yet run a model on a graphics chip through halOS. It builds the model's program at each start, which takes a while. It runs its own ports of a few models, listed under Models, and apps can use its OpenAI compatible chat API, not the Anthropic one. Loom programs from the community still run on Halogen. Start with the small Qwen3 0.6B to see whether it runs on your machine.
 
 Open **Engines** and choose **Settings**.
 
