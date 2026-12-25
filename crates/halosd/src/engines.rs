@@ -75,7 +75,7 @@ pub struct Runtime {
 // ---- The container --------------------------------------------------------------------------------
 
 /// The engine's program, on this machine as the engine account or while developing as it is.
-fn podman(app: &App) -> Command {
+pub fn podman(app: &App) -> Command {
     match &app.env.podman {
         Some(p) => Command::new(p),
         None => as_engine_user("podman"),
@@ -377,6 +377,8 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let e = app.engine(id)?;
+    // The chat model gets the memory first.
+    crate::audio::release(app);
     let say = |state, text: String| *lock(&op.phase) = (state, text);
     if run(podman(app).args(["image", "exists", &e.image])).is_err() {
         say(

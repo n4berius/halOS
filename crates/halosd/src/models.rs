@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Json;
@@ -419,7 +420,8 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
 pub fn fake_trees(app: &App) -> Result<HashMap<String, Tree>> {
     let hub = Hub::new(&app.env.hugging_face, None);
     let mut out = HashMap::new();
-    for e in app.engines() {
+    let audio = Arc::new(halos::audio::engine());
+    for e in app.engines().into_iter().chain([audio]) {
         for m in e.all_models() {
             let Ok(mut t) = hub.tree(&m.repo, None) else {
                 continue;

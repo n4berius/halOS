@@ -2,15 +2,15 @@
 // gets a section beside the chat and no place of its own in the menu.
 import type { ComponentType } from 'preact'
 import type { Overview } from '../api'
-import { isAdmin, theEngine, useStore } from '../store'
+import { isAdmin, useStore } from '../store'
 import { Tabs } from '../ui'
 import { Chat } from './chat'
 import { Sounds } from './sounds'
 
-/** `works`: the engine and the chosen model can do it. Only an admin can switch models, so others see a section only then. */
+/** `works`: a model for it is here. Only an admin can download one, so others see a section only then. */
 interface Side { id: string; name: string; page: ComponentType; works: (o: Overview | null) => boolean }
 const SIDES: Side[] = [
-  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => { const e = theEngine(o); return !!e?.audio && !!e.model?.makes } },
+  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!o?.audio.length },
 ]
 
 export function Talk({ sub }: { sub: string[] }) {

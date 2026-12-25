@@ -1,0 +1,42 @@
+{
+  "id": "audio",
+  "name": "audio.cpp",
+  "about": "Makes music and sound effects, beside the model that chats.",
+  "version": "0.9.9",
+  "image": "ghcr.io/0xshug0/audio.cpp@sha256:eb36fc5ca6c1dff6b3ae6db36680a3db76ad916a03d27fab946ff4ee33ff9f81",
+  "licence_url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/LICENSE",
+  "docs_url": "https://github.com/0xShug0/audio.cpp/tree/v0.9.9/app/server",
+  "notes_url": "https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.9",
+  "port": 8733,
+  "health": { "path": "/health", "timeout_s": 120 },
+  "devices": ["/dev/dri"],
+  "writable": ["/tmp"],
+  "models": [
+    {
+      "id": "ace-music-v1-flash",
+      "name": "ACE Music V1 Flash",
+      "about": "Songs from a description, with singing if you give it lyrics. Its maker asks that ACE Music is credited.",
+      "min_memory_gib": 32,
+      "download_gib": 7,
+      "repo": "audio-cpp/ACE-Music-V1-Flash-GGUF",
+      "revision": "61ee69f3f79198fad2618a53cb94059f6c5697f7",
+      "tags": ["Music"],
+      "files": [
+        { "path": "ace-music-v1-flash-q8_0.gguf", "sha256": "3b4269826d5229b4a7dfa0dabc31fed0a88217a99372372e7e0062f343fba2c6" }
+      ]
+    },
+    {
+      "id": "moss-soundeffect-v2",
+      "name": "MOSS SoundEffect v2.0",
+      "about": "Sound effects of up to 30 seconds from a description, in English or Chinese.",
+      "min_memory_gib": 16,
+      "download_gib": 4,
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "b0cc520b36ebcf0434a97184224a670677379895",
+      "tags": ["Sound effects"],
+      "files": [
+        { "path": "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf", "sha256": "99feab80176e5fdd178aa005fa5e4079f8f6a8c45e576b8c4b48f26981ce63a1" }
+      ]
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 mod accept;
 mod app;
 mod asks;
+mod audio;
 mod auth;
 mod autosave;
 mod backup;
@@ -159,6 +160,9 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/audio", get(audio::get))
+        .route("/audio/{id}/download", post(audio::download))
+        .route("/audio/{id}", delete(audio::remove))
         .route("/pool", get(pool::get).put(pool::set))
         .route(
             "/pool/join",

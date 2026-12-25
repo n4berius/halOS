@@ -88,6 +88,7 @@ export interface NewTotp {
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
 export interface Overview {
   engines: EngineSummary[]
+  audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
@@ -105,6 +106,18 @@ export type EngineState =
   | 'failed' // see message
 /** What a model makes, when that is audio and not text. */
 export type Makes = 'Music' | 'Sound effects'
+// GET /api/audio: the models that make audio. They run beside the chat model, in audio.cpp.
+export interface AudioModel {
+  id: string // also what apps send as "model" to /v1/audio/speech
+  name: string
+  makes: Makes
+  about: string
+  download: number
+  memory: number // about what it takes while it makes something
+  state: 'available' | 'downloading' | 'installed'
+  terms: string | null // the repository whose terms have to be accepted first
+}
+export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
   name: string
