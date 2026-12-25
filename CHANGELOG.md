@@ -2,6 +2,7 @@
 
 ## 0.1.4
 
+- A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.
 - Models, On this machine, is sorted by what each model does: chat, music and sound effects, NPU helpers, and those no engine can run. Versions of one model stand together under its name, each with its maker and engine, and you can sort by name or size.
 - Music and sound models lead to their page under Chat, instead of offering Use.
 - Once an admin has accepted a model with its refusals removed, a red warning sign before its name takes the place of the banner. Point at it or tap it to see when it was accepted, and, for admins, by whom.
