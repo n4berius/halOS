@@ -5,6 +5,7 @@
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.
 - When the model is busy, higher presets go first. Each step up is worth a minute of waiting, so nobody waits forever. It can be turned off under Credentials, Limits.
+- Music & sounds is a section of the Chat page now, and no longer has a place of its own in the menu. Old links to it still work.
 - Gets ready for Hy4.1-Flash as a Loom package: halOS counts only what it holds in memory (about 91 GiB for the model), not the 118 GiB of tables it reads off the drive, and lists its versions together. Its maker has not published the model yet. Not tried on real hardware.
 
 ## 0.1.0

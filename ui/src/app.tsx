@@ -3,7 +3,7 @@ import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, theEngine, useGet, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
 import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
 import type { Today } from './season'
 import { useTheme } from './theme'
@@ -22,17 +22,15 @@ import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
 import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
-import { Sounds } from './pages/sounds'
 import { SystemPage } from './pages/system'
+import { Talk } from './pages/talk'
 
 interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
-const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Chat }
-const SOUNDS: Page = { id: 'sounds', name: 'Music & sounds', icon: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', page: Sounds }
+const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Talk }
 const CONNECT: Page = { id: 'connect', name: 'Connect an app', icon: 'M9 7V3M15 7V3M6 7h12v4a6 6 0 01-12 0zM12 17v4', page: Connect }
 const ADMIN: Page[] = [
   { id: 'dashboard', name: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z', page: Dashboard },
   CHAT,
-  SOUNDS,
   { id: 'engines', name: 'Engines', icon: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', page: Engines },
   { id: 'models', name: 'Models', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', page: ModelsPage },
   { id: 'storage', name: 'Storage', icon: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', page: Storage },
@@ -43,7 +41,7 @@ const ADMIN: Page[] = [
 ]
 // Not in the menu: it opens by itself.
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
-const USER: Page[] = [CHAT, SOUNDS, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
+const USER: Page[] = [CHAT, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
 
 const Logo = ({ today }: { today: Today | null }) => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><Halo today={today} /></svg>
 export const Brand = ({ today = season(), greet }: { today?: Today | null; greet?: boolean }) => <div class="brand"><Logo today={today} /><div>halOS{greet && today && <Greeting today={today} />}</div></div>
@@ -143,8 +141,7 @@ function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
-  // Only an admin can switch models, so a user gets Music & sounds while one that makes audio is chosen.
-  const pages = isAdmin() ? ADMIN : USER.filter((p) => p !== SOUNDS || theEngine(s.overview)?.model?.makes)
+  const pages = isAdmin() ? ADMIN : USER
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name

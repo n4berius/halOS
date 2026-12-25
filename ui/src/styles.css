@@ -302,7 +302,9 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .main > .chat > .pn:not(.past) { overflow-y: auto; }
   /* In a conversation, or while writing, the room goes to the messages. */
   .main:has(> .chat .msg, > .chat textarea:focus) { padding-top: 8px; }
-  .main:has(> .chat .msg, > .chat textarea:focus) > :not(.chat, .head) { display: none; }
+  .main:has(> .chat .msg, > .chat textarea:focus) > :not(.chat, .head, .tabs) { display: none; }
+  .main:has(> .chat textarea:focus) > .tabs { display: none; }
+  @media (max-height: 500px) { .main:has(> .chat .msg) > .tabs { display: none; } }
   .main:has(> .chat .msg, > .chat textarea:focus) > .head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .main:has(> .chat .msg, > .chat textarea:focus) .tools { display: none; }
   .app:has(.main > .chat) ~ .toasts { top: 68px; bottom: auto; }

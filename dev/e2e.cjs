@@ -226,6 +226,19 @@ async function main() {
       check(reply.length > 40, 'The reply is too short: ' + reply)
     })
 
+    await step('Music & sounds is a section of Chat, and its old address still opens it', async () => {
+      check(await at.nav(page, 'Music & sounds').count() === 0, 'Music & sounds is still in the menu')
+      await at.tab(page, 'Music & sounds').click()
+      await visible(page.getByRole('heading', { name: 'Models that make audio' }))
+      await at.tab(page, 'Chat').click()
+      await visible(at.message(page))
+      await page.evaluate(() => { location.hash = '#/sounds' })
+      await visible(page.getByRole('heading', { name: 'Models that make audio' }))
+      check(await at.tab(page, 'Music & sounds').getAttribute('aria-current') === 'page', 'The section is not marked as open')
+      await at.nav(page, 'Chat').click()
+      await visible(at.replies(page).first()) // the conversation is still there
+    })
+
     // What the chat says about its tokens: context, speed, in, out.
     const counts = async () => {
       const text = await page.locator('.use summary').innerText()
@@ -748,6 +761,7 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,Connect an app,My access', 'A user should see only Chat, Connect an app and My access, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
+      check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
       if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })
 
