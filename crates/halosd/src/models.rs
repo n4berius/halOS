@@ -133,6 +133,10 @@ fn list(app: &Shared) -> Answer<Value> {
         };
         let m = &p.model;
         let here = e.model(&m.id).is_ok_and(|x| installed(app, &e, x));
+        // Not offered where the engine can't run it. One that is here stays, to be deleted.
+        if m.makes_audio() && !here && !crate::engines::can_make_audio(app, &e) {
+            continue;
+        }
         let used = conf.engines.get(&e.id).and_then(|c| c.model.as_deref()) == Some(&m.id);
         let state = match (here, used) {
             (true, true) => "in_use",
@@ -299,6 +303,16 @@ pub struct Download {
 pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Download>) -> Json_ {
     blocking(move || {
         let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
+        if let Some(p) = &program
+            && p.model.makes_audio()
+            && let Some(e) = app
+                .engines()
+                .into_iter()
+                .find(|e| crate::hub::checkpoint_env(e).is_some())
+            && !crate::engines::can_make_audio(&app, &e)
+        {
+            return refuse(StatusCode::CONFLICT, crate::engines::no_audio(&e));
+        }
         let (what, title) = if let Some(p) = program {
             crate::accept::check(&app, &p.model)?;
             (

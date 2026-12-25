@@ -676,6 +676,9 @@ impl Run<'_> {
                 "No model that makes music or sound effects is downloaded.",
             );
         };
+        if !engines::can_make_audio(app, e) {
+            return self.skip(title, &engines::no_audio(e));
+        }
         let running = state(app, e) == "running";
         if running && let Some(m) = chosen(app, e).filter(|m| m.makes_audio()) {
             self.step("Making a sound");
@@ -837,7 +840,7 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         let swap = e.as_deref().and_then(|e| {
             let audio = chosen(&app, e).is_some_and(Model::makes_audio);
             sound_model(&app, e)
-                .filter(|_| !(audio && running))
+                .filter(|_| !(audio && running) && engines::can_make_audio(&app, e))
                 .map(|m| m.name.clone())
         });
         Ok(Json(json!({

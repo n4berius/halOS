@@ -231,11 +231,11 @@ async function main() {
     await step('Music & sounds is a section of Chat, and its old address still opens it', async () => {
       check(await at.nav(page, 'Music & sounds').count() === 0, 'Music & sounds is still in the menu')
       await at.tab(page, 'Music & sounds').click()
-      await visible(page.getByRole('heading', { name: 'Models that make audio' }))
+      await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
       await at.tab(page, 'Chat').click()
       await visible(at.message(page))
       await page.evaluate(() => { location.hash = '#/sounds' })
-      await visible(page.getByRole('heading', { name: 'Models that make audio' }))
+      await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
       check(await at.tab(page, 'Music & sounds').getAttribute('aria-current') === 'page', 'The section is not marked as open')
       await at.nav(page, 'Chat').click()
       await visible(at.replies(page).first()) // the conversation is still there

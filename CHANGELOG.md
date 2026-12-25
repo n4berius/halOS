@@ -1,6 +1,6 @@
 # What's new
 
-## 0.1.1
+## 0.1.2
 
 - Takes `halos_admin` through a short tour at the first sign-in: pick a model, start it, chat, then the recovery key, updates, users, HTTPS and backups. It blocks nothing and can be skipped. A machine that was set up before only offers it, once. Take it again under Help or Account.
 - Has help built into the pages, which works without internet. Each page has a Help link.
@@ -11,6 +11,10 @@
 - When the model is busy, higher presets go first. Each step up is worth a minute of waiting, so nobody waits forever. It can be turned off under Credentials, Limits.
 - Music & sounds is a section of the Chat page now, and no longer has a place of its own in the menu. Old links to it still work.
 - Gets ready for Hy4.1-Flash as a Loom package: halOS counts only what it holds in memory (about 91 GiB for the model), not the 118 GiB of tables it reads off the drive, and lists its versions together. Its maker has not published the model yet. Not tried on real hardware.
+
+## 0.1.1
+
+- Music and sound effects don't work yet, and halOS now says so. Halogen 0.24.2 can't run ACE Music or MOSS SoundEffect, so making a sound showed "Not Found". halOS no longer offers to download them. A downloaded one stays, and you can delete it. A newer Halogen can turn them on.
 
 ## 0.1.0
 

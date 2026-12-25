@@ -7,10 +7,10 @@ import { Tabs } from '../ui'
 import { Chat } from './chat'
 import { Sounds } from './sounds'
 
-/** `works`: the chosen model can do it. Only an admin can switch models, so others see a section only then. */
+/** `works`: the engine and the chosen model can do it. Only an admin can switch models, so others see a section only then. */
 interface Side { id: string; name: string; page: ComponentType; works: (o: Overview | null) => boolean }
 const SIDES: Side[] = [
-  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!theEngine(o)?.model?.makes },
+  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => { const e = theEngine(o); return !!e?.audio && !!e.model?.makes } },
 ]
 
 export function Talk({ sub }: { sub: string[] }) {

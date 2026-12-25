@@ -109,7 +109,7 @@ struct Entry {
     halves: BTreeMap<u64, Amount>,
     /// The 5 hours that began with the first request after the 5 before: since when, and how much.
     five: Option<(u64, Amount)>,
-    /// An admin let the limits start again before their time. Since 0.1.1.
+    /// An admin let the limits start again before their time. Since 0.1.2.
     given: Option<Given>,
 }
 

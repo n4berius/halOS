@@ -110,6 +110,8 @@ export interface EngineSummary {
   name: string
   description: string
   version: string // image tag, "0.24.1"
+  /** It can run models that make audio. */
+  audio: boolean
   state: EngineState
   active: boolean // set to run; only one engine is at a time
   message: string // progress or the reason it failed, in plain words; may be empty
