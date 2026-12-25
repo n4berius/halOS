@@ -458,7 +458,13 @@ async function main() {
       await visible(at.finished(at.card(page, 'Qwen3-4B-loom')), 60)
       await fake({ publish: repo })
       await page.goto(base + '/#/models/installed')
+      // Where the columns stand. A check that finds something must not move them.
+      const columns = () => page.locator('.mr-size, .mr-do').evaluateAll((all) => [...new Set(all.map((e) => e.className + ' ' + Math.round(e.getBoundingClientRect().x)))].sort().join())
+      await visible(button(page, 'Details of Qwen3-4B-loom'))
+      const before = await columns()
       await button(page, 'Check for newer versions').click()
+      await visible(page.getByText('Newer version', { exact: true }))
+      check(await columns() === before, 'The columns moved: ' + before + ' became ' + await columns())
       await button(page, 'Details of Qwen3-4B-loom').click()
       await button(page, 'Update Qwen3-4B-loom').click()
       await visible(dialog(page).getByText(/to download/))
