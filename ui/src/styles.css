@@ -90,6 +90,8 @@ fieldset.sets { margin: 0; min-width: 0; }
 /* Text */
 .mut { color: var(--mut); }
 .sm { font-size: 14px; line-height: 1.45; }
+/* What tokens cost, after their number: lighter, and never larger than text. */
+.cost { color: var(--mut); font-weight: 400; font-size: 14px; white-space: nowrap; }
 .big { font-size: clamp(24px, 3vw, 36px); font-weight: 700; line-height: 1.1; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
 .box { padding: 12px; background: var(--bg); border-radius: var(--radius-s); }

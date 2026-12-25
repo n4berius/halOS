@@ -167,6 +167,7 @@ fn list(app: &Shared) -> Answer<Value> {
     {
         m["best"] = json!(true);
     }
+    crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
 }
 
@@ -229,7 +230,9 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let engines = app.engines();
         let families = Families::new(&app, &engines);
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
-        found.map(|r| Json(json!({ "results": r }))).map_err(bad)
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        Ok(Json(json!({ "results": found })))
     })
     .await
 }
@@ -247,6 +250,7 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             let mut models = hub.by(&engines, &families, m).map_err(bad)?;
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
+            crate::costs::tag(&app, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))

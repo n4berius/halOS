@@ -424,6 +424,8 @@ class Handler(BaseHTTPRequestHandler):
                 {"id": "qwen/qwen3.8-27b", "hugging_face_id": "Qwen/Qwen3.8-27B", "pricing": price(0.2, 1.25)},
                 {"id": "qwen/qwen3.8-flash", "hugging_face_id": None, "pricing": price(0.15, 0.47)},
                 {"id": "nvidia/nemotron-3-super-120b-a12b", "hugging_face_id": "", "pricing": price(0.1, 0.4)}]})
+        if p == ["rates"]:  # as the European Central Bank has them
+            return self.send_data(200, b"<Cube><Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/><Cube currency='GBP' rate='0.75'/></Cube></Cube>", "text/xml")
         if p[0] == "gh":
             files = textiles()
             if p[-1] == "main":

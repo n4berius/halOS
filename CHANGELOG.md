@@ -1,5 +1,14 @@
 # What's new
 
+## 0.1.5
+
+- Each model has its price per million tokens, in and out, under Reporting, Costs, and beside it in Recommended, On this machine and Find models.
+- The token totals show what they cost in parentheses: on the dashboard, in Reporting, and for each person and key. Tokens from before this version are at today's price.
+- Show money in: pick the currency you see. halOS reads the European Central Bank's exchange rates once a day, and an admin can set the rate of halOS's currency by hand.
+- Apps are told what each request cost: answers of the model API have `usage.cost`, in US dollars, where the model has a price.
+- The dashboard's boxes have short names, such as Tokens and Electricity Costs.
+- halOS reads the public price list once a day from the start, not only after a model has answered.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.

@@ -39,6 +39,7 @@ mod own;
 mod phone;
 mod pool;
 mod recovery;
+mod report;
 mod selftest;
 mod shares;
 mod sounds;
@@ -121,6 +122,7 @@ fn routes(app: Shared) -> Router {
         .route("/limits", get(limits::get).put(limits::set))
         .route("/costs", get(costs::get).put(costs::set))
         .route("/costs/prices", post(costs::read_again))
+        .route("/money", get(costs::money).put(costs::choose_money))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(
             "/users/{name}",
