@@ -64,12 +64,12 @@ function Speed() {
       {data.results.length > 0 && (
         <section class="pn c">
           <div class="r"><h2>Results</h2><span class="sp" /><button type="button" class="b" onClick={() => ask({ title: 'Clear all results?', text: 'You can test again at any time.', ok: 'Clear', danger: true, run: async () => { await api('DELETE', '/speed'); reload() } })}>Clear</button></div>
-          <p class="mut sm">In tokens per second. A token is about three quarters of a word. The fastest of each is marked.</p>
+          <p class="mut sm">In tokens per second. A token is about three quarters of a word. The fastest of each is marked.{data.results.some((r) => r.timed) && ' "Timed by halOS" means the engine didn\'t say how fast it was, so halOS measured it from outside.'}</p>
           <div class="tw"><table class="t cards">
             <thead><tr><th scope="col">Model</th><th scope="col">Reads</th><th scope="col">Writes</th><th scope="col">Set up as</th><th scope="col">Tested</th></tr></thead>
             <tbody>{data.results.map((r) => (
               <tr key={r.at}>
-                <th scope="row">{r.model}<div class="mut sm" style={{ fontWeight: 400 }}>{r.engine} {r.version}</div></th>
+                <th scope="row">{r.model}<div class="mut sm" style={{ fontWeight: 400 }}>{r.engine} {r.version}</div>{r.timed && <div class="mut sm" style={{ fontWeight: 400 }}>Timed by halOS</div>}</th>
                 {(['read_tps', 'write_tps'] as const).map((k) => <td key={k} data-l={k === 'read_tps' ? 'Reads' : 'Writes'}><b>{num(r[k], r[k] < 10 ? 1 : 0)}</b>{data.results.length > 1 && r[k] === best(k) && <> <Chip kind="ok">Fastest</Chip></>}</td>)}
                 <td data-l="Set up as"><span class="sm">{[r.power && (MODE[r.power] ?? r.power) + ' mode', r.npu ? 'GPU and NPU' : 'GPU only', 'IOMMU ' + (r.iommu ? 'on' : 'off')].filter(Boolean).join(', ')}</span></td>
                 <td data-l="Tested"><span class="mut sm">{ago(r.at)}</span></td>
