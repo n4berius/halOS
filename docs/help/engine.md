@@ -10,6 +10,8 @@ For **music and sound effects**, it has **audio.cpp**. It runs beside your chat 
 
 Each engine has a link to its own issues on GitHub, for problems with the engine itself. The **Loom** tab links to textiles, where the packages come from. Report problems with halOS with **Report an issue**.
 
+**Check for updates** on the Engines page looks for newer versions, and **Update** asks whether to restart now or later. **Choose version** runs another version that halOS's maker has approved, an older one too. It stays until you choose another. audio.cpp is updated with halOS.
+
 Open **Engines** and choose **Settings**.
 
 You don't need to change anything: halOS uses recommended settings for each model. The memory bar at the top follows your changes, before you apply them. **Make it fit** lowers what is too much.

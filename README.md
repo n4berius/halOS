@@ -34,7 +34,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Recommends models that fit your machine's memory, and shows how much each one needs.
 - Downloads only what you pick, from Hugging Face, and checks every file.
 - Shows when a model has a newer version, and updates it when you say so.
-- Copies models you already have from an SMB or NFS share.
+- Copies models to and from an SMB or NFS share or a USB drive, and shows which ones each side has.
 - Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
