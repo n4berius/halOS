@@ -3,6 +3,7 @@
 changed ones, and ones made to do harm. Needs no engine, so it can run beside the other tests."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 
@@ -108,6 +109,7 @@ def test(a, models, root):
     check(not os.path.exists(os.path.join(models, "..", "escaped")), "it wrote outside its folder")
     check(os.listdir(os.path.join(models, ".new")) == [], "what didn't work should be gone")
     both_ways(a, models, root, s, side, look, copy)
+    usb_drives(a, models, os.path.join(os.path.dirname(os.path.dirname(root)), "usb"), installed)
     step("Save the settings there by themselves")
     nas = os.path.join(root, "llm/Backups")
     plan = {"share": s["id"], "folder": "Backups", "weekly": False, "keep": 2, "password": "a backup password"}
@@ -221,12 +223,64 @@ def both_ways(a, models, root, s, side, look, copy):
     os.rename(os.path.join(root, "hidden-hub"), os.path.join(root, "llm/hub"))
 
 
+def usb_drives(a, models, usb, installed):
+    step("A USB drive shows up when it is plugged in, and models go there and back")
+    check(a.api("GET", "/usb") == [], "no drive yet")
+    stick = os.path.join(usb, "exfat_STICK")
+    os.makedirs(stick)
+    os.makedirs(os.path.join(usb, "apfs_MAC"))
+    mac, d = a.api("GET", "/usb")
+    check("never formats" in mac["problem"] and d["problem"] == "" and d["name"] == "STICK" and d["format"] == "exFAT", f"{mac} {d}")
+    a.api("GET", f"/shares/{mac['id']}/models", expect=404)
+    repo = "loom-examples/Qwen3-4B-loom"
+    finish(a, a.api("POST", "/models/download", {"source": "huggingface", "repo": repo})["job"])
+    (m,) = installed(a, repo=repo)
+    side = lambda: a.api("GET", f"/shares/{d['id']}/models")
+    check(side() == {**side(), "write": True, "models": [], "present": []}, f"empty: {side()}")
+    a.api("POST", f"/shares/{d['id']}/send/check", {"models": [m["id"]]})
+    finish(a, a.api("POST", f"/shares/{d['id']}/send", {"model": m["id"]})["job"])
+    there = side()
+    check(there["present"] == [m["id"]] and [x["path"] for x in there["models"]] == [f"halos-models/{m['id']}"], f"{there}")
+    a.api("DELETE", f"/models/{m['id']}")
+    finish(a, a.api("POST", f"/shares/{d['id']}/copy", {"path": there["models"][0]["path"], "name": there["models"][0]["name"]})["job"])
+    check(installed(a, repo=repo), "it should be back, under its own name")
+
+    step("A FAT32 stick takes no file over 4 GB")
+    os.makedirs(os.path.join(usb, "vfat_SMALL"))
+    small = next(x for x in a.api("GET", "/usb") if x["name"] == "SMALL")
+    (m,) = installed(a, repo=repo)
+    big = os.path.join(models, m["id"], "parameter/Qwen3-4B-Q4_K_M.gguf")
+    size = os.path.getsize(big)
+    os.truncate(big, 5 << 30)
+    e = a.api("POST", f"/shares/{small['id']}/send/check", {"models": [m["id"]]}, expect=400)["error"]
+    check("FAT32" in e and "exFAT" in e, e)
+    os.truncate(big, size)
+
+    step("Safely remove, then pull it out")
+    a.api("POST", f"/usb/{d['id']}/eject", {})
+    check(next(x for x in a.api("GET", "/usb") if x["id"] == d["id"])["ejected"], "not removed")
+    a.api("GET", f"/shares/{d['id']}/models", expect=404)
+    a.api("POST", f"/usb/{d['id']}/open", {})
+    side()
+    a.api("POST", f"/usb/{d['id']}/eject", {})
+    a.api("POST", f"/usb/{small['id']}/eject", {})
+    os.rename(stick, stick + ".out")
+    stick_gone = [x["name"] for x in a.api("GET", "/usb")]
+    check("STICK" not in stick_gone, f"{stick_gone}")
+    a.api("GET", f"/shares/{d['id']}/models", expect=404)
+    check("USB" in a.api("PUT", "/shares", {"kind": "usb", "server": "x", "folder": "y", "user": "", "password": ""}, expect=400)["error"], "a drive can't be saved as a share")
+    for f in os.listdir(usb):
+        shutil.rmtree(os.path.join(usb, f))
+    (m,) = installed(a, repo=repo)
+    a.api("DELETE", f"/models/{m['id']}")
+
+
 def main():
     code, run = 1, None
     with tempfile.TemporaryDirectory() as d:
         try:
             fill(os.path.join(d, "shares/nas"))
-            run = Run(HALOS_DEV_DIR=os.path.join(d, "halos"), FAKE_SHARES=os.path.join(d, "shares"), FAKE_HF_RATE="0")
+            run = Run(HALOS_DEV_DIR=os.path.join(d, "halos"), FAKE_SHARES=os.path.join(d, "shares"), FAKE_USB=os.path.join(d, "usb"), FAKE_HF_RATE="0")
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})

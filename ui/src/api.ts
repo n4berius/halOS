@@ -454,6 +454,9 @@ export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; d
 // POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
 export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
 export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
+// GET /api/usb -> Drive[], the drives in USB ports. Each id also works where a share's does.
+// POST /api/usb/{id}/eject or /open -> {}
+export interface Drive { id: string; name: string; size: number; format: string; problem: string; ejected: boolean }
 // GET /api/shares/{id}/models -> ShareModels
 export interface ShareModels {
   write: boolean

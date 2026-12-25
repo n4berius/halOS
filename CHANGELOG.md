@@ -6,6 +6,7 @@
 - Models can be copied to a share, once you allow it for that share. Shares stay read only until then. halOS checks that it may write there and that there is room before it asks you to confirm, and a copy that stops halfway never looks like a whole model.
 - A model that halOS copied to a share keeps its name, where it came from and its updates when it comes back.
 - Models for llama.cpp (GGUF) on a share are found.
+- USB drives work the same way, and the page is now "SMB/NFS/USB". A plugged-in drive shows up by itself, and "Safely remove" says when you can unplug it. halOS reads exFAT, NTFS, ext4 and FAT32 (which can't hold a file over 4 GB), and never formats a drive. Models don't run from a USB drive.
 
 ## 0.1.4
 

@@ -48,6 +48,7 @@ mod ssh;
 mod tries;
 mod updates;
 mod usage;
+mod usb;
 mod visitor;
 mod webhook;
 
@@ -223,6 +224,8 @@ fn routes(app: Shared) -> Router {
         .route("/models/{id}/back", post(newer::back))
         .route("/models/{id}/previous", delete(newer::forget))
         .route("/shares", get(shares::get).put(shares::save))
+        .route("/usb", get(usb::get))
+        .route("/usb/{id}/{action}", post(usb::act))
         .route("/shares/{id}", delete(shares::remove))
         .route("/shares/{id}/models", get(copies::models))
         .route("/shares/{id}/send", post(sends::begin))

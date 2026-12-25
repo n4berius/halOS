@@ -22,7 +22,7 @@ use crate::auth::Admin;
 use crate::copies::{self, Told, join};
 use crate::jobs::What;
 use crate::models::installed;
-use crate::shares::{self, Mounted, beneath};
+use crate::shares::{self, Mounted, Share, beneath};
 use crate::{Body, Shared};
 
 pub const FOLDER: &str = "halos-models";
@@ -117,17 +117,30 @@ fn part(id: &str) -> String {
     format!("{FOLDER}/.{id}.part")
 }
 
+/// FAT32, which many USB sticks come with, can't hold a file of 4 GB or more.
+fn fits(share: &Share, m: &Model, sizes: &[u64]) -> Result<()> {
+    let largest = sizes.iter().copied().max().unwrap_or(0);
+    ensure!(
+        share.fs != "vfat" || largest <= u64::from(u32::MAX),
+        "{} is formatted as FAT32, which can't hold a file over 4 GB, and {} has one of {} GB. Use a drive formatted as exFAT",
+        share.name(),
+        m.name,
+        largest.div_ceil(1_000_000_000)
+    );
+    Ok(())
+}
+
 /// The share connected for writing, if it allows that.
-fn writable(app: &App, share: &str) -> Result<Mounted> {
+fn writable(app: &App, share: &str) -> Result<(Share, Arc<Mounted>)> {
     let s = shares::find(app, share).map_err(|f| anyhow!(f.1))?;
     ensure!(
         s.write,
         "{} is read only for halOS. Change the share to allow copying models to it",
         s.name()
     );
-    let m = shares::mount(&s, true)?;
+    let m = shares::writing(app, &s)?;
     m.check_writable(FOLDER)?;
-    Ok(m)
+    Ok((s, m))
 }
 
 fn room(to: &Mounted, need: u64) -> Result<()> {
@@ -135,7 +148,7 @@ fn room(to: &Mounted, need: u64) -> Result<()> {
     if let Ok(free) = to.free() {
         ensure!(
             free > need + SPARE,
-            "there isn't enough space on the share. This needs {} GB and {} GB is free",
+            "there isn't enough space there. This needs {} GB and {} GB is free",
             (need + SPARE).div_ceil(1_000_000_000),
             free / 1_000_000_000
         );
@@ -200,8 +213,15 @@ fn copy(from: &mut File, to: &Mounted, path: &str, watch: &dyn Watch) -> Result<
     Ok(hex(&hash.finalize()))
 }
 
-fn send(m: &Model, dir: &std::path::Path, from: &Source, to: &Mounted, job: &Told) -> Result<()> {
+fn send(
+    m: &Model,
+    dir: &std::path::Path,
+    from: &Source,
+    (share, to): (&Share, &Mounted),
+    job: &Told,
+) -> Result<()> {
     let sizes = sizes(m, from)?;
+    fits(share, m, &sizes)?;
     let total: u64 = sizes.iter().sum();
     (job.total)(total);
     let part = part(&m.id);
@@ -261,9 +281,10 @@ fn send(m: &Model, dir: &std::path::Path, from: &Source, to: &Mounted, job: &Tol
 
 pub fn work(app: &Shared, share: &str, id: &str, job: &Told) -> Result<()> {
     let (m, dir, from) = pick(app, id)?;
-    let to = writable(app, share)?;
-    let done = send(&m, &dir, &from, &to, job);
-    // What was looked at before doesn't show the new files.
+    let (s, to) = writable(app, share)?;
+    let done = send(&m, &dir, &from, (&s, &to), job);
+    // What was looked at before doesn't show the new files. A drive is let go of once all is on it.
+    drop(to);
     app.shares.close(share);
     done
 }
@@ -274,7 +295,7 @@ pub fn clean(app: &App, share: &str, id: &str) {
         return;
     };
     let part = part(id);
-    let Ok(to) = writable(app, share) else {
+    let Ok((_, to)) = writable(app, share) else {
         eprintln!("halosd: what is left in {part} on the share couldn't be deleted");
         return;
     };
@@ -313,12 +334,13 @@ pub async fn check(
 ) -> Json_ {
     blocking(move || {
         shares::find(&app, &share)?;
-        let to = writable(&app, &share).map_err(bad)?;
+        let (s, to) = writable(&app, &share).map_err(bad)?;
         let index = copies::index(&to).map_err(bad)?;
         let mut total = 0;
         for id in &w.models {
             let (m, _, from) = pick(&app, id).map_err(bad)?;
             let sizes = sizes(&m, &from).map_err(bad)?;
+            fits(&s, &m, &sizes).map_err(bad)?;
             let files: Vec<_> = m
                 .files
                 .iter()
@@ -328,7 +350,7 @@ pub async fn check(
             if index.holds(&files) {
                 return refuse(
                     StatusCode::CONFLICT,
-                    format!("{} is on the share already.", m.name),
+                    format!("{} is there already.", m.name),
                 );
             }
             total += sizes.iter().sum::<u64>();

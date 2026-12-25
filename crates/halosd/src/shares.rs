@@ -1,5 +1,6 @@
 //! Folders on other machines, over SMB or NFS: which ones, how to sign in, and reading and writing
-//! there. The other machine isn't trusted: nothing on it can lead outside the share.
+//! there. Drives plugged into a USB port are reached the same way; usb.rs finds them. Neither is
+//! trusted: nothing on them can lead outside.
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -32,6 +33,8 @@ const IDLE: Duration = Duration::from_secs(60);
 pub enum Kind {
     Smb,
     Nfs,
+    /// A drive in a USB port. Never saved.
+    Usb,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,15 +54,22 @@ pub struct Share {
     /// Whether models may be copied to it. Off unless somebody turns it on.
     #[serde(default)]
     pub write: bool,
+    /// The file system of a USB drive.
+    #[serde(skip)]
+    pub fs: String,
 }
 
 impl Share {
     pub fn name(&self) -> String {
+        if self.kind == Kind::Usb {
+            return self.folder.clone();
+        }
         format!("{} on {}", self.folder, self.server)
     }
 
     /// Takes what people have at hand, such as \\nas\models, and refuses what mount could misread.
     fn tidy(&mut self) -> Result<()> {
+        ensure!(self.kind != Kind::Usb, "a USB drive needs no connecting");
         let clean = |s: &str| s.trim().replace('\\', "/");
         self.server = clean(&self.server);
         self.folder = clean(&self.folder);
@@ -124,6 +134,7 @@ impl Share {
         // An IPv6 address has colons of its own.
         let v6 = self.server.matches(':').count() > 1;
         match self.kind {
+            Kind::Usb => self.server.clone(),
             Kind::Smb => format!("//{}/{}", self.server, self.folder),
             Kind::Nfs if v6 => format!("[{}]:/{}", self.server, self.folder),
             Kind::Nfs => format!("{}:/{}", self.server, self.folder),
@@ -145,6 +156,12 @@ impl Share {
                 }
             }
             Kind::Nfs => o += ",vers=4,timeo=100,retrans=2",
+            // These have no owners of their own: the files are root's alone.
+            Kind::Usb => match self.fs.as_str() {
+                "vfat" => o += ",umask=0077,utf8,shortname=mixed",
+                "exfat" | "ntfs" => o += ",umask=0077,iocharset=utf8",
+                _ => {}
+            },
         }
         o
     }
@@ -153,7 +170,14 @@ impl Share {
     fn explain(&self, said: &str) -> anyhow::Error {
         let has = |all: &[&str]| all.iter().any(|t| said.contains(t));
         let server = &self.server;
-        if has(&[
+        if self.kind == Kind::Usb {
+            let windows = if self.fs == "ntfs" {
+                " If Windows used it last, plug it into Windows, remove it there with \"Safely remove\", and try again"
+            } else {
+                ""
+            };
+            anyhow!("the drive {} couldn't be opened.{windows}", self.folder)
+        } else if has(&[
             "could not resolve",
             "resolve address",
             "Name or service",
@@ -192,7 +216,7 @@ impl Share {
                 Kind::Smb => anyhow!(
                     "the server {server} only speaks an old version of SMB, or the folder is misspelled. Turn on SMB 2 or 3 there"
                 ),
-                Kind::Nfs => {
+                _ => {
                     anyhow!("the server {server} doesn't offer NFS 4. Turn it on there, or use SMB")
                 }
             }
@@ -206,10 +230,7 @@ impl Share {
         ]) {
             anyhow!(
                 "the server {server} doesn't answer. Check that it is on, and that sharing over {} is turned on there",
-                match self.kind {
-                    Kind::Smb => "SMB",
-                    Kind::Nfs => "NFS",
-                }
+                if self.kind == Kind::Smb { "SMB" } else { "NFS" }
             )
         } else {
             let last = said.lines().next().unwrap_or("it gave no reason").trim();
@@ -234,6 +255,9 @@ fn base() -> PathBuf {
 pub struct Mounted {
     dir: PathBuf,
     root: File,
+    source: String,
+    write: bool,
+    usb: bool,
 }
 
 pub struct Item {
@@ -260,6 +284,8 @@ pub fn mount(share: &Share, write: bool) -> Result<Mounted> {
     let kind = match share.kind {
         Kind::Smb => "cifs",
         Kind::Nfs => "nfs",
+        Kind::Usb if share.fs == "ntfs" => "ntfs3",
+        Kind::Usb => &share.fs,
     };
     let options = share.options(named.then_some(&sign_in), write);
     let done = run(Command::new("timeout")
@@ -282,7 +308,13 @@ pub fn mount(share: &Share, write: bool) -> Result<Mounted> {
         });
     }
     match File::open(&dir) {
-        Ok(root) => Ok(Mounted { dir, root }),
+        Ok(root) => Ok(Mounted {
+            dir,
+            root,
+            source: share.source(),
+            write,
+            usb: share.kind == Kind::Usb,
+        }),
         Err(e) => {
             unmount(&dir);
             Err(e).context("this user may not open the shared folder")
@@ -300,6 +332,11 @@ fn unmount(dir: &Path) {
 
 impl Drop for Mounted {
     fn drop(&mut self) {
+        // A USB drive is let go only once all is on it. One that was pulled out can't be.
+        if self.usb && run(Command::new("umount").arg(&self.dir)).is_ok() {
+            let _ = fs::remove_dir(&self.dir);
+            return;
+        }
         unmount(&self.dir);
     }
 }
@@ -310,6 +347,9 @@ impl Mounted {
         Mounted {
             dir: dir.join("nothing-mounted"),
             root: File::open(dir).unwrap(),
+            source: String::new(),
+            write: true,
+            usb: false,
         }
     }
 
@@ -388,6 +428,8 @@ impl Mounted {
             let e = std::io::Error::last_os_error();
             return Err(e).with_context(|| format!("{from} couldn't be renamed"));
         }
+        // So that the new name is kept too, should the drive be pulled out. Not every server can.
+        let _ = b.sync_all();
         Ok(())
     }
 
@@ -530,16 +572,48 @@ pub fn beneath(root: &File, path: &str, flags: i32, mode: u64, resolve: u64) -> 
 #[derive(Default)]
 pub struct Shares {
     open: Mutex<BTreeMap<String, (Arc<Mounted>, Instant)>>,
+    /// A drive can't be connected twice, so one at a time changes how it is.
+    pub usb: Mutex<()>,
 }
 
 impl Shares {
+    pub fn holds(&self, id: &str) -> bool {
+        lock(&self.open).contains_key(id)
+    }
+
+    /// Lets go of one, so that the next look is a fresh one. A drive in use stays.
     pub fn close(&self, id: &str) {
-        let old = lock(&self.open).remove(id);
+        let mut open = lock(&self.open);
+        let busy = open
+            .get(id)
+            .is_some_and(|(m, _)| m.usb && Arc::strong_count(m) > 1);
+        let old = if busy { None } else { open.remove(id) };
+        drop(open);
+        drop(old);
+    }
+
+    /// The connection that is there, if it still leads to the same place.
+    fn kept(&self, id: &str, source: &str) -> Option<Arc<Mounted>> {
+        let mut open = lock(&self.open);
+        let (m, used) = open.get_mut(id)?;
+        // One whose server went away and came back is dead for good.
+        if m.source != source || m.root.metadata().is_err() {
+            return None;
+        }
+        *used = Instant::now();
+        Some(m.clone())
+    }
+
+    fn keep(&self, id: &str, m: &Arc<Mounted>) {
+        let old = lock(&self.open).insert(id.into(), (m.clone(), Instant::now()));
         drop(old);
     }
 }
 
 pub fn find(app: &App, id: &str) -> Answer<Share> {
+    if id.starts_with("usb-") {
+        return crate::usb::share(app, id);
+    }
     let all = app.web(|w| w.shares.clone())?;
     match all.into_iter().find(|s| s.id == id) {
         Some(s) => Ok(s),
@@ -553,16 +627,34 @@ pub fn find(app: &App, id: &str) -> Answer<Share> {
 /// The share for reading, connected if it isn't yet.
 pub fn reading(app: &App, id: &str) -> Result<Arc<Mounted>> {
     let share = find(app, id).map_err(|f| anyhow!(f.1))?;
-    if let Some((m, used)) = lock(&app.shares.open).get_mut(id) {
-        // One whose server went away and came back is dead for good.
-        if m.root.metadata().is_ok() {
-            *used = Instant::now();
-            return Ok(m.clone());
-        }
+    let _one = (share.kind == Kind::Usb).then(|| lock(&app.shares.usb));
+    if let Some(m) = app.shares.kept(id, &share.source()) {
+        return Ok(m);
     }
+    app.shares.close(id);
     let m = Arc::new(mount(&share, false)?);
-    let old = lock(&app.shares.open).insert(id.into(), (m.clone(), Instant::now()));
-    drop(old);
+    app.shares.keep(id, &m);
+    Ok(m)
+}
+
+/// The share for writing. A USB drive has one connection, which readers use too.
+pub fn writing(app: &App, share: &Share) -> Result<Arc<Mounted>> {
+    if share.kind != Kind::Usb {
+        return Ok(Arc::new(mount(share, true)?));
+    }
+    let _one = lock(&app.shares.usb);
+    if let Some(m) = app.shares.kept(&share.id, &share.source())
+        && m.write
+    {
+        return Ok(m);
+    }
+    app.shares.close(&share.id);
+    ensure!(
+        !lock(&app.shares.open).contains_key(&share.id),
+        "something is being copied from this drive. Wait until that is done"
+    );
+    let m = Arc::new(mount(share, true)?);
+    app.shares.keep(&share.id, &m);
     Ok(m)
 }
 
@@ -675,6 +767,7 @@ mod tests {
             password: String::new(),
             domain: String::new(),
             write: false,
+            fs: String::new(),
         }
     }
 

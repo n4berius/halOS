@@ -256,7 +256,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
   if (r === 'GET /shares') return [{ id: 'a1', name: 'models on nas.local', kind: 'smb', server: 'nas.local', folder: 'models', user: 'maria', domain: '', write: true }]
-  if (r === 'GET /shares/a1/models') {
+  if (r === 'GET /usb') return [{ id: 'usb-1', name: 'SanDisk Extreme', size: 2e12, format: 'exFAT', problem: '', ejected: false }]
+  if (r === 'GET /shares/a1/models' || r === 'GET /shares/usb-1/models') {
     const theirs = (label: string, gb: number, path: string, more: Partial<ShareModel> = {}): ShareModel => ({ path, name: label, label, engine: 'halogen', format: 'native', size: gb * GB, missing: 0, here: false, npu: false, repo: '_share/' + label, refusals_removed: false, ...more })
     const copy = (label: string) => w.installed.filter((m) => m.name === label).map((m) => theirs(label, m.size / GB, 'halos-models/' + label.toLowerCase().replace(/[^a-z0-9.]+/g, '-'), { here: true, format: m.format }))
     const there = [...copy('Qwen3.8-Flash-Next'), ...copy('Qwen4-35B-A3B (5-bit)'), ...copy('gpt-oss 20B')]

@@ -42,7 +42,7 @@ export function ModelsPage({ sub }: { sub: string[] }) {
   const busy = activeJobs(overview).filter((j) => j.kind === 'model').length
   return (
     <>
-      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'SMB/NFS'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
+      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'SMB/NFS/USB'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
       {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare data={data} reload={reload} /> : !data ? <Wait error={error} retry={reload} />
         : tab === 'find' ? <Find free={data.disk.room} here={data.installed} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
@@ -232,7 +232,7 @@ function Downloads({ models }: { models: Models | null }) {
           <div class="r"><div class="r grow"><h2>{j.title}</h2><Chip kind={JOB[j.state][1]}>{j.copy && j.state === 'running' ? 'Copying' : JOB[j.state][0]}</Chip></div>
             {j.kind === 'model' && j.state === 'running' && <Btn busy="Pausing" run={act(j, 'pause')}>Pause</Btn>}
             {j.kind === 'model' && (j.state === 'paused' || j.state === 'failed') && <Btn kind="p" busy="Resuming" run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
-            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: j.sends ? 'The part that is already on the share is deleted.' : 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
+            {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: j.sends ? 'The part that is already copied there is deleted.' : 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
             {m?.kind === 'main' && m.engine && (m.in_use ? <Chip kind="ok">In use</Chip> : <Btn kind="p" busy="Starting" run={() => use(m, theEngine(overview))}>Use this model</Btn>)}
             {m?.kind === 'npu' && <a class="b p" href="#/engines/halogen/hardware">Set up</a>}
             {!live && <Btn run={async () => { await api('DELETE', '/jobs/' + encodeURIComponent(j.id)); await refresh() }}>Clear</Btn>}

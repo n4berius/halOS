@@ -196,7 +196,12 @@ pub async fn set(
             None => random_hex(3)?,
         };
         p.last = now();
-        shares::find(&app, &p.share)?;
+        if shares::find(&app, &p.share)?.kind == shares::Kind::Usb {
+            return crate::app::refuse(
+                axum::http::StatusCode::BAD_REQUEST,
+                "Backups go to a share on another computer, not to a USB drive.",
+            );
+        }
         let put = |x: Option<Plan>| {
             app.change_web(|w| {
                 w.autosave = x;

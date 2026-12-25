@@ -1,35 +1,50 @@
 // Models and a folder on another machine, side by side: copy them either way.
 import { useState } from 'preact/hooks'
-import { del, post, put, type InstalledModel, type Job, type Models, type Share, type ShareForm, type ShareModel, type ShareModels } from '../api'
+import { del, post, put, type Drive, type InstalledModel, type Job, type Models, type Share, type ShareForm, type ShareModel, type ShareModels } from '../api'
 import { bytes, plain } from '../format'
 import { activeJobs, ask, refresh, say, useGet, useStore } from '../store'
 import { Btn, Chip, Dialog, Form, RemovedBanner, RemovedMark, Wait, part } from '../ui'
 import { Links } from './huggingface'
 
+type Place = { id: string; name: string; share?: Share; drive?: Drive }
+
 export function FromShare({ data, reload: reloadModels }: { data: Models | null; reload: () => void }) {
   const { data: shares, error, reload } = useGet<Share[]>('/shares')
+  // A drive that is plugged in shows up by itself.
+  const { data: drives, reload: lookForDrives } = useGet<Drive[]>('/usb', '', 4000)
   const [form, setForm] = useState<Share | 'new' | null>(null)
   const [picked, pick] = useState<string | null>(null)
   if (!shares) return <Wait error={error} retry={reload} />
-  const share = shares.find((s) => s.id === picked) ?? shares[0]
+  const places: Place[] = [...shares.map((s) => ({ id: s.id, name: s.name, share: s })), ...(drives ?? []).map((d) => ({ id: d.id, name: d.name + ' (USB)', drive: d }))]
+  const place = places.find((s) => s.id === picked) ?? places[0]
+  const { share, drive } = place ?? {}
+  const usable = share ?? (drive && !drive.problem && !drive.ejected ? drive : undefined)
   return (
     <>
-      <p class="mut lead">Copy models between this machine and a NAS or another computer. Copying never deletes anything on either side.</p>
-      {!share && <section class="pn c"><h2>No share connected yet</h2><p class="mut">You need its address, and usually the name and password you use to open it on your computer.</p><button type="button" class="b p" onClick={() => setForm('new')}>Connect a share</button></section>}
-      {share && <section class="pn c">
+      <p class="mut lead">Copy models between this machine and a NAS, another computer or a USB drive. Copying never deletes anything on either side.</p>
+      {!place && <section class="pn c"><h2>Nothing connected yet</h2><p class="mut">Plug in a USB drive and it shows up here. Or connect a shared folder: you need its address, and usually the name and password you use to open it on your computer.</p><button type="button" class="b p" onClick={() => setForm('new')}>Connect a share</button></section>}
+      {place && <section class="pn c">
         <div class="r">
-          {shares.length > 1
-            ? <label class="r grow"><b>Share</b><select class="in" style={{ width: 'auto', maxWidth: '100%' }} value={share.id} onChange={(e) => pick(e.currentTarget.value)}>{shares.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
-            : <h2 class="grow" style={{ overflowWrap: 'anywhere' }}>{share.name}</h2>}
-          <button type="button" class="b" onClick={() => setForm('new')}>Connect another share</button>
+          {places.length > 1
+            ? <label class="r grow"><b>Copy with</b><select class="in" style={{ width: 'auto', maxWidth: '100%' }} value={place.id} onChange={(e) => pick(e.currentTarget.value)}>{places.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            : <h2 class="grow" style={{ overflowWrap: 'anywhere' }}>{place.name}</h2>}
+          <button type="button" class="b" onClick={() => setForm('new')}>{shares.length ? 'Connect another share' : 'Connect a share'}</button>
         </div>
-        <div class="r">
+        {share && <div class="r">
           <span class="mut sm grow">{share.kind === 'smb' ? `SMB, ${share.user ? 'signed in as ' + share.user : 'as a guest'}` : 'NFS'}. {share.write ? 'Models can be copied both ways.' : 'Read only: models can only be copied from it.'}</span>
           <button type="button" class="b s" aria-label={'Change ' + share.name} onClick={() => setForm(share)}>Change</button>
           <button type="button" class="b s d" aria-label={'Remove ' + share.name} onClick={() => ask({ title: 'Remove this share?', text: 'halOS forgets the address and the password. Models stay where they are, on both sides.', ok: 'Remove', danger: true, run: async () => { await del('/shares/' + share.id); pick(null); reload() } })}>Remove</button>
-        </div>
+        </div>}
+        {drive && <div class="r">
+          <span class="mut sm grow">USB drive, {drive.format}, {bytes(drive.size)}. It is for copying: models don’t run from it.</span>
+          {!drive.problem && (drive.ejected
+            ? <Btn busy="Opening" run={async () => { await post(`/usb/${drive.id}/open`); lookForDrives() }}>Use it again</Btn>
+            : <Btn busy="Removing" run={async () => { pick(drive.id); await post(`/usb/${drive.id}/eject`); lookForDrives() }}>Safely remove</Btn>)}
+        </div>}
+        {drive?.ejected && <p class="note" role="status"><span aria-hidden="true">✓</span> You can unplug {drive.name} now.</p>}
+        {drive?.problem && <p class="note wa">{drive.problem}.</p>}
       </section>}
-      {share && (data ? <Sides key={share.id + share.write} share={share} data={data} reloadModels={reloadModels} change={() => setForm(share)} /> : <Wait error="" retry={reloadModels} />)}
+      {place && usable && (data ? <Sides key={place.id + share?.write} id={place.id} name={share?.name ?? drive!.name} noun={share ? 'share' : 'drive'} writable={share ? share.write : true} data={data} reloadModels={reloadModels} change={() => share && setForm(share)} /> : <Wait error="" retry={reloadModels} />)}
       {form && <Connect old={form === 'new' ? null : form} close={() => setForm(null)} done={(s) => { setForm(null); pick(s.id); reload(); say('Connected to ' + s.name) }} />}
     </>
   )
@@ -44,12 +59,12 @@ const percent = (j: Job) => { const p = part(j); return j.state === 'paused' ? '
 const toggle = (all: string[], x: string) => all.includes(x) ? all.filter((y) => y !== x) : [...all, x]
 const theirKey = (m: { path: string; name: string }) => m.path + '\n' + m.name
 
-function Sides({ share, data, reloadModels, change }: { share: Share; data: Models; reloadModels: () => void; change: () => void }) {
+function Sides({ id, name, noun, writable, data, reloadModels, change }: { id: string; name: string; noun: 'share' | 'drive'; writable: boolean; data: Models; reloadModels: () => void; change: () => void }) {
   const { overview } = useStore()
-  const jobs = activeJobs(overview).filter((j) => j.share === share.id)
+  const jobs = activeJobs(overview).filter((j) => j.share === id)
   // Look again when a copy starts or ends.
-  const watch = (overview?.jobs ?? []).filter((j) => j.share === share.id).map((j) => j.id + j.state).join()
-  const { data: there, error, reload } = useGet<ShareModels>(`/shares/${share.id}/models`, watch)
+  const watch = (overview?.jobs ?? []).filter((j) => j.share === id).map((j) => j.id + j.state).join()
+  const { data: there, error, reload } = useGet<ShareModels>(`/shares/${id}/models`, watch)
   const [mine, setMine] = useState<string[]>([])
   const [theirs, setTheirs] = useState<string[]>([])
   const [confirm, setConfirm] = useState<'send' | 'fetch' | null>(null)
@@ -68,7 +83,7 @@ function Sides({ share, data, reloadModels, change }: { share: Share; data: Mode
   ] as [string, InstalledModel[]][]).filter(([, l]) => l.length)
 
   const askSend = async () => {
-    setChecked(await post(`/shares/${share.id}/send/check`, { models: send.map((m) => m.id) }))
+    setChecked(await post(`/shares/${id}/send/check`, { models: send.map((m) => m.id) }))
     setConfirm('send')
   }
 
@@ -89,7 +104,7 @@ function Sides({ share, data, reloadModels, change }: { share: Share; data: Mode
                   <div>
                     <span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>
                     <div class="side-what">
-                      {job ? <Mark is="busy">{'Copying to the share' + percent(job)}</Mark> : !there ? null : on ? <Mark is="yes">On the share</Mark> : <Mark is="no">Not on the share</Mark>}
+                      {job ? <Mark is="busy">{`Copying to the ${noun}` + percent(job)}</Mark> : !there ? null : on ? <Mark is="yes">{`On the ${noun}`}</Mark> : <Mark is="no">{`Not on the ${noun}`}</Mark>}
                       <span class="mut">{bytes(m.size)}{m.fixed && !on && '. halOS builds this one here, so it can’t be copied'}</span>
                     </div>
                   </div>
@@ -99,20 +114,20 @@ function Sides({ share, data, reloadModels, change }: { share: Share; data: Mode
           </div>)}
         </section>
         <div class={'arrows' + (send.length || fetch.length ? ' picked' : '')}>
-          <Btn kind="p" busy="Checking" disabled={!share.write || !send.length} label="Copy the picked models to the share" run={askSend}><span class="wide" aria-hidden="true">&gt;&gt;</span><span class="narrow">Copy to the share ↓</span></Btn>
+          <Btn kind="p" busy="Checking" disabled={!writable || !send.length} label={`Copy the picked models to the ${noun}`} run={askSend}><span class="wide" aria-hidden="true">&gt;&gt;</span><span class="narrow">Copy to the {noun} ↓</span></Btn>
           <button type="button" class="b p" disabled={!fetch.length} aria-label="Copy the picked models to this machine" onClick={() => setConfirm('fetch')}><span class="wide" aria-hidden="true">&lt;&lt;</span><span class="narrow">Copy to this machine ↑</span></button>
-          {!share.write && <p class="mut sm">Read only. <button type="button" class="lk" onClick={change}>Change</button> to copy to the share.</p>}
+          {!writable && <p class="mut sm">Read only. <button type="button" class="lk" onClick={change}>Change</button> to copy to it.</p>}
         </div>
-        <section class="pn c tight" aria-label="The share">
-          <div class="r"><h2>The share</h2><span class="sp" />{there?.free != null && <span class="mut sm">{bytes(there.free)} free</span>}<Btn busy="Looking" run={() => reload()}>Look again</Btn></div>
+        <section class="pn c tight" aria-label={`The ${noun}`}>
+          <div class="r"><h2>The {noun}</h2><span class="sp" />{there?.free != null && <span class="mut sm">{bytes(there.free)} free</span>}<Btn busy="Looking" run={() => reload()}>Look again</Btn></div>
           {error ? <p class="err" role="alert"><Links text={error} /></p>
-            : !there ? <p class="mut r" role="status"><span class="spin" />Looking through the share</p> : <>
+            : !there ? <p class="mut r" role="status"><span class="spin" />Looking through the {noun}</p> : <>
               <ul class="ml">{there.models.map((m) => {
                 const job = fetching(m)
                 const key = theirKey(m)
                 return (
                   <li key={key} class="side-row">
-                    <input type="checkbox" aria-label={'Pick ' + m.label + ' on the share'} disabled={!!job} checked={theirs.includes(key) && !job} onChange={() => setTheirs(toggle(theirs, key))} />
+                    <input type="checkbox" aria-label={`Pick ${m.label} on the ${noun}`} disabled={!!job} checked={theirs.includes(key) && !job} onChange={() => setTheirs(toggle(theirs, key))} />
                     <div>
                       <b style={{ overflowWrap: 'anywhere' }}>{m.label}</b> {m.npu && <Chip>NPU helper</Chip>}{m.format === 'loom' && <Chip>Loom</Chip>}{m.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
                       <div class="side-what">
@@ -125,19 +140,19 @@ function Sides({ share, data, reloadModels, change }: { share: Share; data: Mode
               })}</ul>
               {!there.models.length && <p class="mut">No model here that an engine on this machine can run.</p>}
               {there.note && <p class="note"><Links text={there.note} /></p>}
-              {there.more && <p class="note wa">This share holds more than halOS looks through. Connect the folder that holds your models to see all of them.</p>}
+              {there.more && <p class="note wa">This {noun} holds more than halOS looks through. Connect the folder that holds your models to see all of them.</p>}
             </>}
         </section>
       </div>
-      {confirm === 'send' && <Confirm title={'Copy ' + plain(send.length, 'model') + ' to the share?'} close={() => setConfirm(null)} names={send.map((m) => m.name)} removed={[]}
-        text={`${bytes(checked.size)} goes to ${share.name}, into the folder halos-models.${checked.free === null ? '' : ` ${bytes(checked.free)} is free there.`} halOS may write there. The models stay on this machine too.`}
-        run={async () => { for (const m of send) await post(`/shares/${share.id}/send`, { model: m.id }); setMine([]); await refresh() }} />}
-      {confirm === 'fetch' && <Fetch share={share} list={fetch} free={data.disk.room} close={() => setConfirm(null)} done={async () => { setTheirs([]); await refresh(); reloadModels() }} />}
+      {confirm === 'send' && <Confirm title={'Copy ' + plain(send.length, 'model') + ` to the ${noun}?`} close={() => setConfirm(null)} names={send.map((m) => m.name)} removed={[]}
+        text={`${bytes(checked.size)} goes to ${name}, into the folder halos-models.${checked.free === null ? '' : ` ${bytes(checked.free)} is free there.`} halOS may write there. The models stay on this machine too.`}
+        run={async () => { for (const m of send) await post(`/shares/${id}/send`, { model: m.id }); setMine([]); await refresh() }} />}
+      {confirm === 'fetch' && <Fetch id={id} list={fetch} free={data.disk.room} close={() => setConfirm(null)} done={async () => { setTheirs([]); await refresh(); reloadModels() }} />}
     </>
   )
 }
 
-function Fetch({ share, list, free, close, done }: { share: Share; list: ShareModel[]; free: number; close: () => void; done: () => Promise<void> }) {
+function Fetch({ id, list, free, close, done }: { id: string; list: ShareModel[]; free: number; close: () => void; done: () => Promise<void> }) {
   const size = list.reduce((a, m) => a + m.size + m.missing, 0)
   const again = list.filter((m) => m.here).length
   if (size > free) return (
@@ -147,8 +162,8 @@ function Fetch({ share, list, free, close, done }: { share: Share; list: ShareMo
     </Dialog>
   )
   return <Confirm title={'Copy ' + plain(list.length, 'model') + ' to this machine?'} close={close} names={list.map((m) => m.label)} removed={[...new Set(list.filter((m) => m.refusals_removed).map((m) => m.repo))]}
-    text={`${bytes(size)} to copy, ${bytes(free)} is free here. The share isn’t changed.${again ? ' Some look like they are here already.' : ''}`}
-    run={async () => { for (const m of list) await post(`/shares/${share.id}/copy`, { path: m.path, name: m.name }); await done() }} />
+    text={`${bytes(size)} to copy, ${bytes(free)} is free here. Nothing on the other side changes.${again ? ' Some look like they are here already.' : ''}`}
+    run={async () => { for (const m of list) await post(`/shares/${id}/copy`, { path: m.path, name: m.name }); await done() }} />
 }
 
 function Confirm({ title, text, names, removed, run, close }: { title: string; text: string; names: string[]; removed: string[]; run: () => Promise<void>; close: () => void }) {
