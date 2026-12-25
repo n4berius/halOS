@@ -4,3 +4,4 @@ test-output
 .git
 ui/node_modules
 ui/dist
+site
