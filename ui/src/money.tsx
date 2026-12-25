@@ -44,7 +44,7 @@ export function MoneyChoice() {
   return (
     <label class="r nw"><span>Show money in</span>
       <select class="in" style={{ width: 'auto' }} value={all.own && all.rates[all.own] ? all.own : ''} onChange={async (e) => { await put('/money', { currency: e.currentTarget.value || null }); await loadMoney() }}>
-        <option value="">halOS’s currency ({base})</option>
+        <option value="">Default ({base})</option>
         {codes.map((c) => <option key={c} value={c}>{c}</option>)}
       </select>
       {all.own && all.own !== 'USD' && all.rates[all.own] && <span class="mut sm">1 USD = {num(all.rates[all.own], 4)} {all.own}</span>}
