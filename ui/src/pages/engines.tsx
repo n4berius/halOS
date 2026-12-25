@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks'
 import { post, type SoundEngine, type Update, type Updates } from '../api'
 import { Progress, StartStop } from '../engine'
+import { Egg } from '../egg'
 import { web } from '../format'
 import { say, useGet, useStore } from '../store'
 import { Btn, Chip, EngineChip, Wait } from '../ui'
@@ -50,7 +51,7 @@ export function Engines() {
         <section key={e.id} class="pn c">
           <div class="r">
             <div class="grow">
-              <div class="r"><h3>{e.name}</h3>{e.id === 'halogen' && <Chip kind="in2">Recommended</Chip>}<EngineChip e={e} /></div>
+              <div class="r"><h3>{e.name}</h3>{e.id === 'halogen' && <Egg><Chip kind="in2">Recommended</Chip></Egg>}<EngineChip e={e} /></div>
               <p class="mut" style={{ marginTop: '4px' }}>{e.description}</p>
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}<Issues name={e.name} url={e.issues_url} /></p>
             </div>
