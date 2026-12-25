@@ -337,6 +337,7 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
       {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
       {loom ? rows.length > 0 && <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Loom settings</h2>{rows}</section>
         : <p class="mut">Loom settings show here while a Loom model is in use.</p>}
+      <p class="mut sm">Loom packages come from textiles, a community project. <a href="https://github.com/peonist-ai/textiles/issues" target="_blank" rel="noreferrer">Report a problem with a package</a></p>
     </>
   )
 }

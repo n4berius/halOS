@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.5
+
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.
