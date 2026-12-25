@@ -30,7 +30,7 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 (cd ui && npm ci --ignore-scripts && npm run build && node ../dev/markdown_test.mjs)
-dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/https_test.py
+dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/pool_test.py && dev/https_test.py
 node dev/signin_test.cjs && node dev/e2e.cjs && node signing/test.cjs
 ```
 

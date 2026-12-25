@@ -126,6 +126,9 @@ pub fn show() -> Result<()> {
             }
             show_code();
         }
+        if let Ok(code) = std::fs::read_to_string("/run/halos/join-code") {
+            println!("  To make this machine a worker, type this code on the lead: {code}");
+        }
         let new = admin::needs_setup().unwrap_or(false);
         if new && !shown.is_empty() {
             println!("  Open it in a browser on another computer or a phone to set up halOS.");
