@@ -22,7 +22,7 @@ A model marked **Refusals removed** was changed so that it no longer turns reque
 
 **Installed** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Tags show the engine that runs a model and what it can do.
 
-Select a model to open it. There you can delete it to make room on the drive, or update it when it has a newer version, and go back afterwards.
+Select a model to open it. There you can delete it to make room on the drive, or update it when it has a newer version, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
 
 With four or more models, you can search by name or maker, use **Filter** to show only some, such as those that read images, and choose **Largest** to see what takes the most room.
 

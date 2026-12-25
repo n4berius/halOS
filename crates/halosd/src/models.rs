@@ -95,7 +95,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "family": family, "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
-                    "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
+                    "update": crate::newer::offer(app, &m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
                     "makes": m.makes(), "context": m.reach.map(|r| r.most), "fixed": crate::sends::stays(m),
@@ -421,7 +421,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
                 }
             })?;
         }
-        crate::newer::forget_previous(&app, &id)?;
+        crate::newer::forget_model(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {
             added.retain(|a| a.id != id);

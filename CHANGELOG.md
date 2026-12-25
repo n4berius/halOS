@@ -4,6 +4,8 @@
 
 - Models, "On this machine", is now called Installed. Each model folds to one line with tags for its engine and what it can do, and opens for its details, update and delete.
 - With four or more models, search them by name or maker, and filter them by ability, engine, size and state.
+- If an update to a model you added doesn't start, halOS goes back to the version before by itself, starts it, and tells you why under the bell. It doesn't offer that same version again in the alerts.
+- When an engine stops, the page shows the engine's own last words, without podman's notes about its container. The engine's log page leaves them out too.
 - Models, "From a share" is now "SMB/NFS/USB": this machine and a NAS or another computer side by side. Copy models either way with the arrows. Each model says whether the other side has it, and whether it is being copied.
 - Models can be copied to a share, once you allow it for that share. Shares stay read only until then. halOS checks that it may write there and that there is room before it asks you to confirm, and a copy that stops halfway never looks like a whole model.
 - A model that halOS copied to a share keeps its name, where it came from and its updates when it comes back.

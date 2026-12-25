@@ -392,14 +392,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             told = json.loads(body or b"{}")
             # {"publish": repository}: a new version of its main file. {"touch": repository}: only a new commit.
-            for what in ("publish", "touch"):
+            # {"break": repository}: a new version that the engine stand-in can't start.
+            for what in ("publish", "touch", "break"):
                 r = self.server.repos.get(told.pop(what, None))
                 if r:
                     r.sha = hashlib.sha1(r.sha.encode()).hexdigest()
-                    if what == "publish":
+                    if what != "touch":
                         path = next(p for p, f in r.files.items() if isinstance(f, Big))
                         old = r.files[path]
-                        r.files[path] = Big(f"{old.seed}+", old.size, old.header)
+                        header = old.header + (b"BROKEN" if what == "break" else b"")
+                        r.files[path] = Big(f"{old.seed}+", old.size, header)
             body = json.dumps(told)
             new = {k.replace("-", "_"): int(v) for k, v in json.loads(body or b"{}").items()}
         except (ValueError, AttributeError):
