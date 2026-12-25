@@ -1,7 +1,7 @@
 // What the whole page shares: the session, the overview that is polled, messages and dialogs.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { parts } from './path'
-import { ApiError, get, type EngineSummary, type Job, type Overview, type Session } from './api'
+import { ApiError, get, type EngineSummary, type Job, type Money, type Overview, type Session } from './api'
 
 export interface Ask {
   title: string
@@ -20,8 +20,9 @@ interface State {
   toasts: Toast[]
   power: 'restart' | 'shutdown' | null
   tour: string | null // the step of the tour that is shown
+  money: Money | null // which currency to show, and the rates
 }
-export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null, tour: null }
+export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null, tour: null, money: null }
 
 const subs = new Set<() => void>()
 export function set(patch: Partial<State>) {
@@ -62,7 +63,7 @@ export function signedOut() {
   leaving.forEach((f) => f())
   // Someone chose a password meanwhile, or halOS started again: ask it anew.
   if (state.session.open) return location.reload()
-  set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null })
+  set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null, money: null })
 }
 /** The version this page came with. After an update the page loads again, so that it fits the service. */
 let version = ''
@@ -78,8 +79,10 @@ function outdated(v: string): boolean {
 export function setSession(session: Session) {
   if (outdated(session.version)) return
   set({ session })
-  if (session.state === 'ready') refresh()
+  if (session.state === 'ready') { refresh(); loadMoney() }
 }
+/** Without it, money shows in dollars. */
+export const loadMoney = () => get<Money>('/money').then((money) => set({ money }), () => {})
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let polling = false
