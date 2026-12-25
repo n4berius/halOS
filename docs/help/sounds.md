@@ -10,8 +10,8 @@ halOS makes songs and sound effects from a description. A separate program, audi
 
 ## Good to know
 
-- This is new. halOS hasn't tried it on real hardware yet.
-- A song can take several minutes: expect about three times as long as it plays.
+- A song can take a few minutes. Sound effects are new and not yet tried on real hardware.
+- While it works, a bar shows about how long is left. audio.cpp doesn't report how far it is, so this is an estimate from earlier sounds on your machine, and the first one is a guess.
 - While it makes something, music takes about 20 GB of memory and sound effects about 8 GB. The memory comes back five minutes after the last sound. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
 - One sound is made at a time. Others wait.
 - The sounds stay only while the page is open in your browser. Save the ones you want to keep.

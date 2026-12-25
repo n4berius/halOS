@@ -1,10 +1,10 @@
 // Music and sound effects: describe one, listen to it, save it. audio.cpp makes them beside the model
 // that chats, so chat goes on meanwhile.
-import { useEffect, useReducer, useState } from 'preact/hooks'
-import { del, post, type AudioModel, type AudioModels, type CatalogModel } from '../api'
-import { bytes, duration } from '../format'
+import { useEffect, useReducer, useRef, useState } from 'preact/hooks'
+import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel } from '../api'
+import { bytes } from '../format'
 import { ask, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
-import { Btn, Chip, Dialog, Form, Wait } from '../ui'
+import { Bar, Btn, Chip, Dialog, Form, Wait } from '../ui'
 import { download } from './models'
 
 interface Clip { id: number; title: string; url: string; file: string }
@@ -104,17 +104,48 @@ function Choose() {
           <p class="mut sm">{m.about} While it makes something it takes about {bytes(m.memory)} of memory.</p>
         </div>
       ))}</div>
-      <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after the last sound.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`} Not yet tried on real hardware.</p>
+      <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after the last sound.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
       {data.models.some((m) => m.makes === 'Music') && <Credit />}
       {terms && <Terms model={terms} close={() => setTerms(null)} then={() => get(terms)} />}
     </section>
   )
 }
 
-function Seconds({ now }: { now: number }) {
+/** Seconds as a person says them: "42 seconds", "2 minutes 5 seconds". */
+const clock = (s: number) => {
+  const part = (n: number, one: string) => n + ' ' + one + (n === 1 ? '' : 's')
+  return s < 60 ? part(s, 'second') : part(Math.floor(s / 60), 'minute') + ' ' + part(s % 60, 'second')
+}
+
+/** How full the bar is. It slows down near the end, and only the sound itself fills it. */
+const share = (elapsed: number, expected: number) => {
+  const near = 0.9 * expected
+  return elapsed < near ? elapsed / expected : 0.9 + 0.07 * (1 - Math.exp(-(elapsed - near) / (0.5 * expected)))
+}
+
+const left = (s: number) => s > 90 ? 'About ' + Math.round(s / 60) + ' minutes left.' : s > 45 ? 'About a minute left.' : s > 10 ? 'Less than a minute left.' : 'Almost done.'
+
+/** The sound on the way. audio.cpp doesn't say how far it is, so halOS estimates. */
+function Making({ since, stop }: { since: number; stop: () => void }) {
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => { const t = setInterval(() => tick(undefined as never), 1000); return () => clearInterval(t) }, [])
-  return <>{duration(Math.max(1, Math.round((Date.now() - now) / 1000)))}</>
+  const { data } = useGet<AudioProgress>('/audio/progress', since, 2000)
+  // When halOS began on it, by this browser's clock. Kept, so that the bar never jumps back.
+  const began = useRef<number | null>(null)
+  if (data?.making && began.current === null) began.current = Date.now() - data.making.elapsed * 1000
+  const making = data?.making
+  const elapsed = Math.max(0, Math.round((Date.now() - (began.current ?? since)) / 1000))
+  return (
+    <div class="c">
+      <Bar part={making ? share(elapsed, making.expected) : null} label="Making the sound" />
+      <div class="r">
+        <span class="grow" role="status">{!making ? (data?.waiting ? 'Waiting for the sound before yours.' : 'Starting.')
+          : elapsed > making.expected ? 'Taking longer than estimated.' : left(making.expected - elapsed)}</span>
+        <button type="button" class="b" onClick={stop}>Stop</button>
+      </div>
+      <p class="mut sm">{clock(elapsed)} so far. {making && (making.learned ? 'The time left is an estimate from earlier sounds on this machine.' : 'The time left is a first guess. It gets better after a sound or two.')}</p>
+    </div>
+  )
 }
 
 export function Sounds() {
@@ -133,7 +164,7 @@ export function Sounds() {
       {!m && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it. It runs beside your chat model.</p>}
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2><span class="mut sm">{m.name}</span></div>
-        <p class="mut sm">This is new and not yet tried on real hardware.{music && ' A song can take several minutes.'}</p>
+        <p class="mut sm">{music ? 'A song can take a few minutes.' : 'Sound effects are new and not yet tried on real hardware.'}</p>
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m) }}>
           {models.length > 1 && <label class="f">What to make<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
             {models.map((x) => <option key={x.id} value={x.id}>{x.makes}</option>)}
@@ -150,10 +181,8 @@ export function Sounds() {
             {music ? <label class="f grow">Beats a minute (optional)<input class="in" type="number" inputMode="numeric" min={40} max={240} placeholder="The model chooses" value={made.bpm} onInput={(ev) => set('bpm', ev.currentTarget.value)} /></label>
               : <label class="f grow">Quality<select class="in" value={made.best ? 'best' : 'quick'} onChange={(ev) => set('best', ev.currentTarget.value === 'best')}><option value="quick">Quick</option><option value="best">Best, about twice as long</option></select></label>}
           </div>
-          {made.busy ? <div class="r" role="status">
-            <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.{music && ' A song can take about three times as long as it plays.'}</span>
-            <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop</button>
-          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{music ? 'Make music' : 'Make sound'}</button></div>}
+          {made.busy ? <Making key={made.busy.since} since={made.busy.since} stop={() => { made.busy?.abort.abort(); set('busy', null) }} />
+            : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{music ? 'Make music' : 'Make sound'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
           {music && <Credit />}
         </form>

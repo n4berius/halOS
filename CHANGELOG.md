@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.5
+
+- While a song or a sound effect is made, a bar shows how far it is and about how long is left. audio.cpp doesn't say, so halOS estimates from the sounds made before on your machine.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.
