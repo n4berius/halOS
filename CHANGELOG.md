@@ -2,7 +2,7 @@
 
 ## 0.1.5
 
-- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too.
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
 - Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 
 ## 0.1.4
