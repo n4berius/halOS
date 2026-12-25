@@ -1,5 +1,12 @@
 # What's new
 
+## 0.1.5
+
+- "From a share" is now "SMB/NFS": this machine and a NAS or another computer side by side. Copy models either way with the arrows. Each model says whether the other side has it, and whether it is being copied.
+- Models can be copied to a share, once you allow it for that share. Shares stay read only until then. halOS checks that it may write there and that there is room before it asks you to confirm, and a copy that stops halfway never looks like a whole model.
+- A model that halOS copied to a share keeps its name, where it came from and its updates when it comes back.
+- Models for llama.cpp (GGUF) on a share are found.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.

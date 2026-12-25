@@ -48,6 +48,9 @@ pub struct Share {
     pub password: String,
     #[serde(default)]
     pub domain: String,
+    /// Whether models may be copied to it. Off unless somebody turns it on.
+    #[serde(default)]
+    pub write: bool,
 }
 
 impl Share {
@@ -216,7 +219,7 @@ impl Share {
 
     fn json(&self) -> Value {
         json!({ "id": self.id, "name": self.name(), "kind": self.kind, "server": self.server,
-                "folder": self.folder, "user": self.user, "domain": self.domain })
+                "folder": self.folder, "user": self.user, "domain": self.domain, "write": self.write })
     }
 }
 
@@ -310,47 +313,25 @@ impl Mounted {
         }
     }
 
-    /// Opens something inside. The kernel refuses links and names that lead out of the share: one
-    /// to /etc/shadow would be a file of this machine.
     fn at(&self, path: &str, flags: i32, mode: u64) -> Result<File> {
+        beneath(&self.root, path, flags, mode, 0)
+    }
+
+    /// For writing: no link is followed at all.
+    fn exact(&self, path: &str, flags: i32, mode: u64) -> Result<File> {
+        beneath(&self.root, path, flags, mode, libc::RESOLVE_NO_SYMLINKS)
+    }
+
+    /// The folder a name is in, and the name.
+    fn parent(&self, path: &str) -> Result<(File, CString)> {
         let path = path.trim_matches('/');
-        let c = CString::new(if path.is_empty() { "." } else { path })?;
-        // SAFETY: open_how is plain numbers, for which zero is a value.
-        let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-        // Not waiting: a pipe with nobody at its other end would hold this up.
-        let more = if flags & libc::O_PATH == 0 {
-            libc::O_NONBLOCK | libc::O_NOCTTY
-        } else {
-            0
-        };
-        how.flags = (flags | libc::O_CLOEXEC | more) as u64;
-        how.mode = mode;
-        how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_MAGICLINKS;
-        let mut tries = 0;
-        loop {
-            // SAFETY: c and how outlive the call, and a descriptor it returns is ours alone.
-            let fd = unsafe {
-                libc::syscall(
-                    libc::SYS_openat2,
-                    self.root.as_raw_fd(),
-                    c.as_ptr(),
-                    &how,
-                    size_of::<libc::open_how>(),
-                )
-            };
-            if fd >= 0 {
-                // SAFETY: as above.
-                return Ok(unsafe { File::from_raw_fd(fd as i32) });
-            }
-            let e = std::io::Error::last_os_error();
-            // The kernel can't tell where ".." in a link leads while something is renamed or mounted
-            // anywhere on the machine, and asks to try again.
-            if e.raw_os_error() != Some(libc::EAGAIN) || tries == 1000 {
-                return Err(e).with_context(|| format!("{path} can't be opened"));
-            }
-            tries += 1;
-            std::thread::sleep(Duration::from_micros(tries.min(100)));
-        }
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        ensure!(
+            !name.is_empty() && name != "." && name != "..",
+            "{path:?} isn't a name halOS can use"
+        );
+        let dir = self.exact(folder, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        Ok((dir, CString::new(name)?))
     }
 
     pub fn open(&self, path: &str) -> Result<File> {
@@ -366,6 +347,85 @@ impl Mounted {
         ensure!(f.metadata()?.is_file(), "{path} isn't a file");
         f.write_all(data)?;
         f.sync_all().context("the server didn't keep the file")
+    }
+
+    /// Makes the folder and those it is in, if they aren't there.
+    pub fn make_folders(&self, path: &str) -> Result<()> {
+        let mut so_far = String::new();
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            if !so_far.is_empty() {
+                so_far.push('/');
+            }
+            so_far.push_str(part);
+            let (dir, name) = self.parent(&so_far)?;
+            // SAFETY: name outlives the call.
+            if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(e).with_context(|| format!("{so_far} couldn't be made"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A file to go on writing: what it holds stays.
+    pub fn file_to_write(&self, path: &str) -> Result<File> {
+        let f = self.exact(path, libc::O_RDWR | libc::O_CREAT, 0o600)?;
+        ensure!(f.metadata()?.is_file(), "{path} isn't a file");
+        Ok(f)
+    }
+
+    /// Whether anything has this name.
+    pub fn there(&self, path: &str) -> bool {
+        self.exact(path, libc::O_PATH, 0).is_ok()
+    }
+
+    pub fn rename(&self, from: &str, to: &str) -> Result<()> {
+        let ((a, x), (b, y)) = (self.parent(from)?, self.parent(to)?);
+        // SAFETY: the names outlive the call.
+        if unsafe { libc::renameat(a.as_raw_fd(), x.as_ptr(), b.as_raw_fd(), y.as_ptr()) } != 0 {
+            let e = std::io::Error::last_os_error();
+            return Err(e).with_context(|| format!("{from} couldn't be renamed"));
+        }
+        Ok(())
+    }
+
+    /// Deletes a folder that is empty.
+    pub fn remove_folder(&self, path: &str) -> Result<()> {
+        let (dir, name) = self.parent(path)?;
+        // SAFETY: name outlives the call.
+        if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+            let e = std::io::Error::last_os_error();
+            return Err(e).with_context(|| format!("{path} couldn't be deleted"));
+        }
+        Ok(())
+    }
+
+    /// Room left on the other machine, as far as it says.
+    pub fn free(&self) -> Result<u64> {
+        halos::model::free_bytes(Path::new(&format!(
+            "/proc/self/fd/{}",
+            self.root.as_raw_fd()
+        )))
+    }
+
+    /// Fails when halOS may not put files there: the server's own permissions have the last word.
+    pub fn check_writable(&self, folder: &str) -> Result<()> {
+        let name = format!(".halos-write-test-{}", random_hex(4)?);
+        let path = if self.there(folder) {
+            format!("{folder}/{name}")
+        } else {
+            name
+        };
+        self.write(&path, b"halOS checks that it may write here.\n")
+            .and_then(|()| self.remove(&path))
+            .map_err(|e| {
+                eprintln!("halosd: the share can't be written: {e:#}");
+                anyhow!(
+                    "the other machine doesn't let halOS write there. Give this user, or this machine for NFS, the right to change files in the shared folder"
+                )
+            })
     }
 
     /// Deletes one file. Needs a share mounted for writing.
@@ -420,6 +480,49 @@ impl Mounted {
         let mut out = Vec::new();
         self.open(path)?.take(most).read_to_end(&mut out)?;
         Ok(out)
+    }
+}
+
+/// Opens something inside a folder. The kernel refuses links and names that lead out of it: one to
+/// /etc/shadow would be a file of this machine.
+pub fn beneath(root: &File, path: &str, flags: i32, mode: u64, resolve: u64) -> Result<File> {
+    let path = path.trim_matches('/');
+    let c = CString::new(if path.is_empty() { "." } else { path })?;
+    // SAFETY: open_how is plain numbers, for which zero is a value.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    // Not waiting: a pipe with nobody at its other end would hold this up.
+    let more = if flags & libc::O_PATH == 0 {
+        libc::O_NONBLOCK | libc::O_NOCTTY
+    } else {
+        0
+    };
+    how.flags = (flags | libc::O_CLOEXEC | more) as u64;
+    how.mode = if flags & libc::O_CREAT == 0 { 0 } else { mode };
+    how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_MAGICLINKS | resolve;
+    let mut tries = 0;
+    loop {
+        // SAFETY: c and how outlive the call, and a descriptor it returns is ours alone.
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_openat2,
+                root.as_raw_fd(),
+                c.as_ptr(),
+                &how,
+                size_of::<libc::open_how>(),
+            )
+        };
+        if fd >= 0 {
+            // SAFETY: as above.
+            return Ok(unsafe { File::from_raw_fd(fd as i32) });
+        }
+        let e = std::io::Error::last_os_error();
+        // The kernel can't tell where ".." in a link leads while something is renamed or mounted
+        // anywhere on the machine, and asks to try again.
+        if e.raw_os_error() != Some(libc::EAGAIN) || tries == 1000 {
+            return Err(e).with_context(|| format!("{path} can't be opened"));
+        }
+        tries += 1;
+        std::thread::sleep(Duration::from_micros(tries.min(100)));
     }
 }
 
@@ -516,6 +619,10 @@ pub async fn save(State(app): State<Shared>, _: Admin, Body(mut s): Body<Share>)
         }
         let m = mount(&s, false).map_err(bad)?;
         m.list("").map_err(bad)?;
+        if s.write {
+            let rw = mount(&s, true).map_err(bad)?;
+            rw.check_writable(crate::sends::FOLDER).map_err(bad)?;
+        }
         app.change_web(|w| {
             match w.shares.iter_mut().find(|x| x.id == s.id) {
                 Some(x) => *x = s.clone(),
@@ -532,10 +639,10 @@ pub async fn save(State(app): State<Shared>, _: Admin, Body(mut s): Body<Share>)
 
 pub async fn remove(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
     blocking(move || {
-        if app.jobs.copying_from(&id) {
+        if app.jobs.copying_with(&id) {
             return refuse(
                 StatusCode::CONFLICT,
-                "A model is being copied from it. Wait or cancel that first.",
+                "A model is being copied from or to it. Wait or cancel that first.",
             );
         }
         if crate::autosave::uses(&app, &id) {
@@ -567,6 +674,7 @@ mod tests {
             user: String::new(),
             password: String::new(),
             domain: String::new(),
+            write: false,
         }
     }
 

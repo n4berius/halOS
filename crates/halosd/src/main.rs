@@ -40,6 +40,7 @@ mod phone;
 mod pool;
 mod recovery;
 mod selftest;
+mod sends;
 mod shares;
 mod sounds;
 mod speed;
@@ -223,7 +224,9 @@ fn routes(app: Shared) -> Router {
         .route("/models/{id}/previous", delete(newer::forget))
         .route("/shares", get(shares::get).put(shares::save))
         .route("/shares/{id}", delete(shares::remove))
-        .route("/shares/{id}/files", get(copies::browse))
+        .route("/shares/{id}/models", get(copies::models))
+        .route("/shares/{id}/send", post(sends::begin))
+        .route("/shares/{id}/send/check", post(sends::check))
         .route("/shares/{id}/copy", post(copies::begin))
         .route("/engines/{id}", get(engines::get))
         .route("/engines/{id}/estimate", post(engines::estimate_route))
