@@ -1,0 +1,12 @@
+# The container of halOS's Loom engine: AMD's compiler and server for Loom programs
+# (github.com/ROCm/hrx-system, Apache-2.0 with LLVM exceptions) as its makers publish it on PyPI,
+# and serve.py in front. No image of it is published by its makers.
+FROM docker.io/library/python:3.13-slim-trixie@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+RUN echo "hrx-loom==0.3.0 --hash=sha256:6252bb0df262351175bdb2c4aaca22ffa63d80d791659aa4d2fa5c92a0af426f" > /tmp/need.txt \
+ && pip install --no-cache-dir --require-hashes --no-deps -r /tmp/need.txt && rm /tmp/need.txt
+COPY serve.py /usr/local/bin/halos-loom
+RUN chmod 0755 /usr/local/bin/halos-loom
+ENV PYTHONUNBUFFERED=1
+LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS \
+      org.opencontainers.image.licenses="Apache-2.0 WITH LLVM-exception"
+CMD ["halos-loom"]

@@ -46,7 +46,8 @@ vm() { # name of the logs, firmware, its settings, more arguments...
     -monitor "unix:$out/$log.monitor,server,nowait" -serial "file:$out/$log.log" "$@" &
   qemu=$!
 }
-ports=hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080
+# With a name from the router, which halOS must not take.
+ports=hostname=named-by-the-router,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:18080-:80,hostfwd=tcp:127.0.0.1:18081-:8080
 from_net() { # name of the logs
   vm "$1" OVMF_CODE_4M.fd OVMF_VARS_4M.fd -boot n \
     -nic "user,model=virtio-net-pci,tftp=$out/tftp,bootfile=netboot.xyz.efi,$ports"

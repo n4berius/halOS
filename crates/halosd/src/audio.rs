@@ -238,6 +238,7 @@ fn start_here(app: &App, e: &Engine, here: &[&Model]) -> anyhow::Result<()> {
     c.args(["run", "--detach", "--replace", "--name", audio::CONTAINER]);
     c.arg(format!("--publish=127.0.0.1:{0}:{0}", e.port));
     c.args([
+        "--user=0:0",
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
         "--read-only",
@@ -270,11 +271,23 @@ fn ensure_up(app: &Shared, e: &Engine) -> anyhow::Result<()> {
     }
     let end = Instant::now() + Duration::from_secs(e.health.timeout_s);
     while !halos::run::healthy(e) {
-        anyhow::ensure!(Instant::now() < end, "{} didn't start", e.name);
+        // systemd gives up after a few tries, and then there is nothing left to wait for.
+        if Instant::now() >= end || (!app.env.dev() && !audio::is_running()) {
+            return Err(not_started(app, e));
+        }
         std::thread::sleep(Duration::from_millis(300));
     }
     *lock(&app.audio.up) = Some(wanted);
     Ok(())
+}
+
+/// Why it isn't there, in its own last words if it left any.
+fn not_started(app: &App, e: &Engine) -> anyhow::Error {
+    let log = engines::container_log(app, audio::CONTAINER, 40);
+    match engines::reason(&log) {
+        Some(why) => anyhow::anyhow!("{} didn't start. Its last words: {why}", e.name),
+        None => anyhow::anyhow!("{} didn't start, and didn't say why", e.name),
+    }
 }
 
 /// What audio.cpp says at this address, or nothing when it isn't there.

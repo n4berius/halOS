@@ -119,24 +119,29 @@ fn starting_elsewhere(app: &App) -> bool {
 }
 
 pub fn log_text(app: &App, lines: usize) -> String {
+    container_log(app, unit::NAME, lines)
+}
+
+/// The last lines a container wrote.
+pub fn container_log(app: &App, name: &str, lines: usize) -> String {
     let n = lines.to_string();
     if app.env.dev() {
         let out = podman(app)
-            .args(["logs", "--tail", &n, unit::NAME])
+            .args(["logs", "--tail", &n, name])
             .stdin(Stdio::null())
             .output();
         return out.map_or(String::new(), |o| {
             String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
         });
     }
-    let service = format!("_SYSTEMD_USER_UNIT={}.service", unit::NAME);
+    let service = format!("_SYSTEMD_USER_UNIT={name}.service");
     run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &n, &service]))
         .unwrap_or_default()
 }
 
 /// The line of the log that says why it stopped: the last one that isn't a detail of another or
 /// only says that it ended.
-fn reason(log: &str) -> Option<String> {
+pub fn reason(log: &str) -> Option<String> {
     let dull = |l: &str| {
         l.is_empty()
             || l.starts_with(char::is_whitespace)
