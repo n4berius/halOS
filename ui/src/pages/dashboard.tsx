@@ -1,6 +1,6 @@
-import type { EngineDetail, EngineSummary, History, InstalledModel, Models } from '../api'
+import type { EngineDetail, EngineNow, EngineSummary, History, InstalledModel, Models } from '../api'
 import { Alerts } from '../app'
-import { CHARTS, Chart, historyOf } from '../charts'
+import { CHARTS, Chart, historyOf, seconds } from '../charts'
 import { Progress, StartStop, use, wakeTime } from '../engine'
 import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
@@ -24,13 +24,37 @@ export function Dashboard() {
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
           <a class="b" href="#/connect">Set up an app</a>
         </section>
+      {overview.engine_now && <EnginePanel now={overview.engine_now} data={metrics.data} />}
       <Tally />
       <CostPanel />
-      <Chart def={CHARTS.engine[0]} data={metrics.data} />
+      <Chart def={{ ...CHARTS.engine[0], help: undefined }} data={metrics.data} />
       <Chart def={CHARTS.system[0]} data={metrics.data} />
       {/* Memory, power and temperature, where there is room for them. */}
       {[3, 4, 5].map((i) => <div key={i} class="more"><Chart def={CHARTS.system[i]} data={metrics.data} /></div>)}
     </div>
+  )
+}
+
+// A few numbers about the engine: how it is now, or over the last hour where a moment says nothing.
+function EnginePanel({ now, data }: { now: EngineNow; data: History | null | undefined }) {
+  const live = useStore().overview!.now
+  const usual = data?.average
+  const rows: [string, string | null][] = [
+    ['Conversation memory used', live?.pool_used != null ? num(live.pool_used) + '%' : null],
+    ['Replies being written', live?.requests != null ? num(live.requests) + (now.slots ? ' of ' + num(now.slots) : '') : null],
+    ['Waiting', live?.queued != null ? num(live.queued) : null],
+    ['Wait for first word', usual?.first_token_s != null ? seconds(usual.first_token_s) : null],
+    ['Prompt text reused', usual?.cache_hit != null ? num(usual.cache_hit) + '%' : null],
+    ['Right guesses', usual?.draft_hit != null ? num(usual.draft_hit) + '%' : null],
+  ]
+  const shown = rows.filter((r) => r[1] !== null)
+  if (!shown.length) return null
+  return (
+    <section class="pn c">
+      <div class="r"><h2>Engine</h2><span class="sp" /><a href="#/reporting/engine">See the charts</a></div>
+      <dl class="tally even">{shown.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
+      <p class="mut sm">First word, reused and guesses are the average of the last hour.</p>
+    </section>
   )
 }
 

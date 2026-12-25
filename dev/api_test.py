@@ -432,6 +432,8 @@ class Test:
         check(m.status == 200 and re.search(r"^[a-z_:]+(\{.*\})? [0-9.eE+-]+$", text, re.M), f"/metrics: {m.status} {text[:200]}")
         check((c := code({"Authorization": "Bearer " + r["secret"]})) in (401, 403), f"a metrics token may not chat, got {c}")
         check(nobody.raw("GET", "/metrics").status in (401, 403), "/metrics must need a token")
+        timed = re.search(r"^halos_time_to_first_token_seconds_count (\d+)$", text, re.M)
+        check(timed and int(timed[1]) > 0, f"no streamed reply was timed: {text[:600]}")
         step("Revoke the key")
         a.api("DELETE", f"/keys/{key['id']}")
         check((c := code(bearer)) == 401, f"a revoked key answered {c}, not 401")
