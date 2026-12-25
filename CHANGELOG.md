@@ -4,6 +4,7 @@
 
 - The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
 - The Engines page shows whether each engine is up to date, checks for updates and installs them.
+- Choose which version of an engine runs, among those halOS's maker has approved, older ones included. It stays until you choose another.
 - Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 
 ## 0.1.4

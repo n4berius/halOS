@@ -13,6 +13,7 @@ const tonight = () => { const t = new Date(); t.setDate(t.getDate() + 1); t.setH
 export function UpdatesPanel({ only }: { only?: string }) {
   const { data, error, reload } = useGet<Updates>('/updates', '', 3000)
   const [open, setOpen] = useState<Update | null>(null)
+  const [pick, setPick] = useState<Update | null>(null)
   // What an old look found isn't news. Without the internet the date of the last one stays.
   const looked = useRef(false)
   useEffect(() => {
@@ -46,6 +47,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
                 ok: 'Go back',
                 run: async () => { await post(`/updates/${u.id}/back`); reload(); await refresh() },
               })}>Go back to {u.previous}</button>}
+              {u.id !== 'halos' && !u.busy && <button type="button" class="b" aria-label={'Choose a version of ' + u.name} onClick={() => setPick(u)}>Choose version</button>}
               {next && !u.busy && <button type="button" class="b p" aria-label={'Update ' + u.name} onClick={() => setOpen(u)}>{u.restart_at ? 'Change' : 'Update'}</button>}
             </div>
           )
@@ -58,6 +60,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
         </div>
       )}
       {open && <Install u={open} close={() => setOpen(null)} done={reload} />}
+      {pick && <Versions u={pick} close={() => setPick(null)} done={reload} />}
     </section>
   )
 }
@@ -93,6 +96,34 @@ export function Install({ u, close, done }: { u: Update; close: () => void; done
       <p class="mut">{u.patch && 'It brings Fedora’s security fixes and changes nothing else in halOS. '}{system ? 'The machine restarts to finish. The version you have now stays on the drive, in case you want to go back.' : `${u.name} restarts to finish, so replies being written then stop. Your models and settings stay.`} {web(u.notes_url) && <a href={web(u.notes_url)} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}</p>
       <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
         <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} />
+      </Form>
+    </Dialog>
+  )
+}
+
+/** Any version halOS's maker approved, older ones included. */
+export function Versions({ u, close, done }: { u: Update; close: () => void; done: () => void }) {
+  const [to, setTo] = useState(u.version)
+  const [later, setLater] = useState(false)
+  const [at, setAt] = useState(tonight)
+  const all = u.versions.includes(u.version) ? u.versions : [u.version, ...u.versions]
+  const run = async () => {
+    await post(`/updates/${u.id}/install`, { version: to, ...(later ? { at: seconds(at) } : {}) })
+    close()
+    done()
+    await refresh()
+    say(later ? 'halOS downloads it now and restarts at the time you chose' : `Changing to ${u.name} ${to}`)
+  }
+  return (
+    <Dialog title={'Versions of ' + u.name} close={close}>
+      <p class="mut">Only versions halOS’s maker has approved are here. The one you choose stays until you choose another: engines never update by themselves.</p>
+      <div>
+        {all.map((v) => <label key={v} class="radio"><input type="radio" name="version" checked={to === v} onChange={() => setTo(v)} /><span class="fill">{v}</span>{v === u.version && <Chip kind="ok">Runs now</Chip>}</label>)}
+      </div>
+      {all.length === 1 ? <p class="mut sm">This is the only approved version so far.</p> : null}
+      <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" disabled={to === u.version} run={run} onCancel={close}>
+        {to !== u.version && <><p class="mut sm">{u.name} restarts, so replies being written then stop. Your models stay. If your settings don’t work with that version, nothing changes and halOS says why.</p>
+          <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} /></>}
       </Form>
     </Dialog>
   )

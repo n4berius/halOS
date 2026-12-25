@@ -5,7 +5,7 @@ import { Progress, StartStop } from '../engine'
 import { web } from '../format'
 import { say, useGet, useStore } from '../store'
 import { Btn, Chip, EngineChip, Wait } from '../ui'
-import { Install, day } from './updates'
+import { Install, Versions, day } from './updates'
 
 const SOUND: Record<SoundEngine['state'], [string, '' | 'ok' | 'in2']> = {
   no_model: ['No model yet', ''], downloading: ['Downloading', 'in2'], ready: ['Ready', 'ok'], busy: ['Making a sound', 'ok'],
@@ -15,7 +15,7 @@ const SOUND: Record<SoundEngine['state'], [string, '' | 'ok' | 'in2']> = {
 const Issues = ({ name, url }: { name: string; url: string }) => url ? <> · <a href={url} target="_blank" rel="noreferrer">{name} issues</a></> : null
 
 // What is newer for one engine. The same dialog as on its Version tab asks when to restart.
-function Newer({ u, checked, open }: { u: Update; checked: boolean; open: () => void }) {
+function Newer({ u, checked, open, choose }: { u: Update; checked: boolean; open: () => void; choose: () => void }) {
   const next = u.available ?? u.downloaded
   return (
     <div class="r sm">
@@ -24,6 +24,7 @@ function Newer({ u, checked, open }: { u: Update; checked: boolean; open: () => 
       {u.busy ? <span class="mut"><span class="spin" /> {u.message}</span> : u.message && <span class="err">{u.message}</span>}
       {next && web(u.notes_url) && <a href={web(u.notes_url)} target="_blank" rel="noreferrer">What’s new</a>}
       {next && !u.busy && <button type="button" class="b p" aria-label={'Update ' + u.name} onClick={open}>{u.restart_at ? 'Change' : 'Update'}</button>}
+      {!u.busy && <button type="button" class="b" aria-label={'Choose a version of ' + u.name} onClick={choose}>Choose version</button>}
     </div>
   )
 }
@@ -32,6 +33,7 @@ export function Engines() {
   const { overview } = useStore()
   const { data: updates, reload } = useGet<Updates>('/updates', '', 3000)
   const [open, setOpen] = useState<Update | null>(null)
+  const [pick, setPick] = useState<Update | null>(null)
   if (!overview) return <Wait />
   const sound = overview.sound_engine
   const [state, kind] = SOUND[sound.state]
@@ -55,7 +57,7 @@ export function Engines() {
             <StartStop e={e} />
             <a class={'b' + (e.state === 'not_set_up' ? '' : ' p')} href={'#/engines/' + e.id}>Settings</a>
           </div>
-          {updates?.items.filter((u) => u.id === e.id).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} />)}
+          {updates?.items.filter((u) => u.id === e.id).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} choose={() => setPick(u)} />)}
           <Progress e={e} />
         </section>
       ))}
@@ -73,6 +75,7 @@ export function Engines() {
         </div>
       </section>
       {open && <Install u={open} close={() => setOpen(null)} done={reload} />}
+      {pick && <Versions u={pick} close={() => setPick(null)} done={reload} />}
     </>
   )
 }
