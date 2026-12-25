@@ -120,11 +120,10 @@ export function Versions({ u, close, done }: { u: Update; close: () => void; don
       <div>
         {all.map((v) => <label key={v} class="radio"><input type="radio" name="version" checked={to === v} onChange={() => setTo(v)} /><span class="fill">{v}</span>{v === u.version && <Chip kind="ok">Runs now</Chip>}</label>)}
       </div>
-      {all.length === 1 ? <p class="mut sm">This is the only approved version so far.</p> : null}
-      <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" disabled={to === u.version} run={run} onCancel={close}>
+      {all.length === 1 ? <><p class="mut sm">This is the only approved version so far.</p><div class="r end"><button type="button" class="b" onClick={close}>Close</button></div></> : <Form ok={later ? 'Download and restart later' : 'Download and restart'} busy="Starting" disabled={to === u.version} run={run} onCancel={close}>
         {to !== u.version && <><p class="mut sm">{u.name} restarts, so replies being written then stop. Your models stay. If your settings don’t work with that version, nothing changes and halOS says why.</p>
           <WhenFields now="Restart as soon as it is downloaded" at={later ? at : null} set={(t) => { setLater(t !== null); if (t !== null) setAt(t) }} /></>}
-      </Form>
+      </Form>}
     </Dialog>
   )
 }
