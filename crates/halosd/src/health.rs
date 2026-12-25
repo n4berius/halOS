@@ -26,10 +26,10 @@ pub struct Health {
 pub struct Drive {
     /// "nvme0"
     id: String,
-    name: String,
-    temp_c: i64,
+    pub name: String,
+    pub temp_c: i64,
     /// Percent of the writes that the maker planned for. It can go past 100.
-    worn: u8,
+    pub worn: u8,
     hours: u64,
     /// Times that data couldn't be read back.
     lost: u64,
@@ -37,7 +37,7 @@ pub struct Drive {
     #[serde(skip)]
     warnings: u8,
     /// What is wrong, for the user. Empty: nothing.
-    problem: String,
+    pub problem: String,
 }
 
 impl Drive {
@@ -150,6 +150,11 @@ pub fn look(app: &App) {
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
     *lock(&app.health.drives) = found;
+}
+
+/// How many NVMe drives the kernel lists, whether they tell their health or not.
+pub fn listed() -> usize {
+    fs::read_dir("/sys/class/nvme").map_or(0, |d| d.count())
 }
 
 pub fn drives(app: &App) -> Vec<Drive> {
