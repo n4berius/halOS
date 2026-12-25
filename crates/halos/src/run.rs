@@ -133,7 +133,7 @@ pub fn start(id: &str) -> Result<()> {
     for dir in [RUN, &format!("{RUN}/engine")] {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o711))?;
     }
-    let quadlet = unit::quadlet(&e, m, &choice, &env_path.to_string_lossy())?;
+    let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy())?;
     system::write_file(
         &Path::new(QUADLETS).join(format!("{}.container", unit::NAME)),
         quadlet.as_bytes(),

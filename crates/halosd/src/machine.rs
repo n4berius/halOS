@@ -525,7 +525,10 @@ pub fn sample(app: &App) {
     let (cpu, disk, net) = (cpu(), disk_read(), net());
     let get = |k: &str| engine.get(k).copied();
     // Halogen counts the reused part in the total, llama.cpp beside it.
-    let read_total = get("llamacpp:prompt_tokens_total").unwrap_or(0.0);
+    // Tessera gives totals only.
+    let read_total = get("llamacpp:prompt_tokens_total")
+        .or_else(|| get("tessera:prompt_tokens_total"))
+        .unwrap_or(0.0);
     let prompt = match get("halogen:prompt_tokens_cached_total") {
         Some(cached) => (cached, read_total),
         None => {

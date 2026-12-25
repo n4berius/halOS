@@ -162,7 +162,14 @@ fn list(app: &Shared) -> Answer<Value> {
         Some("tight") => 1,
         _ => 2,
     });
+    // An experimental engine's models come after all others, and are never the suggestion.
+    let experimental = |m: &Value| {
+        let id = m["engine"].as_str().unwrap_or_default();
+        app.engine(id).is_ok_and(|e| e.experimental)
+    };
+    recommended.sort_by_key(experimental);
     if let Some(m) = recommended.first_mut()
+        && !experimental(m)
         && m["estimate"]["verdict"] != "too_big"
     {
         m["best"] = json!(true);
