@@ -465,6 +465,7 @@ export interface InstalledModel {
   previous: number | null // bytes that deleting the version before the update would free
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
+  context?: number | null // the longest conversation it takes, in tokens, where halOS knows it
   makes: Makes | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now
