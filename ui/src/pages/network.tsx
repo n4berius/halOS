@@ -67,12 +67,13 @@ export function NetworkPanel() {
           <button type="button" class="b" disabled={data.changing} onClick={() => setCombining(true)}>Combine ports</button>
         </div>
       )}
-      {open && <Change device={open} close={() => setOpen(null)} begun={(code, address) => begun(code, open.name, address)} />}
-      {combining && <Combine ports={free} via={data.via} close={() => setCombining(false)} begun={(code, ports, address) => begun(code, ports.includes(data.via ?? '') ? data.via! : '', address)} />}
+      {open && <Change device={open} linked={data.linked} close={() => setOpen(null)} begun={(code, address) => begun(code, open.name, address)} />}
+      {combining && <Combine ports={free} via={data.via} linked={data.linked} close={() => setCombining(false)} begun={(code, ports, address) => begun(code, ports.includes(data.via ?? '') ? data.via! : '', address)} />}
       {apart && (
         <Dialog title={'Take apart ' + apart.name} close={() => setApart(null)}>
           <Form ok="Take apart" busy="Changing" onCancel={() => setApart(null)} run={async () => begun((await post<{ code: string }>('/network/split', { bond: apart.name })).code, apart.name)}>
             <p>{apart.ports.join(' and ')} work on their own again, each with an address from your router.</p>
+            <Linked linked={data.linked} />
             <p class="mut sm">If nobody keeps the change within two minutes, the ports are combined again.</p>
           </Form>
         </Dialog>
@@ -160,6 +161,14 @@ function at(address: string) {
   return `http://${address.split('/')[0].trim()}${port}`
 }
 
+/** What a new address means for lead and worker machines. */
+function Linked({ linked }: { linked: Network['linked'] }) {
+  const { workers, lead } = linked
+  if (lead) return <p class="note wa sm">This machine works for {lead}. If its address changes and {lead} stops finding it, open Machines on {lead}, choose Manage and give the new address.</p>
+  if (!workers) return null
+  return <p class="note wa sm">This machine leads {workers === 1 ? 'a worker' : workers + ' workers'}. If its address changes, {workers === 1 ? 'the worker doesn’t' : 'each worker doesn’t'} answer it until you allow the new address on that worker’s own page.</p>
+}
+
 function AddressFields(p: { value: Wanted; set: (v: Wanted) => void }) {
   const { automatic, address, gateway, dns } = p.value
   const set = (v: Partial<Wanted>) => p.set({ ...p.value, ...v })
@@ -185,7 +194,7 @@ interface Wanted { automatic: boolean; address: string; gateway: string; dns: st
 
 const UNDONE = 'If nobody keeps the change within two minutes, the old settings come back by themselves.'
 
-function Change({ device, close, begun }: { device: Port | Bond; close: () => void; begun: (code: string, address: string) => void }) {
+function Change({ device, linked, close, begun }: { device: Port | Bond; linked: Network['linked']; close: () => void; begun: (code: string, address: string) => void }) {
   const [wanted, setWanted] = useState<Wanted>({ automatic: device.automatic, address: device.address, gateway: device.gateway, dns: device.dns === device.gateway ? '' : device.dns })
   const run = async () => {
     const r = await put<{ code: string }>('/network', { device: device.name, ...wanted })
@@ -195,6 +204,7 @@ function Change({ device, close, begun }: { device: Port | Bond; close: () => vo
     <Dialog title={'Address of ' + device.name} close={close}>
       <Form ok="Change" busy="Changing" run={run} onCancel={close}>
         <AddressFields value={wanted} set={setWanted} />
+        <Linked linked={linked} />
         <p class="mut sm">{UNDONE}</p>
       </Form>
     </Dialog>
@@ -206,7 +216,7 @@ const MODES: [BondMode, string, string][] = [
   ['speed', 'More total speed', 'Your switch must support link aggregation (LACP, 802.3ad) and have it turned on for these ports. One download doesn’t get faster: several at once do.'],
 ]
 
-function Combine({ ports, via, close, begun }: { ports: Port[]; via: string | null; close: () => void; begun: (code: string, ports: string[], address: string) => void }) {
+function Combine({ ports, via, linked, close, begun }: { ports: Port[]; via: string | null; linked: Network['linked']; close: () => void; begun: (code: string, ports: string[], address: string) => void }) {
   const [chosen, setChosen] = useState<string[]>(ports.filter((p) => p.cable).map((p) => p.name))
   const [mode, setMode] = useState<BondMode>('failover')
   // A fixed address of one of the ports is likely the one to go on with.
@@ -233,6 +243,7 @@ function Combine({ ports, via, close, begun }: { ports: Port[]; via: string | nu
           ))}
         </div>
         <AddressFields value={wanted} set={setWanted} />
+        <Linked linked={linked} />
         <p class="mut sm">{UNDONE} If this machine starts from the network, leave the port it starts from on its own.</p>
       </Form>
     </Dialog>

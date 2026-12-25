@@ -28,6 +28,9 @@ pub struct Engine {
     /// What changed in this version, for people to read.
     #[serde(default)]
     pub notes_url: String,
+    /// The engine can run models that make music or sound effects. An engine update turns it on.
+    #[serde(default)]
+    pub audio: bool,
     /// The port the engine's API answers on, inside the container and on the machine.
     pub port: u16,
     pub health: Health,
@@ -67,6 +70,22 @@ pub struct Engine {
     /// more is what turns the NPU on.
     #[serde(default)]
     pub npu: Option<Npu>,
+    /// Set for an engine that runs GGUF files, which most models on Hugging Face come as. Other
+    /// makers' files can then be downloaded for it.
+    #[serde(default)]
+    pub gguf: Option<Gguf>,
+}
+
+/// The variables that take a GGUF model.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct Gguf {
+    /// The file with the model, or the first of its parts.
+    pub model: String,
+    /// The file that lets it read images.
+    pub images: String,
+    /// What apps send as "model".
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -92,10 +111,15 @@ pub struct MemorySettings {
     pub context: String,
     pub pool: String,
     pub slots: String,
-    pub compact: String,
-    pub batch: String,
-    pub images: String,
-    pub reserve: String,
+    #[serde(default)]
+    pub compact: Option<String>,
+    #[serde(default)]
+    pub batch: Option<String>,
+    /// Without one, a model reads images when it is tagged so.
+    #[serde(default)]
+    pub images: Option<String>,
+    #[serde(default)]
+    pub reserve: Option<String>,
     /// The factor that takes a model past the context it was trained for (YaRN).
     #[serde(default)]
     pub stretch: Option<String>,
@@ -172,6 +196,16 @@ pub struct Setting {
     /// For a switch: the value that turns it off. Without one, off leaves the variable unset.
     #[serde(default)]
     pub off_value: Option<String>,
+    /// For a switch: the value that turns it on, where that isn't "1".
+    #[serde(default)]
+    pub on_value: Option<String>,
+    /// Other variables that get the same value.
+    #[serde(default)]
+    pub also: Vec<String>,
+    /// halOS sends this value while the setting is left alone, where the engine's own choice
+    /// wouldn't do.
+    #[serde(default)]
+    pub start: Option<String>,
     #[serde(default)]
     pub advanced: bool,
     /// Only for models of this kind.
@@ -248,6 +282,9 @@ pub struct Model {
     pub tags: Vec<String>,
     pub files: Vec<ModelFile>,
 }
+
+/// The tag of a model that takes pictures.
+pub const READS_IMAGES: &str = "Reads images";
 
 /// The tags of the models that make audio instead of text.
 pub const MUSIC: &str = "Music";
@@ -477,10 +514,34 @@ impl Engine {
                 s.env
             );
             ensure!(
-                s.choices.iter().chain(&s.off_value).all(|c| is_line(c)),
+                s.choices
+                    .iter()
+                    .chain(&s.off_value)
+                    .chain(&s.on_value)
+                    .all(|c| is_line(c)),
                 "setting {}: values must be one line",
                 s.env
             );
+            for a in &s.also {
+                ensure!(
+                    is_env_name(a)
+                        && !self.env.contains_key(a)
+                        && self.api_key_env.as_ref() != Some(a),
+                    "setting {}: bad other variable {a:?}",
+                    s.env
+                );
+            }
+            if let Some(v) = &s.start {
+                s.check_value(v)?;
+            }
+        }
+        if let Some(g) = &self.gguf {
+            for v in [&g.model, &g.images, &g.name] {
+                ensure!(
+                    is_env_name(v) && !self.env.contains_key(v),
+                    "bad model variable {v:?}"
+                );
+            }
         }
 
         if let Some(npu) = &self.npu {
@@ -504,7 +565,7 @@ impl Engine {
             ensure!(ids.insert(&m.id), "model {} is there twice", m.id);
         }
         ensure!(
-            !self.model_required || !self.models.is_empty(),
+            !self.model_required || !self.models.is_empty() || self.gguf.is_some(),
             "a model is required but none is listed"
         );
         Ok(())
@@ -544,6 +605,14 @@ impl Engine {
         );
         let fixed = self.env.contains_key(name)
             || self.api_key_env.as_deref() == Some(name)
+            || self
+                .settings
+                .iter()
+                .any(|s| s.also.iter().any(|a| a == name))
+            || self
+                .gguf
+                .as_ref()
+                .is_some_and(|g| [&g.model, &g.images, &g.name].iter().any(|v| *v == name))
             || self.npu.as_ref().is_some_and(|n| n.models_env == name)
             || self.models.iter().any(|m| m.env.contains_key(name));
         ensure!(!fixed, "{name} is set by halOS and can't be changed here");
@@ -593,6 +662,20 @@ impl Engine {
             }
         }
         Ok(all)
+    }
+
+    /// The variable that names a model's main file, and the file.
+    pub fn checkpoint(&self, m: &Model) -> Option<(String, String)> {
+        let file = |k: &str, v: &str| {
+            let f = v.strip_prefix("{dir}/")?;
+            let has = m.files.iter().any(|x| x.path == f);
+            has.then(|| (k.to_owned(), f.to_owned()))
+        };
+        match &self.gguf {
+            // Not the one for images, which is a file too.
+            Some(g) => file(&g.model, m.env.get(&g.model)?),
+            None => m.env.iter().find_map(|(k, v)| file(k, v)),
+        }
     }
 
     pub fn model(&self, id: &str) -> Result<&Model> {
@@ -722,7 +805,7 @@ impl Setting {
         match (self.kind, value) {
             // A switch for a folder that halOS provides.
             (Kind::Bool, "on") if self.env.ends_with("_DIR") => Some(CACHE.into()),
-            (Kind::Bool, "on") => Some("1".into()),
+            (Kind::Bool, "on") => Some(self.on_value.clone().unwrap_or("1".into())),
             (Kind::Bool, _) => self.off_value.clone(),
             _ => Some(value.into()),
         }

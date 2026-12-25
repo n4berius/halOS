@@ -1,0 +1,18 @@
+# Lead and worker machines
+
+This is for advanced use, and off until you turn it on. One halOS, the **lead**, can lead others, the **workers**, which run their models for it. Apps and chat keep using the lead's address.
+
+## Pair two machines
+
+1. On the lead, turn on **Add other machines** under **System**.
+2. On the other machine, choose **Join another halOS** under **System**. It shows its address and a code.
+3. On the lead, open **Machines**, choose **Add a machine**, and type both.
+
+## What changes
+
+Users, keys, limits and chats are on the lead. The lead can change a worker's model, update it and restart it. Every prompt and reply passes through the lead, which can cost a little bandwidth. Give each machine a fixed address in your router, so that they stay linked. A new name is followed by itself. After a new address:
+
+- **Of the lead:** allow it on each worker's page.
+- **Of a worker:** if the lead no longer finds it, open **Machines** on the lead, choose **Manage** and give the new address.
+
+This has not yet been tried on two real machines.

@@ -396,9 +396,11 @@ pub async fn get(
         let mut known = usage::Sum::default();
         let mut models = Vec::new();
         let mut most: Option<(u64, Named)> = None;
+        let audio = halos::audio::engine();
         for (m, u) in &spent.models {
             known.add(*u);
-            if u.requests == 0 {
+            // A sound is counted as a request with no tokens, so it has no price.
+            if u.requests == 0 || audio.model(&m.id).is_ok() {
                 continue;
             }
             let n = u.tokens();

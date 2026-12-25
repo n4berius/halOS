@@ -122,6 +122,7 @@ pub async fn get(
             "ports": all.ports,
             "bonds": all.bonds,
             "via": via,
+            "linked": crate::pool::linked(&app),
             "hostname": network::hostname(),
             "live": app.env.fake_live || halos::live::is_live(),
             "name": network::local_name(),

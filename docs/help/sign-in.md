@@ -1,0 +1,22 @@
+# Signing in safely
+
+Change your password under **System**, **Sign-in**. Users find it under **My access**.
+
+## Passkeys
+
+A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS. Add a second one on another device, so that a lost phone doesn't keep you out.
+
+## Codes from an app
+
+An authenticator app gives a new code every half minute. halOS can ask for it after your password. Keep the recovery codes it shows you.
+
+## SSH
+
+SSH is a command line from another computer, for people who know Linux. It is off until you turn it on. You never need it.
+
+## If you are locked out
+
+- **A user**: an admin sets a new password or resets the sign-in under **Credentials**.
+- **halos_admin**: plug a screen and keyboard into the machine. The menu there sets a new password and removes passkeys and codes.
+
+So anyone who can touch the machine can take over `halos_admin`. Put it where you trust the people.

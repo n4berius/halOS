@@ -524,10 +524,15 @@ pub fn sample(app: &App) {
     let rate = |now: f64, then: f64| s.filter(|s| *s > 0.0).map(|s| (now - then).max(0.0) / s);
     let (cpu, disk, net) = (cpu(), disk_read(), net());
     let get = |k: &str| engine.get(k).copied();
-    let prompt = (
-        get("halogen:prompt_tokens_cached_total").unwrap_or(0.0),
-        get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
-    );
+    // Halogen counts the reused part in the total, llama.cpp beside it.
+    let read_total = get("llamacpp:prompt_tokens_total").unwrap_or(0.0);
+    let prompt = match get("halogen:prompt_tokens_cached_total") {
+        Some(cached) => (cached, read_total),
+        None => {
+            let cached = get("llamacpp:prompt_tokens_cached_total").unwrap_or(0.0);
+            (cached, read_total + cached)
+        }
+    };
     let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
     let watts = watts(app, working);
     // After a longer gap nobody knows what it used meanwhile.
@@ -550,7 +555,8 @@ pub fn sample(app: &App) {
         decode_tps: get("llamacpp:predicted_tokens_seconds"),
         prefill_tps: get("llamacpp:prompt_tokens_seconds"),
         requests: get("llamacpp:requests_processing"),
-        queued: get("llamacpp:requests_deferred"),
+        // Those that halOS holds back wait for the same.
+        queued: get("llamacpp:requests_deferred").map(|n| n + app.line.waiting() as f64),
         pool_used: get("llamacpp:kv_cache_usage_ratio").map(|r| r * 100.0),
         cache_hit: (asked > 0.0 && cached >= 0.0).then(|| (cached / asked * 100.0).min(100.0)),
     };
@@ -773,6 +779,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    all.extend(crate::asks::alerts(app));
     let dismissed = app.web(|w| w.dismissed.clone()).unwrap_or_default();
     all.retain(|a| !dismissed.iter().any(|d| a["id"] == d.as_str()));
     all
@@ -797,6 +804,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
         let now = app.machine.now();
         Ok(Json(json!({
             "engines": engines,
+            "audio": crate::audio::ready(&app),
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,

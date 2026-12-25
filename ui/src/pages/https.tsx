@@ -15,7 +15,7 @@ export function HttpsPanel() {
   if (data.busy !== soon) setSoon(data.busy)
   const day = data.expires && new Date(data.expires * 1000).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="https">
       <div class="r">
         <div class="grow">
           <div class="r"><h2>HTTPS</h2>{data.url && <Chip kind="ok">On</Chip>}</div>

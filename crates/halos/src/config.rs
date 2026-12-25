@@ -18,6 +18,9 @@ pub struct Config {
     /// The engine that starts with the machine.
     #[serde(default)]
     pub active: Option<String>,
+    /// The one that was set to run before it was stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
     #[serde(default)]
     pub power_mode: crate::power::Mode,
     #[serde(default)]
@@ -36,6 +39,18 @@ pub struct Choice {
     /// Other variables of the engine, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub extra: BTreeMap<String, String>,
+}
+
+impl Config {
+    /// The engine the machine is set up with, whether it runs or was stopped.
+    pub fn current(&self) -> Option<&str> {
+        self.active.as_deref().or(self.last.as_deref())
+    }
+
+    /// Keeps it stopped, and remembers which it was.
+    pub fn stop(&mut self) {
+        self.last = self.active.take().or(self.last.take());
+    }
 }
 
 fn path() -> PathBuf {

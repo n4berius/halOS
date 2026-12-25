@@ -32,11 +32,17 @@ pub fn variables(
     if !audio {
         values.extend(choice.settings.clone());
     }
+    if !audio {
+        start_values(engine, model, &mut values);
+    }
     let mut env = BTreeMap::new();
     for (name, value) in values {
         let setting = engine.setting(&name)?;
         setting.check_value(&value)?;
         if let Some(v) = setting.env_value(&value) {
+            for other in &setting.also {
+                env.insert(other.clone(), v.clone());
+            }
             env.insert(name, v);
         }
     }
@@ -75,6 +81,40 @@ pub fn variables(
         env.insert(k.clone(), api_key.to_owned());
     }
     Ok(env)
+}
+
+/// What halOS sends for settings nobody chose, where the engine file says so.
+pub fn start_values(engine: &Engine, model: Option<&Model>, values: &mut BTreeMap<String, String>) {
+    let memory = engine.memory.as_ref();
+    for s in &engine.settings {
+        let Some(start) = &s.start else { continue };
+        if values.contains_key(&s.env) {
+            continue;
+        }
+        let mut start = start.clone();
+        let number = |v: Option<&String>| v.and_then(|v| v.parse::<u64>().ok());
+        if let Some(m) = memory {
+            // Not longer than the model can take.
+            if s.env == m.context
+                && let Some(most) = model.and_then(|x| x.reach).map(|r| r.most)
+                && number(Some(&start)).is_some_and(|n| n > most)
+            {
+                start = most.to_string();
+            }
+        }
+        values.insert(s.env.clone(), start);
+    }
+    // Room for at least one conversation of the chosen length.
+    if let Some(m) = memory
+        && engine.setting(&m.pool).is_ok_and(|s| s.start.is_some())
+    {
+        let number = |k: &str| values.get(k).and_then(|v| v.parse::<u64>().ok());
+        if let (Some(context), Some(pool)) = (number(&m.context), number(&m.pool))
+            && pool < context
+        {
+            values.insert(m.pool.clone(), context.to_string());
+        }
+    }
 }
 
 /// Whether the user turned on something that keeps files over a restart, by a switch or by name.
@@ -327,6 +367,35 @@ mod tests {
         assert!(!text.contains("reach"));
         let with = halogen().with_models(vec![serde_json::from_str(&text).unwrap()]);
         assert_eq!(with.model("own").unwrap().reach.unwrap().most, 1048576);
+    }
+
+    #[test]
+    fn values_the_engine_file_starts_with_give_way_to_the_users() {
+        let e = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let env = |settings: &[(&str, &str)]| {
+            let mut c = choice("m", settings);
+            c.model = None;
+            variables(&e, None, &c, "key", 128).unwrap()
+        };
+        let plain = env(&[]);
+        assert_eq!(plain["LLAMA_ARG_CTX_SIZE"], "131072");
+        assert_eq!(plain["LLAMA_ARG_KV_UNIFIED_PER_SLOT"], "65536");
+        assert!(!plain.contains_key("LLAMA_ARG_CACHE_TYPE_V"));
+        // A conversation longer than the memory for all of them makes that longer too.
+        let long = env(&[("LLAMA_ARG_KV_UNIFIED_PER_SLOT", "262144")]);
+        assert_eq!(long["LLAMA_ARG_CTX_SIZE"], "262144");
+        let compact = env(&[("LLAMA_ARG_CACHE_TYPE_K", "on")]);
+        assert_eq!(compact["LLAMA_ARG_CACHE_TYPE_K"], "q8_0");
+        assert_eq!(compact["LLAMA_ARG_CACHE_TYPE_V"], "q8_0");
+        let mut c = Choice::default();
+        for fixed in [
+            "LLAMA_ARG_MODEL",
+            "LLAMA_ARG_CACHE_TYPE_V",
+            "LLAMA_ARG_HOST",
+        ] {
+            c.extra = BTreeMap::from([(fixed.into(), "x".into())]);
+            assert!(variables(&e, None, &c, "key", 128).is_err(), "{fixed}");
+        }
     }
 
     #[test]

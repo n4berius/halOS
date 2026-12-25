@@ -90,6 +90,8 @@ pub struct Env {
     pub fake_files: bool,
     /// Pretend to run from the network.
     pub fake_live: bool,
+    /// Pretend the engine can make audio, as the stand-in for it does.
+    pub fake_audio: bool,
     /// Pretend that the user started it to install halOS.
     pub fake_install: bool,
     pub ui: PathBuf,
@@ -120,6 +122,7 @@ impl Env {
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             fake_live: var("HALOS_FAKE_LIVE").is_some(),
+            fake_audio: var("HALOS_FAKE_AUDIO").as_deref() == Some("1"),
             fake_install: var("HALOS_FAKE_LIVE").as_deref() == Some("install"),
             ui,
         }
@@ -152,6 +155,7 @@ pub struct App {
     pub chats: chats::Chats,
     pub autosave: autosave::Autosave,
     pub idle: idle::Idle,
+    pub line: crate::line::Line,
     pub speed: speed::Speed,
     pub selftest: selftest::SelfTest,
     pub updates: updates::Updates,
@@ -161,9 +165,11 @@ pub struct App {
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
     pub iommu: crate::iommu::Pretend,
+    pub pool: crate::pool::Pool,
     pub https: https::Https,
     pub mail: crate::mail::Mail,
     pub network: crate::network::Network,
+    pub audio: crate::audio::Audio,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -172,6 +178,8 @@ pub struct App {
 
 impl App {
     pub fn new(env: Env) -> Result<App> {
+        // The HTTP client wants it, also for plain HTTP.
+        https::prepare();
         Ok(App {
             env,
             web: Mutex::new(None),
@@ -184,6 +192,7 @@ impl App {
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            line: Default::default(),
             autosave: Default::default(),
             idle: Default::default(),
             speed: Default::default(),
@@ -195,9 +204,11 @@ impl App {
             recovery: Default::default(),
             live: Default::default(),
             iommu: Default::default(),
+            pool: Default::default(),
             https: Default::default(),
             mail: Default::default(),
             network: Default::default(),
+            audio: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),
@@ -269,6 +280,16 @@ impl App {
             .into_iter()
             .find(|e| e.id == id)
             .with_context(|| format!("there is no engine called {id}"))
+    }
+
+    /// The engine a download is for, which can also be the maker of sounds.
+    pub fn downloads_for(&self, id: &str) -> Result<Arc<Engine>> {
+        if id == halos::audio::ID {
+            let mut e = halos::audio::engine();
+            models::use_files_of(&mut e, &lock(&self.fake_files));
+            return Ok(Arc::new(e));
+        }
+        self.engine(id)
     }
 
     pub fn learn_fake_files(&self) -> Result<()> {

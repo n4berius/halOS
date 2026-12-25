@@ -58,6 +58,10 @@ The hardware and performance modes, with tabs for updates, the network and HTTPS
 
 ![The System page](images/ui/system.webp)
 
+## Help
+
+Every page has a Help link, and the help works without internet. It holds the same texts as [docs/help](help/first-steps.md). At the first sign-in, `halos_admin` gets a short tour of the pages.
+
 ## Dark theme
 
 The Dark button at the top switches the theme. Until you use it, halOS follows your system.

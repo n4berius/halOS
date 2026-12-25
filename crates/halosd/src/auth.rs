@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
+use crate::pool::link::FromLead;
 use anyhow::{Context, Result};
 use argon2::Argon2;
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
@@ -43,6 +44,17 @@ pub enum Role {
     User,
 }
 
+/// Whether halos_admin saw the tour of the web pages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tour {
+    /// The first sign-in: it starts by itself.
+    Due,
+    /// halos_admin used this halOS before there was a tour: it is only offered.
+    Offer,
+    Done,
+}
+
 /// What only the web service needs to keep.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -60,6 +72,8 @@ pub struct Web {
     /// The most each person may use.
     pub limits: BTreeMap<String, Saved>,
     pub plans: Plans,
+    /// Who wants more than their limit.
+    pub asks: BTreeMap<String, crate::asks::Asked>,
     pub costs: crate::costs::Settings,
     /// Whose token that is, as Hugging Face said when it was saved.
     pub hf_account: Option<crate::hub::Account>,
@@ -82,6 +96,8 @@ pub struct Web {
     pub auto_patches: bool,
     /// How long nobody uses the engine before it sleeps. 0: never.
     pub sleep_minutes: u64,
+    /// None: nobody signed in as halos_admin yet, or not since there is a tour.
+    pub tour: Option<Tour>,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
 }
@@ -619,6 +635,16 @@ pub struct Admin;
 impl FromRequestParts<Shared> for Someone {
     type Rejection = Fail;
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<Someone> {
+        // A worker's lead: see pool/link.rs, which alone can mark a request so.
+        if parts.extensions.get::<FromLead>().is_some() {
+            return Ok(Someone(Caller {
+                name: "lead".into(),
+                role: Role::Admin,
+                key: None,
+                kind: String::new(),
+                scope: String::new(),
+            }));
+        }
         from_cookie(app, &parts.headers)
             .map(Someone)
             .map_err(|f| match f.0 {
@@ -651,12 +677,20 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
     } else {
         "signed_out"
     };
+    // Only halos_admin takes the tour.
+    let tour = user
+        .as_ref()
+        .filter(|u| u.name == ADMIN)
+        .and_then(|_| app.web(|w| w.tour.unwrap_or(Tour::Offer)).ok());
     json!({
         "state": state,
+        "tour": tour,
         "open": open_to_all(app),
         // Where a passkey works, if anybody has one.
         "passkey_at": factors::passkeys_at(app),
         "version": halos::version(),
+        "works_for": crate::pool::works_for(app),
+        "machines": crate::pool::leads(app),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
     })
@@ -711,6 +745,14 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
             },
         );
         if !open {
+            if name == ADMIN && w.tour.is_none() {
+                // Before the sign-in below is written down: was there one before?
+                w.tour = Some(if w.last_login.contains_key(ADMIN) {
+                    Tour::Offer
+                } else {
+                    Tour::Due
+                });
+            }
             w.last_login.insert(name.into(), now());
         }
         Ok(w.role(name).unwrap_or(Role::User))
@@ -732,6 +774,21 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
 #[derive(Deserialize)]
 pub struct Setup {
     password: String,
+}
+
+/// halos_admin skipped the tour or came to its end.
+pub async fn tour_done(State(app): State<Shared>, Someone(who): Someone) -> Answer<Json<Value>> {
+    if who.name != ADMIN {
+        return refuse(StatusCode::FORBIDDEN, "The tour is for halos_admin.");
+    }
+    blocking(move || {
+        app.change_web(|w| {
+            w.tour = Some(Tour::Done);
+            Ok(())
+        })?;
+        Ok(Json(json!({})))
+    })
+    .await
 }
 
 /// The first password for halos_admin. Once there is one, only who knows it can change it here.
@@ -989,7 +1046,7 @@ pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
                     "passkeys": f.passkeys(), "totp": f.wants_code(),
                     "last_login": w.last_login(name),
-                    "limit": crate::usage::limit_json(&app, &format!("user:{name}"), w.limits.get(name), &w.plans),
+                    "limit": crate::usage::limit_json(&app, w, &format!("user:{name}"), w.limits.get(name)),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
         let mut all = vec![row(ADMIN, Role::Admin, 0, &main)];
@@ -1145,6 +1202,7 @@ pub async fn remove_user(
         w.forget_logins(&name);
         w.last_login.remove(&name);
         w.limits.remove(&name);
+        w.asks.remove(&format!("user:{name}"));
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
         Ok(())
@@ -1166,7 +1224,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
-        "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit.as_ref(), &w.plans),
+        "limit": crate::usage::limit_json(app, w, &format!("{kind}:{}", k.id), k.limit.as_ref()),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
 }
@@ -1325,7 +1383,7 @@ pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer
     app.web(|w| {
         let u = w.usage(&format!("user:{}", me.name));
         let limit = w.limits.get(&me.name);
-        let limit = crate::usage::limit_json(&app, &format!("user:{}", me.name), limit, &w.plans);
+        let limit = crate::usage::limit_json(&app, w, &format!("user:{}", me.name), limit);
         Json(json!({ "tokens_month": u.tokens, "requests_month": u.requests, "limit": limit }))
     })
 }
