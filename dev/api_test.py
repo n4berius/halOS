@@ -178,7 +178,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
@@ -385,6 +385,15 @@ class Test:
         text = "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "settings"}]})[0])
         check(f"HALOGEN_KV_SLOTS={new}" in text and f"{new} slots" in text, f"the engine did not start with {new} slots: {text[:600]}")
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
+        report = a.raw("GET", "/api/logs/report").read().decode()
+        check("==== halOS" in report and "[address]" in report, f"the report: {report[:600]}")
+        check("192.168.1.77" not in report and "hal_0123456789" not in report, f"the report gives away too much: {report[:900]}")
+        for source, debug in (("halos", 0), ("engine", 1), ("audio", 1), ("system", 0), ("kernel", 1), ("updates", 0)):
+            logs = a.api("GET", f"/logs?source={source}&debug={debug}")
+            check(source in [s["id"] for s in logs["sources"]], f"no {source} among the logs: {logs['sources']}")
+            check("hal_0123456789" not in logs["text"], f"a key is in the {source} log: {logs['text'][:600]}")
+        check("192.168.1.77" in a.api("GET", "/logs?source=halos")["text"], "the halOS log is empty")
+        check(a.api("GET", "/logs?source=engine&debug=1")["text"].strip(), "the engine log is empty under Logs")
         check(self.engine()["state"] == "running", "the engine is not running after the restart")
 
     def cache(self):

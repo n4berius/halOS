@@ -9,7 +9,7 @@ export const ARTICLES: { id: string; users?: boolean }[] = [
 
 /** The article that explains a page, from the address in the bar. */
 export function helpFor([page, sub]: string[]): string {
-  if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups' } as Record<string, string>)[sub] ?? 'monitoring'
+  if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' } as Record<string, string>)[sub] ?? 'monitoring'
   if (page === 'chat' && sub === 'sounds') return 'sounds'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
