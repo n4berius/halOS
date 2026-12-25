@@ -187,7 +187,7 @@ pub async fn remove(
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         if dir.exists() {
-            fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+            crate::drives::delete(&inner, &dir).map_err(anyhow::Error::from)?;
         }
         Ok(Json(json!({})))
     })

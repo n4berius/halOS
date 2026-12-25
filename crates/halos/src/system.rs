@@ -33,6 +33,21 @@ pub fn memory_gib() -> u64 {
     parse_memory_gib(&info)
 }
 
+/// Memory the firmware keeps for graphics only, which the rest of the system never sees. 0 when
+/// the graphics driver doesn't say.
+pub fn graphics_memory_gib() -> u64 {
+    graphics_memory_in(Path::new("/sys/class/drm"))
+}
+
+fn graphics_memory_in(drm: &Path) -> u64 {
+    let bytes = (0..4).find_map(|n| {
+        let f = drm.join(format!("card{n}/device/mem_info_vram_total"));
+        fs::read_to_string(f).ok()?.trim().parse::<u64>().ok()
+    });
+    // To the nearest GiB: 512 MiB, the smallest there is, counts as none.
+    bytes.map_or(0, |b| (b + (1 << 29) - 1) >> 30)
+}
+
 fn parse_memory_gib(info: &str) -> u64 {
     info.lines()
         .find_map(|l| l.strip_prefix("MemTotal:"))
@@ -153,6 +168,19 @@ mod tests {
     fn memory_is_read_in_gib() {
         assert_eq!(parse_memory_gib("MemTotal:       131072000 kB\n"), 125);
         assert_eq!(parse_memory_gib(""), 0);
+    }
+
+    #[test]
+    fn graphics_memory_is_what_the_firmware_set_aside() {
+        let drm = std::env::temp_dir().join(format!("halos-g-{}", random_hex(6).unwrap()));
+        assert_eq!(graphics_memory_in(&drm), 0);
+        let card = drm.join("card1/device");
+        fs::create_dir_all(&card).unwrap();
+        for (bytes, gib) in [(512u64 << 20, 0), (4 << 30, 4), (96 << 30, 96)] {
+            fs::write(card.join("mem_info_vram_total"), format!("{bytes}\n")).unwrap();
+            assert_eq!(graphics_memory_in(&drm), gib);
+        }
+        fs::remove_dir_all(drm).unwrap();
     }
 
     #[test]

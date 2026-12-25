@@ -367,8 +367,9 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
     let dir = folder_in(&app.env.models, e, &m);
     if dir.exists() {
         // Left by a download that didn't finish.
-        fs::remove_dir_all(&dir)?;
+        crate::drives::delete(app, &dir)?;
     }
+    halos::drives::forget_missing(&dir)?;
     fs::create_dir_all(dir.parent().context("no folder")?)?;
     // Whatever else is there, such as from an earlier try, isn't part of it.
     keep_only(&stage, &stage, &m)?;

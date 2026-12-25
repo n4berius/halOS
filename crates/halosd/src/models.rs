@@ -50,7 +50,8 @@ pub fn disk(app: &App) -> Value {
         total = 2_000_000_000_000;
         free = total - models - cache;
     }
-    json!({ "total": total, "free": free, "models": models, "cache": cache })
+    let room = crate::drives::room(app, free);
+    json!({ "total": total, "free": free, "models": models, "cache": cache, "room": room })
 }
 
 pub fn space(path: &std::path::Path) -> (u64, u64) {
@@ -394,7 +395,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         let dir = folder_in(&app.env.models, &e, m);
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
-        fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        crate::drives::delete(&app, &dir).map_err(anyhow::Error::from)?;
         if !current && in_use(&e, &c, &id) {
             app.change_config(|conf| {
                 if let Some(c) = conf.engines.get_mut(&e.id) {

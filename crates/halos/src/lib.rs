@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod audio;
 pub mod config;
+pub mod drives;
 pub mod engine;
 pub mod firmware;
 pub mod iommu;

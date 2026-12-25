@@ -44,7 +44,7 @@ export function ModelsPage({ sub }: { sub: string[] }) {
     <>
       <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'From a share'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
       {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare free={data?.disk.free ?? Infinity} /> : !data ? <Wait error={error} retry={reload} />
-        : tab === 'find' ? <Find free={data.disk.free} here={data.installed} />
+        : tab === 'find' ? <Find free={data.disk.room} here={data.installed} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
     </>
   )
@@ -69,7 +69,7 @@ function Recommended({ data }: { data: Models }) {
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
       <div class="cols" data-tour="models">{data.recommended.map((m) => {
         const here = installedOf(m, data.installed)
-        const room = m.download < data.disk.free
+        const room = m.download < data.disk.room
         const fits = m.estimate.verdict !== 'too_big'
         return (
           <section key={m.id} class="pn c">
@@ -89,7 +89,7 @@ function Recommended({ data }: { data: Models }) {
               <span><span class="mut">Download</span> <b>{bytes(m.download)}</b></span>
             </div>
             {m.estimate.verdict !== 'fits' && <p class="sm">{m.estimate.text}</p>}
-            {m.state === 'available' && !room && <p class="note wa">There is not enough room on the drive. {bytes(data.disk.free)} is free. Delete a model you no longer use first.</p>}
+            {m.state === 'available' && !room && <p class="note wa">There is not enough room on the drive. {bytes(data.disk.room)} is free. Delete a model you no longer use first.</p>}
           </section>
         )
       })}</div>

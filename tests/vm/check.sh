@@ -73,7 +73,10 @@ case "$stage" in
     ok "the display's menu takes it off again" "printf '7\nyes\n\n' | halos menu | grep 'Removed' && ! [ -e /var/lib/halos/secure/admin-factors.json ]"
     ok "the password alone signs in again" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
     ok "an engine can be added" "halos engine add /tmp/whoami.json"
-    ok "its model downloads" "halos model pull whoami tiny"
+    ok "the web offers the second drive" "web /api/system/drives | jq -e '.spare | length == 1 and .[0].name == \"vdb\"'"
+    ok "the web adds it for models" "web /api/system/drives -m 120 -d '{\"disk\": \"vdb\", \"password\": \"vm test password\"}' | jq -e '.drives | length == 1'"
+    ok "its model downloads" "web /api/models/download -d '{\"catalog\": \"tiny\"}' && for _ in \$(seq 60); do halos model list | grep -A1 'whoami tiny' | grep -q ', downloaded' && break; sleep 2; done; halos model pull whoami tiny"
+    ok "it went to the second drive" "readlink /var/lib/halos/models/tiny | grep /var/lib/halos/drives/"
     ok "a model can be chosen" "halos engine model whoami tiny"
     ok "a setting can be changed" "halos engine set whoami WHOAMI_NAME=two"
     ok "a wrong setting is refused" "! halos engine set whoami WHOAMI_NAME=three"
@@ -97,6 +100,7 @@ case "$stage" in
     ok "the model was kept" "halos model list | grep -A1 'whoami tiny' | grep ', downloaded'"
     ;;
 esac
+ok "the model is on the second drive" "mountpoint /var/lib/halos/drives/* && test -f /var/lib/halos/models/tiny/config.json && readlink /var/lib/halos/models/tiny | grep /var/lib/halos/drives/"
 # After a restart, the engine starts by itself. Before that, the TPM opened the settings with the
 # key that the recovery gave it.
 for _ in $(seq 60); do
