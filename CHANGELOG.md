@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.1
+
+- Music and sound effects don't work yet, and halOS now says so. Halogen 0.24.2 can't run ACE Music or MOSS SoundEffect, so making a sound showed "Not Found". halOS no longer offers to download them. A downloaded one stays, and you can delete it. A newer Halogen can turn them on.
+
 ## 0.1.0
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.

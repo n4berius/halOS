@@ -1128,6 +1128,37 @@ def over_a_restart():
             run.stop()
 
 
+def where_the_engine_makes_no_audio():
+    """A sound model that is already here, on an engine that can't run it, as Halogen 0.24.2 can't."""
+    with tempfile.TemporaryDirectory() as d:
+        run = Run(HALOS_DEV_DIR=d)
+        try:
+            run.start()
+            t = Test(run.base, run.hf, None)
+            t.setup()
+            step("An engine that can't make audio: says so, and offers no such model")
+            a = t.admin
+            sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+            wait("the sound packages", lambda: len(sounds()) == 2, 20)
+            effect = sounds()["Sound effects"]
+            t.finish(a.api("POST", "/models/download", {"catalog": effect["id"]})["job"])
+            a.api("POST", "/engines/halogen/use", {"model": effect["id"]})
+            t.running()
+            run.stop()
+            run = Run(HALOS_DEV_DIR=d, HALOS_FAKE_AUDIO="0")
+            run.start()
+            t.base = a.base = run.base
+            check(not t.engine()["audio"], f"engine: {t.engine()}")
+            wait("only the downloaded one", lambda: list(sounds()) == ["Sound effects"], 20)
+            why = a.api("POST", "/engines/halogen/use", {"model": effect["id"]}, expect=409)["error"]
+            check("can't make music or sound effects yet" in why, why)
+            r = a.raw("POST", "/v1/audio/speech", {"input": "rain"})
+            said = r.read().decode()
+            check(r.status == 501 and "make music or sound effects yet" in said, f"speech: {r.status} {said}")
+        finally:
+            run.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base")
@@ -1147,6 +1178,7 @@ def main():
             from_the_network(t.saved)
             run.stop()  # it has the engine's port
             over_a_restart()
+            where_the_engine_makes_no_audio()
         print("Every step passed.")
         code = 0
     except Failed as e:

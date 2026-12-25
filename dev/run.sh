@@ -9,6 +9,7 @@
 #   HALOS_FAKE_HARDWARE=128       pretend to be a Strix Halo with this much memory: 64, 128 or 192
 #   HALOS_FAKE_LIVE=1             pretend to run from the network, with nothing installed
 #   HALOS_FAKE_LIVE=install       the same, started to install halOS
+#   HALOS_FAKE_AUDIO=0            an engine that can't make music or sound effects, like the real one now
 #   HALOS_FAKE_WORN=95            pretend to have a drive that has used this many percent of its life
 #   HALOS_LISTEN_TLS=ADDRESS      serve HTTPS there too, once it has a certificate. See dev/https_test.py
 #   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
@@ -38,6 +39,8 @@ if [ -z "$dir" ]; then dir=$(mktemp -d "${TMPDIR:-/tmp}/halos-dev.XXXXXX"); temp
 mkdir -p "$dir"; dir=$(cd "$dir" && pwd)
 export FAKE_PODMAN_DIR=$dir/podman FAKE_NMCLI_FILE=$dir/network.json PATH=$here/bin:$PATH
 export HALOS_STATE_DIR=$dir/state HALOS_MODELS_DIR=$dir/models HALOS_ENGINES_DIR=${HALOS_ENGINES_DIR:-$root/engines}
+# The stand-in engine makes audio; the real one can't yet. 0 shows halOS as it is there.
+export HALOS_FAKE_AUDIO=${HALOS_FAKE_AUDIO:-1}
 export HALOS_PODMAN=$here/podman HALOS_HF_ENDPOINT=http://127.0.0.1:$port HALOS_FAKE_SCALE=1
 export HALOS_GITHUB_API=$HALOS_HF_ENDPOINT/gh HALOS_GITHUB_RAW=$HALOS_HF_ENDPOINT/gh
 export HALOS_PRICES=$HALOS_HF_ENDPOINT/prices

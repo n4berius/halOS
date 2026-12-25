@@ -566,6 +566,8 @@ pub struct Summary {
     name: String,
     description: String,
     pub version: String,
+    /// It can run models that make audio.
+    pub audio: bool,
     pub state: &'static str,
     pub message: String,
     pub model: Option<Value>,
@@ -678,6 +680,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         name: e.name.clone(),
         description: e.about.clone(),
         version: e.version.clone(),
+        audio: can_make_audio(app, e),
         state,
         message,
         model: model.map(|m| {
@@ -727,6 +730,36 @@ pub fn chosen(app: &App) -> Option<crate::usage::Named> {
         name: m.name.clone(),
         repo: m.repo.clone(),
     })
+}
+
+/// Whether the engine can run models that make audio.
+pub fn can_make_audio(app: &App, e: &Engine) -> bool {
+    e.audio || app.env.fake_audio
+}
+
+/// What to say about audio where the engine can't make it.
+pub fn no_audio(e: &Engine) -> String {
+    format!(
+        "{} {} can't make music or sound effects yet. halOS turns this on when a newer version can.",
+        e.name, e.version
+    )
+}
+
+/// Refuses a model that makes audio where the engine can't run it.
+fn must_be_able(app: &App, e: &Engine, m: &Model) -> Answer<()> {
+    if m.makes_audio() && !can_make_audio(app, e) {
+        return refuse(StatusCode::CONFLICT, no_audio(e));
+    }
+    Ok(())
+}
+
+/// Why no request for audio can work now: the chosen model makes it, and the engine can't.
+pub fn audio_stuck(app: &App) -> Option<String> {
+    if !makes_audio(app) {
+        return None;
+    }
+    let e = app.engine(app.config().ok()?.active.as_deref()?).ok()?;
+    (!can_make_audio(app, &e)).then(|| no_audio(&e))
 }
 
 /// Whether the model the engine is set to makes audio.
@@ -1010,6 +1043,7 @@ pub async fn set_config(
         if let Some(m) = c.model.as_deref().and_then(|m| e.model(m).ok())
             && saved(&app, &id)?.model != c.model
         {
+            must_be_able(&app, &e, m)?;
             crate::accept::check(&app, m)?;
         }
         let active = app.change_config(|conf| {
@@ -1045,6 +1079,7 @@ pub async fn use_model(
     blocking(move || {
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
+        must_be_able(&app, &e, m)?;
         let mut c = Choice {
             model: Some(m.id.clone()),
             npu_models: saved(&app, &id)?.npu_models,
@@ -1156,6 +1191,7 @@ mod tests {
             name: "Halogen".into(),
             description: String::new(),
             version: String::new(),
+            audio: false,
             state,
             message: "Halogen stopped. Its last words: key=abc at /secret/path".into(),
             model: None,
