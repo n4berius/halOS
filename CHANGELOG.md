@@ -21,6 +21,7 @@
 - Apps are told what each request cost: answers of the model API have `usage.cost`, in US dollars, where the model has a price.
 - The dashboard's boxes have short names, such as Tokens and Electricity Costs.
 - halOS reads the public price list once a day from the start, not only after a model has answered.
+- A new engine, Loom, marked Experimental: AMD's own server for Loom programs, beside Halogen's Loom support. It has ports of Qwen4-35B-A3B and NemoChonk, and a tiny model to check quickly that it runs on your machine. It has not yet run a model on a graphics chip through halOS. Apps can use its OpenAI compatible chat API, not the Anthropic one.
 
 ## 0.1.4
 
