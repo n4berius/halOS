@@ -53,7 +53,7 @@ function Own() {
 function Status({ e }: { e: EngineSummary }) {
   const { data } = useGet<EngineDetail>('/engines/' + e.id, e.state + e.model?.id)
   return (
-    <section class="pn c first">
+    <section class="pn c first" data-tour="status">
       <div class="r"><h2>{e.name}</h2><span class="mut">Version {e.version}</span><EngineChip e={e} /></div>
       <div>
         <div class="big">{e.model?.name}</div>
@@ -84,7 +84,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   const ready = models.data?.installed.find((m) => m.kind === 'main' && m.engine)
   const best = models.data?.recommended.find((m) => m.best) ?? models.data?.recommended[0]
   if (job) return (
-    <section class="pn c first">
+    <section class="pn c first" data-tour="status">
       <h2>Your model is on its way</h2>
       <div class="big">{job.title}</div>
       <Bar part={part(job)} label={job.title} />
@@ -95,7 +95,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   )
   if (ready) return <Ready m={ready} e={e} />
   return (
-    <section class="pn c first">
+    <section class="pn c first" data-tour="status">
       <h2>Next step</h2>
       <div class="big">Choose a model</div>
       <p class="mut lead">A model is what answers you. halOS has picked the ones that suit this machine. Nothing downloads until you choose it.</p>
@@ -105,7 +105,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   )
 }
 const Ready = ({ m, e }: { m: InstalledModel; e: EngineSummary }) => (
-  <section class="pn c first">
+  <section class="pn c first" data-tour="status">
     <h2>Next step</h2>
     <div class="big">Start {m.name}</div>
     <p class="mut lead">It is on this machine and ready to use. halOS sets up {e.name} with the recommended settings. The first start can take several minutes.</p>

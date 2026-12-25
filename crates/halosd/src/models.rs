@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::sync::Arc;
 
 use anyhow::Result;
 use axum::Json;
@@ -72,7 +73,9 @@ fn list(app: &Shared) -> Answer<Value> {
     let mut here = Vec::new();
     for e in app.engines() {
         let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let in_use = |m: &Model| in_use(&e, &choice, &m.id);
+        // The other engine keeps its choice for when it is back, but doesn't use it now.
+        let current = conf.current().is_none_or(|id| id == e.id);
+        let in_use = |m: &Model| current && in_use(&e, &choice, &m.id);
         for m in e.all_models() {
             let ready = installed(app, &e, m);
             let npu = e.is_npu_model(&m.id);
@@ -131,6 +134,10 @@ fn list(app: &Shared) -> Answer<Value> {
         };
         let m = &p.model;
         let here = e.model(&m.id).is_ok_and(|x| installed(app, &e, x));
+        // Not offered where the engine can't run it. One that is here stays, to be deleted.
+        if m.makes_audio() && !here && !crate::engines::can_make_audio(app, &e) {
+            continue;
+        }
         let used = conf.engines.get(&e.id).and_then(|c| c.model.as_deref()) == Some(&m.id);
         let state = match (here, used) {
             (true, true) => "in_use",
@@ -279,7 +286,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
         if let Some(e) = problem {
             return Err(bad(e));
         }
-        let note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.";
+        let note = "No engine on this halOS can run these files. halOS runs GGUF files, .hgn files and Loom packages.";
         Ok(Json(json!({ "repo": t.repo, "files": files, "variants": [], "size": size,
             "engine": null, "note": note, "refusals_removed": t.refusals_removed })))
     })
@@ -297,6 +304,16 @@ pub struct Download {
 pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Download>) -> Json_ {
     blocking(move || {
         let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
+        if let Some(p) = &program
+            && p.model.makes_audio()
+            && let Some(e) = app
+                .engines()
+                .into_iter()
+                .find(|e| crate::hub::checkpoint_env(e).is_some())
+            && !crate::engines::can_make_audio(&app, &e)
+        {
+            return refuse(StatusCode::CONFLICT, crate::engines::no_audio(&e));
+        }
         let (what, title) = if let Some(p) = program {
             crate::accept::check(&app, &p.model)?;
             (
@@ -355,7 +372,8 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         }
         let conf = app.config()?;
         let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        if in_use(&e, &c, &id) {
+        let current = conf.current().is_none_or(|x| x == e.id);
+        if current && in_use(&e, &c, &id) {
             return refuse(
                 StatusCode::CONFLICT,
                 format!(
@@ -377,6 +395,14 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         fs::remove_dir_all(&dir).map_err(anyhow::Error::from)?;
+        if !current && in_use(&e, &c, &id) {
+            app.change_config(|conf| {
+                if let Some(c) = conf.engines.get_mut(&e.id) {
+                    c.model = c.model.take().filter(|m| *m != id);
+                    c.npu_models.retain(|m| *m != id);
+                }
+            })?;
+        }
         crate::newer::forget_previous(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {
@@ -394,7 +420,8 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
 pub fn fake_trees(app: &App) -> Result<HashMap<String, Tree>> {
     let hub = Hub::new(&app.env.hugging_face, None);
     let mut out = HashMap::new();
-    for e in app.engines() {
+    let audio = Arc::new(halos::audio::engine());
+    for e in app.engines().into_iter().chain([audio]) {
         for m in e.all_models() {
             let Ok(mut t) = hub.tree(&m.repo, None) else {
                 continue;

@@ -6,15 +6,17 @@ import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
+import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
 import { PhonePanel } from './phone'
 import { WebhookPanel } from './webhook'
 import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
+import { SelfTestPanel } from './selftest'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery']]
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
   const { session } = useStore()
@@ -28,9 +30,11 @@ export function SystemPage({ sub }: { sub: string[] }) {
         {tab === 'general' && <>
           {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
           <PowerPanel />
+          <PoolPanel />
           <PowerOff />
         </>}
         {tab === 'updates' && <UpdatesPanel />}
+        {tab === 'test' && <SelfTestPanel />}
         {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
         {tab === 'signin' && <>
           <SignInPanel />
@@ -111,7 +115,7 @@ function Recovery({ name }: { name: string }) {
   }
   const file = 'data:text/plain;charset=utf-8,' + encodeURIComponent(`halOS recovery key for ${name}\n\n${key}\n\nKeep it somewhere safe, away from this machine. Anyone who has it and the drive can read your settings and keys.\n`)
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="recovery">
       <div class="r">
         <div class="grow"><h2>Recovery key</h2><p class="mut sm lead">Your settings and keys are encrypted, and this machine opens them by itself. The recovery key opens them if the drive moves to another machine.</p></div>
         {data.made

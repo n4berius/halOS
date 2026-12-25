@@ -1,5 +1,5 @@
 // An in-memory stand-in for halosd, for working on the UI without a machine: `npm run dev:mock`.
-// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
+// POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
@@ -40,6 +40,7 @@ const world = () => ({
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
+  tour: 'done' as 'due' | 'offer' | 'done',
   asks: [] as string[],
   costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, paid: null, prices: {} } as CostSettings,
   plans: { priority: true, unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
@@ -140,7 +141,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -153,7 +154,8 @@ class Fail extends Error { constructor(public status: number, m: string) { super
 type Body = Record<string, never> & Record<string, unknown>
 function answer(method: string, path: string, q: URLSearchParams, b: Body): unknown {
   const r = method + ' ' + path
-  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined })
+  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined, tour: w.user?.name === 'halos_admin' ? w.tour : undefined })
+  if (r === 'POST /tour/done') { w.tour = 'done'; return {} }
   if (r === 'GET /session') return session()
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
@@ -167,7 +169,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
+    engines: [summary()], audio: [], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
     alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }, ...w.asks.map((ask) => ({ id: 'more-' + ask, level: 'info', ask, title: ask.split(':')[1] + ' asks for more', text: '87% of the limit is used. A yes starts it again from nothing, for this time only.', link: '/credentials/users' }))].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
@@ -340,7 +342,7 @@ export const mock = (): Plugin => ({
     server.httpServer?.on('close', () => clearInterval(t))
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url!, 'http://x')
-      if (url.pathname === '/__mock') { scene((await read(req)).scene); return res.end('{}') }
+      if (url.pathname === '/__mock') { const b = await read(req); if (b.scene) scene(b.scene); if (b.tour) w.tour = b.tour; return res.end('{}') }
       if (url.pathname === '/v1/chat/completions') {
         await read(req)
         if (w.engine.state === 'asleep') {

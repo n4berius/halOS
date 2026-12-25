@@ -31,7 +31,7 @@ export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine' | 're
   if (!now?.model && !removed) return switchTo(m)
   ask({
     title: (now?.model ? 'Switch to ' : 'Start ') + m.name + '?',
-    text: !now?.model ? '' : (now.state === 'running' || now.state === 'starting' ? now.name + ' restarts, so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
+    text: !now?.model ? '' : (now.state === 'running' || now.state === 'starting' ? (m.engine && m.engine !== now.id ? now.name + ' stops and another engine takes over' : now.name + ' restarts') + ', so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
     ok: now?.model ? 'Switch' : 'Start', removed, run: () => switchTo(m),
   })
 }

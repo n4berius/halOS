@@ -14,7 +14,41 @@ export interface Session {
   version: string
   hostname: string
   user?: { name: string; role: Role }
+  // For halos_admin only. due: the first sign-in, so the tour starts. offer: a machine from before the tour
+  tour?: 'due' | 'offer' | 'done'
+  works_for: string | null // this machine is a worker of that one
+  machines: boolean // adding machines is turned on
 }
+// Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
+// GET /api/pool -> Pool     PUT /api/pool {on} -> Pool
+// POST /api/pool/join -> Pool (with a code)     DELETE /api/pool/join -> Pool
+// POST /api/pool/workers {address, code} -> Pool     DELETE /api/pool/workers/{id} -> Pool
+// POST /api/pool/leave {password} -> Pool     on a worker
+// PUT  /api/pool/workers/{id} {address} -> Pool     when a worker got a new one
+// ANY  /api/pool/workers/{id}/do/{path}: the worker's own /api/{path}, for the few paths it allows
+export interface Pool {
+  on: boolean
+  works_for: string | null
+  code: string | null // waiting for a lead
+  lead_address: string | null // on a worker: where its lead may call from
+  new_address: string | null // the lead called from somewhere else. POST /api/pool/allow {address} -> Pool
+  workers: Machine[]
+}
+export interface Machine {
+  id: string
+  name: string
+  address: string
+  online: boolean
+  needs_update: boolean
+  version: string
+  engine: string | null
+  model: string | null
+  model_name: string
+  state: string
+  watts: number | null
+  requests: number
+}
+// POST /api/tour/done                   -> {}        halos_admin skipped or finished the tour
 // POST /api/setup {password}            -> Session   only while halos_admin has no password, signs in
 // POST /api/login {name, password, code?} -> Session, or {code_needed: true} when the account wants a code too.
 //        An account with a passkey that works gets the same 401 as for a wrong password.
@@ -54,6 +88,7 @@ export interface NewTotp {
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
 export interface Overview {
   engines: EngineSummary[]
+  audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
@@ -71,12 +106,27 @@ export type EngineState =
   | 'failed' // see message
 /** What a model makes, when that is audio and not text. */
 export type Makes = 'Music' | 'Sound effects'
+// GET /api/audio: the models that make audio. They run beside the chat model, in audio.cpp.
+export interface AudioModel {
+  id: string // also what apps send as "model" to /v1/audio/speech
+  name: string
+  makes: Makes
+  about: string
+  download: number
+  memory: number // about what it takes while it makes something
+  state: 'available' | 'downloading' | 'installed'
+  terms: string | null // the repository whose terms have to be accepted first
+}
+export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
   name: string
   description: string
   version: string // image tag, "0.24.1"
+  /** It can run models that make audio. */
+  audio: boolean
   state: EngineState
+  active: boolean // set to run; only one engine is at a time
   message: string // progress or the reason it failed, in plain words; may be empty
   // accepted: an admin has read the warning about removed refusals and takes responsibility
   model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean; makes: Makes | null } | null
@@ -582,6 +632,8 @@ export interface Score {
   read_tps: number
   read_tokens: number
   write_tps: number
+  /** halOS timed the reply, as the engine didn't say how fast it was. */
+  timed?: boolean
   write_tokens: number
 }
 
@@ -628,3 +680,19 @@ export const get = <T>(p: string) => api<T>('GET', p)
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = (p: string) => api('DELETE', p)
+
+// GET /api/self-test (admin) -> SelfTest. POST {sleep, sound} starts it, which takes a few minutes.
+export interface SelfTest {
+  step: string | null // what the running test does; null: none runs
+  report: SelfTestReport | null // the last one, or the one that grows now
+  can_sleep: boolean // a model runs, so it can be put to sleep and woken
+  swap_for_sound: string | null // the audio model that would be swapped in for the sound check
+}
+export interface SelfTestReport {
+  at: number
+  version: string
+  machine: string
+  engine: string // with the chosen model, or ''
+  checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string }[]
+  finished: boolean // false: it still runs, or halOS restarted in the middle
+}

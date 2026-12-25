@@ -819,12 +819,14 @@ class Handler(BaseHTTPRequestHandler):
         c = self.st.c
         r = self.begin(b, self.transcript(b.get("messages")), self.thinks(b))
         rid, made = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
+        # Like the real one: a Loom package's chat replies don't say how fast they were.
+        times = lambda: {} if c.loom else {"timings": r.timings()}
         if not b.get("stream"):
             got = {"reasoning": "", "content": ""}
             for kind, p in r.run():
                 got[kind] += p
             msg = {"role": "assistant", "content": got["content"], **({"reasoning_content": got["reasoning"]} if got["reasoning"] else {})}
-            return self.reply(200, {"id": rid, "object": "chat.completion", "created": made, "model": c.model, "choices": [{"index": 0, "message": msg, "finish_reason": r.finish}], "usage": r.usage(), "timings": r.timings()})
+            return self.reply(200, {"id": rid, "object": "chat.completion", "created": made, "model": c.model, "choices": [{"index": 0, "message": msg, "finish_reason": r.finish}], "usage": r.usage(), **times()})
         base = {"id": rid, "object": "chat.completion.chunk", "created": made, "model": c.model}
         frame = lambda delta, fin=None, **kw: self.event({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": fin}], **kw})
         self.open_stream()
@@ -834,9 +836,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.event({**base, "choices": [], "prompt_progress": {"total": r.prompt_n, "cache": 0, "processed": done, "time_ms": 0}})
         for kind, p in r.run(self.keepalive):
             frame({"reasoning_content" if kind == "reasoning" else "content": p})
-        frame({}, r.finish, timings=r.timings())
+        frame({}, r.finish, **times())
         if (b.get("stream_options") or {}).get("include_usage"):
-            self.event({**base, "choices": [], "usage": r.usage(), "timings": r.timings()})
+            self.event({**base, "choices": [], "usage": r.usage(), **times()})
         self.event("[DONE]")
         self.close_stream()
 

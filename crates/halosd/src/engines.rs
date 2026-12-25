@@ -75,7 +75,7 @@ pub struct Runtime {
 // ---- The container --------------------------------------------------------------------------------
 
 /// The engine's program, on this machine as the engine account or while developing as it is.
-fn podman(app: &App) -> Command {
+pub fn podman(app: &App) -> Command {
     match &app.env.podman {
         Some(p) => Command::new(p),
         None => as_engine_user("podman"),
@@ -184,9 +184,11 @@ pub fn name_in(models: &Value) -> Option<String> {
 }
 
 pub fn context_in(models: &Value) -> Option<u64> {
+    let first = &models["data"][0];
     ["context_length", "max_model_len"]
         .iter()
-        .find_map(|k| models["data"][0][k].as_u64())
+        .find_map(|k| first[k].as_u64())
+        .or_else(|| first["meta"]["n_ctx"].as_u64())
 }
 
 fn served(app: &App, e: &Engine) -> Option<(String, Option<u64>)> {
@@ -344,7 +346,9 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
             };
             let r = start(&app, &id, &op);
             if op.cancelled.load(Ordering::Relaxed) {
-                let _ = stop_container(&app);
+                if op.own.load(Ordering::Relaxed) {
+                    let _ = stop_container(&app);
+                }
             } else if r.is_ok()
                 && let Some(model) = &choice.model
                 && let Some(began) = *lock(&op.began)
@@ -373,6 +377,8 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let e = app.engine(id)?;
+    // The chat model gets the memory first.
+    crate::audio::release(app);
     let say = |state, text: String| *lock(&op.phase) = (state, text);
     if run(podman(app).args(["image", "exists", &e.image])).is_err() {
         say(
@@ -541,8 +547,16 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
 }
 
 pub fn stop_now(app: &App, id: &str) -> Answer<()> {
-    if let Some(op) = lock(&app.engine.op).take() {
+    let other = app.config()?.active.is_some_and(|a| a != id);
+    let mut own = false;
+    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.engine == id) {
         op.cancelled.store(true, Ordering::Relaxed);
+        own = op.own.load(Ordering::Relaxed);
+    }
+    // Another engine is the one that runs, such as while this one's download goes on.
+    if other && !own {
+        lock(&app.engine.failed).take_if(|f| f.0 == id);
+        return Ok(());
     }
     *lock(&app.engine.failed) = None;
     idle::over(app, false);
@@ -550,7 +564,7 @@ pub fn stop_now(app: &App, id: &str) -> Answer<()> {
     let _turn = take_turn(app, None);
     if app.env.dev() {
         stop_container(app)?;
-        app.change_config(|c| c.active = None)?;
+        app.change_config(|c| c.stop())?;
     } else {
         engine_run::stop().with_context(|| format!("{id} couldn't be stopped"))?;
     }
@@ -566,7 +580,11 @@ pub struct Summary {
     name: String,
     description: String,
     pub version: String,
+    /// It can run models that make audio.
+    pub audio: bool,
     pub state: &'static str,
+    /// The one that is set to run. Only one is at a time.
+    active: bool,
     pub message: String,
     pub model: Option<Value>,
     pub model_name: String,
@@ -643,6 +661,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
     let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
     let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
     let active = conf.active.as_deref() == Some(e.id.as_str());
+    let current = conf.current() == Some(e.id.as_str());
     let (state, message) = if let Some(op) = op {
         match &*lock(&op.phase) {
             // It crashed, and systemd will try again.
@@ -663,6 +682,8 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             Seen::Loading => ("starting", loading(load_seconds(app, &e.id))),
             Seen::Ended => ("failed", live.why.clone()),
             Seen::Nothing if nap.is_some() => ("asleep", String::new()),
+            // Woken, and the start has not begun. Without this it looks stopped for a moment.
+            Seen::Nothing if idle::waking(app) => ("starting", loading(load_seconds(app, &e.id))),
             Seen::Nothing => ("stopped", String::new()),
         }
     };
@@ -676,7 +697,9 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         name: e.name.clone(),
         description: e.about.clone(),
         version: e.version.clone(),
+        audio: can_make_audio(app, e),
         state,
+        active: current,
         message,
         model: model.map(|m| {
             let removed = m.refusals_removed();
@@ -725,6 +748,36 @@ pub fn chosen(app: &App) -> Option<crate::usage::Named> {
         name: m.name.clone(),
         repo: m.repo.clone(),
     })
+}
+
+/// Whether the engine can run models that make audio.
+pub fn can_make_audio(app: &App, e: &Engine) -> bool {
+    e.audio || app.env.fake_audio
+}
+
+/// What to say about audio where the engine can't make it.
+pub fn no_audio(e: &Engine) -> String {
+    format!(
+        "{} {} can't make music or sound effects yet. halOS turns this on when a newer version can.",
+        e.name, e.version
+    )
+}
+
+/// Refuses a model that makes audio where the engine can't run it.
+fn must_be_able(app: &App, e: &Engine, m: &Model) -> Answer<()> {
+    if m.makes_audio() && !can_make_audio(app, e) {
+        return refuse(StatusCode::CONFLICT, no_audio(e));
+    }
+    Ok(())
+}
+
+/// Why no request for audio can work now: the chosen model makes it, and the engine can't.
+pub fn audio_stuck(app: &App) -> Option<String> {
+    if !makes_audio(app) {
+        return None;
+    }
+    let e = app.engine(app.config().ok()?.active.as_deref()?).ok()?;
+    (!can_make_audio(app, &e)).then(|| no_audio(&e))
 }
 
 /// How many answers the engine writes at a time, as it is set. None: nobody knows.
@@ -1017,6 +1070,7 @@ pub async fn set_config(
         if let Some(m) = c.model.as_deref().and_then(|m| e.model(m).ok())
             && saved(&app, &id)?.model != c.model
         {
+            must_be_able(&app, &e, m)?;
             crate::accept::check(&app, m)?;
         }
         let active = app.change_config(|conf| {
@@ -1052,6 +1106,7 @@ pub async fn use_model(
     blocking(move || {
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
+        must_be_able(&app, &e, m)?;
         let mut c = Choice {
             model: Some(m.id.clone()),
             npu_models: saved(&app, &id)?.npu_models,
@@ -1163,7 +1218,9 @@ mod tests {
             name: "Halogen".into(),
             description: String::new(),
             version: String::new(),
+            audio: false,
             state,
+            active: true,
             message: "Halogen stopped. Its last words: key=abc at /secret/path".into(),
             model: None,
             model_name: String::new(),

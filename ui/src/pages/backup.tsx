@@ -10,7 +10,7 @@ import { Connect } from './shares'
 export function BackupPanel({ name }: { name: string }) {
   const [open, setOpen] = useState<'save' | 'restore' | null>(null)
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="backup">
       <div class="r">
         <div class="grow"><h2>Settings backup</h2><p class="mut sm lead">One file with your settings, users, API keys and list of models, locked with a password. Models are not in it, because you can download them again. Chats aren’t either.</p></div>
         <div class="r">

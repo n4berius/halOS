@@ -1,17 +1,30 @@
 # What's new
 
-## 0.1.2
+## 0.1.3
 
 - Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Choose the official server, ntfy.sh, or local only with your own ntfy server. Only a short headline goes, and nothing can be approved from the phone.
 - Alerts to a webhook: halOS posts them as JSON to an address you choose, such as a Discord or Slack webhook or your home automation. With the same choice of kinds and a test button.
+- Copying a model from a share could stop with "This model isn't on the share any more", although it was there. It happened with folders made by Hugging Face's own tools, when something else on the machine moved a file at that moment.
 
-## 0.1.1
+## 0.1.2
 
+- Takes `halos_admin` through a short tour at the first sign-in: pick a model, start it, chat, then the recovery key, updates, users, HTTPS and backups. It blocks nothing and can be skipped. A machine that was set up before only offers it, once. Take it again under Help or Account.
+- Has help built into the pages, which works without internet. Each page has a Help link.
+- Lead and worker machines, for advanced use and off until you turn it on under System: one halOS leads others, which run their models for it, and apps keep using one address. Pair them with a one-time code. Every prompt and reply passes through the lead, which can cost a little bandwidth. Not yet tried on two real machines.
+- A second engine, llama.cpp 1.2.0, runs GGUF files, which most models on Hugging Face come as. Search under Models, pick a size, and halOS estimates the memory it takes. Five models are recommended, four of them with a small helper model that guesses ahead for faster replies. Halogen stays. One engine runs at a time, and using a model switches to its engine. Not yet tried on real hardware.
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.
 - When the model is busy, higher presets go first. Each step up is worth a minute of waiting, so nobody waits forever. It can be turned off under Credentials, Limits.
+- Music & sounds is a section of the Chat page now, and no longer has a place of its own in the menu. Old links to it still work.
+- Gets ready for Hy4.1-Flash as a Loom package: halOS counts only what it holds in memory (about 91 GiB for the model), not the 118 GiB of tables it reads off the drive, and lists its versions together. Its maker has not published the model yet. Not tried on real hardware.
+- New: music and sound effects now work, as an extra that is off until you use it. It runs on a second engine, [audio.cpp](https://github.com/0xShug0/audio.cpp), beside your chat model, so chat goes on. Download ACE Music V1 Flash (6.8 GB) or MOSS SoundEffect v2.0 (4.0 GB) under Chat, Music & sounds; apps ask at `/v1/audio/speech`. A song can take several minutes and needs about 20 GB of memory while it is made. This is new and not yet tried on real hardware.
+- Looks for updates one at a time. The button on the Updates page could meet halOS's own look after a start.
 
-## 0.0.10
+## 0.1.1
+
+- Music and sound effects don't work yet, and halOS now says so. Halogen 0.24.2 can't run ACE Music or MOSS SoundEffect, so making a sound showed "Not Found". halOS no longer offers to download them. A downloaded one stays, and you can delete it. A newer Halogen can turn them on.
+
+## 0.1.0
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
 - Presets for limits: Standard, Pro, Ultra and Max, under Credentials, Limits. An admin can change what they hold, and everybody who has one gets the change.
@@ -20,8 +33,10 @@
 - Costs can show whether the machine has paid for itself, if you turn that on and write what you paid for it.
 - On phones, the number of a chart's bar no longer covers the title.
 - Limits from before stay as they are. After going back to an older version, a weekly limit holds there as about the same amount for a month, without the 5 hours.
+- Tests your machine with one button, under System, Self-test: chat, power readings, drives, sleep and sound. It says in plain words what works, puts everything back, and gives you the result to copy.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
 - Dresses up a little on a few days of the year, such as New Year: the logo's halo, a greeting, and some snow or confetti in the menu. Turn it off under Account.
+- Fixes the speed test with Loom models, which ended with "This engine doesn't say how fast it was." halOS now times such replies itself and says so beside the result. Chat's tokens per second is more accurate for them too.
 
 ## 0.0.9
 

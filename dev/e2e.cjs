@@ -168,6 +168,8 @@ async function main() {
       await at.passwordAgain(page).fill(PASSWORD)
       await at.finishSetup(page).click()
       await visible(at.title(page, 'Dashboard'))
+      // The tour starts now. dev/tour_test.cjs goes through it.
+      await button(page, 'Skip the tour').click()
     })
 
     await step('Download a recommended model and see progress', async () => {
@@ -224,6 +226,45 @@ async function main() {
     await step('Chat, and see the answer stream in', async () => {
       const reply = await chat('Hello there')
       check(reply.length > 40, 'The reply is too short: ' + reply)
+    })
+
+    await step('Music & sounds is a section of Chat, and its old address still opens it', async () => {
+      check(await at.nav(page, 'Music & sounds').count() === 0, 'Music & sounds is still in the menu')
+      await at.tab(page, 'Music & sounds').click()
+      await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
+      await at.tab(page, 'Chat').click()
+      await visible(at.message(page))
+      await page.evaluate(() => { location.hash = '#/sounds' })
+      await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
+      check(await at.tab(page, 'Music & sounds').getAttribute('aria-current') === 'page', 'The section is not marked as open')
+      await at.nav(page, 'Chat').click()
+      await visible(at.replies(page).first()) // the conversation is still there
+    })
+
+    await step('Download the models that make audio, and make a sound beside the chat model', async () => {
+      await at.nav(page, 'Chat').click()
+      await at.tab(page, 'Music & sounds').click()
+      await page.getByRole('button', { name: 'Download ACE Music V1 Flash' }).click()
+      await page.getByRole('checkbox', { name: /accept them/ }).check()
+      await page.getByRole('button', { name: /Accept and download/ }).click()
+      await page.getByRole('button', { name: 'Download MOSS SoundEffect v2.0' }).click()
+      await visible(page.getByRole('button', { name: 'Delete MOSS SoundEffect v2.0' }), 60)
+      await visible(page.getByRole('heading', { name: 'Make music' }), 60)
+      await page.getByRole('combobox', { name: 'What to make' }).selectOption({ label: 'Sound effects' })
+      await page.getByRole('textbox', { name: 'What sound?' }).fill('Rain on a tin roof')
+      await page.getByRole('button', { name: 'Make sound' }).click()
+      await visible(page.getByRole('link', { name: 'Save' }), 60)
+      await shot('sounds')
+      // The chat model is still the one that answers.
+      await at.tab(page, 'Chat').click()
+      check(await at.message(page).isEnabled(), 'Chat stopped working')
+      await at.tab(page, 'Music & sounds').click()
+      for (const name of ['ACE Music V1 Flash', 'MOSS SoundEffect v2.0']) {
+        await page.getByRole('button', { name: 'Delete ' + name }).click()
+        await at.dialogOk(page, 'Delete').click()
+        await visible(page.getByRole('button', { name: 'Download ' + name }))
+      }
+      await at.tab(page, 'Chat').click()
     })
 
     // What the chat says about its tokens: context, speed, in, out.
@@ -746,8 +787,9 @@ async function main() {
       await at.signIn(page).click()
       await visible(at.nav(page, 'My access'))
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
-      check(pages.join() === 'Chat,Connect an app,My access', 'A user should see only Chat, Connect an app and My access, and sees: ' + pages.join(', '))
+      check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
+      check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
       if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
     })
 
@@ -890,4 +932,5 @@ async function main() {
   }
   process.exit(code)
 }
-main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })
+if (require.main === module) main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })
+module.exports = { startAll }

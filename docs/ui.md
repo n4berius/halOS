@@ -54,9 +54,13 @@ Speed, waiting requests, memory and temperatures from live to the last 30 days, 
 
 ## System
 
-The hardware and performance modes, with tabs for updates, the network and HTTPS, email alerts, and backups.
+The hardware and performance modes, with tabs for updates, the network and HTTPS, alerts, and backups.
 
 ![The System page](images/ui/system.webp)
+
+## Help
+
+Every page has a Help link, and the help works without internet. It holds the same texts as [docs/help](help/first-steps.md). At the first sign-in, `halos_admin` gets a short tour of the pages.
 
 ## Dark theme
 

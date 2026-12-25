@@ -304,6 +304,9 @@ def build():
     for name in ("NemoChonk-Halogen-Loom", "NemoChonk-abliterated-Halogen-Loom"):
         repos.append(Repo("Quat3rnion/" + name, {"parameter/io.safetensors": Big(name + "io", 14 * MB), "parameter/vision.safetensors": Big(name + "v", 4 * MB)}, 88, ["loom"]))
     repos.extend(sound_repos())
+    # The ready-made files audio.cpp runs.
+    repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
+    repos.append(Repo("audio-cpp/audio.cpp-gguf", {"MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB)}, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
     return {r.id: r for r in repos}
 
 

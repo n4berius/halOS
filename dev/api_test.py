@@ -5,7 +5,7 @@
   dev/api_test.py --more              also: gated and unusable repositories, a dropped connection, a small machine's limits
   dev/api_test.py --base http://127.0.0.1:8080 --hf http://127.0.0.1:18090
                                       tests a fresh halOS that already runs (no password set yet)
-  --model ID                          the recommended model to download (default: the smallest that fits)
+  --model ID                          the recommended model to download (default: the smallest Halogen one that fits, which the stand-in has)
 
 It stops at the first failure, and exits 0 only when every step passed.
 """
@@ -169,7 +169,7 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -178,11 +178,12 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    GET /speed, POST /speed, DELETE /speed, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
-    POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/{action}
+    POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
+    GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
 
@@ -277,7 +278,7 @@ class Test:
         for x in m["recommended"]:
             seg = sum(s["gib"] for s in x["estimate"]["segments"])
             check(abs(seg - x["estimate"]["total_gib"]) < 1 or x["estimate"]["verdict"] == "too_big", f"{x['id']}: the memory segments add up to {seg}, not {x['estimate']['total_gib']}")
-        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native"]
+        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native" and x["engine"] == "halogen"]
         pick = next((x for x in m["recommended"] if x["id"] == self.want), None) if self.want else min(fits, key=lambda x: x["download"], default=None)
         check(pick, f"no model to test with; recommended: {[x['id'] for x in m['recommended']]}")
         step(f"Download {pick['name']}")
@@ -342,7 +343,7 @@ class Test:
         s = wait("its result", lambda: (lambda s: s["step"] is None and s)(self.admin.api("GET", "/speed")), 90)
         check(not s["error"] and len(s["results"]) == 1, f"speed: {s}")
         r = s["results"][0]
-        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {r}")
+        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000 and not r["timed"], f"speed: {r}")
 
     def change(self):
         a = self.admin
@@ -639,6 +640,40 @@ class Test:
             h = a.api("GET", f"/metrics?range={r}&zone=-18000")
             check(h["points"] and len(h["points"]) == len(h["tops"]) <= 32 and h["now"] and h["step"] >= 3, f"the chart for {r}: {h}")
 
+    def self_test(self, sleep, sound):
+        """Runs the self-test and returns what it found, by title."""
+        a = self.admin
+        a.api("POST", "/self-test", {"sleep": sleep, "sound": sound})
+        a.api("POST", "/self-test", {"sleep": False, "sound": False}, expect=409)
+        r = wait("the self-test", lambda: (lambda s: s["step"] is None and s)(a.api("GET", "/self-test")), 120)["report"]
+        check(r["finished"], f"not finished: {r}")
+        return {c["title"]: c for c in r["checks"]}
+
+    def selftest(self):
+        a = self.admin
+        step("The self-test says what works and leaves the engine as it was")
+        before = self.engine()
+        config = a.api("GET", "/engines/halogen")["config"]
+        found = self.self_test(sleep=True, sound=True)
+        check(not [c for c in found.values() if c["result"] == "problem"], f"problems: {found}")
+        for title in ("Graphics", "NPU", "Chat", "Power reading", "Sleep and wake"):
+            check(found[title]["result"] == "works", f"{title}: {found.get(title)}")
+        check("tokens a second" in found["Chat"]["text"], found["Chat"]["text"])
+        check(found["Music and sounds"]["result"] == "skipped", f"there is no sound model yet: {found}")
+        after = self.engine()
+        check((after["state"], after["model"]["id"]) == ("running", before["model"]["id"]), f"as before: {after}")
+        check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
+        found = self.self_test(sleep=False, sound=False)
+        check(found["Sleep and wake"]["result"] == "skipped", f"left out: {found}")
+        step("The self-test of a stopped engine starts nothing")
+        a.api("POST", "/engines/halogen/stop")
+        wait("the stop", lambda: self.engine()["state"] == "stopped", 30)
+        found = self.self_test(sleep=True, sound=True)
+        check([found[t]["result"] for t in ("Chat", "Sleep and wake")] == ["skipped", "skipped"], f"stopped: {found}")
+        check(self.engine()["state"] == "stopped", "it was started")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+
     def stop(self):
         a = self.admin
         step("Stop and start the engine, sign out")
@@ -881,6 +916,11 @@ class Test:
         self.running(after=t)
         e = self.engine()
         check(e["model"]["name"] == name and e["model"]["refusals_removed"] and e["model"]["accepted"] and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        # A Loom package's replies don't say how fast they were, so halOS times them.
+        wait("the test to start", lambda: a.raw("POST", "/api/speed", {}).status == 200, 20)
+        s = wait("its result", lambda: (lambda s: s["step"] is None and s)(a.api("GET", "/speed")), 90)
+        r = s["results"][0]
+        check(not s["error"] and r["timed"] and r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {s}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
@@ -913,9 +953,47 @@ class Test:
         check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
         a.api("POST", "/speed", {}, expect=409)
         check(asked() == count + 1, "the request was not counted")
+        found = self.self_test(sleep=False, sound=True)
+        check(found["Music and sounds"]["result"] == "works" and found["Chat"]["result"] == "skipped", f"with a sound model chosen: {found}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
+        step("The self-test swaps a sound model in, and the user's back out")
+        config = a.api("GET", "/engines/halogen")["config"]
+        check(a.api("GET", "/self-test")["swap_for_sound"], "no sound model to swap in")
+        found = self.self_test(sleep=False, sound=False)
+        check(found["Music and sounds"]["result"] == "skipped" and "Back as before" not in found, f"left out: {found}")
+        found = self.self_test(sleep=True, sound=True)
+        check(all(found[t]["result"] == "works" for t in ("Chat", "Sleep and wake", "Music and sounds", "Back as before")), f"with sound: {found}")
+        check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
+        check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
+        step("The audio extra: its terms first, then sounds beside the chat model")
+        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"]}
+        song, effect = extra()["Music"], extra()["Sound effects"]
+        check(song["state"] == effect["state"] == "available" and not effect["terms"], f"audio: {extra()}")
+        ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
+        check(a.raw("POST", "/v1/audio/speech", ask).status == 404, "a model that isn't downloaded")
+        # The package of the same model has the same terms, so they may be accepted already.
+        if song["terms"]:
+            a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
+            a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
+        for m in (song, effect):
+            self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
+        check(all(m["state"] == "installed" for m in extra().values()), f"audio: {extra()}")
+        check(len(a.api("GET", "/overview")["audio"]) == 2, "the overview")
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", ask)
+        sound = r.read()
+        check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
+        check(asked() == count + 1, "the request was not counted")
+        check(a.raw("POST", "/v1/audio/speech", {**ask, "options": {"abc_file": "/etc/passwd"}}).status == 400, "only known options")
+        check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        check(a.api("GET", "/self-test")["swap_for_sound"] is None, "nothing has to be swapped")
+        found = self.self_test(sleep=False, sound=False)
+        check(found["Music and sounds"]["result"] == "works" and "beside" in found["Music and sounds"]["text"], f"beside: {found}")
+        for m in (song, effect):
+            a.api("DELETE", f"/audio/{m['id']}")
+        check(all(m["state"] == "available" for m in extra().values()), f"deleted: {extra()}")
         step("A newer version of a model: offered only when its files changed, and back again")
         row = lambda: next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         look = lambda **o: (self.fake(**o), a.api("POST", "/models/check"), row())[2]
@@ -1113,6 +1191,37 @@ def over_a_restart():
             run.stop()
 
 
+def where_the_engine_makes_no_audio():
+    """A sound model that is already here, on an engine that can't run it, as Halogen 0.24.2 can't."""
+    with tempfile.TemporaryDirectory() as d:
+        run = Run(HALOS_DEV_DIR=d)
+        try:
+            run.start()
+            t = Test(run.base, run.hf, None)
+            t.setup()
+            step("An engine that can't make audio: says so, and offers no such model")
+            a = t.admin
+            sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+            wait("the sound packages", lambda: len(sounds()) == 2, 20)
+            effect = sounds()["Sound effects"]
+            t.finish(a.api("POST", "/models/download", {"catalog": effect["id"]})["job"])
+            a.api("POST", "/engines/halogen/use", {"model": effect["id"]})
+            t.running()
+            run.stop()
+            run = Run(HALOS_DEV_DIR=d, HALOS_FAKE_AUDIO="0")
+            run.start()
+            t.base = a.base = run.base
+            check(not t.engine()["audio"], f"engine: {t.engine()}")
+            wait("only the downloaded one", lambda: list(sounds()) == ["Sound effects"], 20)
+            why = a.api("POST", "/engines/halogen/use", {"model": effect["id"]}, expect=409)["error"]
+            check("can't make music or sound effects yet" in why, why)
+            r = a.raw("POST", "/v1/audio/speech", {"input": "rain"})
+            said = r.read().decode()
+            check(r.status == 501 and "make music or sound effects yet" in said, f"speech: {r.status} {said}")
+        finally:
+            run.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base")
@@ -1126,12 +1235,13 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, t.download, t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
             run.stop()  # it has the engine's port
             over_a_restart()
+            where_the_engine_makes_no_audio()
         print("Every step passed.")
         code = 0
     except Failed as e:

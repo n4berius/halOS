@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::Admin;
-use crate::hub::{Entry, Hub, Tree, Variant, checkpoint_file};
+use crate::hub::{Entry, Hub, Tree, Variant};
 use crate::jobs::{What, add_model, give_to_engine, sizes};
 use crate::models::{hub, installed};
 use crate::shares::{self, Mounted};
@@ -150,7 +150,7 @@ fn find(app: &Shared, hub: &Hub, t: &Tree) -> Result<Vec<Candidate>> {
             let known = e
                 .models
                 .iter()
-                .find(|m| m.format == v.format && checkpoint_file(m).as_deref() == Some(v.main()));
+                .find(|m| m.format == v.format && e.checkpoint(m).is_some_and(|c| c.1 == v.main()));
             all.push(Candidate {
                 engine: e.clone(),
                 name: v.name.clone(),
@@ -443,7 +443,7 @@ pub async fn browse(
                 Err(e) => note = crate::app::sentence(&e),
             }
         } else if file(".gguf") || file(".safetensors") {
-            note = "No engine on this halOS can run these files. Halogen runs .hgn files and Loom packages.".into();
+            note = "No engine on this halOS can run these files. halOS runs GGUF files, .hgn files and Loom packages.".into();
         }
         let folders: Vec<_> = items.iter().filter(|i| i.folder).map(|i| &i.name).collect();
         let files: Vec<_> = items

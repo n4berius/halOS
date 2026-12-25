@@ -30,8 +30,8 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 (cd ui && npm ci --ignore-scripts && npm run build && node ../dev/markdown_test.mjs)
-dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/https_test.py
-node dev/signin_test.cjs && node dev/e2e.cjs && node signing/test.cjs
+dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/pool_test.py && dev/https_test.py
+node dev/signin_test.cjs && node dev/e2e.cjs && node dev/tour_test.cjs && node signing/test.cjs
 ```
 
 The tests in `dev/` start halOS on stand-ins for the engine, podman and Hugging Face. Run them one at a time, since they use the same engine port. The ones in a browser need [Playwright](https://playwright.dev), and `dev/https_test.py` says at its top how to get Pebble.
@@ -42,7 +42,7 @@ Once a week the workflow also asks `cargo audit` and `npm audit` whether a packa
 
 ## Engines
 
-The **Engines** workflow finds new versions of Halogen by itself (`scripts/engine-news.py`). A new version or a changed file in `engines/` reaches machines only after halOS's maker approves it there. See [signing](signing/README.md).
+The **Engines** workflow finds new versions of Halogen and llama.cpp by itself (`scripts/engine-news.py`). A new version or a changed file in `engines/` reaches machines only after halOS's maker approves it there. See [signing](signing/README.md).
 
 ## Releases
 
