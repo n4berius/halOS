@@ -1,5 +1,5 @@
 // An in-memory stand-in for halosd, for working on the UI without a machine: `npm run dev:mock`.
-// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
+// POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
@@ -40,6 +40,7 @@ const world = () => ({
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
+  tour: 'done' as 'due' | 'offer' | 'done',
   asks: [] as string[],
   costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, paid: null, prices: {} } as CostSettings,
   plans: { priority: true, unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
@@ -153,7 +154,8 @@ class Fail extends Error { constructor(public status: number, m: string) { super
 type Body = Record<string, never> & Record<string, unknown>
 function answer(method: string, path: string, q: URLSearchParams, b: Body): unknown {
   const r = method + ' ' + path
-  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined })
+  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined, tour: w.user?.name === 'halos_admin' ? w.tour : undefined })
+  if (r === 'POST /tour/done') { w.tour = 'done'; return {} }
   if (r === 'GET /session') return session()
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
@@ -340,7 +342,7 @@ export const mock = (): Plugin => ({
     server.httpServer?.on('close', () => clearInterval(t))
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url!, 'http://x')
-      if (url.pathname === '/__mock') { scene((await read(req)).scene); return res.end('{}') }
+      if (url.pathname === '/__mock') { const b = await read(req); if (b.scene) scene(b.scene); if (b.tour) w.tour = b.tour; return res.end('{}') }
       if (url.pathname === '/v1/chat/completions') {
         await read(req)
         if (w.engine.state === 'asleep') {

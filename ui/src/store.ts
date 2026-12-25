@@ -19,8 +19,9 @@ interface State {
   ask: Ask | null
   toasts: Toast[]
   power: 'restart' | 'shutdown' | null
+  tour: string | null // the step of the tour that is shown
 }
-export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null }
+export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null, tour: null }
 
 const subs = new Set<() => void>()
 export function set(patch: Partial<State>) {
@@ -151,7 +152,9 @@ export function useGet<T>(path: string | null, watch: unknown = '', everyMs = 0)
 }
 
 // ---- Address in the bar: #/models/downloads -> ['models', 'downloads'] ----
-export const route = () => parts(location.hash)
+// Pages that moved: links and bookmarks from before still open them.
+const MOVED: Record<string, string[]> = { sounds: ['chat', 'sounds'] }
+export const route = () => { const [first, ...rest] = parts(location.hash); return first === undefined ? [] : [...(Object.hasOwn(MOVED, first) ? MOVED[first] : [first]), ...rest] }
 export const go = (path: string) => { location.hash = '#' + path }
 export function useRoute() {
   const [r, setR] = useState(route)

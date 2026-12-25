@@ -8,7 +8,19 @@ export const LONGEST = 5000
 // The words of a link are at most 300 characters, so that a line of open brackets is read quickly too.
 const MARKS = /`([^`\n]+)`|\*\*(\S(?:.*?\S)?)\*\*|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])|\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)/g
 
-export function pieces(text: string): Piece[] {
+// In the built-in help, an article also links to another one, by its file name as on GitHub.
+const ARTICLE = /\[([^\]\n]{1,300})\]\(([a-z0-9-]+)\.md\)/g
+
+export function pieces(text: string, help = false): Piece[] {
+  if (help) {
+    const out: Piece[] = []
+    let at = 0
+    for (const m of text.matchAll(ARTICLE)) {
+      out.push(...pieces(text.slice(at, m.index)), { kind: 'link', text: m[1], to: '#/help/' + m[2] })
+      at = m.index + m[0].length
+    }
+    return [...out, ...pieces(text.slice(at))]
+  }
   if (text.length > LONGEST) return [text]
   const out: Piece[] = []
   let at = 0

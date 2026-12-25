@@ -3,7 +3,7 @@ import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, theEngine, useGet, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
 import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
 import type { Today } from './season'
 import { useTheme } from './theme'
@@ -16,6 +16,7 @@ import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
 import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
+import { Help } from './pages/help'
 import { InstallPage, LivePanel } from './pages/live'
 import { MachinesPage, WorkerNote } from './pages/machines'
 import { ModelsPage } from './pages/models'
@@ -23,17 +24,18 @@ import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
 import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
-import { Sounds } from './pages/sounds'
 import { SystemPage } from './pages/system'
+import { Talk } from './pages/talk'
+import { helpFor } from './guide'
+import { Tour, isMain, startTour } from './tour'
 
 interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
-const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Chat }
-const SOUNDS: Page = { id: 'sounds', name: 'Music & sounds', icon: 'M9 18V5l11-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM20 16a3 3 0 11-6 0 3 3 0 016 0z', page: Sounds }
+const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Talk }
 const CONNECT: Page = { id: 'connect', name: 'Connect an app', icon: 'M9 7V3M15 7V3M6 7h12v4a6 6 0 01-12 0zM12 17v4', page: Connect }
+const HELP: Page = { id: 'help', name: 'Help', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.2-1.5 2.5M12 17.5v.01', page: Help }
 const ADMIN: Page[] = [
   { id: 'dashboard', name: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z', page: Dashboard },
   CHAT,
-  SOUNDS,
   { id: 'engines', name: 'Engines', icon: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', page: Engines },
   { id: 'models', name: 'Models', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', page: ModelsPage },
   { id: 'storage', name: 'Storage', icon: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', page: Storage },
@@ -41,12 +43,13 @@ const ADMIN: Page[] = [
   CONNECT,
   { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
   { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
+  HELP,
 ]
 // Not in the menu: it opens by itself.
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
 // Only once adding machines is turned on.
 const MACHINES: Page = { id: 'machines', name: 'Machines', icon: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01', page: MachinesPage }
-const USER: Page[] = [CHAT, SOUNDS, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
+const USER: Page[] = [CHAT, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }, HELP]
 
 const Logo = ({ today }: { today: Today | null }) => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><Halo today={today} /></svg>
 export const Brand = ({ today = season(), greet }: { today?: Today | null; greet?: boolean }) => <div class="brand"><Logo today={today} /><div>halOS{greet && today && <Greeting today={today} />}</div></div>
@@ -146,8 +149,7 @@ function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
-  // Only an admin can switch models, so a user gets Music & sounds while one that makes audio runs.
-  const pages = isAdmin() ? (s.session!.machines ? [...ADMIN.slice(0, -1), MACHINES, ...ADMIN.slice(-1)] : ADMIN) : USER.filter((p) => p !== SOUNDS || (theEngine(s.overview)?.audio && theEngine(s.overview)?.model?.makes))
+  const pages = isAdmin() ? (s.session!.machines ? ADMIN.flatMap((p) => (p.id === 'system' ? [MACHINES, p] : [p])) : ADMIN) : USER
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
@@ -164,6 +166,7 @@ function Frame() {
     shown.current = title
   }, [title])
   const Body = inEngine ? Halogen : page.page
+  const route = useRoute()
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(page !== CHAT && page !== INSTALL)
@@ -185,7 +188,8 @@ function Frame() {
         </div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1>{page !== HELP && <a class="about" href={'#/help/' + helpFor(route)}>Help<span class="vh"> about {title}</span></a>}<Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
+        {page !== INSTALL && <Tour />}
         {isAdmin() && page !== INSTALL && <LivePanel />}
         {isAdmin() && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
         <Body key={page.id} sub={sub} />
@@ -253,6 +257,7 @@ function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) 
       {open === 'alerts' && <section class="pn c pop"><h2>Alerts</h2>{alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>}
       {open === 'me' && <section class="pn c pop" style={{ maxWidth: '300px' }}>
         <div><b>{s.session!.user?.name}</b><div class="mut sm">{isAdmin() ? 'Admin' : 'User'}</div></div>
+        {isMain() && <button type="button" class="b" onClick={() => { setOpen(''); startTour() }}>Take the tour</button>}
         <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
         <div class="r nw"><div class="fill">Seasonal touches<div class="mut sm">Small decorations on a few days of the year. Only in this browser.</div></div><Toggle on={festive} label="Seasonal touches" set={setFestive} /></div>
         {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
