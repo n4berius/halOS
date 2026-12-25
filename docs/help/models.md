@@ -12,7 +12,7 @@ A model is the file that writes the answers. Larger ones are usually better and 
 
 **Find models** searches Hugging Face, a large public collection of models. You can also paste the address of a model's page. Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
 
-A model marked **Refusals removed** was changed so that it no longer turns requests down. It can write harmful, illegal or false things. halOS asks an admin to accept that before the model is used.
+A model marked **Refusals removed** was changed so that it no longer turns requests down. It can write harmful, illegal or false things. halOS asks an admin to accept that before the model is used. After that, a red warning sign before the model's name takes the place of the banner. Point at it, or tap it, to see when it was accepted.
 
 ## Downloads
 
@@ -20,7 +20,7 @@ A model marked **Refusals removed** was changed so that it no longer turns reque
 
 ## Models you have
 
-**On this machine** lists them, with the room left on the drive. Delete one you no longer use to make room. When a model has a newer version, you can update it, and go back afterwards.
+**On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards.
 
 ## Copy models from another computer
 

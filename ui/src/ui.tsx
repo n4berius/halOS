@@ -2,7 +2,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { post, type EngineSummary, type Estimate, type Job } from './api'
-import { bytes, duration, gib } from './format'
+import { bytes, date, duration, gib } from './format'
 import { dismiss, explain, say, set, useStore } from './store'
 
 type Kids = { children?: ComponentChildren }
@@ -88,6 +88,20 @@ export function Dialog(p: Kids & { title: string; close: () => void }) {
 export const RemovedBanner = ({ children }: { children?: ComponentChildren }) => (
   <div class="note er removed" role="note"><b><span aria-hidden="true">⚠</span> WARNING: This model has had its refusals removed</b>{children}</div>
 )
+
+/** Stands before the name of a model whose removed refusals an admin has accepted. Who did, and when, shows on hover or a tap. */
+export function RemovedMark({ accepted }: { accepted: { by?: string; at: number } | null }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <span class={'mark' + (open ? ' open' : '')}>
+      <button type="button" aria-label="Refusals removed" aria-describedby={id} aria-expanded={open} onClick={() => setOpen(!open)} onBlur={() => setOpen(false)} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2Zm-1 7h2v6h-2V9Zm0 8h2v2h-2v-2Z" /></svg>
+      </button>
+      <span class="tip" role="tooltip" id={id}><b>This model has had its refusals removed.</b> {accepted ? `Accepted${accepted.by ? ' by ' + accepted.by : ''} on ${date(accepted.at)}.` : 'Not accepted yet.'}</span>
+    </span>
+  )
+}
 
 export function AskHost() {
   const { ask } = useStore()

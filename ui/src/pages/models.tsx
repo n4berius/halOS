@@ -1,13 +1,13 @@
 import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
-import { bytes, date, gib, num, plain, web } from '../format'
+import { bytes, gib, num, plain, web } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
 import { Terms } from './sounds'
 import { WhenFields, seconds } from './updates'
-import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, Segments, Tabs, Wait, left, part } from '../ui'
+import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
 
 const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -74,13 +74,13 @@ function Recommended({ data }: { data: Models }) {
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/chat/sounds" class="sm">Use it under Chat, Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
+              <div class="r grow"><span class="named">{m.refusals_removed && here?.accepted && <RemovedMark accepted={here.accepted} />}<h2>{m.name}</h2></span>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/chat/sounds" class="sm">Use it under Chat, Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>
                     : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id }) }}>Download</Btn>}
             </div>
-            {m.refusals_removed && <RemovedBanner />}
+            {m.refusals_removed && !here?.accepted && <RemovedBanner />}
             <p class="mut" style={{ maxWidth: '76ch' }}>{m.text}{twins(m, data.recommended) && <> <span class="mono">{m.repo}</span></>}</p>
             <MemoryMap est={m.estimate} height={22} />
             <div class="r sm" style={{ gap: '6px 28px' }}>
@@ -101,53 +101,94 @@ function Recommended({ data }: { data: Models }) {
   )
 }
 
+type Sort = 'name' | 'size'
+const total = (list: InstalledModel[]) => list.reduce((a, m) => a + m.size, 0)
+/** Who made it, or where it came from. */
+const maker = (m: InstalledModel) => m.source === 'local' ? 'Copied from a share' : m.repo.split('/')[0]
+
 function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const { overview } = useStore()
   const now = theEngine(overview)
   const d = data.disk
   const [updating, setUpdating] = useState<InstalledModel | null>(null)
-  // The model in use first, and the NPU's helpers last.
-  const main = data.installed.filter((m) => m.kind === 'main')
-  const used = main.find((m) => m.in_use)?.family
-  const groups = byFamily(main).sort((a, b) => Number(b[0] === used) - Number(a[0] === used) || Number(!a[0]) - Number(!b[0]) || a[0].localeCompare(b[0]))
-  const npu = data.installed.filter((m) => m.kind === 'npu')
-  if (npu.length) groups.push(['NPU helpers', npu])
+  const [sort, setSort] = useState<Sort>('name')
+  const [helpers, setHelpers] = useState(false)
   const path = (m: InstalledModel) => '/models/' + encodeURIComponent(m.id)
   const check = async () => {
     const { found } = await post<{ found: number }>('/models/check')
     reload()
     say(found ? plain(found, 'model') + ' with a newer version' : 'Every model is up to date')
   }
-  return (
-    <section class="pn c">
-      <div class="r"><h2>Room for models</h2><span class="sp" /><span class="mut">{bytes(d.free)} free of {bytes(d.total)}</span></div>
-      <Segments height={12} parts={[{ name: 'Models', size: d.models, text: bytes(d.models), color: 'var(--s1)' }, { name: 'Everything else', size: d.total - d.free - d.models, text: bytes(Math.max(0, d.total - d.free - d.models)), color: 'var(--s2)' }, { name: 'Free', size: d.free, text: bytes(d.free) }]} legend="small" />
-      {!data.installed.length ? <><p class="mut">No models here yet.</p><a class="b p" href="#/models/recommended">Choose a model</a></> : (
-        <div class="tw"><table class="t cards">
-          <thead><tr><th scope="col" style={{ width: '42%' }}>Model</th><th scope="col">Size on disk</th><th scope="col">Source</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
-          {groups.map(([family, list]) => <tbody key={family}>
-            {groups.length > 1 && <tr class="group"><th scope="rowgroup" colSpan={4}>{family || OTHER} <span class="mut sm">{plain(list.length, family === 'NPU helpers' ? 'helper' : 'model')}</span></th></tr>}
-            {list.map((m) => (
-            <tr key={m.id}>
-              <th scope="row">{m.name}{m.update && !m.updating && <> <Chip kind="in2">Newer version</Chip></>}{!m.engine && <div class="mut sm" style={{ fontWeight: 400 }}>No engine on this machine can run it.</div>}
-                {m.kind === 'main' && m.source !== 'local' && m.repo && <div class="mono mut" style={{ fontWeight: 400 }}>{m.repo}</div>}
-                {m.refusals_removed && <RemovedBanner>{m.accepted && <div class="sm">Accepted by {m.accepted.by} on {date(m.accepted.at)}.</div>}</RemovedBanner>}
-                {m.previous !== null && !m.updating && <div class="r sm" style={{ fontWeight: 400, gap: '4px 14px' }}><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
-                  <button type="button" class="b s" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
-                  <button type="button" class="b s" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}</th>
-              <td data-l="Size on disk">{bytes(m.size)}</td><td data-l="Source">{{ huggingface: 'Hugging Face', openface: 'OpenFace', local: 'A share' }[m.source]}</td>
-              <td><div class="r nw">
-                {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
-                {m.in_use ? <Chip kind="ok">In use</Chip> : m.kind === 'npu' ? <a class="b" href="#/engines/halogen/hardware">Set up</a> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
-                {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/models/' + encodeURIComponent(m.id)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
-              </div></td>
-            </tr>
-          ))}</tbody>)}
-        </table></div>
-      )}
-      {data.installed.length > 0 && <div class="r"><p class="mut sm grow">halOS looks for newer versions twice a day. Nothing updates by itself.</p><Btn busy="Checking" run={check}>Check for newer versions</Btn></div>}
-      {updating?.update && <UpdateModel m={updating} free={d.free} close={() => setUpdating(null)} />}
+  const main = data.installed.filter((m) => m.kind === 'main')
+  const npu = data.installed.filter((m) => m.kind === 'npu')
+  const chat = main.filter((m) => m.engine && !m.makes)
+  const audio = main.filter((m) => m.engine && m.makes)
+  const stuck = main.filter((m) => !m.engine)
+  const running = npu.filter((m) => m.in_use).length
+  const bySort = (a: [string, InstalledModel[]], b: [string, InstalledModel[]]) => sort === 'size' ? total(b[1]) - total(a[1]) : a[0].localeCompare(b[0])
+  // Versions of one model stand together. A model with no other version needs no heading.
+  const sets = (list: InstalledModel[]) => [...byFamily(list)].flatMap(([family, l]): [string, InstalledModel[]][] => family && l.length > 1 ? [[family, l]] : l.map((m) => [m.name, [m]])).sort(bySort)
+
+  const row = (m: InstalledModel) => {
+    const engine = overview?.engines.find((e) => e.id === m.engine)
+    return (
+      <li key={m.id} class={'mr' + (m.in_use && m.kind === 'main' ? ' on' : '')}>
+        <div class="mr-what">
+          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
+          <div class="mut sm" title={m.repo}>{[maker(m), m.kind === 'main' && !m.makes && engine?.name].filter(Boolean).join(' · ')}</div>
+        </div>
+        <span class="mr-size">{bytes(m.size)}</span>
+        <div class="r nw mr-do">
+          {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
+          {m.kind === 'npu' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/engines/halogen/hardware">Set up</a>)
+            : m.makes ? <a class="b" href="#/chat/sounds">Make {m.makes === 'Music' ? 'music' : 'sounds'}</a>
+              : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
+          {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del(path(m)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
+        </div>
+        {m.refusals_removed && !m.accepted && <div class="mr-warn"><RemovedBanner /></div>}
+        {m.previous !== null && !m.updating && <div class="mr-more r sm"><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
+          <button type="button" class="b link" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
+          <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
+      </li>
+    )
+  }
+  const section = (title: string, list: InstalledModel[], note?: string) => list.length > 0 && (
+    <section class="pn c tight">
+      <div class="r"><h2>{title}</h2><span class="sp" /><span class="mut sm">{plain(list.length, 'model')}, {bytes(total(list))}</span></div>
+      {note && <p class="mut sm">{note}</p>}
+      {sets(list).map(([name, l]) => l.length === 1 ? <ul key={l[0].id} class="ml">{row(l[0])}</ul> : (
+        <div key={name} class="fam">
+          <div class="r"><h3>{name}</h3><span class="mut sm">{l.length} versions, {bytes(total(l))}</span></div>
+          <ul class="ml">{[...l].sort((a, b) => Number(b.in_use) - Number(a.in_use) || (sort === 'size' ? b.size - a.size : a.name.localeCompare(b.name))).map(row)}</ul>
+        </div>
+      ))}
     </section>
+  )
+  return (
+    <>
+      <section class="pn c">
+        <div class="r"><h2>Room for models</h2><span class="sp" /><span class="mut">{bytes(d.free)} free of {bytes(d.total)}</span></div>
+        <Segments height={12} parts={[{ name: 'Models', size: d.models, text: bytes(d.models), color: 'var(--s1)' }, { name: 'Everything else', size: d.total - d.free - d.models, text: bytes(Math.max(0, d.total - d.free - d.models)), color: 'var(--s2)' }, { name: 'Free', size: d.free, text: bytes(d.free) }]} legend="small" />
+        {!data.installed.length ? <><p class="mut">No models here yet.</p><a class="b p" href="#/models/recommended">Choose a model</a></> : (
+          <div class="r">
+            <span class="mut sm">Sort by</span>
+            <div class="seg" role="group" aria-label="Sort by">{([['name', 'Name'], ['size', 'Largest']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>{label}</button>)}</div>
+            <span class="sp" />
+            <Btn busy="Checking" run={check}>Check for newer versions</Btn>
+          </div>
+        )}
+      </section>
+      {section('Chat models', chat)}
+      {section('Music and sound effects', audio, 'These run beside your chat model.')}
+      {npu.length > 0 && <section class="pn c tight">
+        <div class="r"><h2>NPU helpers</h2><span class="mut sm grow">{running} in use, {npu.length} downloaded, {bytes(total(npu))}</span>
+          <button type="button" class="b" aria-expanded={helpers} onClick={() => setHelpers(!helpers)}>{helpers ? 'Hide' : 'Show'}</button></div>
+        {helpers && <ul class="ml">{npu.map(row)}</ul>}
+      </section>}
+      {section('No engine can run these', stuck)}
+      {data.installed.length > 0 && <p class="mut sm">halOS looks for newer versions twice a day. Nothing updates by itself.</p>}
+      {updating?.update && <UpdateModel m={updating} free={d.free} close={() => setUpdating(null)} />}
+    </>
   )
 }
 
