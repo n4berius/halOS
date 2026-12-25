@@ -121,6 +121,9 @@ jobs:
       - name: The pages in a browser
         timeout-minutes: 15
         run: node dev/e2e.cjs
+      - name: The tour and the help in a browser
+        timeout-minutes: 5
+        run: node dev/tour_test.cjs
       - name: Make keys and approve a version in a browser
         timeout-minutes: 5
         run: node signing/test.cjs

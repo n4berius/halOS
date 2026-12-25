@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+- Takes `halos_admin` through a short tour at the first sign-in: pick a model, start it, chat, then the recovery key, updates, users, HTTPS and backups. It blocks nothing and can be skipped. A machine that was set up before only offers it, once. Take it again under Help or Account.
+- Has help built into the pages, which works without internet. Each page has a Help link.
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.
 - When the model is busy, higher presets go first. Each step up is worth a minute of waiting, so nobody waits forever. It can be turned off under Credentials, Limits.

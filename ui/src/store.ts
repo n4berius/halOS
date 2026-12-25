@@ -19,8 +19,9 @@ interface State {
   ask: Ask | null
   toasts: Toast[]
   power: 'restart' | 'shutdown' | null
+  tour: string | null // the step of the tour that is shown
 }
-export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null }
+export const state: State = { session: null, overview: null, lost: false, ask: null, toasts: [], power: null, tour: null }
 
 const subs = new Set<() => void>()
 export function set(patch: Partial<State>) {

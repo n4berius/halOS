@@ -16,6 +16,7 @@ import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
 import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
+import { Help } from './pages/help'
 import { InstallPage, LivePanel } from './pages/live'
 import { ModelsPage } from './pages/models'
 import { keep } from './pages/network'
@@ -24,10 +25,13 @@ import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
 import { SystemPage } from './pages/system'
 import { Talk } from './pages/talk'
+import { helpFor } from './guide'
+import { Tour, isMain, startTour } from './tour'
 
 interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
 const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Talk }
 const CONNECT: Page = { id: 'connect', name: 'Connect an app', icon: 'M9 7V3M15 7V3M6 7h12v4a6 6 0 01-12 0zM12 17v4', page: Connect }
+const HELP: Page = { id: 'help', name: 'Help', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9.5a2.5 2.5 0 114 2c-1 .7-1.5 1.2-1.5 2.5M12 17.5v.01', page: Help }
 const ADMIN: Page[] = [
   { id: 'dashboard', name: 'Dashboard', icon: 'M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 4v3h6V4z', page: Dashboard },
   CHAT,
@@ -38,10 +42,11 @@ const ADMIN: Page[] = [
   CONNECT,
   { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
   { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
+  HELP,
 ]
 // Not in the menu: it opens by itself.
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
-const USER: Page[] = [CHAT, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }]
+const USER: Page[] = [CHAT, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }, HELP]
 
 const Logo = ({ today }: { today: Today | null }) => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><Halo today={today} /></svg>
 export const Brand = ({ today = season(), greet }: { today?: Today | null; greet?: boolean }) => <div class="brand"><Logo today={today} /><div>halOS{greet && today && <Greeting today={today} />}</div></div>
@@ -158,6 +163,7 @@ function Frame() {
     shown.current = title
   }, [title])
   const Body = inEngine ? Halogen : page.page
+  const route = useRoute()
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(page !== CHAT && page !== INSTALL)
@@ -179,7 +185,8 @@ function Frame() {
         </div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1><Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
+        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1>{page !== HELP && <a class="about" href={'#/help/' + helpFor(route)}>Help<span class="vh"> about {title}</span></a>}<Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
+        {page !== INSTALL && <Tour />}
         {isAdmin() && page !== INSTALL && <LivePanel />}
         <Body key={page.id} sub={sub} />
       </main>
@@ -246,6 +253,7 @@ function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) 
       {open === 'alerts' && <section class="pn c pop"><h2>Alerts</h2>{alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>}
       {open === 'me' && <section class="pn c pop" style={{ maxWidth: '300px' }}>
         <div><b>{s.session!.user?.name}</b><div class="mut sm">{isAdmin() ? 'Admin' : 'User'}</div></div>
+        {isMain() && <button type="button" class="b" onClick={() => { setOpen(''); startTour() }}>Take the tour</button>}
         <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
         <div class="r nw"><div class="fill">Seasonal touches<div class="mut sm">Small decorations on a few days of the year. Only in this browser.</div></div><Toggle on={festive} label="Seasonal touches" set={setFestive} /></div>
         {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}

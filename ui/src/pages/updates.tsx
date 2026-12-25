@@ -23,7 +23,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
   if (!data) return <Wait error={error} retry={reload} />
   const items = data.items.filter((u) => (!only || u.id === only) && !(u.id === 'halos' && data.live))
   return (
-    <section class="pn c">
+    <section class="pn c" data-tour="updates">
       <div class="r"><div class="grow"><h2>Updates</h2><p class="mut sm">{data.checked ? 'Last checked ' + day(data.checked) + '.' : 'Not checked since the last start.'} {data.live ? 'halOS itself has no updates until you install it.' : data.auto_patches ? 'Only security patches install by themselves.' : 'Nothing installs by itself.'}</p></div>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check now</Btn></div>
       <div class="rows">

@@ -298,11 +298,15 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .app:has(.main > .chat) { height: var(--seen, 100dvh); min-height: 0; }
   .main:has(> .chat) { flex: 1; min-height: 0; gap: 12px; padding-top: 16px; overflow: hidden; }
   .main > .chat { min-height: 0; } .main > :not(.chat) { flex: none; }
+  /* In Chat the tour is short, to leave room for the messages. */
+  .main:has(> .chat) > .tour { padding: 10px 14px; gap: 4px; }
+  .main:has(> .chat .msg, > .chat textarea:focus) > .tour > :not(.r:last-child),
+  .main:has(> .chat .msg, > .chat textarea:focus) > .tour .extra { display: none; }
   .main > .chat > .msgs, .main > .chat > .past { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .main > .chat > .pn:not(.past) { overflow-y: auto; }
   /* In a conversation, or while writing, the room goes to the messages. */
   .main:has(> .chat .msg, > .chat textarea:focus) { padding-top: 8px; }
-  .main:has(> .chat .msg, > .chat textarea:focus) > :not(.chat, .head, .tabs) { display: none; }
+  .main:has(> .chat .msg, > .chat textarea:focus) > :not(.chat, .head, .tabs, .tour) { display: none; }
   .main:has(> .chat textarea:focus) > .tabs { display: none; }
   @media (max-height: 500px) { .main:has(> .chat .msg) > .tabs { display: none; } }
   .main:has(> .chat .msg, > .chat textarea:focus) > .head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -329,6 +333,21 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .spin { animation: none; border-right-color: currentColor; opacity: .6; }
   .fall i { animation: none; }
 }
+
+/* Help and the tour */
+.head .about { min-height: var(--tap); display: inline-flex; align-items: center; font-weight: 600; }
+.doc { width: 100%; max-width: 760px; }
+.doc .md h3 { margin-top: 8px; }
+.toc { list-style: none; padding: 0; }
+.toc li { padding: 4px 0; }
+.toc li:first-child { border-top: 0; padding-top: 0; }
+.toc li:last-child { padding-bottom: 0; }
+.toc a { display: flex; align-items: center; min-height: var(--tap); font-weight: 600; }
+.tour { border: 2px solid var(--halo); gap: 8px; scroll-margin-top: 16px; }
+.tour h2:focus { outline: none; }
+.tour .b.link { min-height: var(--tap); }
+.tour p:empty { display: none; }
+[data-toured] { outline: 3px solid var(--halo); outline-offset: 4px; scroll-margin: 80px; }
 
 /* Music and sound effects */
 textarea.in { padding: 10px 12px; min-height: var(--tap); resize: vertical; }

@@ -31,7 +31,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 (cd ui && npm ci --ignore-scripts && npm run build && node ../dev/markdown_test.mjs)
 dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/https_test.py
-node dev/signin_test.cjs && node dev/e2e.cjs && node signing/test.cjs
+node dev/signin_test.cjs && node dev/e2e.cjs && node dev/tour_test.cjs && node signing/test.cjs
 ```
 
 The tests in `dev/` start halOS on stand-ins for the engine, podman and Hugging Face. Run them one at a time, since they use the same engine port. The ones in a browser need [Playwright](https://playwright.dev), and `dev/https_test.py` says at its top how to get Pebble.
