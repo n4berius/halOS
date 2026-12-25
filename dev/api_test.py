@@ -168,8 +168,8 @@ ROUTES = {
     """,
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
-    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -178,7 +178,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
@@ -385,6 +385,15 @@ class Test:
         text = "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "settings"}]})[0])
         check(f"HALOGEN_KV_SLOTS={new}" in text and f"{new} slots" in text, f"the engine did not start with {new} slots: {text[:600]}")
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
+        report = a.raw("GET", "/api/logs/report").read().decode()
+        check("==== halOS" in report and "[address]" in report, f"the report: {report[:600]}")
+        check("192.168.1.77" not in report and "hal_0123456789" not in report, f"the report gives away too much: {report[:900]}")
+        for source, debug in (("halos", 0), ("engine", 1), ("audio", 1), ("system", 0), ("kernel", 1), ("updates", 0)):
+            logs = a.api("GET", f"/logs?source={source}&debug={debug}")
+            check(source in [s["id"] for s in logs["sources"]], f"no {source} among the logs: {logs['sources']}")
+            check("hal_0123456789" not in logs["text"], f"a key is in the {source} log: {logs['text'][:600]}")
+        check("192.168.1.77" in a.api("GET", "/logs?source=halos")["text"], "the halOS log is empty")
+        check(a.api("GET", "/logs?source=engine&debug=1")["text"].strip(), "the engine log is empty under Logs")
         check(self.engine()["state"] == "running", "the engine is not running after the restart")
 
     def cache(self):
@@ -566,7 +575,7 @@ class Test:
         for t in many:
             t.join(120)
         check(results == [200] * 14, f"all get their answer: {results}")
-        step("What it cost here, and what it would have cost elsewhere")
+        step("What it cost here, and what the tokens cost")
         sam.api("GET", "/costs", expect=403)
         check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")
         a.api("POST", "/costs/prices")
@@ -574,6 +583,23 @@ class Test:
         m = next(x for x in c["models"] if x["id"] == a.api("GET", "/overview")["engines"][0]["model"]["id"])
         check(m["requests"] > 3 and m["input"] >= m["cached"] and m["price"]["price"]["output"] > 0 and m["price"]["how"] in ("same", "name", "size", "base"), f"model: {m}")
         total = usage()["total"]
+        check(total["input_cost"] > 0 and total["output_cost"] > 0 and m["input_cost"] + m["output_cost"] > 0, f"costs of the tokens: {total} {m}")
+        price = m["price"]["price"]
+        for streamed in (False, True):
+            r = a.raw("POST", "/v1/chat/completions", {"model": self.name, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5, "stream": streamed, **({"stream_options": {"include_usage": True}} if streamed else {})}).read().decode()
+            body = json.loads(r) if not streamed else next(e for e in (json.loads(l[6:]) for l in r.splitlines() if l.startswith("data: {")) if e.get("usage"))
+            u = body["usage"]
+            known = u.get("prompt_tokens_details", {}).get("cached_tokens", 0)
+            want = ((u["prompt_tokens"] - known) * price["input"] + known * (price.get("cached") if price.get("cached") is not None else price["input"]) + u["completion_tokens"] * price["output"]) / 1e6
+            check(abs(u["cost"] - want) < 1e-9, f"usage.cost: {u}, {price}")
+        money = sam.api("GET", "/money")
+        check(money["rates"]["GBP"] == 0.6 and money["own"] is None, f"money: {money}")
+        sam.api("PUT", "/money", {"currency": "GBP"})
+        check(sam.api("GET", "/money")["own"] == "GBP" and a.api("GET", "/money")["own"] is None, "each has their own currency")
+        sam.api("PUT", "/money", {"currency": "pounds"}, expect=400)
+        check(sam.api("GET", "/usage/me")["cost_month"] > 0, "a person sees what their tokens cost")
+        total = usage()["total"]
+        c = a.api("GET", "/costs?range=all")
         check(sum(x["input"] + x["output"] for x in c["models"]) == total["input"] + total["output"], f"the models should add up: {c['models']} {total}")
         e = c["energy"]
         check(e["idle_wh"] > 0 and e["idle_s"] > 0 and c["settings"]["per_kwh"] is None and c["list"]["models"] == 4, f"costs: {c}")
@@ -907,7 +933,7 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and not m["makes"]}
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["makes"]}
         name = "NemoChonk Nano"
         m = wait("the Loom catalog", lambda: loom().get(True), 20)
         check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
@@ -1008,6 +1034,7 @@ class Test:
         sound = r.read()
         check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
         check(asked() == count + 1, "the request was not counted")
+        check(a.api("GET", "/audio/progress") == {"making": None, "waiting": False}, "nothing is being made")
         check(a.raw("POST", "/v1/audio/speech", {**ask, "options": {"abc_file": "/etc/passwd"}}).status == 400, "only known options")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
         check(a.api("GET", "/self-test")["swap_for_sound"] is None, "nothing has to be swapped")
@@ -1071,6 +1098,16 @@ class Test:
         wait("the end", lambda: self.job(job)["state"] == "cancelled", 10)
         self.fake(rate=0)
         check((m := row())["size"] == first["size"] and m["in_use"] and m["update"], f"it should be as before: {m}")
+        step("An update that doesn't start is taken back by itself")
+        look(**{"break": gated})
+        self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])
+        told = lambda: next((x for x in a.api("GET", "/overview")["alerts"] if x["id"].startswith("model-failed-")), None)
+        alert = wait("the way back", lambda: self.engine()["state"] == "running" and told(), 60)
+        check("prepare failed" in alert["text"], f"it should say why: {alert}")
+        check((m := row())["previous"] is None and "prepare failed" in m["update"]["failed"], f"the version before, and the newer one marked: {m}")
+        check(not any(x["id"].startswith(f"model-{first['id']}") for x in a.api("GET", "/overview")["alerts"]), "the bell shouldn't offer it again")
+        look(publish=gated)
+        check(row()["update"]["failed"] is None, "yet another version is offered as usual")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)

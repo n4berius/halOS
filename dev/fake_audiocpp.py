@@ -9,6 +9,7 @@ import json
 import math
 import os
 import struct
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -77,6 +78,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": {"message": "unknown request option: " + sorted(unknown)[0]}})
         LOADED.clear()
         LOADED.add(m["id"])
+        time.sleep(float(os.environ.get("FAKE_SOUND_S", "0")))  # as if it took a while
         self.send(200, tone(options.get("duration_sec", 3)), "audio/wav")
 
 

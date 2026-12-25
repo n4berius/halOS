@@ -2,7 +2,11 @@
 
 The engine is the program that runs a model. **Engines** lists them by what they make.
 
-For **chat**, halOS has two: **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+
+An engine marked **Experimental** is new and not proven on this hardware. It may fail to start or answer wrongly. It is listed last, its models are never suggested, and nothing of it is downloaded until you choose one. There are two so far, each with its own models under **Models**: [Tessera](https://github.com/kindlingai/tessera) and **Loom**, AMD's own server for Loom programs. Apps have to send the model's own name to Tessera, as **Connect an app** shows it. The dashboard shows less about them than about the others, and halOS doesn't update them by itself.
+
+Loom has not yet run a model on a graphics chip through halOS. It builds the model's program at each start, which takes a while. Apps can use its OpenAI compatible chat API, not the Anthropic one. Loom programs from the community still run on Halogen. Start with the small Qwen3 0.6B to see whether it runs on your machine.
 
 For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects.
 

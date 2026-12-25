@@ -1,0 +1,801 @@
+{
+  "id": "tessera",
+  "name": "Tessera",
+  "about": "A young, fast-moving engine from Kindling AI. Not yet tried on a Strix Halo machine with halOS, so it may fail to start or answer wrongly.",
+  "version": "0.8.23",
+  "experimental": true,
+  "image": "ghcr.io/kindlingai/tessera@sha256:afaf2e783321a42d67072f095344732260e2d8af1a2c8aa471ab9007800a0ec4",
+  "licence_url": "https://github.com/kindlingai/tessera/blob/v0.8.23/LICENSE",
+  "docs_url": "https://github.com/kindlingai/tessera/tree/v0.8.23",
+  "notes_url": "https://github.com/kindlingai/tessera/releases/tag/v0.8.23",
+  "port": 8736,
+  "health": {
+    "path": "/health",
+    "timeout_s": 900
+  },
+  "devices": [
+    "/dev/kfd",
+    "/dev/dri"
+  ],
+  "unlimited_memlock": true,
+  "writable": [
+    "/root",
+    "/tmp",
+    "/var/tmp"
+  ],
+  "command": [
+    "serve",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8736"
+  ],
+  "arguments": {
+    "ARG_MODEL": "--model",
+    "ARG_NAME": "--served-model-name",
+    "ARG_MANIFEST": "--manifest",
+    "ARG_HEAD": "--head-dtype",
+    "ARG_MTP": "--mtp",
+    "ARG_ROWS": "--max-batch-rows",
+    "ARG_CONTEXT": "--max-model-len",
+    "ARG_POOL": "--kv-cache-tokens",
+    "ARG_SLOTS": "--slots",
+    "ARG_KV": "--kv-dtype"
+  },
+  "env": {
+    "TESSERA_BACKEND": "rocm"
+  },
+  "model_required": true,
+  "memory": {
+    "context": "ARG_CONTEXT",
+    "pool": "ARG_POOL",
+    "slots": "ARG_SLOTS",
+    "compact": "ARG_KV"
+  },
+  "settings": [
+    {
+      "env": "ARG_CONTEXT",
+      "group": "Conversations and memory",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together. A model can't go past what it was trained for.",
+      "type": "int",
+      "min": 2048,
+      "max": 262144,
+      "start": "32768",
+      "presets": [
+        {
+          "value": "16384",
+          "label": "16,384 tokens"
+        },
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        }
+      ]
+    },
+    {
+      "env": "ARG_POOL",
+      "group": "Conversations and memory",
+      "label": "Memory for conversations",
+      "help": "How much text stays ready across everyone.",
+      "type": "int",
+      "min": 2048,
+      "max": 1048576,
+      "start": "131072",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        }
+      ]
+    },
+    {
+      "env": "ARG_SLOTS",
+      "group": "Conversations and memory",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait.",
+      "type": "int",
+      "min": 1,
+      "max": 16,
+      "start": "4",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        }
+      ]
+    },
+    {
+      "env": "ARG_KV",
+      "group": "Conversations and memory",
+      "label": "Compact conversation memory",
+      "help": "Halves the memory conversations take, and changes answers slightly.",
+      "type": "bool",
+      "on_value": "fp8",
+      "default": "off"
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3.8-27b-tessera",
+      "name": "Qwen3.8 27B",
+      "about": "A strong all-round model, in Tessera's own compressed form.",
+      "min_memory_gib": 48,
+      "download_gib": 14,
+      "repo": "kindlingai/qwen3.8-27b-exlr8-bit235",
+      "revision": "f107b46b49451e785425f5bc4eee62289b5d5a1e",
+      "env": {
+        "ARG_MODEL": "{dir}",
+        "ARG_NAME": "qwen3.8-27b",
+        "ARG_MANIFEST": "bit235",
+        "ARG_HEAD": "int4_g32",
+        "ARG_MTP": "7",
+        "ARG_ROWS": "512"
+      },
+      "memory": {
+        "weights_gib": 12.0,
+        "position_bytes": 69632,
+        "position_bytes_compact": 34816,
+        "work_gib": 4.0,
+        "work_small_gib": 4.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "bbedc3fda3305820b977265f01b8619d87570a6739de3a5582c3464840f1e57a"
+        },
+        {
+          "path": "chat_template.jinja",
+          "sha256": "af16f654968d47d09a6c604e00370b12dbc21f76456f59c9e98b82e84d9f6375"
+        },
+        {
+          "path": "config.json",
+          "sha256": "191e0af232104ed8b65258cf3fb2b842e288008baca7633c11b82a1ac7203aab"
+        },
+        {
+          "path": "dense/exlr8-dense-000.safetensors",
+          "sha256": "a416225c47a53454f16b3cfa5e890b65080b4806d10fe8f38c81e438500e0e0f"
+        },
+        {
+          "path": "dense/exlr8-dense-001.safetensors",
+          "sha256": "06c6f707dd0bae2b03e55d528894e5f7586d3e7fac351560e400014159968620"
+        },
+        {
+          "path": "dense/exlr8-dense-002.safetensors",
+          "sha256": "a0ee209e85a68363555b42537805e9ceaa920aa3d959e2df93eddb2a9cf28ed7"
+        },
+        {
+          "path": "dense/exlr8-dense-003.safetensors",
+          "sha256": "ddb6a6f996f1995acb4c85b362e3b374264802f831423f40f3e45a868b874f15"
+        },
+        {
+          "path": "dense/exlr8-dense-004.safetensors",
+          "sha256": "7a1976c4b8b1ad2a8a9ff172b3fe2bdb55cbab0f25a1e3771af316a7ea628b38"
+        },
+        {
+          "path": "dense/exlr8-dense-005.safetensors",
+          "sha256": "686d527f18b7d3f38ed8b5551f71a8ec705e713386a65c34082f777affe7bbf7"
+        },
+        {
+          "path": "dense/exlr8-dense-006.safetensors",
+          "sha256": "dc15edb6decae047055cc874ab342d0c49842542f526561f7f803dd2bcb4394e"
+        },
+        {
+          "path": "dense/exlr8-dense-007.safetensors",
+          "sha256": "8e47fd1d716b81e67bee2af8cf4bdbbccacf13f6afe851aab232533619fa09a5"
+        },
+        {
+          "path": "dense/exlr8-dense-008.safetensors",
+          "sha256": "b1afdb66d1e7569f5599346093ba80adfdecc1923ccab900f606155c7d60cb30"
+        },
+        {
+          "path": "dense/exlr8-dense-009.safetensors",
+          "sha256": "80567b22e18dd6eeed016c9c88fdb5983ec6829e1a7b64711a8c6f73f96773cf"
+        },
+        {
+          "path": "dense/exlr8-dense-010.safetensors",
+          "sha256": "4163e8013ce06ee52ca1d3311b1bf4ad114587f477ad2026695a7de85a70c02d"
+        },
+        {
+          "path": "dense/exlr8-dense-011.safetensors",
+          "sha256": "4a5a96f46496baefa8081eec14169f61af6ca7efab0fd10bfcce78d9d233746e"
+        },
+        {
+          "path": "dense/exlr8-dense-012.safetensors",
+          "sha256": "e46f72392bdac91dd2bbaf1dd695f0a4037108314231d42c91b7df9a65d76772"
+        },
+        {
+          "path": "dense/exlr8-dense-013.safetensors",
+          "sha256": "682b83b6ee8eb5701a57a1f373834c5cd02822d3e76d6065c09432a64ec1ff21"
+        },
+        {
+          "path": "dense/exlr8-dense-014.safetensors",
+          "sha256": "8d993dc799f748934b6b748b2e3c22cf1389a09ca13a8b4d752595ecd7f54429"
+        },
+        {
+          "path": "dense/exlr8-dense-015.safetensors",
+          "sha256": "a2ebc5b43884589e2cc137b70fadcef83fbe1206cfb621d9260e381f13b052d0"
+        },
+        {
+          "path": "dense/exlr8-dense-016.safetensors",
+          "sha256": "bb7952526a784e84dc3f2d4567c2d9b860132ecbdd32de311a3c97b3d645fc9e"
+        },
+        {
+          "path": "dense/exlr8-dense-017.safetensors",
+          "sha256": "5cbbefa0fae7924426d5349c0068eb2df42f17666de7c210e5dd1c95321c8bac"
+        },
+        {
+          "path": "dense/exlr8-dense-018.safetensors",
+          "sha256": "fc09763e44448ab988c79fcfb09e3992c825353e97a5133391e030fb41345cc7"
+        },
+        {
+          "path": "dense/exlr8-dense-019.safetensors",
+          "sha256": "2c9c10ab5eb60e4e50a0ebe8d717a48f2172ac602853e9b130fb1c0ad0229345"
+        },
+        {
+          "path": "dense/exlr8-dense-020.safetensors",
+          "sha256": "9fa1e74037f981d0d71daf9a3faf65125c48e5fffe45a230a9212f69c39739a6"
+        },
+        {
+          "path": "dense/exlr8-dense-021.safetensors",
+          "sha256": "b38ad99e36c1c75897706ae759f3e701ffe85c77b0ed2dc577ddb7eb786abfd8"
+        },
+        {
+          "path": "dense/exlr8-dense-022.safetensors",
+          "sha256": "3d8eca3902cfc0788bbf9ff4d7776ee73bf67718d8d0d3e7511f1636396375e9"
+        },
+        {
+          "path": "dense/exlr8-dense-023.safetensors",
+          "sha256": "fa2a0f7385ccf53fd14be0a0635d8008239fb0cef450cf48a159437219239e10"
+        },
+        {
+          "path": "dense/exlr8-dense-024.safetensors",
+          "sha256": "62100e63e6fc6641907f3ae35dba6cd25d9e24ad20821e68d7ecc424e96646d5"
+        },
+        {
+          "path": "dense/exlr8-dense-025.safetensors",
+          "sha256": "42827f1441383f8bbc0b1b2d429861d57d48c89f9722a855e41bf2f20eea8fb8"
+        },
+        {
+          "path": "dense/exlr8-dense-026.safetensors",
+          "sha256": "638796cfe459dc9d1f39c483ec71c067e3e4136edfde1157d345f0c9ec168145"
+        },
+        {
+          "path": "dense/exlr8-dense-027.safetensors",
+          "sha256": "f19bc3008f7ca97c576a7e39742460788a210164f0e0b225305334de52a9f3ef"
+        },
+        {
+          "path": "dense/exlr8-dense-028.safetensors",
+          "sha256": "09fd0567b113f2c9894791bd597eaf61ee626c006265407ca159fa096ac25d4b"
+        },
+        {
+          "path": "dense/exlr8-dense-029.safetensors",
+          "sha256": "31d12f11e52eb3d563664d93639759f3a6374378bcc0396c39e916e8d35a9384"
+        },
+        {
+          "path": "dense/exlr8-dense-030.safetensors",
+          "sha256": "1eb21df15bba615894b604cf9ee9adabc04fd188d36d4f7568bc004e92ce75cd"
+        },
+        {
+          "path": "dense/exlr8-dense-031.safetensors",
+          "sha256": "577e3e524731645f9dc36fe1cb050641c47dc4a03b2dbf59eedaa6ac6d564317"
+        },
+        {
+          "path": "dense/exlr8-dense-032.safetensors",
+          "sha256": "ad6ca8123d54d8959df357838df6c0b4ba53317861bb2b4896095e81331b82bb"
+        },
+        {
+          "path": "dense/exlr8-dense-033.safetensors",
+          "sha256": "214d7e87cec39178bef8158451e64fb4440081a2be22cc5a038dbcf55b2f3de8"
+        },
+        {
+          "path": "dense/exlr8-dense-034.safetensors",
+          "sha256": "cceb8333fc5ae59c5bcd534c9d57eedcd26717128ccd76db1eb83041c412b0a6"
+        },
+        {
+          "path": "dense/exlr8-dense-035.safetensors",
+          "sha256": "1c4cea56e8f46f6487c2c417a02eb93ca22aafa929b9cad892e15ddf7c5d6dda"
+        },
+        {
+          "path": "dense/exlr8-dense-036.safetensors",
+          "sha256": "f6ee2396c5a214c2b4ef228cd026e071c99154b0cbdaac72337b3cc7eb57a92d"
+        },
+        {
+          "path": "dense/exlr8-dense-037.safetensors",
+          "sha256": "9f5f547e3300b00c4162721e828ad5562c860b77a702a6ed350dcfbc70f20c51"
+        },
+        {
+          "path": "dense/exlr8-dense-038.safetensors",
+          "sha256": "c8c1dca02dbd7d3a09e77a3422fa4fcb44c63c71a7a2e13d22627116f9fa32ce"
+        },
+        {
+          "path": "dense/exlr8-dense-039.safetensors",
+          "sha256": "2229910ca79dbea7012f781345821f8a09c2bf99cb35612509a64b2dbd2a733a"
+        },
+        {
+          "path": "dense/exlr8-dense-040.safetensors",
+          "sha256": "0671394adb4a56941434385cb60ff7fa17d98bb9961c127a25b342adc569645a"
+        },
+        {
+          "path": "dense/exlr8-dense-041.safetensors",
+          "sha256": "5d30c6c0f705abfe3f0700c347d72da0574a3f1c1ed4753c26b782b38f381b9d"
+        },
+        {
+          "path": "dense/exlr8-dense-042.safetensors",
+          "sha256": "21997bbf83afa8160a47c6ceafef936a29b920197e190653989d5c8a8f8480ef"
+        },
+        {
+          "path": "dense/exlr8-dense-043.safetensors",
+          "sha256": "fab2e01b4d365f7cefe26fc40e610a354333268bf7c7449743d45f61610a5cea"
+        },
+        {
+          "path": "dense/exlr8-dense-044.safetensors",
+          "sha256": "dae383458c4a61603f0974831b79f3e4fb428cfebb6c96b8780af2503e266739"
+        },
+        {
+          "path": "dense/exlr8-dense-045.safetensors",
+          "sha256": "3f38e4f0ff0435b1eed08f81ec3a7a7f985f5d2e0a14a61f69c119f31f413c47"
+        },
+        {
+          "path": "dense/exlr8-dense-046.safetensors",
+          "sha256": "a939550147604b0ec9418516a623361e7d0cd45095ab0958e2aeabef8462efc4"
+        },
+        {
+          "path": "dense/exlr8-dense-047.safetensors",
+          "sha256": "e64662da35eecdb5d959a02aa820f3cb9c2fb2f4a2bac3f3f8bdeb09b9625f3b"
+        },
+        {
+          "path": "dense/exlr8-dense-048.safetensors",
+          "sha256": "a5cd6d91ead71d0fc8cd6b050433320fd9f037531ad7742ebaeff0ae70e5bf3f"
+        },
+        {
+          "path": "dense/exlr8-dense-049.safetensors",
+          "sha256": "1fe78a046093f6a2726951e74a5d4539f9b53052a55e0b4ddf331fa424c5c5b4"
+        },
+        {
+          "path": "dense/exlr8-dense-050.safetensors",
+          "sha256": "5b9156ee378eee5498f94ebc73e5893709739c83ccdd3cbfc605813c972e41c7"
+        },
+        {
+          "path": "dense/exlr8-dense-051.safetensors",
+          "sha256": "4549c92fe22d5b10d4477a3177cfde307fc1eaca9b1ba5e0b31e5cc5205ebfe0"
+        },
+        {
+          "path": "dense/exlr8-dense-052.safetensors",
+          "sha256": "8193c3bfbbf7ce78a7d3685612334214f677edce23480ec04f641c7c333020c2"
+        },
+        {
+          "path": "dense/exlr8-dense-053.safetensors",
+          "sha256": "f5fa8206b89499e34946104626d03e41d49a22e9ff32b8df52fc3e4a8a8b68c5"
+        },
+        {
+          "path": "dense/exlr8-dense-054.safetensors",
+          "sha256": "c9527569728289169e7b1cb9cba2cb2c6cde3ea97fb211fa66dce70bfe8668ba"
+        },
+        {
+          "path": "dense/exlr8-dense-055.safetensors",
+          "sha256": "c2b6521c0f5418cd9123cd20f532357652af5ffda436d60d8556098c19a3b96d"
+        },
+        {
+          "path": "dense/exlr8-dense-056.safetensors",
+          "sha256": "e14a3617ff0115370f7f3c68212b6be1a86c5858f61b1a9f5a5b82cac77109fe"
+        },
+        {
+          "path": "dense/exlr8-dense-057.safetensors",
+          "sha256": "5597ea21577afeaee471f5ad094d441d3810d35564fb11bd97bb4f41fc889575"
+        },
+        {
+          "path": "dense/exlr8-dense-058.safetensors",
+          "sha256": "6929f8093cd7d32064598f9f11255798003722eb2bb92caf5cbf720b3956197a"
+        },
+        {
+          "path": "dense/exlr8-dense-059.safetensors",
+          "sha256": "ba6fa2de1b7208877a6cb1a9f0ab31596e9dad01ce69cdd7bb859a834bc15d47"
+        },
+        {
+          "path": "dense/exlr8-dense-060.safetensors",
+          "sha256": "13d624516b8c743824e5de09cdaac971061fcdaa3db344f0087d4f7324bdd9cb"
+        },
+        {
+          "path": "dense/exlr8-dense-061.safetensors",
+          "sha256": "58bf9db27d2127724f0777ab6b4013ac22cbc7c5c60e3a4cb318fea245b2053b"
+        },
+        {
+          "path": "dense/exlr8-dense-062.safetensors",
+          "sha256": "3d6874e21a5e98724a3e212bcef3ae1806bc6e5db06be6e544f698f016d0bbfb"
+        },
+        {
+          "path": "dense/exlr8-dense-063.safetensors",
+          "sha256": "e3abaefe403e7cfa13cca501b378f1de97340f154e0de0a74cb4203f0edb3174"
+        },
+        {
+          "path": "dense/exlr8-extra-mtp.safetensors",
+          "sha256": "de70f30379af612b05e5d4b30ddf7fdd87f2471cb4b45935ec13f1a50d9e6025"
+        },
+        {
+          "path": "dense/exlr8-extra-vision.safetensors",
+          "sha256": "d188e2064964e2bd333c9ebc7f4a15fc9fbf18ce67ab6dbcd150b830272dae6a"
+        },
+        {
+          "path": "dense/exlr8-vocab.safetensors",
+          "sha256": "89c65e50fb9ebc6dd2440bc2aaeac1bd54e53b738bda40ca785f445e91abfd20"
+        },
+        {
+          "path": "generation_config.json",
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "manifests/exlr8-manifest-bit235.json",
+          "sha256": "0fa6fb1356da99b6c796c210535cc1242f70c702408539a2597dbe4ccb6c0bbd"
+        },
+        {
+          "path": "merges.txt",
+          "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+        },
+        {
+          "path": "preprocessor_config.json",
+          "sha256": "27225450ac9c6529872ee1924fcb0962ff5634834f817040f444118116f4e516"
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+        },
+        {
+          "path": "video_preprocessor_config.json",
+          "sha256": "7768af27c1fafa9cc9011c1dc20067e03f8915e03b63504550e11d5066986d13"
+        },
+        {
+          "path": "vocab.json",
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-e4b-tessera",
+      "name": "Gemma 4 E4B",
+      "about": "A small, quick model for chat and short writing. Tessera's own default.",
+      "min_memory_gib": 32,
+      "download_gib": 7,
+      "repo": "kindlingai/gemma-4-e4b-exlr8",
+      "revision": "0f1e200dba737d3f2162950ab04614ebce2ab501",
+      "env": {
+        "ARG_MODEL": "{dir}",
+        "ARG_NAME": "gemma-4-e4b",
+        "ARG_MANIFEST": "bit309"
+      },
+      "memory": {
+        "weights_gib": 5.0,
+        "position_bytes": 16384,
+        "position_bytes_compact": 8192,
+        "work_gib": 3.0,
+        "work_small_gib": 3.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 131072,
+        "most": 131072
+      },
+      "files": [
+        {
+          "path": "chat_template.jinja",
+          "sha256": "0a2c8073c878ab1da004bee933a998606537bbb62016310352c7285c3f01c5b5"
+        },
+        {
+          "path": "config.json",
+          "sha256": "33b10c02df3c2e8536cf323d29d53262aaa2f4d11dbe19bc729373fbe90295d4"
+        },
+        {
+          "path": "dense/exlr8-dense-000.safetensors",
+          "sha256": "4731acfac666879a5361ead69cd3d76bdf57ab1b7e711656629e866df330bd41"
+        },
+        {
+          "path": "dense/exlr8-dense-001.safetensors",
+          "sha256": "e32d71ce6e2d8827b7a6c2afe29a30be95ccbf73b35ea5bc65ff231f751cf702"
+        },
+        {
+          "path": "dense/exlr8-dense-002.safetensors",
+          "sha256": "9bd97a9aaac6050e2d262b15d4862d591c849724344c3a80fa3a07ef8448cfe4"
+        },
+        {
+          "path": "dense/exlr8-dense-003.safetensors",
+          "sha256": "a22bc84776e9e7333d82fe37bbd3d72f029d99369aca22b4980cf29bde45f631"
+        },
+        {
+          "path": "dense/exlr8-dense-004.safetensors",
+          "sha256": "75749314a5b1720ba794ba6931f0dde5938ad5e35b79a8c0639d5634de301a71"
+        },
+        {
+          "path": "dense/exlr8-dense-005.safetensors",
+          "sha256": "05440971a00ff2f983b575b7af8019dd46f60b560632fc11984b628ecbf01445"
+        },
+        {
+          "path": "dense/exlr8-dense-006.safetensors",
+          "sha256": "a430ea0dc3a87e0648b00666bd005f7241441ca812d5f3dd2834dc39f42110d6"
+        },
+        {
+          "path": "dense/exlr8-dense-007.safetensors",
+          "sha256": "8e6de3603c6df0253e8b59aad02dca5c3dcac6d8806bc7fd86c57f3f994784b0"
+        },
+        {
+          "path": "dense/exlr8-dense-008.safetensors",
+          "sha256": "3291d07eef682fa6d24f72c7b060178c526e98b8aa96be23b6a166b1419dcbbf"
+        },
+        {
+          "path": "dense/exlr8-dense-009.safetensors",
+          "sha256": "18297ae633f48de64e36d02b93bbb1afb0bb99c75c80a7cd33574f82da2e9e12"
+        },
+        {
+          "path": "dense/exlr8-dense-010.safetensors",
+          "sha256": "eba184ed84109d51a601aabea94f10e4395b10530f34c4e0aa22f36804428fc3"
+        },
+        {
+          "path": "dense/exlr8-dense-011.safetensors",
+          "sha256": "2f0593583d65467615e0020f95991c8b4c49adc086e075758ca871ef2ad72064"
+        },
+        {
+          "path": "dense/exlr8-dense-012.safetensors",
+          "sha256": "ba9a5ce14668d2d1f859aab7a6a2f016a3ebdf12d90e5e7f001834d1b6820586"
+        },
+        {
+          "path": "dense/exlr8-dense-013.safetensors",
+          "sha256": "a4f27d29671ce98b10de1e01a623c871a6df3becd8ca7b566ba8f7d270a71a51"
+        },
+        {
+          "path": "dense/exlr8-dense-014.safetensors",
+          "sha256": "779bc1f4bb8bd285268420bbb2d5e5ad936ee94d712bd1bbd9941ffe50f92459"
+        },
+        {
+          "path": "dense/exlr8-dense-015.safetensors",
+          "sha256": "68d2ab288f1207e9e4e216cf100981960a9a8481d1812673b3c8dd2cb309d617"
+        },
+        {
+          "path": "dense/exlr8-dense-016.safetensors",
+          "sha256": "5abe3cf8bdda04c5a31cc37fbcb20fd1650ecfc44e8e6477c861975cad674634"
+        },
+        {
+          "path": "dense/exlr8-dense-017.safetensors",
+          "sha256": "93b0cca9286a9175ceb78abcf771ee3b85d4e3e7ccfb8e6c6d0d39d8b5b50e63"
+        },
+        {
+          "path": "dense/exlr8-dense-018.safetensors",
+          "sha256": "1159b835f7979154391f50d551916ad6dcc747c440f6f390a1ad058725c87aa0"
+        },
+        {
+          "path": "dense/exlr8-dense-019.safetensors",
+          "sha256": "66ecd49fa369ac0a26db54344e59d3c9f9c4f644518ffb97564ae6f846f4cf94"
+        },
+        {
+          "path": "dense/exlr8-dense-020.safetensors",
+          "sha256": "5f9bfccbf2df53ad37d3ea05794dd37c934e08009fc4376d6cd379c7b63ccecb"
+        },
+        {
+          "path": "dense/exlr8-dense-021.safetensors",
+          "sha256": "c3c12e436b999a4fb8e75d9dea21c694a45e1809cf68cd12b96aafa40f214ad8"
+        },
+        {
+          "path": "dense/exlr8-dense-022.safetensors",
+          "sha256": "93022dc8a493af0db43f70080d06d3814340f74fa80a306df7633340fafb4e02"
+        },
+        {
+          "path": "dense/exlr8-dense-023.safetensors",
+          "sha256": "d79922ec1d45d7476ea8dc3a9e7ba0e5de9d6d4f22116f56d71c9bf7ae244d4d"
+        },
+        {
+          "path": "dense/exlr8-dense-024.safetensors",
+          "sha256": "a9787c4353dfabae792e660e8c12f34f964b28575871aa8269b8d17d5a220aa5"
+        },
+        {
+          "path": "dense/exlr8-dense-025.safetensors",
+          "sha256": "b87aa9012d4822341fca69be93202f2ba2545f457f6aba5a3d19a2fb4ad8624f"
+        },
+        {
+          "path": "dense/exlr8-dense-026.safetensors",
+          "sha256": "711ba8cfaaa5f4df9e61c27a07e524f370208ae5de26b711ea73242b2548991a"
+        },
+        {
+          "path": "dense/exlr8-dense-027.safetensors",
+          "sha256": "61c399cc1abc595433496080b4fd903f294e1af00944e179abb7fecd741704b5"
+        },
+        {
+          "path": "dense/exlr8-dense-028.safetensors",
+          "sha256": "b8479bef4e1ad12cc38ae1ad8e441a0423f3413f5ad2cfd30d51e21732c38798"
+        },
+        {
+          "path": "dense/exlr8-dense-029.safetensors",
+          "sha256": "09564354bbc3ffc3f3ccd1b6dbd12962c7765e099483886e306e27cd80da4877"
+        },
+        {
+          "path": "dense/exlr8-dense-030.safetensors",
+          "sha256": "8935fd5af6bc18c47d94cd4b21115a6bd301e38facedfcdb37f2a0834a369f57"
+        },
+        {
+          "path": "dense/exlr8-dense-031.safetensors",
+          "sha256": "718db5388896aed6bbcbb8371bc8608ea026f73f0e7ca831286466a676468650"
+        },
+        {
+          "path": "dense/exlr8-dense-032.safetensors",
+          "sha256": "3bf41444d192efe846a6c1fc435caf49984e0c09396cf71bc809b8fed843f747"
+        },
+        {
+          "path": "dense/exlr8-dense-033.safetensors",
+          "sha256": "58dea64d28e45a49dfa214f12cc6f0e835274319a74dd259f343933872bf42ac"
+        },
+        {
+          "path": "dense/exlr8-dense-034.safetensors",
+          "sha256": "c92effe301f4b3e28a0c212f308428578c34dc99564163b6a8637e533e5db826"
+        },
+        {
+          "path": "dense/exlr8-dense-035.safetensors",
+          "sha256": "3d2c6c731e4dbafa1738aca00313c15ef1fcecae3c250fa2ee94a2a1fbbc9ffb"
+        },
+        {
+          "path": "dense/exlr8-dense-036.safetensors",
+          "sha256": "cdbc2a49200a70653c6dba43a2667464a77045cc996b6fe9746d12f2264b1a15"
+        },
+        {
+          "path": "dense/exlr8-dense-037.safetensors",
+          "sha256": "c654c161e8a25e016a69c7cdf9b44de3a6da5fa64c049f3ff9fc9a408e0a29a5"
+        },
+        {
+          "path": "dense/exlr8-dense-038.safetensors",
+          "sha256": "9a2d822b6a155c8740bf0d9acb023b626cbe15e7da0758d2a79bc9a49fcd430e"
+        },
+        {
+          "path": "dense/exlr8-dense-039.safetensors",
+          "sha256": "0bac66fdf88f6c3f9d66d40bdee8b2fa92cc5f0b08dc0b29040a6ef76f191f4a"
+        },
+        {
+          "path": "dense/exlr8-dense-040.safetensors",
+          "sha256": "0f207f3c5eefe4b1cd13fbb66a77c58250173c5d7cd5ce717601452dbc4da714"
+        },
+        {
+          "path": "dense/exlr8-dense-041.safetensors",
+          "sha256": "6ba7c00d2c7fef359eca10402a4fd27bb230a09ef1645d39e1a88e99337788c5"
+        },
+        {
+          "path": "dense/exlr8-extra-audio.safetensors",
+          "sha256": "35825293e3532c24e7af64666b265a96be30ecefa6ef12467c037ef21206708e"
+        },
+        {
+          "path": "dense/exlr8-extra-ple.safetensors",
+          "sha256": "84831f8e70c6b1ec91d603be3550ae03d4aebbaecba49362a812f59be4663a8b"
+        },
+        {
+          "path": "dense/exlr8-extra-vision.safetensors",
+          "sha256": "2953fa6771ff2d88af5332dd8cc2d9caf84f28c78234fbc4c7d09c21c0cfcaf0"
+        },
+        {
+          "path": "dense/exlr8-vocab.safetensors",
+          "sha256": "07887a14e4dba13cedbe7d147bf3830bbb939cdabb2445e7b1ef2bcad6b437c6"
+        },
+        {
+          "path": "generation_config.json",
+          "sha256": "d4226bbe3117d2d253ba4609720ba82c6c4ce4627a9a6ae05387c78983ac03de"
+        },
+        {
+          "path": "manifests/exlr8-manifest-bit217.json",
+          "sha256": "de3625da248f90a71a8a90206dbfa3a3193174cc00a05bf78c2381bfc64c9a6d"
+        },
+        {
+          "path": "manifests/exlr8-manifest-bit245.json",
+          "sha256": "e154e98311f26b49bff916dc4c91ac10d19068cfd3dd11f46c7b272917c562fb"
+        },
+        {
+          "path": "manifests/exlr8-manifest-bit309.json",
+          "sha256": "cc732a56318a894bd2f27ac78f301c51c3e20be67c94a395447f4a6b9dd9ae63"
+        },
+        {
+          "path": "processor_config.json",
+          "sha256": "32bdf45d2ad4cc29a0822ddd157a182de76644f0419a6228d151495256e9813c"
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "91d9cf86906f78e197021fda88214d448e5c120665d0243a8e776e046986c6bc"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "9f4fec4b1dc6ecddf8f4a92e9caea5971c0e67d81309f3f9066a2bee8c362633"
+        }
+      ]
+    },
+    {
+      "id": "qwen3-0.6b-tessera",
+      "name": "Qwen3 0.6B",
+      "about": "Tiny. Good for seeing whether Tessera works on this machine, not for real work.",
+      "min_memory_gib": 32,
+      "download_gib": 2,
+      "repo": "Qwen/Qwen3-0.6B",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "env": {
+        "ARG_MODEL": "{dir}",
+        "ARG_NAME": "qwen3-0.6b"
+      },
+      "memory": {
+        "weights_gib": 1.5,
+        "position_bytes": 114688,
+        "position_bytes_compact": 57344,
+        "work_gib": 1.0,
+        "work_small_gib": 1.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 40960,
+        "most": 40960
+      },
+      "files": [
+        {
+          "path": "config.json",
+          "sha256": "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd"
+        },
+        {
+          "path": "generation_config.json",
+          "sha256": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2"
+        },
+        {
+          "path": "merges.txt",
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"
+        },
+        {
+          "path": "model.safetensors",
+          "sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b"
+        },
+        {
+          "path": "tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+        },
+        {
+          "path": "tokenizer_config.json",
+          "sha256": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101"
+        },
+        {
+          "path": "vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+        }
+      ]
+    }
+  ]
+}

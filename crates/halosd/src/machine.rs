@@ -858,7 +858,16 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system/updates",
         );
     }
-    for (id, name) in app.newer.news() {
+    for (id, name, why) in crate::newer::taken_back(app) {
+        add(
+            format!("model-failed-{id}"),
+            "warning",
+            format!("The newer {name} didn't start, so halOS went back"),
+            format!("The version before is running again. {why}"),
+            "/models/installed",
+        );
+    }
+    for (id, name) in crate::newer::news(app) {
         add(
             format!("model-{id}"),
             "info",

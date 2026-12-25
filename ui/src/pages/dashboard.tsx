@@ -16,9 +16,9 @@ export function Dashboard() {
   return (
     <div class="dash">
       {e && (e.model ? <Status e={e} /> : <NextStep e={e} />)}
-      <section class="pn c"><h2>Needs your attention</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
+      <section class="pn c"><h2>Alerts</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
         <section class="pn c">
-          <h2>Connect an app</h2>
+          <h2>Apps</h2>
           <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and an API key.</p>
           <CopyLine text={location.origin + '/v1'} />
           {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
@@ -92,7 +92,7 @@ function Status({ e }: { e: EngineSummary }) {
         {e.state === 'failed' && <a class="b" href={'#/engines/' + e.id + '/log'}>See the log</a>}
       </div>
       {data && data.estimate.segments.length > 0 && <>
-        <div class="r"><h3>Memory for this model</h3><Fit est={data.estimate} /></div>
+        <div class="r"><h3>Memory</h3><Fit est={data.estimate} /></div>
         <MemoryMap est={data.estimate} height={64} legend="big" />
         <Own />
       </>}
@@ -109,7 +109,7 @@ function NextStep({ e }: { e: EngineSummary }) {
   const best = models.data?.recommended.find((m) => m.best) ?? models.data?.recommended[0]
   if (job) return (
     <section class="pn c first" data-tour="status">
-      <h2>Your model is on its way</h2>
+      <h2>Download</h2>
       <div class="big">{job.title}</div>
       <Bar part={part(job)} label={job.title} />
       <p class="mut">{job.state === 'paused' ? 'Paused. ' : ''}{bytes(job.done)}{job.total ? ' of ' + bytes(job.total) : ''}. {left(job) || job.message}</p>

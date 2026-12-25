@@ -114,7 +114,8 @@ case "$stage" in
     ok "the settings can be locked" "umount /var/lib/halos/secure && cryptsetup close halos-secure && systemd-cryptenroll --wipe-slot=tpm2 /dev/disk/by-partlabel/halos-secure"
     ok "settings can't be read while locked" "! halos key"
     ok "the web asks for the recovery key" "web /api/session | grep '\"locked\"'"
-    ok "a wrong recovery key is refused" "! tr c b < /tmp/key | halos vault unlock"
+    # With another first letter, whatever it is: one key in sixty has no c at all.
+    ok "a wrong recovery key is refused" "! sed '1{s/^c/b/;t;s/^./c/}' /tmp/key | halos vault unlock"
     ok "the recovery key unlocks" "tr -d - < /tmp/key | halos vault unlock"
     ok "the engine starts again" "halos engine start whoami"
     ok "the web tries another DNS server" "jq '.dns = \"192.0.2.53\"' /tmp/fixed > /tmp/other && web /api/network -X PUT -d @/tmp/other"

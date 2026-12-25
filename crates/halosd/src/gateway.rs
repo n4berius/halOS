@@ -19,7 +19,7 @@ use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, engines, idle, line, pool};
+use crate::{audio, costs, engines, idle, line, pool, report};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -216,7 +216,7 @@ impl Drop for Count {
                 output,
                 requests,
                 cached,
-                worth: 0,
+                ..Default::default()
             },
         );
     }
@@ -627,6 +627,11 @@ async fn send(
             lock(seen).see(part);
         }
     });
+    // Apps are told what the request cost, where the model has a price.
+    let price = sent
+        .who
+        .as_ref()
+        .and_then(|_| costs::known(&sent.app, &sent.model));
     // From here on it counts, also if the client leaves before the engine answers.
     let timed = sent.timed();
     let mut count = sent.who.map(|who| Count {
@@ -678,6 +683,12 @@ async fn send(
         .and_then(|k| k.to_str().ok())
         .is_some_and(|k| k.starts_with("text/event-stream"));
     let mut waiting = (timed && streamed && status.is_success()).then(|| sent.app.clone());
+    let mut report = price
+        .filter(|_| status.is_success())
+        .and_then(|p| report::Report::new(p, answer.headers()));
+    if report.is_some() {
+        headers.remove(header::CONTENT_LENGTH);
+    }
     let parts = Box::pin(answer.bytes_stream().inspect(move |part| {
         if let Ok(b) = part
             && replies(b)
@@ -686,15 +697,28 @@ async fn send(
             app.machine.first_token(asked_at.elapsed().as_secs_f64());
         }
     }));
-    let stream = unfold((parts, count, held), |(mut parts, mut count, held)| async {
-        let part = parts.next().await;
-        match (&part, &mut count) {
-            (Some(Ok(b)), Some(c)) => c.see(b),
-            (None, Some(c)) => c.was = Was::Over,
-            _ => {}
-        }
-        part.map(|p| (p, (parts, count, held)))
-    });
+    let state = (parts, count, report.take(), held, false);
+    let stream = unfold(
+        state,
+        |(mut parts, mut count, mut report, held, over)| async move {
+            if over {
+                return None;
+            }
+            let part = parts.next().await;
+            match (&part, &mut count) {
+                (Some(Ok(b)), Some(c)) => c.see(b),
+                (None, Some(c)) => c.was = Was::Over,
+                _ => {}
+            }
+            let (part, over) = match (part, &mut report) {
+                (Some(Ok(b)), Some(r)) => (Ok(r.feed(b)), false),
+                // What is still held back goes out last.
+                (None, Some(r)) => (Ok(r.end()), true),
+                (part, _) => (part?, false),
+            };
+            Some((part, (parts, count, report, held, over)))
+        },
+    );
     let mut r = Response::new(Body::from_stream(stream));
     *r.status_mut() = status;
     *r.headers_mut() = headers;

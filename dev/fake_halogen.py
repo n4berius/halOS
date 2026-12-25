@@ -102,7 +102,10 @@ def refuse_file(ck, why):
 
 def geometry(ck):
     with open(host(ck), "rb") as f:
-        head = f.read(104)
+        head = f.read(110)
+    if head[104:] == b"BROKEN":  # dev/fake_hf.py's version that doesn't start
+        die(1, "flash_serve: prepare failed: this version needs a newer engine", "halogen: the engine exited after 1s without listening.")
+    head = head[:104]
     if head[:4] == b"GGUF":
         return "flash_next", "gguf"
     if head[:4] != b"HGN1":

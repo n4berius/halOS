@@ -38,7 +38,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
-- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, and [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files.
+- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files, and, as an experiment, [Tessera](https://github.com/kindlingai/tessera).
 - Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.
 

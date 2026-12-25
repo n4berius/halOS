@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks'
 import { del, post, put, type Key, type User } from '../api'
 import { ago, date, duration, tokens } from '../format'
+import { Cost } from '../money'
 import { ask, isAdmin } from '../store'
 import { Chip, Copy, Dialog, Field, Form } from '../ui'
 import { LimitFields, LimitUse, fromForm, toForm } from './limits'
@@ -78,7 +79,7 @@ export function KeyTable({ keys, kind, changed }: { keys: Key[]; kind: Key['kind
     <><div class="tw"><table class="t cards">
       <thead><tr><th scope="col">Name</th>{owners && <th scope="col">Owner</th>}{service && <th scope="col">Can use</th>}<th scope="col">{service ? 'Token' : 'Key'}</th><th scope="col">Tokens this month</th><th scope="col">Limit</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
       <tbody>{keys.map((k) => (
-        <tr key={k.id}><th scope="row">{k.name}</th>{owners && <td data-l="Owner">{k.owner}</td>}{service && <td data-l="Can use">{SCOPES[k.scope]}</td>}<td data-l={service ? 'Token' : 'Key'}><span class="mono">{k.hint}</span></td><td data-l="Tokens this month">{tokens(k.tokens_month)}</td><td data-l="Limit"><LimitUse limit={k.limit} /></td><td data-l="Last used">{ago(k.last_used)}</td><td data-l="Expires"><Expires at={k.expires} /></td>
+        <tr key={k.id}><th scope="row">{k.name}</th>{owners && <td data-l="Owner">{k.owner}</td>}{service && <td data-l="Can use">{SCOPES[k.scope]}</td>}<td data-l={service ? 'Token' : 'Key'}><span class="mono">{k.hint}</span></td><td data-l="Tokens this month">{tokens(k.tokens_month)}<Cost micro={k.cost_month} /></td><td data-l="Limit"><LimitUse limit={k.limit} /></td><td data-l="Last used">{ago(k.last_used)}</td><td data-l="Expires"><Expires at={k.expires} /></td>
           <td><div class="r nw">{isAdmin() && k.scope !== 'metrics' && <button type="button" class="b" aria-label={'Limit of ' + k.name} onClick={() => setEdit(k)}>Limit</button>}{!isAdmin() && k.limit_by_admin ? <span class="mut sm">Only an admin can revoke it</span> : <button type="button" class="b d" aria-label={'Revoke ' + k.name} onClick={() => ask({ title: 'Revoke ' + k.name + '?', text: 'Anything that uses it stops working right away. This cannot be undone.', ok: 'Revoke', danger: true, run: async () => { await del('/keys/' + encodeURIComponent(k.id)); changed() } })}>Revoke</button>}</div></td></tr>
       ))}</tbody>
     </table></div>
