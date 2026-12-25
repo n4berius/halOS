@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for the journal: says what it was asked for, with things that must not get out.
+echo "2026-12-25T14:50:00+0000 halos halosd[1]: asked for $*"
+echo "2026-12-25T14:50:01+0000 halos halosd[1]: error: from 192.168.1.77 with key hal_0123456789abcdefghij"

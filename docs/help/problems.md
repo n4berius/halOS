@@ -20,6 +20,12 @@ Type the key you saved. Capitals, spaces and dashes don't matter. See [Backups a
 
 See [Signing in safely](sign-in.md).
 
+## See what went wrong
+
+Open **System**, **Logs**. Pick what you want to look at, such as halOS, the engine or music and sounds. You see warnings and errors. Turn on **Debug** to see every line. Only admins see this page.
+
 ## Report a problem
 
 **Report an issue** in the menu opens a form on GitHub. Everyone can read it, so leave out passwords, keys and names.
+
+**Download report**, under **System**, **Logs**, puts all the logs in one file. halOS takes out keys, passwords, addresses and names. Read it before you post it, because what people typed can still be in it.

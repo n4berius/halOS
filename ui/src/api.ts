@@ -128,6 +128,11 @@ export interface AudioModel {
   state: 'available' | 'downloading' | 'installed'
   terms: string | null // the repository whose terms have to be accepted first
 }
+// GET /api/audio/progress -> AudioProgress   how far the sound on the way is
+export interface AudioProgress {
+  making: { elapsed: number; expected: number; learned: boolean } | null // the signed-in user's own
+  waiting: boolean // somebody else's is being made
+}
 export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
@@ -216,6 +221,8 @@ export interface Drive {
 // PUT  /api/engines/{id}/config    Config -> {restarted}   saves; restarts the engine if it was running
 // POST /api/engines/{id}/use {model}      -> {}            picks an installed model with recommended settings and starts it
 // POST /api/engines/{id}/start | stop | restart -> {}
+// GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], text}  admins; keys taken out
+// GET  /api/logs/report                     -> a text file to pass on: also without addresses and names
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
 export interface Config {
