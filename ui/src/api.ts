@@ -91,6 +91,7 @@ export interface NewTotp {
 export interface Overview {
   engines: EngineSummary[]
   audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
+  sound_engine: SoundEngine
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
@@ -108,6 +109,14 @@ export type EngineState =
   | 'failed' // see message
 /** What a model makes, when that is audio and not text. */
 export type Makes = 'Music' | 'Sound effects'
+// audio.cpp. Not one of `engines`: it can't take the chat model's place, and starts by itself.
+export interface SoundEngine {
+  name: string
+  about: string
+  version: string
+  issues_url: string
+  state: 'no_model' | 'downloading' | 'ready' | 'busy' // busy: a sound is being made
+}
 // GET /api/audio: the models that make audio. They run beside the chat model, in audio.cpp.
 export interface AudioModel {
   id: string // also what apps send as "model" to /v1/audio/speech
@@ -125,6 +134,7 @@ export interface EngineSummary {
   name: string
   description: string
   version: string // image tag, "0.24.1"
+  issues_url: string // the engine project's issues on GitHub, or empty
   /** It can run models that make audio. */
   audio: boolean
   state: EngineState

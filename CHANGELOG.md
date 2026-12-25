@@ -2,6 +2,8 @@
 
 ## 0.1.5
 
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 - Each model has its price per million tokens, in and out, under Reporting, Costs, and beside it in Recommended, On this machine and Find models.
 - The token totals show what they cost in parentheses: on the dashboard, in Reporting, and for each person and key. Tokens from before this version are at today's price.
 - Show money in: pick the currency you see. halOS reads the European Central Bank's exchange rates once a day, and an admin can set the rate of halOS's currency by hand.
