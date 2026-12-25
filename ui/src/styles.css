@@ -182,6 +182,9 @@ input[type="file"].in { padding: 8px; }
 .mark:hover .tip, .mark button:focus-visible + .tip, .mark.open .tip { display: block; }
 .fam > .r { padding: 10px 12px 6px; border-top: 1px solid var(--ln); gap: 10px; }
 .fam .ml { margin-left: 12px; border-left: 3px solid var(--ln); }
+/* A group of panels, on the Engines page. */
+.sh { margin-top: 10px; }
+.sh p { margin-top: 2px; font-size: 14px; }
 @media (max-width: 640px) {
   .mr { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 4px; }
   .mr-do { grid-column: 1 / -1; justify-content: flex-start; }

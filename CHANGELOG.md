@@ -4,6 +4,8 @@
 
 - If an update to a model you added doesn't start, halOS goes back to the version before by itself, starts it, and tells you why under the bell. It doesn't offer that same version again in the alerts.
 - When an engine stops, the page shows the engine's own last words, without podman's notes about its container. The engine's log page leaves them out too.
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 
 ## 0.1.4
 
