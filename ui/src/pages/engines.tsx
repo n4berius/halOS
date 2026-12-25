@@ -21,11 +21,11 @@ export function Engines() {
     <>
       <p class="mut lead">An engine is the program that runs a model. halOS keeps it apart from the rest of the system, so it can be updated or restarted safely.</p>
       <div class="sh"><h2>Chat</h2><p class="mut">One runs at a time. Using a model switches to its engine.</p></div>
-      {overview.engines.map((e) => (
+      {[...overview.engines].sort((a, b) => Number(a.experimental) - Number(b.experimental)).map((e) => (
         <section key={e.id} class="pn c">
           <div class="r">
             <div class="grow">
-              <div class="r"><h3>{e.name}</h3>{e.id === 'halogen' && <Chip kind="in2">Recommended</Chip>}<EngineChip e={e} /></div>
+              <div class="r"><h3>{e.name}</h3>{e.id === 'halogen' && <Chip kind="in2">Recommended</Chip>}{e.experimental && <Chip kind="wa">Experimental</Chip>}<EngineChip e={e} /></div>
               <p class="mut" style={{ marginTop: '4px' }}>{e.description}</p>
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}<Issues name={e.name} url={e.issues_url} /></p>
             </div>

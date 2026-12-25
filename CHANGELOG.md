@@ -3,6 +3,7 @@
 ## 0.1.5
 
 - The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Tessera, as an experimental engine, with Qwen3.8 27B, Gemma 4 E4B and a tiny Qwen3 to try it with. It has not yet run on a Strix Halo machine with halOS.
 - Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 
 ## 0.1.4
