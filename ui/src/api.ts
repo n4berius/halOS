@@ -224,6 +224,19 @@ export interface EngineDetail extends EngineSummary {
   modes: Mode[]
   npu_models: NpuModel[]
   estimate: Estimate
+  setups: Setup[] // ready-made ones for the chosen model
+  shareable: string[] // the setting keys a setup may carry, also a pasted one
+  sizing: string[] // the setting keys that decide memory
+  model_repo: string | null
+  memory_gib: number
+}
+export interface Setup {
+  id: string
+  name: string
+  about: string
+  values: Record<string, string> // by Setting.key
+  source: { kind: 'engine' | 'model' | 'user' | 'halos'; name: string; url: string; note: string }
+  verdict: 'fits' | 'tight' | 'too_big' // on this machine
 }
 export interface Setting {
   key: string // the environment variable, "HALOGEN_CTX"

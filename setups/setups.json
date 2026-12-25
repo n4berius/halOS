@@ -1,0 +1,276 @@
+{
+  "shareable": {
+    "halogen": [
+      "HALOGEN_CTX",
+      "HALOGEN_KV_POOL_POSITIONS",
+      "HALOGEN_KV_SLOTS",
+      "HALOGEN_KV8",
+      "HALOGEN_MAX_TOK",
+      "HALOGEN_PROMPT_CACHE",
+      "HALOGEN_CONC_MODE",
+      "HALOGEN_DRAFTER_DEFAULT",
+      "HALOGEN_ENABLE_THINKING",
+      "HALOGEN_REASONING_EFFORT",
+      "HALOGEN_TEMPERATURE",
+      "HALOGEN_TOP_P",
+      "HALOGEN_MAX_TOKENS_DEFAULT",
+      "HALOGEN_MAX_TOKENS_CAP",
+      "HALOGEN_VISION_TOWER",
+      "HALOGEN_QUEUE_TIMEOUT",
+      "HALOGEN_LOOM_MODE",
+      "HALOGEN_LOOM_SAMPLER"
+    ],
+    "llama": [
+      "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
+      "LLAMA_ARG_CTX_SIZE",
+      "LLAMA_ARG_N_PARALLEL",
+      "LLAMA_ARG_CACHE_TYPE_K",
+      "LLAMA_ARG_SPEC_TYPE",
+      "LLAMA_ARG_SPEC_DRAFT_N_MAX",
+      "LLAMA_ARG_UBATCH",
+      "LLAMA_ARG_REASONING",
+      "LLAMA_ARG_REASONING_EFFORT",
+      "LLAMA_ARG_TEMPERATURE",
+      "LLAMA_ARG_TOP_P",
+      "LLAMA_ARG_N_PREDICT"
+    ]
+  },
+  "setups": [
+    {
+      "id": "flash-three-long",
+      "engine": "halogen",
+      "name": "Three long conversations",
+      "about": "Keeps three full-length conversations ready, or four of about 196,000 tokens.",
+      "settings": {
+        "HALOGEN_KV_POOL_POSITIONS": "786432"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/configuration.md#context-and-memory-one-kv-pool-several-conversations",
+        "note": "They kept three 250,000-token conversations going at once on a 128 GB machine."
+      },
+      "models": [
+        "qwen3.8-flash-next"
+      ]
+    },
+    {
+      "id": "flash-eight",
+      "engine": "halogen",
+      "name": "Eight requests at once",
+      "about": "For several people or agents, each up to about 131,000 tokens. Long prompts are read a little slower.",
+      "settings": {
+        "HALOGEN_KV_SLOTS": "8",
+        "HALOGEN_KV_POOL_POSITIONS": "1048576",
+        "HALOGEN_MAX_TOK": "16384"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/configuration.md#context-and-memory-one-kv-pool-several-conversations"
+      },
+      "models": [
+        "qwen3.8-flash-next"
+      ]
+    },
+    {
+      "id": "flash-million",
+      "engine": "halogen",
+      "name": "Up to a million tokens",
+      "about": "One very long conversation. Past 262,144 tokens answers are a little worse, and reading a million tokens takes about 18 minutes.",
+      "settings": {
+        "HALOGEN_CTX": "1048576",
+        "HALOGEN_KV_POOL_POSITIONS": "1048576",
+        "HALOGEN_MAX_TOK": "16384"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/configuration.md#1m-context-opt-in-and-a-different-configuration",
+        "note": "halOS turns on the stretching this needs (YaRN) by itself."
+      },
+      "models": [
+        "qwen3.8-flash-next"
+      ]
+    },
+    {
+      "id": "flash-less",
+      "engine": "halogen",
+      "name": "Less memory",
+      "about": "One full-length conversation at a time, or four of about 65,000 tokens. Leaves more memory free.",
+      "settings": {
+        "HALOGEN_KV_POOL_POSITIONS": "262144"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/configuration.md#context-and-memory-one-kv-pool-several-conversations"
+      },
+      "models": [
+        "qwen3.8-flash-next"
+      ]
+    },
+    {
+      "id": "flash-coding-user",
+      "engine": "halogen",
+      "name": "One person coding",
+      "about": "Three requests at once, short thinking so a reply isn't used up by it, and longer replies when an app names no limit.",
+      "settings": {
+        "HALOGEN_KV_SLOTS": "3",
+        "HALOGEN_REASONING_EFFORT": "low",
+        "HALOGEN_MAX_TOKENS_DEFAULT": "32768"
+      },
+      "source": {
+        "kind": "user",
+        "name": "offsite.guru",
+        "url": "https://offsite.guru/blog/halogen-strix-halo/",
+        "note": "Used on a 128 GB Ryzen AI Max+ 395 with Halogen 0.12.3, an older version. They also keep conversations over a restart, which you can turn on yourself."
+      },
+      "models": [
+        "qwen3.8-flash-next"
+      ]
+    },
+    {
+      "id": "q35-agents",
+      "engine": "halogen",
+      "name": "32 agents at once",
+      "about": "For many agents side by side, each up to about 32,000 tokens.",
+      "settings": {
+        "HALOGEN_KV_SLOTS": "32",
+        "HALOGEN_KV_POOL_POSITIONS": "1048576"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/qwen4-35b-a3b.md#many-sessions-at-once"
+      },
+      "models": [
+        "qwen4-35b-a3b-ht5",
+        "qwen4-35b-a3b"
+      ]
+    },
+    {
+      "id": "q35-short",
+      "engine": "halogen",
+      "name": "64 short chats",
+      "about": "The most requests at once. Each one gets only about 6,000 tokens, too little for agents.",
+      "settings": {
+        "HALOGEN_KV_SLOTS": "64",
+        "HALOGEN_KV_POOL_POSITIONS": "393216"
+      },
+      "source": {
+        "kind": "engine",
+        "name": "Halogen's documentation",
+        "url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs/performance.md",
+        "note": "They measured about 436 tokens a second in total, with ht4 on Halogen 0.22.0."
+      },
+      "models": [
+        "qwen4-35b-a3b-ht5",
+        "qwen4-35b-a3b"
+      ]
+    },
+    {
+      "id": "q35-one",
+      "engine": "halogen",
+      "name": "One at a time",
+      "about": "One full-length conversation, for one person.",
+      "settings": {
+        "HALOGEN_KV_SLOTS": "1",
+        "HALOGEN_CTX": "262144",
+        "HALOGEN_KV_POOL_POSITIONS": "262144"
+      },
+      "source": {
+        "kind": "model",
+        "name": "Quat3rnion's model card",
+        "url": "https://huggingface.co/Quat3rnion/Qwen4-35B-A3B-abliterated-Halogen",
+        "note": "Their tested start, on Halogen 0.22.3."
+      },
+      "repos": [
+        "Quat3rnion/Qwen4-35B-A3B-abliterated-Halogen"
+      ]
+    },
+    {
+      "id": "q27-long",
+      "engine": "halogen",
+      "name": "One long conversation",
+      "about": "One conversation of up to 262,144 tokens in compact memory, which changes answers slightly. Made for 64 GB machines.",
+      "settings": {
+        "HALOGEN_CTX": "262144",
+        "HALOGEN_KV_POOL_POSITIONS": "262144",
+        "HALOGEN_KV_SLOTS": "1",
+        "HALOGEN_KV8": "on"
+      },
+      "source": {
+        "kind": "halos",
+        "name": "halOS"
+      },
+      "models": [
+        "qwen3.8-27b"
+      ]
+    },
+    {
+      "id": "q27-four",
+      "engine": "halogen",
+      "name": "Four long conversations",
+      "about": "Four conversations of up to 262,144 tokens each, in compact memory. Needs a 128 GB machine.",
+      "settings": {
+        "HALOGEN_CTX": "262144",
+        "HALOGEN_KV_POOL_POSITIONS": "1048576",
+        "HALOGEN_KV_SLOTS": "4",
+        "HALOGEN_KV8": "on"
+      },
+      "source": {
+        "kind": "halos",
+        "name": "halOS"
+      },
+      "models": [
+        "qwen3.8-27b"
+      ]
+    },
+    {
+      "id": "llama-long",
+      "engine": "llama",
+      "name": "One long conversation",
+      "about": "One request at a time, with room for 131,072 tokens.",
+      "settings": {
+        "LLAMA_ARG_KV_UNIFIED_PER_SLOT": "131072",
+        "LLAMA_ARG_CTX_SIZE": "131072",
+        "LLAMA_ARG_N_PARALLEL": "1"
+      },
+      "source": {
+        "kind": "halos",
+        "name": "halOS"
+      },
+      "models": [
+        "nemotron-3.5-super-120b-gguf",
+        "qwen4-35b-a3b-gguf",
+        "qwen3.8-27b-gguf",
+        "gpt-oss-20b-gguf",
+        "gemma-4-e4b-gguf"
+      ]
+    },
+    {
+      "id": "llama-eight",
+      "engine": "llama",
+      "name": "Eight requests at once",
+      "about": "For several people or agents, each up to 32,768 tokens. The helper that guesses ahead is off, as it can slow down many requests at once.",
+      "settings": {
+        "LLAMA_ARG_KV_UNIFIED_PER_SLOT": "32768",
+        "LLAMA_ARG_CTX_SIZE": "262144",
+        "LLAMA_ARG_N_PARALLEL": "8",
+        "LLAMA_ARG_SPEC_TYPE": "none"
+      },
+      "source": {
+        "kind": "halos",
+        "name": "halOS"
+      },
+      "models": [
+        "nemotron-3.5-super-120b-gguf",
+        "qwen4-35b-a3b-gguf",
+        "qwen3.8-27b-gguf",
+        "gpt-oss-20b-gguf",
+        "gemma-4-e4b-gguf"
+      ]
+    }
+  ]
+}

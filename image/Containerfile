@@ -8,6 +8,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY engines engines
+COPY setups setups
 RUN cargo build --release --locked --workspace && \
     mkdir /out && for p in halos halosd; do if [ -e target/release/$p ]; then cp target/release/$p /out/; fi; done && \
     for e in engines/*.json; do /out/halos engine check "$e"; done

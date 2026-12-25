@@ -40,6 +40,7 @@ mod phone;
 mod pool;
 mod recovery;
 mod selftest;
+mod setups;
 mod shares;
 mod sounds;
 mod speed;

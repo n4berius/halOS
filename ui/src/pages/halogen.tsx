@@ -6,6 +6,7 @@ import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch, twins } from './models'
+import { Setups } from './setups'
 import { UpdatesPanel, WhenFields, day, seconds } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
@@ -103,6 +104,7 @@ export function Halogen({ sub }: { sub: string[] }) {
       )}
       <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', npu ? 'GPU and NPU' : 'GPU'], ...(packages ? [['loom', 'Loom'] as [string, string]] : []), ['version', 'Version'], ['log', 'Log and container']]} />
 
+      {tab === 'settings' && <Setups data={data} config={config} known={visible} edit={edit} />}
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
         model={<><ModelRow detail={data} installed={models.data?.installed ?? []} /><Sleep e={data} keeps={config.values.HALOGEN_CACHE_DIR} has={data.settings.some((s) => s.key === 'HALOGEN_CACHE_DIR')} /></>} />}
       {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} changed={() => { reset(); reload() }} />}
