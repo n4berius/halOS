@@ -2,7 +2,30 @@
 
 ## The address
 
-Open `http://halos.local`, or the address the machine's display shows. Under **System**, **Network**, you can give the machine a fixed address. If you can't reach halOS there within two minutes, the old address comes back.
+Open `http://halos.local`, or the address the machine's display shows. Under **System**, **Network**, you can give each network port a fixed address. Leave the router empty for a cable that goes straight to another machine.
+
+## The machine's name
+
+**Change name** under **System**, **Network** renames the machine. `halos.local` then becomes the new name with `.local`, so change it in your bookmarks and apps. The IP address stays the same, and a domain of your own, HTTPS and passkeys keep working.
+
+## Several network ports
+
+Each port is listed with its speed and its MAC address, which your router uses to tell devices apart. **Combine ports** makes two or more work as one:
+
+- **Keep working if one cable fails:** works with any switch or router.
+- **More total speed:** your switch must support link aggregation (LACP, 802.3ad), with it turned on for these ports. One download doesn't get faster: several at once do.
+
+**Take apart** gives each port its own address again.
+
+## If a change cuts you off
+
+halOS tries every change of the network first. Press **Keep** within two minutes, or the old settings come back by themselves. They also come back if the machine restarts first. When a fixed address moves the page, opening it there keeps it.
+
+If you still can't reach halOS, the **Network** menu on the machine's display can reset the network: no combined ports, and every address from your router.
+
+## Lead and worker machines
+
+A new address can cut the link between them. See [lead and worker machines](machines.md).
 
 ## HTTPS
 

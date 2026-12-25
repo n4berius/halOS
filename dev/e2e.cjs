@@ -857,6 +857,15 @@ async function main() {
         await visible(dialog(page).getByText(/didn't take the email/))
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
       })
+      await step('Change the name of the machine, after reading what changes', async () => {
+        await at.tab(page, 'Network').click()
+        await button(panel('Network'), 'Change name').click()
+        await dialog(page).getByLabel('Name', { exact: true }).fill('attic')
+        await visible(dialog(page).getByText('attic.local', { exact: true }))
+        await shot('name')
+        await at.dialogOk(page, 'Change name').click()
+        await visible(panel('Network').getByText(/This machine is called/).filter({ hasText: 'attic' }))
+      })
       await step('Change the address: the page moves there by itself', async () => {
         await at.tab(page, 'Network').click()
         await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()
@@ -868,6 +877,28 @@ async function main() {
         await system()
         await at.tab(page, 'Network').click()
         await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
+      })
+      await step('Combine two ports, go back, combine them again and keep them', async () => {
+        const combine = async () => {
+          await button(panel('Network'), 'Combine ports').click()
+          await dialog(page).getByRole('radio', { name: /More total speed/ }).check()
+          await shot('combine')
+          await at.dialogOk(page, 'Combine').click()
+          await visible(page.getByText('The new settings are in use. Keep them?'))
+        }
+        await combine()
+        await button(panel('Network'), 'Go back').click()
+        await button(panel('Network'), 'Combine ports').waitFor()
+        await combine()
+        await shot('keep')
+        await button(panel('Network'), 'Keep').click()
+        await visible(panel('Network').getByText(/enp1s0 and enp3s0 combined, for more total speed/))
+        await visible(panel('Network').getByText('20 Gbit/s'))
+        await shot('bond')
+        await button(panel('Network'), 'Take apart bond0').click()
+        await at.dialogOk(page, 'Take apart').click()
+        await button(panel('Network'), 'Keep').click()
+        await visible(button(panel('Network'), 'Change enp3s0'))
       })
     }
 

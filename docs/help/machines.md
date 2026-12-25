@@ -10,6 +10,9 @@ This is for advanced use, and off until you turn it on. One halOS, the **lead**,
 
 ## What changes
 
-Users, keys, limits and chats are on the lead. The lead can change a worker's model, update it and restart it. Every prompt and reply passes through the lead, which can cost a little bandwidth. Give each machine a fixed address in your router, so that they stay linked.
+Users, keys, limits and chats are on the lead. The lead can change a worker's model, update it and restart it. Every prompt and reply passes through the lead, which can cost a little bandwidth. Give each machine a fixed address in your router, so that they stay linked. A new name is followed by itself. After a new address:
+
+- **Of the lead:** allow it on each worker's page.
+- **Of a worker:** if the lead no longer finds it, open **Machines** on the lead, choose **Manage** and give the new address.
 
 This has not yet been tried on two real machines.

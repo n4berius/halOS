@@ -175,7 +175,7 @@ ROUTES = {
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
-    DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
+    DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,

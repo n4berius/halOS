@@ -228,39 +228,103 @@ def mail(a, trusted, stranger):
 
 def address(a, base):
     step("A new address is kept once someone opens it, and goes back otherwise")
-    port = lambda: a.api("GET", "/network")["ports"][0]
-    done = lambda: not a.api("GET", "/network")["changing"]
-    n = a.api("GET", "/network")
-    check([(p["name"], p["connected"]) for p in n["ports"]] == [("enp1s0", True), ("enp2s0", False)], f"ports: {n}")
+    look = lambda: a.api("GET", "/network")
+    port = lambda: look()["ports"][0]
+    done = lambda: not look()["changing"]
+    settled = lambda: wait("the end of the change", done, 20)
+    n = look()
+    ports = [(p["name"], p["cable"], p["speed"]) for p in n["ports"]]
+    check(ports == [("enp1s0", True, 10000), ("enp2s0", False, None), ("enp3s0", True, 10000)], f"ports: {n}")
+    check(n["via"] is None or n["via"] == "enp1s0", f"the page comes in on the first port: {n}")
     old = port()
     check(old["automatic"] and old["address"] == "127.0.0.1/8", f"at first the router gives it: {old}")
-    fixed = {"port": "enp1s0", "automatic": False, "address": "127.0.0.2/8", "gateway": "127.0.0.3", "dns": ""}
+    fixed = {"device": "enp1s0", "automatic": False, "address": "127.0.0.2/8", "gateway": "127.0.0.3", "dns": ""}
     a.api("PUT", "/network", {**fixed, "address": "127.0.0.2"}, expect=400)
-    a.api("PUT", "/network", {**fixed, "port": "wlp3s0"}, expect=404)
+    a.api("PUT", "/network", {**fixed, "device": "wlp4s0"}, expect=404)
     code = a.api("PUT", "/network", fixed)["code"]
     a.api("PUT", "/network", fixed, expect=409)
     someone = Client(base)  # not signed in
     someone.api("POST", "/network/keep/" + "0" * 32, expect=404)
-    someone.api("POST", "/network/keep/" + code, expect=409)
+    someone.api("POST", "/network/undo", expect=401)
     wait("the new address", lambda: port()["address"] == "127.0.0.2/8", 10)
-    wait("the old address", done, 20)
+    settled()
     check(port() == old, f"nobody came, so the old one should be back: {port()}")
-    check("no browser" in a.api("GET", "/network")["error"].lower(), "it should say why")
+    check("in time" in look()["error"], "it should say why")
     code = a.api("PUT", "/network", fixed)["code"]
-    wait("the new address", lambda: port()["address"] == "127.0.0.2/8", 10)
+    wait("the change in use", lambda: (look()["pending"] or {}).get("ready"), 10)
     someone.api("POST", "/network/keep/" + code)
-    wait("the end of the change", done, 5)
+    settled()
     time.sleep(1)
-    n = a.api("GET", "/network")
+    n = look()
     check(n["ports"][0]["address"] == "127.0.0.2/8" and not n["ports"][0]["automatic"] and not n["error"], f"it should stay: {n}")
     someone.api("POST", "/network/keep/" + code, expect=404)
     a.api("PUT", "/network", {**fixed, "address": "127.0.0.4/8"})
-    wait("the address before", lambda: done() and port()["address"] == "127.0.0.2/8", 20)
-    a.api("PUT", "/network", {"port": "enp2s0", "automatic": True})
-    wait("the port without a cable", done, 10)
-    check(a.api("GET", "/network")["error"], "a port without a cable can't be used")
-    a.api("PUT", "/network", {"port": "enp1s0", "automatic": True})
-    wait("the router's address", lambda: done() and port()["automatic"], 10)
+    wait("the change in use", lambda: (look()["pending"] or {}).get("ready"), 10)
+    a.api("POST", "/network/undo")
+    settled()
+    check(port()["address"] == "127.0.0.2/8" and not look()["error"], f"going back at once: {look()}")
+    a.api("PUT", "/network", {"device": "enp2s0", "automatic": True})
+    wait("the port without a cable", lambda: done() and look()["error"], 10)
+    a.api("PUT", "/network", {"device": "enp1s0", "automatic": True})
+    wait("the change in use", lambda: (look()["pending"] or {}).get("ready"), 10)
+    someone.api("POST", "/network/keep/" + look()["pending"]["code"])
+    settled()
+    check(port() == old, f"the router gives it again: {port()}")
+
+
+def name(a):
+    step("The machine's name is changed, and a name that can't work is refused")
+    for bad in ["", "my box", "a.local", "-a"]:
+        a.api("PUT", "/network/name", {"name": bad}, expect=400)
+    check(a.api("PUT", "/network/name", {"name": " Attic "}) == {"name": "attic"}, "in small letters")
+    check(a.api("GET", "/network")["hostname"] == "attic", "the network page shows it")
+    check(a.api("GET", "/system")["hostname"] == "attic", "and the system page")
+
+
+def bonds(a):
+    step("Ports are combined and taken apart, and both go back if nobody keeps them")
+    look = lambda: a.api("GET", "/network")
+    settled = lambda: wait("the end of the change", lambda: not look()["changing"], 20)
+    before = look()
+    two = {"ports": ["enp1s0", "enp3s0"], "mode": "speed", "automatic": True}
+
+    def keep(code):
+        wait("the change in use", lambda: (look()["pending"] or {}).get("ready"), 10)
+        a.api("POST", "/network/keep/" + code)
+        settled()
+
+    a.api("POST", "/network/bond", {**two, "ports": ["enp1s0", "enp1s0"]}, expect=400)
+    a.api("POST", "/network/bond", {**two, "ports": ["enp1s0", "eth9"]}, expect=404)
+    a.api("POST", "/network/bond", two)
+    wait("the bond", lambda: look()["bonds"], 10)
+    settled()
+    n = look()
+    check(n["ports"] == before["ports"] and not n["bonds"] and n["error"], f"nobody kept it: {n}")
+
+    keep(a.api("POST", "/network/bond", two)["code"])
+    n = look()
+    [bond] = n["bonds"]
+    check((bond["name"], bond["mode"], bond["ports"], bond["speed"]) == ("bond0", "speed", ["enp1s0", "enp3s0"], 20000), f"bond: {bond}")
+    check(bond["address"] == "127.0.0.1/8" and bond["automatic"], f"the router knows it as the first port: {bond}")
+    check([p["bond"] for p in n["ports"]] == ["bond0", None, "bond0"], f"ports: {n}")
+    check([p["mac"][-2:] for p in n["ports"]] == ["01", "02", "03"] and bond["mac"].endswith("01"), f"each keeps its own hardware address: {n}")
+    a.api("PUT", "/network", {"device": "enp1s0", "automatic": True}, expect=409)
+    a.api("POST", "/network/bond", two, expect=409)
+
+    keep(a.api("PUT", "/network", {"device": "bond0", "automatic": False, "address": "127.0.0.5/8", "gateway": "", "dns": ""})["code"])
+    [bond] = look()["bonds"]
+    check(bond["address"] == "127.0.0.5/8" and bond["mode"] == "speed" and bond["ports"] == two["ports"], f"bond: {bond}")
+
+    a.api("POST", "/network/split", {"bond": "bond9"}, expect=404)
+    a.api("POST", "/network/split", {"bond": "bond0"})
+    wait("the ports on their own", lambda: not look()["bonds"], 10)
+    settled()
+    [bond] = look()["bonds"]
+    check(bond["address"] == "127.0.0.5/8" and bond["ports"] == two["ports"], f"the bond should be back: {bond}")
+    keep(a.api("POST", "/network/split", {"bond": "bond0"})["code"])
+    n = look()
+    check(not n["bonds"] and [p["bond"] for p in n["ports"]] == [None, None, None], f"apart: {n}")
+    check(n["ports"][0]["address"] == "127.0.0.1/8", f"ports: {n}")
 
 
 class Feed(http.server.BaseHTTPRequestHandler):
@@ -440,6 +504,8 @@ def main():
             ways_in(a, run.base, os.path.join(d, "halos"))
             iommu(a)
             address(a, run.base)
+            bonds(a)
+            name(a)
             mail(a, trusted, stranger)
             phone(a)
             webhook(a)

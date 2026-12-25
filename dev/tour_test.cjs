@@ -101,6 +101,8 @@ async function main() {
     await button('Take the tour').focus()
     await page.keyboard.press('Enter')
     await at(1, STEPS[0])
+    // The step takes the focus a moment after it shows, and would take it from the button.
+    await page.waitForFunction(() => document.activeElement?.id === 'tour-title')
     await button('Next').focus()
     await page.keyboard.press('Enter')
     await at(2, STEPS[1])

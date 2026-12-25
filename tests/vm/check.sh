@@ -37,6 +37,28 @@ settled() { # seconds: waits until no change of address is running
   return 1
 }
 export -f settled
+# shellcheck disable=SC2317,SC2329
+kept() { # keeps the change whose answer comes in, once it is in use
+  local code
+  code="$(jq -re .code)" || return 1
+  for _ in $(seq 90); do
+    if web "/api/network/keep/$code" -X POST; then settled 10; return; fi
+    sleep 1
+  done
+  return 1
+}
+export -f kept
+# The two network cards that halOS isn't reached through, as a JSON list.
+# shellcheck disable=SC2317,SC2329
+spare() {
+  web /api/network | jq -c '[.ports[] | select(.address | startswith("10.0.2.") | not) | .name]'
+}
+export -f spare
+# shellcheck disable=SC2317,SC2329
+combine() { # failover or speed
+  web /api/network/bond -d "{\"ports\": $(cat /tmp/spare), \"mode\": \"$1\", \"automatic\": true}"
+}
+export -f combine
 ok "the web service runs" "systemctl is-active halosd"
 ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
@@ -57,9 +79,9 @@ case "$stage" in
     ok "only the TPM has a key" "cryptsetup luksDump --dump-json-metadata /dev/disk/by-partlabel/halos-secure | jq -e '.keyslots | length == 1'"
     ok "Halogen is in the list" "halos engine list | grep '^halogen '"
     ok "Halogen says why it can't start here" "! halos engine start halogen 2> /tmp/why && grep 'no model is chosen' /tmp/why"
-    ok "the web shows the network" "web /api/network | jq -e '.ports[] | select(.connected)' > /tmp/port && jq -e '.automatic and .address != \"\" and .gateway != \"\"' /tmp/port || { cat /tmp/port; false; }"
+    ok "the web shows the network" "web /api/network | jq -e '.ports[] | select(.connected and (.address | startswith(\"10.0.2.\")))' > /tmp/port && jq -e '.automatic and .address != \"\" and .gateway != \"\"' /tmp/port || { cat /tmp/port; false; }"
     # The same address, but fixed, so that this test stays connected.
-    ok "the web sets a fixed address" "jq '{port: .name, automatic: false, address, gateway, dns}' /tmp/port > /tmp/fixed && web /api/network -X PUT -d @/tmp/fixed | jq -re .code > /tmp/code"
+    ok "the web sets a fixed address" "jq '{device: .name, automatic: false, address, gateway, dns}' /tmp/port > /tmp/fixed && web /api/network -X PUT -d @/tmp/fixed | jq -re .code > /tmp/code"
     ok "a visit keeps it" "for _ in \$(seq 40); do web /api/network/keep/\$(cat /tmp/code) -X POST && break; sleep 1; done; settled 10 && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic == false)'"
     # shellcheck disable=SC2317,SC2329
     code() { # the authenticator app's: SECRET in base32
@@ -116,7 +138,23 @@ ok "it has the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name:
 if [ "$stage" = first ]; then
   # Nobody visited since then.
   ok "without a visit the old settings come back" "settled 180 && web /api/network | jq -e '.error != \"\"' && ! nmcli -g ipv4.dns connection show \"halos-\$(jq -r .name /tmp/port)\" | grep 192.0.2.53"
-  ok "the router can give the address again" "web /api/network -X PUT -d \"\$(jq '{port: .name, automatic: true}' /tmp/port)\" && settled 60 && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic)'"
+  ok "the router can give the address again" "web /api/network -X PUT -d \"\$(jq '{device: .name, automatic: true}' /tmp/port)\" | kept && web /api/network | jq -e '.error == \"\" and any(.ports[]; .connected and .automatic)'"
+
+  ok "the web renames the machine" "web /api/network/name -X PUT -d '{\"name\": \"attic\"}' && grep -x attic /etc/hostname && sleep 5 && busctl get-property org.freedesktop.resolve1 /org/freedesktop/resolve1 org.freedesktop.resolve1.Manager LLMNRHostname | grep -x 's \"attic\"'"
+  ok "and back" "web /api/network/name -X PUT -d '{\"name\": \"halos\"}' && grep -x halos /etc/hostname && hostname | grep -x halos"
+  ok "there are two more ports" "spare | tee /tmp/spare | jq -e 'length == 2'"
+  ok "the web combines them" "combine failover | kept && web /api/network | jq -e '.bonds[0] | .connected and .mode == \"failover\" and .speed == 10000 and (.ports | length == 2) and .address != \"\"' && grep -c '^Slave Interface' /proc/net/bonding/bond0 | grep -x 2"
+  ok "each port keeps its own hardware address" "web /api/network | jq -e '[.ports[].mac] | length == 3 and length == (unique | length)'"
+  ok "a kept bond is saved" "grep -l type=bond /etc/NetworkManager/system-connections/*"
+  ok "and takes them apart" "web /api/network/split -d '{\"bond\": \"bond0\"}' | kept && web /api/network | jq -e '.bonds == [] and all(.ports[]; .bond == null and .connected)' && ! ip link show bond0"
+  ok "a change that waits goes back when the web service restarts" "combine speed && sleep 15 && ip link show bond0 && systemctl restart halosd && sleep 20 && ! ip link show bond0 && web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' && web /api/network | jq -e '.bonds == [] and all(.ports[]; .connected) and (.error | test(\"restarted\"))'"
+  ok "a switch without LACP is named" "combine speed | kept && sleep 10 && web /api/network | jq -e '.bonds[0] | .mode == \"speed\" and .no_lacp and .connected' || { web /api/network; cat /proc/net/bonding/bond0; false; }"
+  # Left like this for the restart: the bond stays, and taking it apart is forgotten.
+  ok "a change is left waiting" "web /api/network/split -d '{\"bond\": \"bond0\"}' && sleep 10 && ! ip link show bond0"
+fi
+if [ "$stage" = restarted ]; then
+  ok "after a restart the kept bond is there, and the change nobody kept is gone" "web /api/network | jq -e '.changing == false and (.bonds[0] | .connected and .mode == \"speed\" and (.ports | length == 2))'"
+  ok "the display's menu resets the network" "printf '1\\nr\\n\\n' | halos menu | grep 'network is reset' && sleep 15 && web /api/network | jq -e '.bonds == [] and all(.ports[]; .connected and .automatic)'"
 fi
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
@@ -129,6 +167,8 @@ if [ "$failed" = 1 ]; then
   echo "--- journal"
   journalctl -b --no-pager -p warning | grep -v CPUID | tail -n 60
   journalctl -b --no-pager -u 'halos*' | tail -n 40
+  nmcli -f NAME,UUID,TYPE,DEVICE,FILENAME connection show
+  journalctl -b --no-pager -u NetworkManager | tail -n 40
   journalctl -b --no-pager _UID=970 | tail -n 60
   journalctl -b --no-pager | grep -i 'avc.*denied' | tail -n 20
 fi

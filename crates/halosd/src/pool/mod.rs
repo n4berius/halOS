@@ -480,6 +480,12 @@ fn only_halos_admin(name: &str) -> Answer<()> {
 }
 
 /// `me`: who asks. Only halos_admin, who may start pairing, sees the code.
+/// The machines this one is linked with: a change of its address can matter to them.
+pub fn linked(app: &App) -> Value {
+    let k = kept(app);
+    json!({ "workers": k.workers.len(), "lead": k.lead.map(|l| l.name) })
+}
+
 fn show(app: &App, me: &str) -> Value {
     let k = kept(app);
     let seen = lock(&app.pool.seen);

@@ -151,7 +151,12 @@ ssh_again() { # name of the serial log
 }
 check() { # stage
   echo "=== $1"
-  vm "$1"
+  # Two more network cards, each on a network of its own, to combine. With a speed, as real ones
+  # have: without one, Linux can't group them for LACP.
+  vm "$1" -netdev user,id=second,net=10.0.3.0/24,restrict=on \
+    -device virtio-net-pci,netdev=second,speed=10000,duplex=full \
+    -netdev user,id=third,net=10.0.4.0/24,restrict=on \
+    -device virtio-net-pci,netdev=third,speed=10000,duplex=full
   signed_in "$1"
   shot "$1"
   send "$here/check.sh" "$out/whoami.json" \

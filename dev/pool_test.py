@@ -205,6 +205,10 @@ def main():
         found = wait("the worker", lambda: (x := lead.api("GET", "/pool")["workers"][0])["online"] and x, 60)
         check(found["name"] == socket.gethostname() and "an-old-name" not in found["address"], f"{found}")
 
+        step("A worker renamed on its own page keeps its link, and the lead learns the name")
+        worker.api("PUT", "/network/name", {"name": "attic"})
+        wait("the new name", lambda: (x := lead.api("GET", "/pool")["workers"][0])["name"] == "attic" and x["online"], 60)
+
         step("It leaves, with its password")
         worker.api("POST", "/pool/leave", {"password": "not this one"}, expect=(400, 401, 403))
         worker.api("POST", "/pool/leave", {"password": PASSWORD})

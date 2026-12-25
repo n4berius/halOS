@@ -29,7 +29,7 @@ export function MachinesPage() {
             <div class="fill">
               <b>{w.name}</b> <span class="mut sm">{w.address}</span>
               <div>{w.model ? w.model + ' · ' + engine(w.engine) : 'No model yet'}</div>
-              <div class="mut sm">{!w.online ? 'Its model is not available until it is back' : [w.requests ? w.requests + ' requests now' : 'idle', w.watts != null && Math.round(w.watts) + ' W', 'halOS ' + w.version].filter(Boolean).join(' · ')}</div>
+              <div class="mut sm">{!w.online ? 'Its model is not available until it is back. If this machine has a new address, allow it on that worker’s page. If the worker has one, give it under Manage.' : [w.requests ? w.requests + ' requests now' : 'idle', w.watts != null && Math.round(w.watts) + ' W', 'halOS ' + w.version].filter(Boolean).join(' · ')}</div>
             </div>
             {!w.online ? <Chip kind="er">No answer</Chip> : w.needs_update ? <Chip kind="wa">Needs an update</Chip> : <Chip kind={w.state === 'running' ? 'ok' : ''}>{STATES[w.state] ?? w.state}</Chip>}
             <button type="button" class="b" aria-label={'Manage ' + w.name} onClick={() => setOpen(w.id)}>Manage</button>
