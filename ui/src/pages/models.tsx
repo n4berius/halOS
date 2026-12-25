@@ -196,7 +196,7 @@ function UpdateModel({ m, free, close }: { m: InstalledModel; free: number; clos
   const { overview } = useStore()
   const [at, setAt] = useState<string | null>(null)
   const runs = m.in_use && ['running', 'starting'].includes(theEngine(overview)?.state ?? '')
-  const { download, changes } = m.update!
+  const { download, changes, failed } = m.update!
   const run = async () => {
     await post(`/models/${encodeURIComponent(m.id)}/update`, runs && at ? { at: seconds(at) } : {})
     close()
@@ -206,6 +206,7 @@ function UpdateModel({ m, free, close }: { m: InstalledModel; free: number; clos
   return (
     <Dialog title={'Update ' + m.name} close={close}>
       <p class="mut">Its maker published a newer version. {download ? `${bytes(download)} to download. ` : ''}You can keep using the one you have until the new one is complete, and go back to it afterwards. {web(changes) && <a href={web(changes)} target="_blank" rel="noreferrer">See the changes</a>}</p>
+      {failed && <p class="note wa">This version didn’t start on this machine, so halOS went back to the one before. It will likely fail again until the engine or the model changes. {failed}</p>}
       {download > free ? <><p class="note wa">There is not enough room on the drive. {bytes(free)} is free. Delete a model you no longer use first.</p><div class="r"><button type="button" class="b" onClick={close}>Close</button></div></> : (
         <Form ok={!runs ? 'Download' : at ? 'Download and restart later' : 'Download and restart'} busy="Starting" run={run} onCancel={close}>
           {runs && <><p>The engine restarts to use it, so replies being written then stop.</p><WhenFields now="Restart as soon as it is downloaded" at={at} set={setAt} /></>}

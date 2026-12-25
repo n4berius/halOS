@@ -403,6 +403,7 @@ async fn main() -> Result<()> {
     std::thread::spawn(move || network::at_start(&start));
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
+        newer::revert_failed(a);
         updates::due(a);
         // Unlocked at the display since the last look: go on with the downloads.
         static OPEN: AtomicBool = AtomicBool::new(true);

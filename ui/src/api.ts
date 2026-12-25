@@ -431,7 +431,7 @@ export interface InstalledModel {
   kind: 'main' | 'npu'
   format: 'native' | 'loom'
   tags: string[]
-  update: { download: number; changes: string } | null // a newer version: bytes to fetch, and a page with what changed
+  update: { download: number; changes: string; failed?: string | null } | null // a newer version: bytes to fetch, a page with what changed, and why it didn't start here if halOS took it back
   updating: boolean
   previous: number | null // bytes that deleting the version before the update would free
   refusals_removed: boolean

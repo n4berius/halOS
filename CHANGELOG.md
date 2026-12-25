@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.5
+
+- If an update to a model you added doesn't start, halOS goes back to the version before by itself, starts it, and tells you why under the bell. It doesn't offer that same version again in the alerts.
+- When an engine stops, the page shows the engine's own last words, without podman's notes about its container. The engine's log page leaves them out too.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.
