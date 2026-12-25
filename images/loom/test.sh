@@ -7,16 +7,18 @@ image="$1"
 work="$(mktemp -d)"
 name=halos-loom-test
 trap 'docker rm -f $name > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
-base=https://raw.githubusercontent.com/ROCm/hrx-system/v0.3.0/loom/docs/examples/serving/model-publication/model/tiny-text
-
-# The model's maker fetches it, so halOS needn't know its files. Everything is pinned to the tag.
-# FETCH_ARGS is for a machine behind a proxy.
-# shellcheck disable=SC2086
-docker run --rm ${FETCH_ARGS:-} --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:/out" "$image" loom-fetch "$base/model.json" --materialize=copy --output=/out/tiny > /dev/null
+# From a checkout: GitHub often answers its machines' single downloads with "too busy".
+example=loom/docs/examples/serving/model-publication
+git clone -q --depth=1 --filter=blob:none --sparse --branch=v0.3.0 https://github.com/ROCm/hrx-system "$work/hrx"
+git -C "$work/hrx" sparse-checkout set "$example"
+mkdir "$work/out"
+docker run --rm --network=none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  -v "$work/hrx/$example:/example:ro" -v "$work/out:/out" "$image" \
+  loom-fetch /example/model/tiny-text/model.json --materialize=copy --output=/out/tiny > /dev/null
 chmod -R a+rX "$work"
 
 docker run -d --name $name --network=none --cap-drop=all --security-opt=no-new-privileges --read-only \
-  -v /root -v /tmp -v "$work/tiny:/models/tiny:ro" \
+  -v /root -v /tmp -v "$work/out/tiny:/models/tiny:ro" \
   -e LOOM_MODEL=/models/tiny -e LOOM_DEVICE=task -e LOOM_SESSIONS=2 "$image" > /dev/null
 
 ask() { # method path [body]
