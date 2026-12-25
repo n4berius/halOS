@@ -182,7 +182,8 @@ ROUTES = {
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
     POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/{action}
+    GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
 

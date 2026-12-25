@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
 
+use crate::pool::link::FromLead;
 use anyhow::{Context, Result};
 use argon2::Argon2;
 use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
@@ -634,6 +635,16 @@ pub struct Admin;
 impl FromRequestParts<Shared> for Someone {
     type Rejection = Fail;
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<Someone> {
+        // A worker's lead: see pool/link.rs, which alone can mark a request so.
+        if parts.extensions.get::<FromLead>().is_some() {
+            return Ok(Someone(Caller {
+                name: "lead".into(),
+                role: Role::Admin,
+                key: None,
+                kind: String::new(),
+                scope: String::new(),
+            }));
+        }
         from_cookie(app, &parts.headers)
             .map(Someone)
             .map_err(|f| match f.0 {
@@ -678,6 +689,8 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
         // Where a passkey works, if anybody has one.
         "passkey_at": factors::passkeys_at(app),
         "version": halos::version(),
+        "works_for": crate::pool::works_for(app),
+        "machines": crate::pool::leads(app),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
     })

@@ -4,6 +4,7 @@
 
 - Takes `halos_admin` through a short tour at the first sign-in: pick a model, start it, chat, then the recovery key, updates, users, HTTPS and backups. It blocks nothing and can be skipped. A machine that was set up before only offers it, once. Take it again under Help or Account.
 - Has help built into the pages, which works without internet. Each page has a Help link.
+- Lead and worker machines, for advanced use and off until you turn it on under System: one halOS leads others, which run their models for it, and apps keep using one address. Pair them with a one-time code. Every prompt and reply passes through the lead, which can cost a little bandwidth. Not yet tried on two real machines.
 - A second engine, llama.cpp 1.2.0, runs GGUF files, which most models on Hugging Face come as. Search under Models, pick a size, and halOS estimates the memory it takes. Five models are recommended, four of them with a small helper model that guesses ahead for faster replies. Halogen stays. One engine runs at a time, and using a model switches to its engine. Not yet tried on real hardware.
 - Asking for more: whoever has used most of a limit can ask, on the page and in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, for this time only.
 - A warning once 80% of a limit is used. Answers to apps tell in `x-halos-limit-used-percent` and `x-halos-limit-resets-at` how far the limit is used.
