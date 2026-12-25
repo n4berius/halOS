@@ -131,6 +131,10 @@ def main():
         wait("the tokens", lambda: counted(lead) == 1, 10)
         worker_total = worker.api("GET", "/usage?range=all")["total"]
         check(not worker_total.get("requests"), f"the worker counted too: {worker_total}")
+        limited = lead.api("POST", "/keys", {"name": "limited", "kind": "user", "limit": {"tokens": 100000, "every": "day"}})["secret"]
+        r = lead.raw("POST", "/v1/chat/completions", {"model": name, "messages": [{"role": "user", "content": "hi"}]}, {"Authorization": "Bearer " + limited})
+        r.read()
+        check(r.status == 200 and r.headers["x-halos-limit-used-percent"] == "0", f"the limit warning through a worker: {r.status} {r.headers}")
 
         step("The worker's own apps are told to use the lead")
         own = worker.api("POST", "/keys", {"name": "app", "kind": "user"})["secret"]

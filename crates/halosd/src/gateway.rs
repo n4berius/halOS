@@ -2,6 +2,7 @@
 //! one of its keys. Answers go through as they come, and their use is counted.
 
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -18,11 +19,13 @@ use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{engines, idle, pool};
+use crate::{engines, idle, line, pool};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
 const TAIL: usize = 32 << 10;
+/// Tells a worker how far ahead a request goes when its model is busy.
+const RANK: &str = "x-halos-rank";
 
 /// Headers that belong to one connection, or that the engine shouldn't see.
 fn is_private(name: &HeaderName) -> bool {
@@ -439,6 +442,20 @@ async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Ans
     then.await
 }
 
+/// Tells apps how much of the limit was used before this request, so that they can warn early.
+fn warn(headers: &mut HeaderMap, part: f64, resets: Option<u64>) {
+    headers.insert("x-halos-limit-used-percent", ((part * 100.0) as u64).into());
+    if let Some(at) = resets {
+        headers.insert("x-halos-limit-resets-at", at.into());
+    }
+}
+
+/// How far the limit of a caller is used, if this request uses of it.
+fn near(app: &App, who: Option<&Caller>, method: &Method) -> Option<(f64, Option<u64>)> {
+    let who = who.filter(|_| method == Method::POST)?;
+    crate::usage::nearest(app, who).ok().flatten()
+}
+
 async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
@@ -450,21 +467,51 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
     let model = answering(&app, to.path());
+    let counts = parts.method == Method::POST;
+    let near = near(&app, who.as_ref(), &parts.method);
+    // The engine takes requests in the order they come, so the ones it has no room for wait here.
+    // Helpers on the NPU have a line of their own.
+    let place = match engines::slots(&app) {
+        Some(room) if counts && model.id != HELPERS => {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            let at = since.map_or(0, |d| d.as_millis() as u64);
+            // On a worker nobody is known here: the lead says how far ahead its caller goes.
+            let rank = match &who {
+                Some(who) => crate::usage::rank(&app, who),
+                None => lead_rank(&parts.headers),
+            };
+            let Some(place) = line::enter(&app, room, rank, at).await else {
+                let f = Fail(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "The model has been busy for an hour. Try again later.".into(),
+                );
+                return Ok(too_many(&f));
+            };
+            Some(place)
+        }
+        _ => None,
+    };
     let mut headers = passed_on(&parts.headers);
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
-    let request = app.http.request(parts.method.clone(), to).headers(headers);
-    let counted = who.filter(|_| parts.method == Method::POST);
+    let request = app.http.request(parts.method, to).headers(headers);
     let sent = Sent {
         app,
-        who: counted,
+        who: who.filter(|_| counts),
         model,
         name: e.name.clone(),
         json: is_json(&parts.headers),
         far: false,
+        near,
     };
-    send(sent, request, body, held).await
+    send(sent, request, body, (held, place)).await
+}
+
+/// How far ahead the lead's caller goes, as the lead said.
+fn lead_rank(headers: &HeaderMap) -> u64 {
+    let said = headers.get(RANK).and_then(|v| v.to_str().ok());
+    said.and_then(|v| v.parse().ok()).unwrap_or(0).min(100)
 }
 
 /// Passed on to a worker, which answers it as its own.
@@ -474,10 +521,13 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
     let to = format!("{}{path}", far.base);
     // The same care as for this machine: nothing outside the model API.
     engine_address(1, path)?;
+    let near = near(&app, Some(&who), &parts.method);
+    let mut headers = passed_on(&parts.headers);
+    headers.insert(RANK, crate::usage::rank(&app, &who).into());
     let request = far
         .client
         .request(parts.method.clone(), to)
-        .headers(passed_on(&parts.headers));
+        .headers(headers);
     let sent = Sent {
         app,
         who: Some(who),
@@ -485,13 +535,14 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         name: far.name,
         json: true,
         far: true,
+        near,
     };
     let held = Held {
         _turn: Some(turn),
         _inside: None,
         _going: Some(far.going),
     };
-    send(sent, request, body, held).await
+    send(sent, request, body, (held, None)).await
 }
 
 struct Sent {
@@ -504,13 +555,15 @@ struct Sent {
     json: bool,
     /// Answered by another machine.
     far: bool,
+    /// How far the caller's limit is used.
+    near: Option<(f64, Option<u64>)>,
 }
 
 async fn send(
     sent: Sent,
     request: reqwest::RequestBuilder,
     body: Body,
-    held: Held,
+    held: (Held, Option<line::Place>),
 ) -> Answer<Response> {
     let asked = sent.json.then(|| Arc::new(Mutex::new(Prompt::default())));
     let seen = asked.clone();
@@ -579,6 +632,9 @@ async fn send(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
+    if let Some((part, resets)) = sent.near {
+        warn(r.headers_mut(), part, resets);
+    }
     // For a proxy in front of halOS: don't hold the stream back.
     r.headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
