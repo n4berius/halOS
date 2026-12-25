@@ -129,7 +129,7 @@ export interface EngineSummary {
   active: boolean // set to run; only one engine is at a time
   message: string // progress or the reason it failed, in plain words; may be empty
   // accepted: an admin has read the warning about removed refusals and takes responsibility
-  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean; makes: Makes | null } | null
+  model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: { by?: string; at: number } | null; makes: Makes | null } | null // by is for admins
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
   context: number | null // the most tokens one conversation can hold; null while nothing runs

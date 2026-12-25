@@ -4,7 +4,7 @@ import { CHARTS, Chart, historyOf } from '../charts'
 import { Progress, StartStop, use, wakeTime } from '../engine'
 import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, Wait, left, part } from '../ui'
+import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { CostPanel } from './costs'
 import { Tally } from './usage'
 
@@ -56,10 +56,10 @@ function Status({ e }: { e: EngineSummary }) {
     <section class="pn c first" data-tour="status">
       <div class="r"><h2>{e.name}</h2><span class="mut">Version {e.version}</span><EngineChip e={e} /></div>
       <div>
-        <div class="big">{e.model?.name}</div>
+        <div class="big named">{e.model?.accepted && <RemovedMark accepted={e.model.accepted} />}<span>{e.model?.name}</span></div>
         <p class="mut" style={{ marginTop: '6px' }}>{e.state === 'running' ? 'Ready to answer.' + (e.since ? ' Running for ' + duration(Date.now() / 1000 - e.since) + '.' : '') : e.state === 'asleep' ? `Asleep${e.since ? ' for ' + duration(Date.now() / 1000 - e.since) : ''}, so its memory is free. The next message or request wakes it, which takes ${wakeTime(e)}.` : e.state === 'stopped' ? 'Start it to chat or connect apps.' : ''}</p>
       </div>
-      {e.model?.refusals_removed && <RemovedBanner />}
+      {e.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       <Progress e={e} />
       <div class="r">
         {(e.state === 'running' || e.state === 'asleep') && <a class="b p" href="#/chat">Open chat</a>}

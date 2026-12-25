@@ -1,13 +1,13 @@
 import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
-import { bytes, date, gib, num, plain, web } from '../format'
+import { bytes, gib, num, plain, web } from '../format'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
 import { Terms } from './sounds'
 import { WhenFields, seconds } from './updates'
-import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, Segments, Tabs, Wait, left, part } from '../ui'
+import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
 
 const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -74,13 +74,13 @@ function Recommended({ data }: { data: Models }) {
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/chat/sounds" class="sm">Use it under Chat, Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
+              <div class="r grow"><span class="named">{m.refusals_removed && here?.accepted && <RemovedMark accepted={here.accepted} />}<h2>{m.name}</h2></span>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/chat/sounds" class="sm">Use it under Chat, Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>
                     : <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id }) }}>Download</Btn>}
             </div>
-            {m.refusals_removed && <RemovedBanner />}
+            {m.refusals_removed && !here?.accepted && <RemovedBanner />}
             <p class="mut" style={{ maxWidth: '76ch' }}>{m.text}{twins(m, data.recommended) && <> <span class="mono">{m.repo}</span></>}</p>
             <MemoryMap est={m.estimate} height={22} />
             <div class="r sm" style={{ gap: '6px 28px' }}>
@@ -98,20 +98,6 @@ function Recommended({ data }: { data: Models }) {
       <WantToken />
       <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>
     </>
-  )
-}
-
-/** Stands before the name of a model without refusals. Who accepted that, and when, shows on hover or a tap. */
-function RemovedMark({ accepted }: { accepted: InstalledModel['accepted'] }) {
-  const [open, setOpen] = useState(false)
-  const id = useId()
-  return (
-    <span class={'mark' + (open ? ' open' : '')}>
-      <button type="button" aria-label="Refusals removed" aria-describedby={id} aria-expanded={open} onClick={() => setOpen(!open)} onBlur={() => setOpen(false)} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
-        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2Zm-1 7h2v6h-2V9Zm0 8h2v2h-2v-2Z" /></svg>
-      </button>
-      <span class="tip" role="tooltip" id={id}><b>This model has had its refusals removed.</b> {accepted ? `Accepted by ${accepted.by} on ${date(accepted.at)}.` : 'Not accepted yet.'}</span>
-    </span>
   )
 }
 

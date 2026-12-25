@@ -161,7 +161,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))

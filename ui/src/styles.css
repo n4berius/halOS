@@ -173,6 +173,9 @@ input[type="file"].in { padding: 8px; }
 .tags { gap: 4px 8px; }
 .named { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; }
 .named b { overflow-wrap: anywhere; }
+.big.named { align-items: center; }
+.set .named { align-items: center; }
+.set .named > .in { flex: 1; min-width: 0; }
 .mark { position: relative; display: inline-flex; flex: none; margin-top: 3px; }
 .mark button { display: inline-flex; padding: 3px; margin: -3px; border: 0; background: none; color: var(--er); cursor: help; }
 .mark .tip { display: none; position: absolute; z-index: 5; top: calc(100% + 6px); left: -3px; width: max-content; max-width: min(270px, 70vw); padding: 10px 12px; border: 1px solid var(--er); border-radius: var(--radius-s); background: var(--pn); color: var(--ink); font-size: 14px; line-height: 1.45; box-shadow: 0 6px 20px rgb(0 0 0 / .18); }

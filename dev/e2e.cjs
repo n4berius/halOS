@@ -745,12 +745,18 @@ async function main() {
       await ok.click()
       await visible(at.finished(at.card(page, 'NemoChonk Nano')), 90)
       await page.goto(base + '/#/models/installed')
-      await visible(page.getByText(/^Accepted by halos_admin on/))
+      const mark = page.getByRole('button', { name: 'Refusals removed', exact: true })
+      const tip = page.getByRole('tooltip').filter({ hasText: /Accepted by halos_admin on/ })
+      await visible(mark)
+      check(await page.getByText(WARNING).count() === 0, 'The banner stays after it was accepted')
+      check(await tip.isHidden(), 'The note shows without being asked')
+      await mark.hover()
+      await visible(tip)
       await shot('refusals-installed')
       await button(page, 'Use NemoChonk Nano').click()
       await at.dialogOk(page, 'Switch').click()
       await visible(page.getByText('Ready to answer.', { exact: false }), 90)
-      await visible(page.getByText(WARNING).first())
+      await visible(page.getByRole('button', { name: 'Refusals removed', exact: true }).first())
       await shot('refusals-dashboard')
     })
 
@@ -790,7 +796,14 @@ async function main() {
       check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
       check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
-      if (!MOCK) { await visible(page.getByText(WARNING)); await shot('refusals-chat') }
+      if (!MOCK) {
+        const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
+        await mark.click()
+        const tip = page.getByRole('tooltip').filter({ hasText: /Accepted on/ }).first()
+        await visible(tip)
+        check(!(await tip.innerText()).includes('halos_admin'), 'A user is told who accepted it')
+        await shot('refusals-chat')
+      }
     })
 
     if (!MOCK) await step('Sign out in the middle of a reply: it ends, and the next person doesn\'t get the chat', async () => {

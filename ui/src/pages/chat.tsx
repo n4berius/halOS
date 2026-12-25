@@ -5,7 +5,7 @@ import { Progress, start, use, wakeTime } from '../engine'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, Copy, RemovedBanner, Wait, left, part } from '../ui'
+import { Bar, Btn, Copy, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
@@ -233,11 +233,13 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
     {talk.list.length > 0 && <Btn run={async () => { clear(); setPast(false) }}>New chat</Btn>}
     <button type="button" class="b" aria-pressed={past} onClick={() => setPast(!past)}>{past ? 'Back to chat' : 'Past chats'}</button>
   </>
-  const top = !dock && <div class="r"><span class="mut sm fill">{e?.model?.name}</span>{buttons}</div>
+  const mark = e?.model?.accepted && <RemovedMark accepted={e.model.accepted} />
+  const top = !dock && <div class="r"><span class="mut sm fill named">{mark}<span>{e?.model?.name}</span></span>{buttons}</div>
   const body = past ? <div class="chat">{top}<Past open={() => { follow.current = true; setPast(false) }} /></div> : (
     <div class="chat">
       {top}
-      {e?.model?.refusals_removed && <RemovedBanner />}
+      {dock && mark && <div class="named mut sm">{mark}<span>{e?.model?.name}</span></div>}
+      {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
         {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}

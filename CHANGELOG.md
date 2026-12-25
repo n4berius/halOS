@@ -1,5 +1,11 @@
 # What's new
 
+## 0.1.4
+
+- Models, On this machine, is sorted by what each model does: chat, music and sound effects, NPU helpers, and those no engine can run. Versions of one model stand together under its name, each with its maker and engine, and you can sort by name or size.
+- Music and sound models lead to their page under Chat, instead of offering Use.
+- Once an admin has accepted a model with its refusals removed, a red warning sign before its name takes the place of the banner. Point at it or tap it to see when it was accepted, and, for admins, by whom.
+
 ## 0.1.3
 
 - A second drive can hold more models: add it on the Storage page. If it is taken out or fails, only its models are gone.

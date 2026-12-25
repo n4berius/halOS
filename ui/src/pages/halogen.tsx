@@ -4,7 +4,7 @@ import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, t
 import { Progress, StartStop, restart, use, wakeTime } from '../engine'
 import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
-import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, Tabs, Toggle, Wait, part } from '../ui'
+import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch, twins } from './models'
 import { UpdatesPanel, WhenFields, day, seconds } from './updates'
 
@@ -136,6 +136,8 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
     <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Model in use</h2>
       <div class="set">
         <div><b>Main model</b><p class="mut sm">Switching starts the engine again with the recommended settings for that model. <a href="#/models">Get more models</a></p></div>
+        <div class="named">
+        {detail.model.accepted && <RemovedMark accepted={detail.model.accepted} />}
         <select ref={select} class="in" aria-label="Main model" value={detail.model.id} onChange={(e) => {
           const m = mine.find((x) => x.id === e.currentTarget.value)
           e.currentTarget.value = detail.model!.id
@@ -144,8 +146,9 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
           {!mine.some((m) => m.id === detail.model!.id) && <option value={detail.model.id}>{detail.model.name}</option>}
           {mine.map((m) => <option key={m.id} value={m.id}>{m.name}{twins(m, mine) && ' · ' + m.repo.split('/').pop()}</option>)}
         </select>
+        </div>
       </div>
-      {detail.model.refusals_removed && <div style={{ paddingBottom: '14px' }}><RemovedBanner /></div>}
+      {detail.model.refusals_removed && !detail.model.accepted && <div style={{ paddingBottom: '14px' }}><RemovedBanner /></div>}
     </section>
   )
 }
@@ -328,7 +331,7 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
     <>
       <p class="mut lead">Loom runs models that come as ready-made packages, inside the same engine and with the same address. A package takes the place of the main model while it is in use.</p>
       <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models on this machine</h2>
-        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow">{m.name}{m.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}</b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
+        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<span>{m.name}</span></b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
           : <p class="mut">None yet.</p>}
       </section>
       {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
