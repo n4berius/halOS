@@ -71,6 +71,8 @@ pub struct Web {
     /// The most each person may use.
     pub limits: BTreeMap<String, Saved>,
     pub plans: Plans,
+    /// Who wants more than their limit.
+    pub asks: BTreeMap<String, crate::asks::Asked>,
     pub costs: crate::costs::Settings,
     /// Whose token that is, as Hugging Face said when it was saved.
     pub hf_account: Option<crate::hub::Account>,
@@ -1031,7 +1033,7 @@ pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             json!({ "name": name, "role": role, "main": name == ADMIN, "created": created,
                     "passkeys": f.passkeys(), "totp": f.wants_code(),
                     "last_login": w.last_login(name),
-                    "limit": crate::usage::limit_json(&app, &format!("user:{name}"), w.limits.get(name), &w.plans),
+                    "limit": crate::usage::limit_json(&app, w, &format!("user:{name}"), w.limits.get(name)),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
         let mut all = vec![row(ADMIN, Role::Admin, 0, &main)];
@@ -1187,6 +1189,7 @@ pub async fn remove_user(
         w.forget_logins(&name);
         w.last_login.remove(&name);
         w.limits.remove(&name);
+        w.asks.remove(&format!("user:{name}"));
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
         Ok(())
@@ -1208,7 +1211,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "id": k.id, "name": k.name, "kind": k.kind, "owner": k.owner, "scope": k.scope, "hint": k.hint,
         "created": k.created, "last_used": k.last_used, "expires": k.expires,
         "tokens_month": w.usage(&format!("key:{}", k.id)).tokens,
-        "limit": crate::usage::limit_json(app, &format!("{kind}:{}", k.id), k.limit.as_ref(), &w.plans),
+        "limit": crate::usage::limit_json(app, w, &format!("{kind}:{}", k.id), k.limit.as_ref()),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
     })
 }
@@ -1367,7 +1370,7 @@ pub async fn my_usage(State(app): State<Shared>, Someone(me): Someone) -> Answer
     app.web(|w| {
         let u = w.usage(&format!("user:{}", me.name));
         let limit = w.limits.get(&me.name);
-        let limit = crate::usage::limit_json(&app, &format!("user:{}", me.name), limit, &w.plans);
+        let limit = crate::usage::limit_json(&app, w, &format!("user:{}", me.name), limit);
         Json(json!({ "tokens_month": u.tokens, "requests_month": u.requests, "limit": limit }))
     })
 }

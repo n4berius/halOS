@@ -550,7 +550,8 @@ pub fn sample(app: &App) {
         decode_tps: get("llamacpp:predicted_tokens_seconds"),
         prefill_tps: get("llamacpp:prompt_tokens_seconds"),
         requests: get("llamacpp:requests_processing"),
-        queued: get("llamacpp:requests_deferred"),
+        // Those that halOS holds back wait for the same.
+        queued: get("llamacpp:requests_deferred").map(|n| n + app.line.waiting() as f64),
         pool_used: get("llamacpp:kv_cache_usage_ratio").map(|r| r * 100.0),
         cache_hit: (asked > 0.0 && cached >= 0.0).then(|| (cached / asked * 100.0).min(100.0)),
     };
@@ -773,6 +774,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/system",
         );
     }
+    all.extend(crate::asks::alerts(app));
     let dismissed = app.web(|w| w.dismissed.clone()).unwrap_or_default();
     all.retain(|a| !dismissed.iter().any(|d| a["id"] == d.as_str()));
     all
