@@ -5,6 +5,7 @@
 - A second drive can hold more models: add it on the Storage page. If it is taken out or fails, only its models are gone.
 - Gets the memory limits right on machines whose firmware keeps a large part of the memory for graphics, and warns about that setting.
 - A page in halOS's repository about other Strix Halo machines (docs/hardware.md), with a form to report how halOS runs on yours.
+- Copying a model from a share could stop with "This model isn't on the share any more", although it was there. It happened with folders made by Hugging Face's own tools, when something else on the machine moved a file at that moment.
 
 ## 0.1.2
 

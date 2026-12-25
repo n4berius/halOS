@@ -326,20 +326,30 @@ impl Mounted {
         how.flags = (flags | libc::O_CLOEXEC | more) as u64;
         how.mode = mode;
         how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_MAGICLINKS;
-        // SAFETY: c and how outlive the call, and a descriptor it returns is ours alone.
-        unsafe {
-            let fd = libc::syscall(
-                libc::SYS_openat2,
-                self.root.as_raw_fd(),
-                c.as_ptr(),
-                &how,
-                size_of::<libc::open_how>(),
-            );
-            if fd < 0 {
-                let e = std::io::Error::last_os_error();
+        let mut tries = 0;
+        loop {
+            // SAFETY: c and how outlive the call, and a descriptor it returns is ours alone.
+            let fd = unsafe {
+                libc::syscall(
+                    libc::SYS_openat2,
+                    self.root.as_raw_fd(),
+                    c.as_ptr(),
+                    &how,
+                    size_of::<libc::open_how>(),
+                )
+            };
+            if fd >= 0 {
+                // SAFETY: as above.
+                return Ok(unsafe { File::from_raw_fd(fd as i32) });
+            }
+            let e = std::io::Error::last_os_error();
+            // The kernel can't tell where ".." in a link leads while something is renamed or mounted
+            // anywhere on the machine, and asks to try again.
+            if e.raw_os_error() != Some(libc::EAGAIN) || tries == 1000 {
                 return Err(e).with_context(|| format!("{path} can't be opened"));
             }
-            Ok(File::from_raw_fd(fd as i32))
+            tries += 1;
+            std::thread::sleep(Duration::from_micros(tries.min(100)));
         }
     }
 
@@ -648,5 +658,40 @@ mod tests {
         assert_eq!(fs::read(dir.join("secret")).unwrap(), b"secret");
         std::mem::forget(m);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Hugging Face's own folders are full of links such as ../../blobs/x. While anything on the
+    /// machine is renamed, the kernel can't be sure where ".." leads.
+    #[test]
+    fn a_link_upwards_is_followed_while_files_are_renamed() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("halos-links-{}", std::process::id()));
+        let share = dir.join("share");
+        fs::create_dir_all(share.join("blobs")).unwrap();
+        fs::create_dir_all(share.join("snapshots/0a1b")).unwrap();
+        for n in 0..20 {
+            fs::write(share.join(format!("blobs/{n}")), "x").unwrap();
+            let link = share.join(format!("snapshots/0a1b/{n}"));
+            std::os::unix::fs::symlink(format!("../../blobs/{n}"), link).unwrap();
+        }
+        let m = Mounted::of_folder(&share);
+        let stop = AtomicBool::new(false);
+        let short = std::thread::scope(|s| {
+            s.spawn(|| {
+                let (a, b) = (dir.join("a"), dir.join("b"));
+                fs::write(&a, "").unwrap();
+                while !stop.load(Ordering::Relaxed) {
+                    fs::rename(&a, &b).unwrap();
+                    fs::rename(&b, &a).unwrap();
+                }
+            });
+            let short = (0..500).filter(|_| m.list("snapshots/0a1b").unwrap().len() != 20);
+            let short = short.count();
+            stop.store(true, Ordering::Relaxed);
+            short
+        });
+        std::mem::forget(m);
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(short, 0, "lists of 500 that lacked files");
     }
 }
