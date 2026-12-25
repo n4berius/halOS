@@ -16,4 +16,4 @@ Between versions there can be a patch, with a number such as 0.0.7.1. It brings 
 
 ## Engines and models
 
-Engines update on the same page. Models update under **Models**, **On this machine**.
+Engines update on the same page. Models update under **Models**, **Installed**.

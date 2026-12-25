@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.5
+
+- Models, "On this machine", is now called Installed. Each model folds to one line with tags for its engine and what it can do, and opens for its details, update and delete.
+- With four or more models, search them by name or maker, and filter them by ability, engine, size and state.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.

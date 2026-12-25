@@ -131,7 +131,8 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     reload()
     say(found ? plain(found, 'model') + ' with a newer version' : 'Every model is up to date')
   }
-  const engineName = (m: InstalledModel) => overview?.engines.find((e) => e.id === m.engine)?.name
+  // A tag has room for "Halogen", not for "Halogen Flash Server".
+  const engineName = (m: InstalledModel) => overview?.engines.find((e) => e.id === m.engine)?.name.replace(/( Flash)? Server$/, '')
   const tags: Record<Facet, (m: InstalledModel) => string[]> = {
     can,
     engine: (m) => [engineName(m) ?? 'No engine'],
@@ -212,7 +213,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     </section>
   )
   // A few models can be taken in at a glance, without tools for finding one.
-  const many = data.installed.length > 4
+  const many = data.installed.length > 3
   return (
     <>
       <section class="pn c">
