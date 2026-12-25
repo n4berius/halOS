@@ -93,6 +93,23 @@ pub fn ready(app: &App) -> Vec<Value> {
         .collect()
 }
 
+/// audio.cpp for the Engines page. It isn't one of the engines: it runs beside the one that chats,
+/// and starts by itself.
+pub fn program(app: &App) -> Value {
+    let e = audio::engine();
+    let state = if app.audio.turn.try_lock().is_err() {
+        "busy"
+    } else if !downloaded(app, &e).is_empty() {
+        "ready"
+    } else if e.models.iter().any(|m| app.jobs.downloading(&m.id)) {
+        "downloading"
+    } else {
+        "no_model"
+    };
+    json!({ "name": e.name, "about": e.about, "version": e.version, "state": state,
+        "issues_url": e.issues_url() })
+}
+
 pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
     blocking(move || {
         let e = audio::engine();

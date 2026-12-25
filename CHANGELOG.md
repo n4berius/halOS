@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.5
+
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too.
+- Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
+
 ## 0.1.4
 
 - Models, On this machine, is sorted by what each model does: chat, music and sound effects, NPU helpers, and those no engine can run. Versions of one model stand together under its name, each with its maker and engine, and you can sort by name or size.
