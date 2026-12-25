@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
@@ -20,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse};
 use crate::auth::Admin;
+use crate::engines::Seen;
 use crate::hub::Hub;
 use crate::jobs::{Plan, What, add_model, sizes};
 use crate::models::{hub, in_use, installed};
@@ -32,6 +34,10 @@ const OLD: &str = ".old";
 #[derive(Default)]
 pub struct Newer {
     found: Mutex<BTreeMap<String, Found>>,
+    /// A start of the engine failed, and it hasn't run since.
+    failing: AtomicBool,
+    /// Looks in a row that found it down.
+    down: AtomicU8,
 }
 
 #[derive(Clone)]
@@ -48,26 +54,59 @@ struct Found {
 struct Swap {
     before: Model,
     after: Model,
+    /// Whether the engine has run with the new one. None: swapped by a halOS that didn't note it,
+    /// and then nothing goes back by itself.
+    #[serde(default)]
+    ran: Option<bool>,
+}
+
+/// A newer version that didn't start here, and was taken back.
+#[derive(Serialize, Deserialize)]
+struct Failed {
+    version: String,
+    /// The engine version it didn't start with. Another one may run it.
+    engine: String,
+    engine_id: String,
+    name: String,
+    why: String,
 }
 
 impl Newer {
-    pub fn json(&self, id: &str) -> Value {
-        lock(&self.found).get(id).map_or(
-            Value::Null,
-            |f| json!({ "download": f.download, "changes": f.changes }),
-        )
+    pub fn found(&self, id: &str) -> Option<Model> {
+        lock(&self.found).get(id)?.plan.models.last().cloned()
     }
 
     /// Names of the models with a newer version, for the bell.
-    pub fn news(&self) -> Vec<(String, String)> {
+    fn all(&self) -> Vec<Model> {
         let found = lock(&self.found);
         let last = |f: &Found| f.plan.models.last().cloned();
-        found
-            .values()
-            .filter_map(last)
-            .map(|m| (format!("{}-{}", m.id, &version(&m)[..12]), m.name))
-            .collect()
+        found.values().filter_map(last).collect()
     }
+}
+
+/// What a page shows about the newer version of a model, if there is one.
+pub fn offer(app: &App, id: &str) -> Value {
+    let Some(new) = app.newer.found(id) else {
+        return Value::Null;
+    };
+    let why = failed(app, id)
+        .filter(|f| f.version == version(&new))
+        .map(|f| f.why);
+    lock(&app.newer.found).get(id).map_or(
+        Value::Null,
+        |f| json!({ "download": f.download, "changes": f.changes, "failed": why }),
+    )
+}
+
+/// Models with a newer version to tell about. One that didn't start here is left out until there is
+/// yet another, or another engine version.
+pub fn news(app: &App) -> Vec<(String, String)> {
+    app.newer
+        .all()
+        .into_iter()
+        .filter(|m| !failed(app, &m.id).is_some_and(|f| f.version == version(m)))
+        .map(|m| (format!("{}-{}", m.id, &version(&m)[..12]), m.name))
+        .collect()
 }
 
 /// Changes with any file.
@@ -96,6 +135,22 @@ fn swap_file(app: &App, id: &str) -> PathBuf {
 fn last_swap(app: &App, id: &str) -> Option<Swap> {
     let text = fs::read_to_string(swap_file(app, id)).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+fn write_swap(app: &App, id: &str, swap: &Swap) -> Result<()> {
+    system::write_file(&swap_file(app, id), &serde_json::to_vec(swap)?, 0o600)
+}
+
+fn failed_file(app: &App, id: &str) -> PathBuf {
+    swap_file(app, id).with_extension("failed")
+}
+
+/// The note about a version that didn't start, while the engine is the same.
+fn failed(app: &App, id: &str) -> Option<Failed> {
+    let text = fs::read_to_string(failed_file(app, id)).ok()?;
+    let f: Failed = serde_json::from_str(&text).ok()?;
+    let e = app.engine(&f.engine_id).ok()?;
+    (e.version == f.engine).then_some(f)
 }
 
 fn is_added(app: &App, e: &Engine, id: &str) -> bool {
@@ -329,11 +384,12 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
             let before = e.any_model(&m.id)?.clone();
             let after = m.clone();
             fs::create_dir_all(app.env.secure.join("models/previous"))?;
-            system::write_file(
-                &swap_file(app, &m.id),
-                &serde_json::to_vec(&Swap { before, after })?,
-                0o600,
-            )?;
+            let swap = Swap {
+                before,
+                after,
+                ran: Some(false),
+            };
+            write_swap(app, &m.id, &swap)?;
             fs::create_dir_all(app.env.models.join(OLD))?;
             fs::rename(&dir, &old)?;
         }
@@ -376,6 +432,106 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
     Ok(())
 }
 
+// ---- When the new one doesn't start ----------------------------------------------------------------
+
+/// The model the engine is set to, if an update to it hasn't run yet.
+fn untried(app: &App, e: &Engine) -> Option<(String, Swap)> {
+    let conf = app.config().ok()?;
+    let id = conf.engines.get(&e.id)?.model.clone()?;
+    let swap = last_swap(app, &id).filter(|s| s.ran == Some(false))?;
+    Some((id, swap))
+}
+
+/// Told of each look at the engine's container: what it was before, and what it is now.
+pub fn seen(app: &App, e: &Engine, was: Seen, now: Seen) {
+    // A process that was running all along read the files from before the swap.
+    if was == Seen::Running {
+        if now != Seen::Loading {
+            app.newer.failing.store(false, Ordering::Relaxed);
+        }
+        return;
+    }
+    match now {
+        Seen::Ended => app.newer.failing.store(true, Ordering::Relaxed),
+        Seen::Running => {
+            app.newer.failing.store(false, Ordering::Relaxed);
+            if let Some((id, mut swap)) = untried(app, e) {
+                swap.ran = Some(true);
+                if let Err(e) = write_swap(app, &id, &swap) {
+                    eprintln!("halosd: {id}: {e:#}");
+                }
+                let _ = fs::remove_file(failed_file(app, &id));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An update that the engine can't start with is taken back, and the engine started again. Only a
+/// model the user added can be: an engine's own file says which version it wants. Called every two
+/// seconds.
+pub fn revert_failed(app: &Shared) {
+    let down = app
+        .newer
+        .failing
+        .load(Ordering::Relaxed)
+        .then(|| engines::down_for_good(app))
+        .flatten();
+    let Some(why) = down else {
+        app.newer.down.store(0, Ordering::Relaxed);
+        return;
+    };
+    // Twice in a row, so that a stop that is under way isn't taken for a failure.
+    if app.newer.down.fetch_add(1, Ordering::Relaxed) < 1 {
+        return;
+    }
+    app.newer.failing.store(false, Ordering::Relaxed);
+    if let Err(e) = revert(app, why) {
+        eprintln!("halosd: going back after an update: {e:#}");
+    }
+}
+
+fn revert(app: &Shared, why: String) -> Result<()> {
+    let conf = app.config()?;
+    let e = app.engine(conf.active.as_deref().context("no engine")?)?;
+    let Some((id, swap)) = untried(app, &e) else {
+        return Ok(());
+    };
+    if !is_added(app, &e, &id) || app.jobs.downloading(&id) || !kept(app, &id).exists() {
+        return Ok(());
+    }
+    let note = Failed {
+        version: version(&swap.after),
+        engine: e.version.clone(),
+        engine_id: e.id.clone(),
+        name: swap.after.name.clone(),
+        why,
+    };
+    go_back(app, &e, &id)?;
+    system::write_file(&failed_file(app, &id), &serde_json::to_vec(&note)?, 0o600)?;
+    engines::launch(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
+    // The newer one stays on offer.
+    look_at(app, Some(&id))
+}
+
+/// Updates that were taken back, for the bell: an id, the model's name, and why.
+pub fn taken_back(app: &App) -> Vec<(String, String, String)> {
+    let dir = app.env.secure.join("models/previous");
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter_map(|f| {
+            let path = f.path();
+            let id = path.file_name()?.to_str()?.strip_suffix(".failed")?;
+            let note = failed(app, id)?;
+            Some((
+                format!("{id}-{}", note.version.get(..12)?),
+                note.name,
+                note.why,
+            ))
+        })
+        .collect()
+}
+
 pub fn forget_previous(app: &App, id: &str) -> Result<()> {
     let old = kept(app, id);
     if old.exists() {
@@ -383,6 +539,12 @@ pub fn forget_previous(app: &App, id: &str) -> Result<()> {
     }
     let _ = fs::remove_file(swap_file(app, id));
     Ok(())
+}
+
+/// The model is deleted, and everything about its versions with it.
+pub fn forget_model(app: &App, id: &str) -> Result<()> {
+    let _ = fs::remove_file(failed_file(app, id));
+    forget_previous(app, id)
 }
 
 /// What deleting the version before would free. Files that both versions share stay.

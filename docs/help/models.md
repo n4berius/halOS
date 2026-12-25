@@ -20,7 +20,7 @@ A model marked **Refusals removed** was changed so that it no longer turns reque
 
 ## Models you have
 
-**On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards.
+**On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
 
 ## Copy models to and from another computer
 

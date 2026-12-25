@@ -135,8 +135,32 @@ pub fn container_log(app: &App, name: &str, lines: usize) -> String {
         });
     }
     let service = format!("_SYSTEMD_USER_UNIT={name}.service");
-    run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &n, &service]))
-        .unwrap_or_default()
+    // Podman's notes share the journal with the engine, so look further back than asked.
+    let far = (lines * 3).to_string();
+    let log =
+        run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &far, &service]))
+            .unwrap_or_default();
+    own_words(&log, name, lines)
+}
+
+/// The last lines the engine wrote itself, without what podman says about its container: the events
+/// for it and its volumes, and the names and ids its commands print.
+fn own_words(log: &str, name: &str, lines: usize) -> String {
+    let hex = |w: &str| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let podman = |l: &str| {
+        let mut words = l.split_whitespace();
+        let (first, second, third) = (words.next(), words.next(), words.next());
+        let thing = matches!(
+            first,
+            Some("container" | "volume" | "image" | "network" | "pod")
+        );
+        // Such as "container died 1e62... (image=...)" and "image pull 3533... ghcr.io/...".
+        let event = thing && second.is_some() && third.is_some_and(hex);
+        event || l == name || hex(l)
+    };
+    let mut own: Vec<&str> = log.lines().filter(|l| !podman(l)).collect();
+    own.drain(..own.len().saturating_sub(lines));
+    own.iter().map(|l| format!("{l}\n")).collect()
 }
 
 /// The line of the log that says why it stopped: the last one that isn't a detail of another or
@@ -226,6 +250,7 @@ pub fn watch(app: &App) {
         return;
     };
     let before = lock(&app.engine.live).clone();
+    let was = before.seen.clone();
     let mut seen = is_up(app);
     if seen == Seen::Ended && idle::asleep(app) {
         // halOS stopped it, whatever its container made of that.
@@ -262,6 +287,7 @@ pub fn watch(app: &App) {
     if !keep(app, round, &live) {
         return;
     }
+    crate::newer::seen(app, &e, was, live.seen.clone());
     if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
         // Started without this service, such as for an update at a set time.
         idle::over(app, false);
@@ -274,6 +300,16 @@ pub fn watch(app: &App) {
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
     }
+}
+
+/// Why the engine stays down, when it does and nobody is starting or stopping it right now.
+pub fn down_for_good(app: &App) -> Option<String> {
+    let _turn = app.engine.turn.try_lock().ok()?;
+    if lock(&app.engine.op).is_some() {
+        return None;
+    }
+    let live = lock(&app.engine.live);
+    (live.seen == Seen::Ended).then(|| live.why.clone())
 }
 
 /// Tells by the image which version runs: the newest file, or the one it came with.
@@ -1229,6 +1265,25 @@ pub fn first_look(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_words_are_the_engines_own() {
+        let id = "c".repeat(64);
+        let log = format!(
+            "flash_serve-loom: prepare failed: executable.c:304: UNIMPLEMENTED\n\
+             halogen: the engine exited after 10s without listening.\n\
+             container died {id} (image=ghcr.io/x, name=halos-engine-main)\n\
+             volume remove {id}\n\
+             halos-engine-main\n\
+             volume create {id}\n\
+             image pull {id} ghcr.io/x\n\
+             {id}\n"
+        );
+        let own = own_words(&log, "halos-engine-main", 40);
+        assert_eq!(own.lines().count(), 2, "{own}");
+        assert!(reason(&own).unwrap().contains("prepare failed"));
+        assert_eq!(own_words("a\nb\nc\n", "x", 2), "b\nc\n");
+    }
 
     #[test]
     fn only_admins_read_why_an_engine_failed() {
