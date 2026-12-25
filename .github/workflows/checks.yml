@@ -128,6 +128,9 @@ jobs:
       - name: The tour and the help in a browser
         timeout-minutes: 5
         run: node dev/tour_test.cjs
+      - name: Every page at the width of a phone
+        timeout-minutes: 15
+        run: node dev/phone_test.cjs
       - name: Make keys and approve a version in a browser
         timeout-minutes: 5
         run: node signing/test.cjs

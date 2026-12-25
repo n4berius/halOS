@@ -31,10 +31,12 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 (cd ui && npm ci --ignore-scripts && npm run build && node ../dev/markdown_test.mjs)
 dev/api_test.py --more && dev/settings_test.py && dev/shares_test.py && dev/pool_test.py && dev/https_test.py
-node dev/signin_test.cjs && node dev/e2e.cjs && node dev/tour_test.cjs && node signing/test.cjs
+node dev/signin_test.cjs && node dev/e2e.cjs && node dev/tour_test.cjs && node dev/phone_test.cjs && node signing/test.cjs
 ```
 
 The tests in `dev/` start halOS on stand-ins for the engine, podman and Hugging Face. Run them one at a time, since they use the same engine port. The ones in a browser need [Playwright](https://playwright.dev), and `dev/https_test.py` says at its top how to get Pebble.
+
+A page has to fit a phone. `dev/phone_test.cjs` opens every page and dialog at 360 and 412 pixels, with long names, and fails when something sticks out, lies on top of something else or is squeezed into a narrow column. When you add a page, add it to the list in that file, and give what it shows a long name there. `E2E_SHOTS=DIR` keeps a picture of everything it looked at.
 
 `rust-toolchain.toml` names the Rust that checks the code. It is the one in `RUST_IMAGE` of `versions.env`, which builds the system image. Raise both together.
 
