@@ -138,6 +138,8 @@ export interface EngineSummary {
   description: string
   version: string // image tag, "0.24.1"
   issues_url: string // the engine project's issues on GitHub, or empty
+  /** New and not proven here. */
+  experimental: boolean
   /** It can run models that make audio. */
   audio: boolean
   state: EngineState
