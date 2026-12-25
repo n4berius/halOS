@@ -151,8 +151,11 @@ pub fn beside(file: &std::path::Path) -> std::path::PathBuf {
     name.into()
 }
 
-/// Asks for newer versions of everything.
+/// Asks for newer versions of everything. One at a time: the page's button and the look that
+/// halOS takes by itself would otherwise ask bootc at the same moment.
 pub fn look(app: &Shared) -> Result<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = lock(&ONE);
     let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
     let agent = halos::model::agent();
     let mut failed = None;
