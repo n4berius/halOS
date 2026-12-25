@@ -103,7 +103,7 @@ function scene(name: string) {
   ]
   w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
   Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ preset: 'Standard' }, 2.1e6, 870000) })
-  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null, limit_by_admin: false })
+  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, cost_month: last ? 41000 : 0, limit: null, limit_by_admin: false })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
   if (name !== 'user') { w.asks = ['user:sam']; w.users.find((u) => u.name === 'sam')!.limit!.asked = 'waiting' }
@@ -163,7 +163,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', issues_url: 'https://github.com/peonist-ai/halogen-flash-server/issues', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', experimental: false, issues_url: 'https://github.com/peonist-ai/halogen-flash-server/issues', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -197,7 +197,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
-    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, limit: used(b.limit, 0), limit_by_admin: !!b.limit && admin }
+    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, cost_month: 0, limit: used(b.limit, 0), limit_by_admin: !!b.limit && admin }
     w.keys.push(key)
     return { secret: 'hal_SAMPLEnotarealkey0123456789abcdef', key }
   }
@@ -206,23 +206,25 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
   if (r === 'GET /limits') return { plans: w.plans, model: { name: 'Qwen3.8-Flash-Next', price: { input: 0.2, output: 0.8 }, known: true } }
   if (r === 'POST /usage/ask') { const l = b.key ? w.keys.find((k) => k.id === b.key)!.limit! : w.users.find((u) => u.name === w.user!.name)!.limit!; l.asked = 'waiting'; return {} }
-  if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
+  if (r === 'GET /money') return { default: 'USD', own: null, rates: { USD: 1, EUR: 0.86 }, read: { USD: 1, EUR: 0.86 } }
+  if (r === 'PUT /money') return {}
+  if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, cost_month: 14000, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
   if (r === 'GET /sleep') return { minutes: w.sleep }
   if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }
   if (r === 'GET /usage') {
     const part = { '7d': 0.2, '30d': 0.6 }[q.get('range')!] ?? 1
-    const row = (kind: UsageRow['kind'], id: string, name: string, owner: string, total: number, last: number | null) => ({ kind, id, name, owner, removed: false, input: Math.round(total * 0.88 * part), output: Math.round(total * 0.12 * part), requests: Math.round((total * part) / 4200), last_used: last })
+    const row = (kind: UsageRow['kind'], id: string, name: string, owner: string, total: number, last: number | null) => ({ kind, id, name, owner, removed: false, input: Math.round(total * 0.88 * part), output: Math.round(total * 0.12 * part), input_cost: Math.round(total * 0.88 * part * 0.02), output_cost: Math.round(total * 0.12 * part * 0.15), requests: Math.round((total * part) / 4200), last_used: last })
     const rows = [...w.users.map((u) => row('user', u.name, u.name, '', u.tokens_month * 3, now() - 300)), ...w.keys.map((k) => row(k.kind === 'service' ? 'service' : 'key', k.id, k.name, k.owner, k.tokens_month * 3, k.last_used))]
-    const sum = (f: 'input' | 'output' | 'requests') => rows.filter((x) => x.kind !== 'key').reduce((n, x) => n + x[f], 0)
-    return { since: now() - 40 * 86400, total: { input: sum('input'), output: sum('output'), requests: sum('requests') }, rows }
+    const sum = (f: 'input' | 'output' | 'requests' | 'input_cost' | 'output_cost') => rows.filter((x) => x.kind !== 'key').reduce((n, x) => n + x[f], 0)
+    return { since: now() - 40 * 86400, total: { input: sum('input'), output: sum('output'), requests: sum('requests'), input_cost: sum('input_cost'), output_cost: sum('output_cost') }, rows }
   }
 
   if (r === 'GET /costs') {
     const range = q.get('range'), days = range === '7d' ? 7 : 30, part = { '7d': 0.2, '30d': 0.6 }[range!] ?? 1
     const none = w.scene === 'first' || w.scene === 'empty'
-    const model = (id: string, name: string, repo: string, n: number, price: CostModel['price']): CostModel => ({ id, name, repo, input: Math.round(n * 0.88 * part), cached: Math.round(n * 0.5 * part), output: Math.round(n * 0.12 * part), requests: Math.round((n * part) / 4200), price: w.costs.prices[id] ? { price: w.costs.prices[id], like: '', how: 'yours' } : price })
+    const model = (id: string, name: string, repo: string, n: number, price: CostModel['price']): CostModel => ({ id, name, repo, input: Math.round(n * 0.88 * part), cached: Math.round(n * 0.5 * part), output: Math.round(n * 0.12 * part), input_cost: Math.round(n * 0.88 * part * 0.02), output_cost: Math.round(n * 0.12 * part * 0.15), requests: Math.round((n * part) / 4200), price: w.costs.prices[id] ? { price: w.costs.prices[id], like: '', how: 'yours' } : price })
     const models = none ? [] : [
       model('qwen38-flash-next', 'Qwen3.8-Flash-Next', 'peonist-ai/sample', 61e6, { price: { input: 0.15, output: 0.47 }, like: 'qwen/qwen3.8-flash', how: 'name' }),
       model('qwen4-35b-ht4', 'Qwen4-35B-A3B (4-bit)', 'peonist-ai/sample', 22e6, { price: { input: 0.02, output: 0.15 }, like: 'qwen/qwen4-35b-a3b', how: 'same' }),
@@ -233,7 +235,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     return {
       settings: w.costs, since: now() - 40 * 86400, models, power_since: none ? null : now() - 40 * 86400, sensor: true,
       energy: none ? { busy_wh: 0, busy_s: 0, idle_wh: 0, idle_s: 0 } : { busy_wh: 7200 * part, busy_s: 230000 * part, idle_wh: 9800 * part, idle_s: 2600000 * part },
-      days: Array.from({ length: days }, (_, i) => { const k = none ? 0 : Math.max(0, 1 + Math.sin(i * 1.7)) / 45; return { day: today - days + 1 + i, energy: { busy_wh: 7200 * k, busy_s: 230000 * k, idle_wh: none ? 0 : 280, idle_s: none ? 0 : 74000 }, models: { 'qwen38-flash-next': { input: 53e6 * k, output: 7e6 * k, cached: 30e6 * k } } } }),
+      days: Array.from({ length: days }, (_, i) => { const k = none ? 0 : Math.max(0, 1 + Math.sin(i * 1.7)) / 45; return { day: today - days + 1 + i, energy: { busy_wh: 7200 * k, busy_s: 230000 * k, idle_wh: none ? 0 : 280, idle_s: none ? 0 : 74000 }, models: { 'qwen38-flash-next': { input: 53e6 * k, output: 7e6 * k, cached: 30e6 * k, input_cost: 1.06e6 * k, output_cost: 1.05e6 * k } } } }),
       list: { at: now() - 4 * 3600, models: 312, error: '' },
     } satisfies Costs
   }
@@ -337,9 +339,11 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     if (sub === 'GET/logs') return { text: w.engine.state === 'not_set_up' ? '' : Array.from({ length: 40 }, (_, i) => `serve_api: prompt ${30828 + i * 40} (${30803 + i * 40} cached, 99.9%), prefill 0.38s (25 new) | pool 30976/524288`).join('\n') + '\nhalogen: ' + w.engine.state }
     if (sub === 'GET/command') return { text: 'podman run --name halos-halogen \\\n  --device /dev/kfd --device /dev/dri \\\n  -v /var/lib/halos/models:/models \\\n  -e HALOGEN_CHECKPOINT=/models/' + w.config.model + ' \\\n  ghcr.io/peonist-ai/halogen-flash-server:' + w.engine.version }
   }
+  // Sample prices, by name.
+  const quoted = (name: string) => /npu|embed|rerank|whisper/i.test(name) ? null : /35B/i.test(name) ? { input: 0.02, output: 0.15, like: 'qwen/qwen4-35b-a3b', how: 'same' as const } : /Flash/i.test(name) ? { input: 0.15, output: 0.47, like: 'qwen/qwen3.8-flash', how: 'name' as const } : { input: 0.12, output: 0.5, like: 'openai/gpt-oss-120b', how: 'size' as const }
   if (r === 'GET /models') return {
-    disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)) })),
-    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
+    disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)), price: i.kind === 'npu' ? null : quoted(i.name) })),
+    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, price: quoted(c.name), engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
   }
   if (r === 'POST /models/download') return fetchModel(b)
   if ((m = r.match(/^DELETE \/models\/(.+)$/))) { w.installed = w.installed.filter((x) => x.id !== decodeURIComponent(m![1])); return {} }

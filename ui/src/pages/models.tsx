@@ -2,6 +2,7 @@ import { useId, useState } from 'preact/hooks'
 import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
 import { bytes, gib, num, plain, web } from '../format'
+import { ModelPrice } from '../money'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
@@ -29,7 +30,7 @@ function wanted(name: string, removed: string | false, body: Parameters<typeof d
 function RunsOn({ engine }: { engine: string | null }) {
   const { overview } = useStore()
   const e = overview?.engines.find((x) => x.id === engine)
-  return e ? <Chip>Runs on {e.name}</Chip> : null
+  return e ? <><Chip>Runs on {e.name}</Chip>{e.experimental && <Chip kind="wa">Experimental</Chip>}</> : null
 }
 
 /** Two versions can have the same name from their maker. Then the repository tells them apart. */
@@ -87,6 +88,7 @@ function Recommended({ data }: { data: Models }) {
               <span><span class="mut">Memory in use</span> <b>{num(m.estimate.used_gib)} of {gib(m.estimate.total_gib)}</b></span>
               {m.speed && <span><span class="mut">Writes at about</span> <b>{m.speed}</b></span>}
               <span><span class="mut">Download</span> <b>{bytes(m.download)}</b></span>
+              {m.price && <ModelPrice price={m.price} />}
             </div>
             {m.estimate.verdict !== 'fits' && <p class="sm">{m.estimate.text}</p>}
             {m.state === 'available' && !room && <p class="note wa">There is not enough room on the drive. {bytes(data.disk.room)} is free. Delete a model you no longer use first.</p>}
@@ -96,7 +98,7 @@ function Recommended({ data }: { data: Models }) {
       {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
       {terms && <Terms model={terms} close={() => setTerms(null)} />}
       <WantToken />
-      <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory.</p>
+      <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory. A price per million tokens is what a model’s use is counted as. You don’t pay it.</p>
     </>
   )
 }
@@ -133,11 +135,12 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   }
   // A tag has room for "Halogen", not for "Halogen Flash Server".
   const engineName = (m: InstalledModel) => overview?.engines.find((e) => e.id === m.engine)?.name.replace(/( Flash)? Server$/, '')
+  const experimental = (m: InstalledModel) => !!overview?.engines.find((e) => e.id === m.engine)?.experimental
   const tags: Record<Facet, (m: InstalledModel) => string[]> = {
     can,
     engine: (m) => [engineName(m) ?? 'No engine'],
     size: (m) => [sizeOf(m.size)],
-    more: (m) => [m.in_use && 'In use', m.update && 'Newer version', m.format === 'loom' && 'Loom', m.source === 'local' && 'From a share', m.refusals_removed && 'Refusals removed'].filter((x): x is string => !!x),
+    more: (m) => [m.in_use && 'In use', m.update && 'Newer version', m.format === 'loom' && 'Loom', experimental(m) && 'Experimental', m.source === 'local' && 'From a share', m.refusals_removed && 'Refusals removed'].filter((x): x is string => !!x),
   }
   const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const chosen = FACETS.reduce((a, [k]) => a + (picked[k]?.length ?? 0), 0)
@@ -168,10 +171,12 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
             <span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>
             <span class="tagline">
               {m.kind === 'main' && m.engine && !m.makes && <Chip kind="in2">{engineName(m)}</Chip>}
+              {experimental(m) && <Chip kind="wa">Experimental</Chip>}
               {can_.filter((t) => t !== 'Chat').map((t) => <Chip key={t}>{t}</Chip>)}
               {m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}
               {m.update && !m.updating && <Chip kind="wa">Newer version</Chip>}
             </span>
+            {m.price && <span class="mut sm"><ModelPrice price={m.price} /></span>}
           </div>
           <span class="mr-size">{bytes(m.size)}</span>
           <div class="r nw mr-do">
@@ -416,7 +421,7 @@ function HitRows({ hits, free, here }: { hits: SearchHit[] } & Finding) {
       return (
         <div key={h.repo} class="c" style={i ? undefined : { borderTop: 0 }}>
           <div class="r">
-            <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{name}</b><div class="mut sm">by {maker}, {plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div></div>
+            <div class="grow"><b style={{ overflowWrap: 'anywhere' }}>{name}</b><div class="mut sm">by {maker}, {plain(h.downloads, 'download')}{h.updated && ', updated ' + day(h.updated)}</div>{h.price && <div class="mut sm"><ModelPrice price={h.price} /></div>}</div>
             {h.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
             {h.gated && <Chip kind="wa">Needs access</Chip>}
             {h.runs ? <RunsOn engine={h.engine} /> : <Chip>No engine for it</Chip>}

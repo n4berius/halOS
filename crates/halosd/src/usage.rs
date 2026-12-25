@@ -41,6 +41,12 @@ pub struct Sum {
     /// 0.1.0.
     #[serde(default)]
     pub worth: u64,
+    /// What the input and the output cost in millionths of a US dollar, at the model's price then.
+    /// 0: it has none. Unlike `worth`, which a limit counts, nothing is assumed here. Since 0.1.5.
+    #[serde(default)]
+    pub input_cost: u64,
+    #[serde(default)]
+    pub output_cost: u64,
 }
 
 impl Sum {
@@ -52,6 +58,8 @@ impl Sum {
             requests: self.requests.saturating_sub(o.requests),
             cached: self.cached.saturating_sub(o.cached),
             worth: self.worth.saturating_sub(o.worth),
+            input_cost: self.input_cost.saturating_sub(o.input_cost),
+            output_cost: self.output_cost.saturating_sub(o.output_cost),
         }
     }
     /// The numbers come from the engine, and one that is wrong must not end the counting.
@@ -61,6 +69,8 @@ impl Sum {
         self.requests = self.requests.saturating_add(o.requests);
         self.cached = self.cached.saturating_add(o.cached);
         self.worth = self.worth.saturating_add(o.worth);
+        self.input_cost = self.input_cost.saturating_add(o.input_cost);
+        self.output_cost = self.output_cost.saturating_add(o.output_cost);
     }
 
     /// Tokens read and written together.
@@ -245,6 +255,9 @@ pub struct Totals {
     models: BTreeMap<String, OfModel>,
     #[serde(default)]
     power: Power,
+    /// What was counted before halOS noted costs has its estimate. Since 0.1.5.
+    #[serde(default)]
+    priced: bool,
 }
 
 impl Totals {
@@ -255,7 +268,36 @@ impl Totals {
             by: BTreeMap::new(),
             models: BTreeMap::new(),
             power: Power::default(),
+            priced: false,
         }
+    }
+
+    /// Gives what was counted before halOS noted costs the price of its model today. Once, so that
+    /// past numbers don't move with the price. `rates`: dollars for a token read and written, by
+    /// model. What no model is known for gets the average.
+    fn price_old(&mut self, rates: &BTreeMap<String, (f64, f64)>) {
+        let cost = |tokens: u64, rate: f64| (tokens as f64 * rate).round() as u64;
+        let fill = |s: &mut Sum, (input, output): (f64, f64)| {
+            s.input_cost = s.input_cost.max(cost(s.input, input));
+            s.output_cost = s.output_cost.max(cost(s.output, output));
+        };
+        let mut known = Sum::default();
+        for (id, m) in &mut self.models {
+            let Some(&r) = rates.get(id) else { continue };
+            fill(&mut m.used.all, r);
+            m.used.days.values_mut().for_each(|s| fill(s, r));
+            known.add(m.used.all);
+        }
+        let per = |cost: u64, tokens: u64| cost as f64 / tokens.max(1) as f64;
+        let average = (
+            per(known.input_cost, known.input),
+            per(known.output_cost, known.output),
+        );
+        for e in std::iter::once(&mut self.total).chain(self.by.values_mut()) {
+            fill(&mut e.all, average);
+            e.days.values_mut().for_each(|s| fill(s, average));
+        }
+        self.priced = true;
     }
 
     /// What counts toward a limit, and when that starts from nothing again.
@@ -472,8 +514,51 @@ fn with<T>(app: &App, f: impl FnOnce(&mut Totals) -> (T, bool)) -> Result<T> {
     Ok(out)
 }
 
+/// Once after an update from a halOS that didn't note costs. Waits until there is a price.
+pub fn price_old(app: &App) {
+    if !app.env.open() {
+        return;
+    }
+    // The prices are looked up before the totals are held: both take locks.
+    let todo = with(app, |t| {
+        let todo = (!t.priced).then(|| {
+            t.models
+                .values()
+                .map(|m| m.model.clone())
+                .collect::<Vec<_>>()
+        });
+        (todo, false)
+    });
+    let Ok(Some(models)) = todo else { return };
+    let rates: BTreeMap<String, (f64, f64)> = models
+        .iter()
+        .filter_map(|m| {
+            let p = crate::costs::known(app, m)?;
+            Some((m.id.clone(), (p.input, p.output)))
+        })
+        .collect();
+    if rates.is_empty() {
+        return;
+    }
+    let _ = with(app, |t| (t.price_old(&rates), true));
+}
+
+/// What a key or a person cost this month, in millionths of a dollar.
+pub fn month_cost(app: &App, id: &str) -> u64 {
+    let first = month_start(now() / DAY_S);
+    let cost = with(app, |t| {
+        let days = t.by.get(id).map(|e| e.days.range(first..));
+        let cost = days.into_iter().flatten();
+        (cost.map(|(_, s)| s.input_cost + s.output_cost).sum(), false)
+    });
+    cost.unwrap_or(0)
+}
+
 pub fn count(app: &App, who: &Caller, model: &Named, mut s: Sum) {
+    price_old(app);
     s.worth = crate::costs::worth(app, model, &s);
+    (s.input_cost, s.output_cost) =
+        crate::costs::known(app, model).map_or((0, 0), |p| crate::costs::split(p, &s));
     if let Err(e) = with(app, |t| (t.count(who, model, s, now()), true)) {
         eprintln!("halosd: can't count tokens: {e:#}");
     }
@@ -730,6 +815,7 @@ pub fn tidy(app: &App) {
     if let Err(e) = sweep(app) {
         eprintln!("halosd: {}", e.1);
     }
+    price_old(app);
     let mut k = lock(&app.usage.kept);
     if !k.changed {
         return;
@@ -770,13 +856,15 @@ pub struct Ask {
 pub async fn get(State(app): State<Shared>, _: Admin, Query(q): Query<Ask>) -> Answer<Json<Value>> {
     let days = days(&q.range);
     let web = app.web(Web::clone)?;
+    price_old(&app);
     let t = to_keep(&app)?;
     let at = now();
     let row = |kind: &str, id: &str, name: &str, owner: &str| {
         let e = t.by.get(&format!("{kind}:{id}"));
         let s = e.map(|e| e.over(days, at)).unwrap_or_default();
         json!({ "kind": kind, "id": id, "name": name, "owner": owner, "removed": id.is_empty(),
-                "input": s.input, "output": s.output, "requests": s.requests, "last_used": e.and_then(|e| e.last) })
+                "input": s.input, "output": s.output, "requests": s.requests,
+                "input_cost": s.input_cost, "output_cost": s.output_cost, "last_used": e.and_then(|e| e.last) })
     };
     let mut rows = vec![row("user", ADMIN, ADMIN, "")];
     rows.extend(web.users.keys().map(|n| row("user", n, n, "")));
@@ -855,6 +943,8 @@ mod tests {
             requests: 1,
             cached: u64::MAX,
             worth: u64::MAX,
+            input_cost: u64::MAX,
+            output_cost: 0,
         };
         let mut e = Entry::default();
         e.add(huge, 86400);
@@ -879,6 +969,7 @@ mod tests {
             requests: 1,
             cached: 0,
             worth: 0,
+            ..Default::default()
         };
         let m = Named::default();
         let day = 20_000 * DAY_S;
