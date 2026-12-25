@@ -229,6 +229,8 @@ export interface Drive {
 // PUT  /api/engines/{id}/config    Config -> {restarted}   saves; restarts the engine if it was running
 // POST /api/engines/{id}/use {model}      -> {}            picks an installed model with recommended settings and starts it
 // POST /api/engines/{id}/start | stop | restart -> {}
+// GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], text}  admins; keys taken out
+// GET  /api/logs/report                     -> a text file to pass on: also without addresses and names
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
 export interface Config {

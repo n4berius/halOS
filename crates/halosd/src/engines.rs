@@ -1221,7 +1221,7 @@ pub async fn logs(
     Query(q): Query<Lines>,
 ) -> Json_ {
     blocking(move || {
-        let text = log_text(&app, q.lines.unwrap_or(300).min(5000));
+        let text = crate::logs::engine_page(&app, q.lines.unwrap_or(300).min(5000));
         Ok(Json(json!({ "text": text })))
     })
     .await

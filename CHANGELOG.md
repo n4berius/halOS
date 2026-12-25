@@ -18,12 +18,14 @@
 - The Engines page shows whether each engine is up to date, checks for updates and installs them.
 - Choose which version of an engine runs, among those halOS's maker has approved, older ones included. It stays until you choose another.
 - Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
+- System, Logs shows admins what halOS, the engine, music and sounds and the machine wrote down: warnings and errors, or every line with Debug on. Keys and passwords are hidden. Download report makes one file for an issue, without addresses and names too.
 - Each model has its price per million tokens, in and out, under Reporting, Costs, and beside it in Recommended, On this machine and Find models.
 - The token totals show what they cost in parentheses: on the dashboard, in Reporting, and for each person and key. Tokens from before this version are at today's price.
 - Show money in: pick the currency you see. halOS reads the European Central Bank's exchange rates once a day, and an admin can set the rate of halOS's currency by hand.
 - Apps are told what each request cost: answers of the model API have `usage.cost`, in US dollars, where the model has a price.
 - The dashboard's boxes have short names, such as Tokens and Electricity Costs.
 - halOS reads the public price list once a day from the start, not only after a model has answered.
+- A new engine, Loom, marked Experimental: AMD's own server for Loom programs, beside Halogen's Loom support. It has ports of Qwen4-35B-A3B and NemoChonk, and a tiny model to check quickly that it runs on your machine. It has not yet run a model on a graphics chip through halOS. Apps can use its OpenAI compatible chat API, not the Anthropic one.
 
 ## 0.1.4
 

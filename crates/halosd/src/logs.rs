@@ -1,0 +1,476 @@
+//! What the machine wrote down, for finding out why something went wrong without a console. Only
+//! admins read it. Keys and passwords are taken out before it leaves halosd; the report, which is
+//! made to be passed on, also loses addresses, names and the like.
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use halos::{audio, images, unit};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::Shared;
+use crate::app::{Answer, App, blocking};
+use crate::auth::Admin;
+use crate::engines;
+
+const HIDDEN: &str = "[hidden]";
+
+/// (id, name) in the order the page shows them.
+const SOURCES: [(&str, &str); 7] = [
+    ("halos", "halOS"),
+    ("engine", "Engine"),
+    ("audio", "Music and sounds"),
+    ("images", "Pictures"),
+    ("system", "System"),
+    ("kernel", "Kernel"),
+    ("updates", "Updates"),
+];
+
+/// Words that mark a line worth reading in a log where every line has the same weight.
+const TROUBLE: [&str; 17] = [
+    "error",
+    "fail",
+    "panic",
+    "fatal",
+    "warn",
+    "denied",
+    "refused",
+    "can't",
+    "cannot",
+    "couldn't",
+    "didn't",
+    "won't",
+    "out of memory",
+    "no such",
+    "not found",
+    "exited",
+    "abort",
+];
+
+fn output(c: &mut Command) -> String {
+    match c.stdin(Stdio::null()).output() {
+        Ok(o) => {
+            String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+        }
+        Err(e) => format!("halOS couldn't read this log: {e}\n"),
+    }
+}
+
+fn journal(lines: usize, what: &[&str]) -> String {
+    let mut c = Command::new("journalctl");
+    c.args(["--no-pager", "--quiet", "-o", "short-iso", "-n"])
+        .arg(lines.to_string())
+        .args(what);
+    output(&mut c)
+}
+
+/// A container of the engine account: what it wrote, and what was said about its service.
+fn container(app: &App, name: &str, lines: usize) -> String {
+    if app.env.dev() {
+        let n = lines.to_string();
+        let there = engines::podman(app)
+            .args(["inspect", name])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success());
+        return if there {
+            output(engines::podman(app).args(["logs", "--tail", &n, name]))
+        } else {
+            String::new()
+        };
+    }
+    let own = format!("_SYSTEMD_USER_UNIT={name}.service");
+    let about = format!("USER_UNIT={name}.service");
+    journal(lines, &[&own, "+", &about])
+}
+
+/// The newest `lines` of one source. Without `debug`, only what looks like trouble.
+fn read(app: &App, source: &str, debug: bool, lines: usize) -> String {
+    // Looking for trouble starts from further back.
+    let far = if debug { lines } else { 5000 };
+    let text = match source {
+        "halos" => journal(far, &["-u", "halosd.service", "-u", "halos-*.service"]),
+        "engine" => container(app, unit::NAME, far),
+        "audio" => container(app, audio::CONTAINER, far),
+        "images" => container(app, images::CONTAINER, far),
+        "system" if debug => journal(lines, &["-b"]),
+        "system" => journal(lines, &["-b", "-p", "warning"]),
+        "kernel" if debug => journal(lines, &["-k", "-b"]),
+        "kernel" => journal(lines, &["-k", "-b", "-p", "warning"]),
+        "updates" => journal(far, &["-u", "bootc*", "-u", "rpm-ostreed.service"]),
+        _ => String::new(),
+    };
+    // The journal has weights of its own for these two.
+    if debug || matches!(source, "system" | "kernel") {
+        text
+    } else {
+        trouble(&text, lines)
+    }
+}
+
+fn trouble(text: &str, lines: usize) -> String {
+    let found: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            let l = l.to_lowercase();
+            TROUBLE.iter().any(|w| l.contains(w))
+        })
+        .collect();
+    found[found.len().saturating_sub(lines)..]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+// ---- Taking out what isn't for others to read -----------------------------------------------------
+
+fn secret_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    ["key", "token", "password", "secret", "topic", "webhook"]
+        .iter()
+        .any(|w| name.contains(w))
+}
+
+fn collect(v: &Value, name: &str, into: &mut Vec<String>) {
+    match v {
+        Value::String(s) if s.len() >= 6 && secret_name(name) => into.push(s.clone()),
+        Value::Array(a) => a.iter().for_each(|x| collect(x, name, into)),
+        Value::Object(o) => o.iter().for_each(|(k, x)| collect(x, k, into)),
+        _ => {}
+    }
+}
+
+/// The keys and passwords halOS itself keeps, so that they are found whatever a log calls them.
+fn kept(app: &App) -> Vec<String> {
+    let mut all = Vec::new();
+    for dir in [app.env.secure.clone(), app.env.secure.join("engines")] {
+        for f in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = f.path();
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if path.extension().is_some_and(|e| e == "json") {
+                if let Ok(v) = serde_json::from_str(&text) {
+                    collect(&v, "", &mut all);
+                }
+            } else if path.extension().is_some_and(|e| e == "env") {
+                for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+                    let v = v.trim_matches(['"', '\'']);
+                    if v.len() >= 6 && secret_name(k) {
+                        all.push(v.into());
+                    }
+                }
+            }
+        }
+    }
+    // The longest first, so that one inside another doesn't leave its rest behind.
+    all.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    all.dedup();
+    all
+}
+
+/// Keys that are known by how they look, `name=value` pairs, and passwords in addresses.
+fn by_shape(line: &str) -> String {
+    const STARTS: [&str; 6] = ["hal_", "hf_", "ghp_", "github_pat_", "sk-", "tk_"];
+    let mut out = String::with_capacity(line.len());
+    // The next word is a secret: it follows "Bearer" or a name that says so.
+    let mut next = false;
+    for piece in line.split_inclusive([' ', '\t', '"', '\'', ',', '&', ';', '?']) {
+        let word = piece.trim_end_matches([' ', '\t', '"', '\'', ',', '&', ';', '?']);
+        let end = &piece[word.len()..];
+        if word.is_empty() {
+            out.push_str(end);
+            continue;
+        }
+        if next {
+            // The colon or equals sign between a name and its value stands on its own.
+            let between = matches!(word, ":" | "=");
+            next = between;
+            out.push_str(if between { word } else { HIDDEN });
+            out.push_str(end);
+            continue;
+        }
+        let named = |n: &str| {
+            let n = n.trim_start_matches(['-', '{', '(']).to_ascii_lowercase();
+            [
+                "token", "password", "secret", "apikey", "api_key", "api-key",
+            ]
+            .iter()
+            .any(|w| n.ends_with(w))
+                || n == "key"
+        };
+        let pair = word.split_once(['=', ':']).filter(|(n, _)| named(n));
+        if word.eq_ignore_ascii_case("bearer") || word.eq_ignore_ascii_case("basic") {
+            next = true;
+            out.push_str(word);
+        } else if let Some((name, value)) = pair {
+            out.push_str(name);
+            out.push_str(&word[name.len()..name.len() + 1]);
+            if value.is_empty() {
+                next = true;
+            } else {
+                out.push_str(HIDDEN);
+            }
+        } else if let Some(i) = STARTS.iter().find_map(|s| {
+            let i = word.find(s)?;
+            let before = word[..i].chars().next_back();
+            (word.len() - i >= s.len() + 8 && before.is_none_or(|c| !c.is_ascii_alphanumeric()))
+                .then_some(i)
+        }) {
+            out.push_str(&word[..i]);
+            out.push_str(HIDDEN);
+        } else if let Some((scheme, rest)) = word.split_once("://")
+            && let Some((user, host)) = rest.split_once('@')
+            && !user.contains('/')
+        {
+            out.push_str(&format!("{scheme}://{HIDDEN}@{host}"));
+        } else {
+            // A JSON name, `"password": "x"`, has its quote and colon in pieces of their own.
+            next = end.starts_with(['"', '\'']) && named(word);
+            out.push_str(word);
+        }
+        out.push_str(end);
+    }
+    out
+}
+
+fn without_secrets(text: &str, kept: &[String]) -> String {
+    let mut text = text.to_owned();
+    for s in kept {
+        text = text.replace(s, HIDDEN);
+    }
+    text.lines().map(|l| by_shape(l) + "\n").collect()
+}
+
+/// Replaces each run of `wanted` characters that `is` says yes to.
+fn each_run(text: &str, wanted: fn(char) -> bool, is: fn(&str) -> bool, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut run = String::new();
+    for c in text.chars().map(Some).chain([None]) {
+        if let Some(c) = c.filter(|c| wanted(*c)) {
+            run.push(c);
+            continue;
+        }
+        let core = run.trim_end_matches(['.', ':']);
+        if is(core) {
+            out.push_str(with);
+            out.push_str(&run[core.len()..]);
+        } else {
+            out.push_str(&run);
+        }
+        run.clear();
+        out.extend(c);
+    }
+    out
+}
+
+fn ipv4(s: &str) -> bool {
+    let s = s.split(':').next().unwrap_or_default();
+    s.split('.').count() == 4
+        && s.split('.').all(|p| p.parse::<u8>().is_ok())
+        && !s.starts_with("127.")
+        && s != "0.0.0.0"
+}
+
+/// An IPv6 or hardware address. A time of day has two colons, so it takes more than that.
+fn colons(s: &str) -> bool {
+    let s = s.split('%').next().unwrap_or_default();
+    let hex = s.chars().all(|c| c.is_ascii_hexdigit() || c == ':');
+    let many = s.matches(':').count();
+    hex && (many >= 4 || (many >= 2 && s.contains("::") && s.len() > 5))
+}
+
+fn email(s: &str) -> bool {
+    s.split_once('@')
+        .is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
+}
+
+/// Without what says whose machine this is.
+fn without_names(text: &str, names: &[(String, &str)]) -> String {
+    let word = |c: char| c.is_alphanumeric() || "-_".contains(c);
+    let mut text = each_run(
+        text,
+        |c| c.is_alphanumeric() || "._%+-@".contains(c),
+        email,
+        "[email]",
+    );
+    text = each_run(
+        &text,
+        |c| c.is_ascii_digit() || c == '.' || c == ':',
+        ipv4,
+        "[address]",
+    );
+    text = each_run(
+        &text,
+        |c| c.is_alphanumeric() || c == ':' || c == '%',
+        colons,
+        "[address]",
+    );
+    for (name, with) in names {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find(name.as_str()) {
+            let after = &rest[i + name.len()..];
+            let alone = !rest[..i].chars().next_back().is_some_and(word)
+                && !after.chars().next().is_some_and(word);
+            out.push_str(&rest[..i]);
+            out.push_str(if alone { with } else { name });
+            rest = after;
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
+}
+
+/// This machine's name and the people's, apart from the names every halOS has.
+fn names(secure: &Path) -> Vec<(String, &'static str)> {
+    let mut all = vec![(crate::machine::hostname(), "[machine]")];
+    let web = fs::read_to_string(secure.join("web.json")).unwrap_or_default();
+    let web: Value = serde_json::from_str(&web).unwrap_or_default();
+    let users = web["users"].as_array().into_iter().flatten();
+    all.extend(users.filter_map(|u| Some((u["name"].as_str()?.to_owned(), "[user]"))));
+    all.retain(|(n, _)| n.len() >= 3 && !["halos", "halos_admin"].contains(&n.as_str()));
+    all
+}
+
+// ---- Requests -------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Wanted {
+    source: Option<String>,
+    #[serde(default)]
+    debug: u8,
+}
+
+pub async fn get(
+    State(app): State<Shared>,
+    _: Admin,
+    Query(q): Query<Wanted>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        let source = q.source.as_deref().unwrap_or("halos");
+        let debug = q.debug != 0;
+        let text = read(&app, source, debug, if debug { 2000 } else { 300 });
+        let sources: Vec<Value> = SOURCES
+            .iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect();
+        Ok(Json(json!({
+            "sources": sources,
+            "text": without_secrets(&text, &kept(&app)),
+        })))
+    })
+    .await
+}
+
+/// Everything that helps with a report, in one file that is fit to pass on.
+fn report_text(app: &App) -> String {
+    let mut all = format!(
+        "halOS {} report\nMemory: {} GB\n",
+        halos::version(),
+        app.memory_gib()
+    );
+    for (id, name) in SOURCES {
+        let (debug, lines) = match id {
+            "halos" | "engine" | "audio" => (true, 300),
+            _ => (false, 200),
+        };
+        let text = read(app, id, debug, lines);
+        let what = if debug { "newest lines" } else { "problems" };
+        all += &format!("\n==== {name} ({what}) ====\n");
+        all += if text.is_empty() { "Nothing.\n" } else { &text };
+    }
+    without_names(&without_secrets(&all, &kept(app)), &names(&app.env.secure))
+}
+
+pub async fn report(State(app): State<Shared>, _: Admin) -> Answer<Response> {
+    blocking(move || {
+        Ok((
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"halos-report.txt\"",
+                ),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            report_text(&app),
+        )
+            .into_response())
+    })
+    .await
+}
+
+/// The engine page's log, with the keys taken out.
+pub fn engine_page(app: &App, lines: usize) -> String {
+    without_secrets(&engines::log_text(app, lines), &kept(app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_and_passwords_are_taken_out() {
+        let kept = vec!["correct horse battery".to_owned()];
+        let text = "Authorization: Bearer abc123def456\n\
+                    key hal_0123456789abcdef used, HF_TOKEN=hf_abcdefghijklmnop\n\
+                    {\"password\": \"hunter2hunter2\", \"port\": 80}\n\
+                    mail said correct horse battery is wrong\n\
+                    fetching https://bob:pw@nas.example/share?token=zzz&x=1\n";
+        let out = without_secrets(text, &kept);
+        for gone in [
+            "abc123def456",
+            "hal_0123",
+            "hf_abc",
+            "hunter2",
+            "horse",
+            "bob:pw",
+            "zzz",
+        ] {
+            assert!(!out.contains(gone), "{gone} is in {out}");
+        }
+        assert!(out.contains("\"port\": 80") && out.contains("x=1") && out.contains("nas.example"));
+    }
+
+    #[test]
+    fn ordinary_lines_stay_as_they_are() {
+        let text = "2026-12-25T14:52:07+0000 halos halosd[812]: pool 30976/524288, halos::engine\n\
+                    amdgpu 0000:c4:00.0: kv key_cache ready, task-0123456789 done\n";
+        assert_eq!(without_secrets(text, &[]), text);
+        assert_eq!(without_names(text, &[]), text);
+    }
+
+    #[test]
+    fn a_report_says_nothing_of_whose_machine_it_is() {
+        let names = vec![
+            ("atlas".to_owned(), "[machine]"),
+            ("maria".to_owned(), "[user]"),
+        ];
+        let out = without_names(
+            "atlas: maria <maria@example.org> from 192.168.1.20:5123 and fe80::1c2:3ff%eth0, \
+             aa:bb:cc:dd:ee:ff; version 0.24.0 on 127.0.0.1. atlases stay",
+            &names,
+        );
+        assert_eq!(
+            out,
+            "[machine]: [user] <[email]> from [address] and [address], [address]; \
+             version 0.24.0 on 127.0.0.1. atlases stay"
+        );
+    }
+
+    #[test]
+    fn only_trouble_without_debug() {
+        assert_eq!(
+            trouble("fine\nit FAILED\nfine\ncan't open\n", 1),
+            "can't open\n"
+        );
+    }
+}

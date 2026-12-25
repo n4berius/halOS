@@ -6,6 +6,7 @@ import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
+import { LogsPanel } from './logs'
 import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
 import { NetworkPanel } from './network'
@@ -16,7 +17,7 @@ import { SshPanel } from './ssh'
 import { SelfTestPanel } from './selftest'
 import { PowerPanel, UpdatesPanel } from './updates'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test']]
+const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test'], ['logs', 'Logs']]
 
 export function SystemPage({ sub }: { sub: string[] }) {
   const { session } = useStore()
@@ -35,6 +36,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
         </>}
         {tab === 'updates' && <UpdatesPanel />}
         {tab === 'test' && <SelfTestPanel />}
+        {tab === 'logs' && <LogsPanel />}
         {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
         {tab === 'signin' && <>
           <SignInPanel />

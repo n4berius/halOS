@@ -29,6 +29,7 @@ mod jobs;
 mod limits;
 mod line;
 mod live;
+mod logs;
 mod loom;
 mod machine;
 mod mail;
@@ -208,6 +209,8 @@ fn routes(app: Shared) -> Router {
         .route("/updates/{id}/install", post(updates::install))
         .route("/updates/{id}/back", post(updates::back))
         .route("/updates/{id}/cancel", post(updates::cancel))
+        .route("/logs", get(logs::get))
+        .route("/logs/report", get(logs::report))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
         .route(
