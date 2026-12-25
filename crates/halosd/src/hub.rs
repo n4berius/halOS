@@ -558,7 +558,11 @@ impl Hub {
                 }
                 Some(m)
             }
-            None if v.format == Format::Loom => Some(crate::loom::loom_memory(gib(v.size))),
+            None if v.format == Format::Loom => {
+                let drive = v.parts.iter().filter(|p| crate::loom::stays_on_drive(&p.0));
+                let size = v.size - drive.map(|p| p.3).sum::<u64>();
+                Some(crate::loom::loom_memory(gib(size)))
+            }
             None => None,
         };
         let short = t.repo.split('/').next_back().unwrap_or(&t.repo);

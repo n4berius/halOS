@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.1
+
+- Gets ready for Hy4.1-Flash as a Loom package: halOS counts only what it holds in memory (about 91 GiB for the model), not the 118 GiB of tables it reads off the drive, and lists its versions together. Its maker has not published the model yet. Not tried on real hardware.
+
 ## 0.1.0
 
 - Limits by the week, which is the recommended kind now. The admin picks the day the week starts on, and a second limit for any 5 hours can go on top. Both hold at once, and pages and errors say when they start again.
