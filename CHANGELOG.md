@@ -8,6 +8,7 @@
 - Models for llama.cpp (GGUF) on a share are found.
 - USB drives work the same way. A plugged-in drive shows up by itself, and "Safely remove" says when you can unplug it. halOS reads exFAT, NTFS, ext4 and FAT32 (which can't hold a file over 4 GB), and never formats a drive. Models don't run from a USB drive.
 - The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Tessera, as an experimental engine, with Qwen3.8 27B, Gemma 4 E4B and a tiny Qwen3 to try it with. It has not yet run on a Strix Halo machine with halOS.
 - The Engines page shows whether each engine is up to date, checks for updates and installs them.
 - Choose which version of an engine runs, among those halOS's maker has approved, older ones included. It stays until you choose another.
 - Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
