@@ -112,6 +112,9 @@ jobs:
       - name: Models from shared folders
         timeout-minutes: 10
         run: python3 dev/shares_test.py
+      - name: A lead and its worker
+        timeout-minutes: 10
+        run: python3 dev/pool_test.py
       - name: Certificates
         timeout-minutes: 10
         run: python3 dev/https_test.py

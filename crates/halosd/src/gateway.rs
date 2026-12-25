@@ -14,14 +14,18 @@ use futures_util::stream::unfold;
 use serde_json::json;
 
 use crate::Shared;
-use crate::app::{Answer, App, Fail, lock, refuse};
+use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::auth::{Caller, api_caller};
+use crate::pool::link::FromLead;
+use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, engines, idle, line};
+use crate::{audio, engines, idle, line, pool};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
 const TAIL: usize = 32 << 10;
+/// Tells a worker how far ahead a request goes when its model is busy.
+const RANK: &str = "x-halos-rank";
 
 /// Headers that belong to one connection, or that the engine shouldn't see.
 fn is_private(name: &HeaderName) -> bool {
@@ -279,9 +283,9 @@ fn too_many(f: &Fail) -> Response {
 
 /// What a request holds until its answer is over.
 struct Held {
-    /// Or the engine would fall asleep in the middle of it.
-    _inside: idle::Inside,
-    _turn: Turn,
+    _turn: Option<Turn>,
+    _inside: Option<idle::Inside>,
+    _going: Option<route::Going>,
 }
 
 /// How much a request says it sends.
@@ -297,6 +301,15 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
+    // The lead has already asked who it is, checked the limits, and counts the tokens.
+    if req.extensions().get::<FromLead>().is_some() {
+        let held = Held {
+            _turn: None,
+            _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
+            _going: None,
+        };
+        return here(app, None, req, held).await;
+    }
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
         return refuse(
@@ -308,6 +321,12 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     // with a key is no page.
     if who.key.is_none() && !req.method().is_safe() && !crate::from_own_page(req.headers()) {
         return Err(crate::not_own_page());
+    }
+    if let Some(lead) = pool::works_for(&app) {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("This machine works for {lead}. Use the models there."),
+        );
     }
     // Asking for the list of models uses none.
     let over = || crate::usage::used_up(&app, &who);
@@ -333,13 +352,79 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         }
         req = Request::from_parts(parts, Body::from(body));
     }
-    let held = Held {
-        _turn: match crate::usage::turn(&app, &who) {
-            Ok(turn) => turn,
-            Err(f) => return Ok(too_many(&f)),
-        },
-        _inside: idle::enter(&app, req.method(), req.uri().path()),
+    if req.uri().path() == "/v1/audio/speech"
+        && let Some(why) = engines::audio_stuck(&app)
+    {
+        return refuse(StatusCode::NOT_IMPLEMENTED, why);
+    }
+    let turn = match crate::usage::turn(&app, &who) {
+        Ok(turn) => turn,
+        Err(f) => return Ok(too_many(&f)),
     };
+    if route::elsewhere(&app) {
+        if req.method() == Method::GET && req.uri().path() == "/v1/models" {
+            return Ok(Json(all_models(app).await?).into_response());
+        }
+        let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
+        if req.method() == Method::POST && is_json(req.headers()) && small {
+            // Read whole, to see which model it asks for.
+            let caller = who.key.clone().unwrap_or_else(|| who.name.clone());
+            let (parts, body) = req.into_parts();
+            let body = match app.pool.routes.read(&caller, body).await {
+                Ok(body) => body,
+                Err((status, why)) => return refuse(status, why),
+            };
+            let mine = name_here(app.clone()).await?;
+            let to = route::choose(&app, &body, &mine);
+            req = Request::from_parts(parts, Body::from(body));
+            match to {
+                To::Here => {}
+                To::Off(name) => {
+                    return refuse(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        format!("{name}, which has this model, doesn't answer."),
+                    );
+                }
+                To::Worker(far) => return there(app, who, req, turn, *far).await,
+            }
+        }
+    }
+    let held = Held {
+        _turn: Some(turn),
+        _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
+        _going: None,
+    };
+    here(app, Some(who), req, held).await
+}
+
+/// What apps call the model on this machine, running or asleep.
+async fn name_here(app: Shared) -> Answer<String> {
+    blocking(move || {
+        let active = app.config().ok().and_then(|c| c.active);
+        let e = active.and_then(|id| app.engine(&id).ok());
+        Ok(e.map_or(String::new(), |e| engines::summary(&app, &e).model_name))
+    })
+    .await
+}
+
+async fn all_models(app: Shared) -> Answer<serde_json::Value> {
+    blocking(move || {
+        let name = app.config().ok().and_then(|c| c.active);
+        let e = name.and_then(|id| app.engine(&id).ok());
+        let mine = e.map(|e| engines::summary(&app, &e)).map(|s| s.model_name);
+        let list = match mine.filter(|n| !n.is_empty()) {
+            Some(n) => {
+                serde_json::json!({ "object": "list", "data": [{ "id": n, "object": "model" }] })
+            }
+            None => serde_json::Value::Null,
+        };
+        Ok(route::with_workers(&app, list))
+    })
+    .await
+}
+
+/// Answered by this machine's engine, which may have to wake first.
+async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     if !idle::must_wait(&app) {
         return forward(app, who, req, held).await;
     }
@@ -347,7 +432,9 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         return Ok(r);
     }
     // Whoever has no tokens left doesn't wake the engine either, whatever they ask for.
-    if let Some(o) = over()? {
+    if let Some(who) = &who
+        && let Some(o) = crate::usage::used_up(&app, who)?
+    {
         return Ok(used_up(&o));
     }
     // The start goes on while the request arrives.
@@ -384,30 +471,36 @@ fn warn(headers: &mut HeaderMap, part: f64, resets: Option<u64>) {
     }
 }
 
-async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<Response> {
+/// How far the limit of a caller is used, if this request uses of it.
+fn near(app: &App, who: Option<&Caller>, method: &Method) -> Option<(f64, Option<u64>)> {
+    let who = who.filter(|_| method == Method::POST)?;
+    crate::usage::nearest(app, who).ok().flatten()
+}
+
+async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "No engine is running. Start one in halOS first.",
         );
     };
-    let counts = req.method() == Method::POST;
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
     let model = answering(&app, to.path());
-    let near = if counts {
-        crate::usage::nearest(&app, &who).ok().flatten()
-    } else {
-        None
-    };
+    let counts = parts.method == Method::POST;
+    let near = near(&app, who.as_ref(), &parts.method);
     // The engine takes requests in the order they come, so the ones it has no room for wait here.
     // Helpers on the NPU have a line of their own.
     let place = match engines::slots(&app) {
         Some(room) if counts && model.id != HELPERS => {
             let since = SystemTime::now().duration_since(UNIX_EPOCH);
             let at = since.map_or(0, |d| d.as_millis() as u64);
-            let rank = crate::usage::rank(&app, &who);
+            // On a worker nobody is known here: the lead says how far ahead its caller goes.
+            let rank = match &who {
+                Some(who) => crate::usage::rank(&app, who),
+                None => lead_rank(&parts.headers),
+            };
             let Some(place) = line::enter(&app, room, rank, at).await else {
                 let f = Fail(
                     StatusCode::TOO_MANY_REQUESTS,
@@ -423,7 +516,77 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
-    let asked = is_json(&parts.headers).then(|| Arc::new(Mutex::new(Prompt::default())));
+    let request = app.http.request(parts.method, to).headers(headers);
+    let sent = Sent {
+        app,
+        who: who.filter(|_| counts),
+        model,
+        name: e.name.clone(),
+        json: is_json(&parts.headers),
+        far: false,
+        near,
+    };
+    send(sent, request, body, (held, place)).await
+}
+
+/// How far ahead the lead's caller goes, as the lead said.
+fn lead_rank(headers: &HeaderMap) -> u64 {
+    let said = headers.get(RANK).and_then(|v| v.to_str().ok());
+    said.and_then(|v| v.parse().ok()).unwrap_or(0).min(100)
+}
+
+/// Passed on to a worker, which answers it as its own.
+async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> Answer<Response> {
+    let (parts, body) = req.into_parts();
+    let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
+    let to = format!("{}{path}", far.base);
+    // The same care as for this machine: nothing outside the model API.
+    engine_address(1, path)?;
+    let near = near(&app, Some(&who), &parts.method);
+    let mut headers = passed_on(&parts.headers);
+    headers.insert(RANK, crate::usage::rank(&app, &who).into());
+    let request = far
+        .client
+        .request(parts.method.clone(), to)
+        .headers(headers);
+    let sent = Sent {
+        app,
+        who: Some(who),
+        model: far.model,
+        name: far.name,
+        json: true,
+        far: true,
+        near,
+    };
+    let held = Held {
+        _turn: Some(turn),
+        _inside: None,
+        _going: Some(far.going),
+    };
+    send(sent, request, body, (held, None)).await
+}
+
+struct Sent {
+    app: Shared,
+    /// None: nothing is counted.
+    who: Option<Caller>,
+    model: Named,
+    /// Who should have answered, if it doesn't.
+    name: String,
+    json: bool,
+    /// Answered by another machine.
+    far: bool,
+    /// How far the caller's limit is used.
+    near: Option<(f64, Option<u64>)>,
+}
+
+async fn send(
+    sent: Sent,
+    request: reqwest::RequestBuilder,
+    body: Body,
+    held: (Held, Option<line::Place>),
+) -> Answer<Response> {
+    let asked = sent.json.then(|| Arc::new(Mutex::new(Prompt::default())));
     let seen = asked.clone();
     let body = body.into_data_stream().inspect(move |part| {
         if let (Some(seen), Ok(part)) = (&seen, part) {
@@ -431,10 +594,10 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         }
     });
     // From here on it counts, also if the client leaves before the engine answers.
-    let mut count = counts.then(|| Count {
-        app: app.clone(),
+    let mut count = sent.who.map(|who| Count {
+        app: sent.app.clone(),
         who,
-        model,
+        model: sent.model,
         head: vec![],
         tail: vec![],
         events: 0,
@@ -442,33 +605,37 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         was: Was::Sent,
     });
     let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
-    let sent = app
-        .http
-        .request(parts.method, to)
-        .headers(headers)
-        .body(reqwest::Body::wrap_stream(body))
-        .send()
-        .await;
-    let answer = match sent {
+    let answered = request.body(reqwest::Body::wrap_stream(body)).send().await;
+    let answer = match answered {
         Ok(a) => a,
         Err(err) => {
             set(Was::Refused);
-            eprintln!("halosd: {}: {err}", e.id);
+            eprintln!("halosd: {}: {err}", sent.name);
             return refuse(
                 StatusCode::BAD_GATEWAY,
-                format!("{} didn't answer. It may be restarting.", e.name),
+                format!("{} didn't answer. It may be restarting.", sent.name),
             );
         }
     };
     let status = answer.status();
-    let headers = passed_on(answer.headers());
+    let mut headers = passed_on(answer.headers());
+    if sent.far {
+        let kept = [
+            header::CONTENT_TYPE,
+            header::CACHE_CONTROL,
+            header::RETRY_AFTER,
+        ];
+        headers = kept
+            .into_iter()
+            .filter_map(|k| Some((k.clone(), headers.get(&k)?.clone())))
+            .collect();
+    }
     set(if status.is_success() {
         Was::Answering
     } else {
         Was::Refused
     });
     let parts = Box::pin(answer.bytes_stream());
-    let held = (held, place);
     let stream = unfold((parts, count, held), |(mut parts, mut count, held)| async {
         let part = parts.next().await;
         match (&part, &mut count) {
@@ -486,7 +653,7 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
-    if let Some((part, resets)) = near {
+    if let Some((part, resets)) = sent.near {
         warn(r.headers_mut(), part, resets);
     }
     // For a proxy in front of halOS: don't hold the stream back.

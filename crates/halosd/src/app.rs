@@ -90,6 +90,8 @@ pub struct Env {
     pub fake_files: bool,
     /// Pretend to run from the network.
     pub fake_live: bool,
+    /// Pretend the engine can make audio, as the stand-in for it does.
+    pub fake_audio: bool,
     /// Pretend that the user started it to install halOS.
     pub fake_install: bool,
     pub ui: PathBuf,
@@ -120,6 +122,7 @@ impl Env {
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             fake_live: var("HALOS_FAKE_LIVE").is_some(),
+            fake_audio: var("HALOS_FAKE_AUDIO").as_deref() == Some("1"),
             fake_install: var("HALOS_FAKE_LIVE").as_deref() == Some("install"),
             ui,
         }
@@ -162,6 +165,7 @@ pub struct App {
     pub recovery: recovery::Recovery,
     pub live: live::Pretend,
     pub iommu: crate::iommu::Pretend,
+    pub pool: crate::pool::Pool,
     pub https: https::Https,
     pub mail: crate::mail::Mail,
     pub network: crate::network::Network,
@@ -174,6 +178,8 @@ pub struct App {
 
 impl App {
     pub fn new(env: Env) -> Result<App> {
+        // The HTTP client wants it, also for plain HTTP.
+        https::prepare();
         Ok(App {
             env,
             web: Mutex::new(None),
@@ -198,6 +204,7 @@ impl App {
             recovery: Default::default(),
             live: Default::default(),
             iommu: Default::default(),
+            pool: Default::default(),
             https: Default::default(),
             mail: Default::default(),
             network: Default::default(),

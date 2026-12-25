@@ -28,6 +28,9 @@ pub struct Engine {
     /// What changed in this version, for people to read.
     #[serde(default)]
     pub notes_url: String,
+    /// The engine can run models that make music or sound effects. An engine update turns it on.
+    #[serde(default)]
+    pub audio: bool,
     /// The port the engine's API answers on, inside the container and on the machine.
     pub port: u16,
     pub health: Health,

@@ -182,7 +182,8 @@ ROUTES = {
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
     POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/{action}
+    GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
 
@@ -969,11 +970,13 @@ class Test:
         step("The audio extra: its terms first, then sounds beside the chat model")
         extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"]}
         song, effect = extra()["Music"], extra()["Sound effects"]
-        check(song["state"] == effect["state"] == "available" and song["terms"] and not effect["terms"], f"audio: {extra()}")
+        check(song["state"] == effect["state"] == "available" and not effect["terms"], f"audio: {extra()}")
         ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
         check(a.raw("POST", "/v1/audio/speech", ask).status == 404, "a model that isn't downloaded")
-        a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
-        a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
+        # The package of the same model has the same terms, so they may be accepted already.
+        if song["terms"]:
+            a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
+            a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
         for m in (song, effect):
             self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
         check(all(m["state"] == "installed" for m in extra().values()), f"audio: {extra()}")
@@ -1188,6 +1191,37 @@ def over_a_restart():
             run.stop()
 
 
+def where_the_engine_makes_no_audio():
+    """A sound model that is already here, on an engine that can't run it, as Halogen 0.24.2 can't."""
+    with tempfile.TemporaryDirectory() as d:
+        run = Run(HALOS_DEV_DIR=d)
+        try:
+            run.start()
+            t = Test(run.base, run.hf, None)
+            t.setup()
+            step("An engine that can't make audio: says so, and offers no such model")
+            a = t.admin
+            sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+            wait("the sound packages", lambda: len(sounds()) == 2, 20)
+            effect = sounds()["Sound effects"]
+            t.finish(a.api("POST", "/models/download", {"catalog": effect["id"]})["job"])
+            a.api("POST", "/engines/halogen/use", {"model": effect["id"]})
+            t.running()
+            run.stop()
+            run = Run(HALOS_DEV_DIR=d, HALOS_FAKE_AUDIO="0")
+            run.start()
+            t.base = a.base = run.base
+            check(not t.engine()["audio"], f"engine: {t.engine()}")
+            wait("only the downloaded one", lambda: list(sounds()) == ["Sound effects"], 20)
+            why = a.api("POST", "/engines/halogen/use", {"model": effect["id"]}, expect=409)["error"]
+            check("can't make music or sound effects yet" in why, why)
+            r = a.raw("POST", "/v1/audio/speech", {"input": "rain"})
+            said = r.read().decode()
+            check(r.status == 501 and "make music or sound effects yet" in said, f"speech: {r.status} {said}")
+        finally:
+            run.stop()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base")
@@ -1207,6 +1241,7 @@ def main():
             from_the_network(t.saved)
             run.stop()  # it has the engine's port
             over_a_restart()
+            where_the_engine_makes_no_audio()
         print("Every step passed.")
         code = 0
     except Failed as e:
