@@ -88,7 +88,7 @@ export function Halogen({ sub }: { sub: string[] }) {
   return (
     <>
       <div class="r">
-        <EngineChip e={now} /><span class="mut">{now.model ? now.model.name + ', version ' : 'Version '}{now.version}</span><span class="sp" />
+        {now.experimental && <Chip kind="wa">Experimental</Chip>}<EngineChip e={now} /><span class="mut">{now.model ? now.model.name + ', version ' : 'Version '}{now.version}</span><span class="sp" />
         {now.state === 'running' && <><a class="b" href="#/chat">Open chat</a><Btn run={() => restart(now)}>Restart</Btn></>}
         <StartStop e={now} primary />
       </div>

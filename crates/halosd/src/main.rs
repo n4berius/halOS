@@ -4,6 +4,7 @@ mod accept;
 mod app;
 mod asks;
 mod audio;
+mod audio_time;
 mod auth;
 mod autosave;
 mod backup;
@@ -28,6 +29,7 @@ mod jobs;
 mod limits;
 mod line;
 mod live;
+mod logs;
 mod loom;
 mod machine;
 mod mail;
@@ -39,6 +41,7 @@ mod own;
 mod phone;
 mod pool;
 mod recovery;
+mod report;
 mod selftest;
 mod sends;
 mod setups;
@@ -124,6 +127,7 @@ fn routes(app: Shared) -> Router {
         .route("/limits", get(limits::get).put(limits::set))
         .route("/costs", get(costs::get).put(costs::set))
         .route("/costs/prices", post(costs::read_again))
+        .route("/money", get(costs::money).put(costs::choose_money))
         .route("/users", get(auth::users).post(auth::add_user))
         .route(
             "/users/{name}",
@@ -180,6 +184,7 @@ fn routes(app: Shared) -> Router {
             get(updates::power_modes).put(updates::set_power_mode),
         )
         .route("/audio", get(audio::get))
+        .route("/audio/progress", get(audio::progress))
         .route("/audio/{id}/download", post(audio::download))
         .route("/audio/{id}", delete(audio::remove))
         .route("/pool", get(pool::get).put(pool::set))
@@ -203,6 +208,8 @@ fn routes(app: Shared) -> Router {
         .route("/updates/{id}/install", post(updates::install))
         .route("/updates/{id}/back", post(updates::back))
         .route("/updates/{id}/cancel", post(updates::cancel))
+        .route("/logs", get(logs::get))
+        .route("/logs/report", get(logs::report))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
         .route(
@@ -410,6 +417,7 @@ async fn main() -> Result<()> {
     std::thread::spawn(move || network::at_start(&start));
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
+        newer::revert_failed(a);
         updates::due(a);
         // Unlocked at the display since the last look: go on with the downloads.
         static OPEN: AtomicBool = AtomicBool::new(true);

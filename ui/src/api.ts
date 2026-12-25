@@ -3,6 +3,8 @@
 // that can be shown to the user as it is" }. A 401 means: go back to the sign-in page.
 // Sizes are bytes unless the name ends in _gib. Times are Unix seconds.
 
+import type { Quote } from './money'
+
 export type Role = 'admin' | 'user'
 
 // GET /api/session (never 401)
@@ -126,6 +128,11 @@ export interface AudioModel {
   state: 'available' | 'downloading' | 'installed'
   terms: string | null // the repository whose terms have to be accepted first
 }
+// GET /api/audio/progress -> AudioProgress   how far the sound on the way is
+export interface AudioProgress {
+  making: { elapsed: number; expected: number; learned: boolean } | null // the signed-in user's own
+  waiting: boolean // somebody else's is being made
+}
 export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
@@ -133,6 +140,8 @@ export interface EngineSummary {
   description: string
   version: string // image tag, "0.24.1"
   issues_url: string // the engine project's issues on GitHub, or empty
+  /** New and not proven here. */
+  experimental: boolean
   /** It can run models that make audio. */
   audio: boolean
   state: EngineState
@@ -212,6 +221,8 @@ export interface Drive {
 // PUT  /api/engines/{id}/config    Config -> {restarted}   saves; restarts the engine if it was running
 // POST /api/engines/{id}/use {model}      -> {}            picks an installed model with recommended settings and starts it
 // POST /api/engines/{id}/start | stop | restart -> {}
+// GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], text}  admins; keys taken out
+// GET  /api/logs/report                     -> a text file to pass on: also without addresses and names
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
 export interface Config {
@@ -431,6 +442,7 @@ export interface Models {
   disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */; room: number /* the most that is free on one drive */ }
 }
 export interface CatalogModel {
+  price?: Quote | null // per million tokens, in US dollars
   id: string
   name: string
   text: string
@@ -448,6 +460,7 @@ export interface CatalogModel {
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
+  price?: Quote | null // per million tokens, in US dollars
   fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
   name: string
@@ -460,11 +473,12 @@ export interface InstalledModel {
   kind: 'main' | 'npu'
   format: 'native' | 'loom'
   tags: string[]
-  update: { download: number; changes: string } | null // a newer version: bytes to fetch, and a page with what changed
+  update: { download: number; changes: string; failed?: string | null } | null // a newer version: bytes to fetch, a page with what changed, and why it didn't start here if halOS took it back
   updating: boolean
   previous: number | null // bytes that deleting the version before the update would free
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
+  context?: number | null // the longest conversation it takes, in tokens, where halOS knows it
   makes: Makes | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now
@@ -502,6 +516,7 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
 export interface SearchHit {
+  price?: Quote | null // per million tokens, in US dollars
   repo: string
   downloads: number
   updated: string
@@ -584,11 +599,12 @@ export interface Key {
   limit: UsedLimit | null
   limit_by_admin: boolean // an admin chose the limit: only an admin can revoke the key
   tokens_month: number
+  cost_month: number // millionths of a US dollar
 }
 // GET /api/usage?range=7d|30d|all -> Usage    (admin) since halOS began to count input and output apart
 export interface Usage {
   since: number
-  total: { input: number; output: number; requests: number }
+  total: { input: number; output: number; requests: number; input_cost: number; output_cost: number } // costs: millionths of a US dollar
   rows: UsageRow[] // use of an API key is in its own row and in its owner's
 }
 export interface UsageRow {
@@ -600,10 +616,22 @@ export interface UsageRow {
   input: number
   output: number
   requests: number
+  input_cost: number
+  output_cost: number
   last_used: number | null
 }
 // GET /api/usage/me -> {tokens_month, requests_month, limit: UsedLimit | null}
 
+// GET /api/money -> Money    PUT /api/money {currency: "EUR" | null} -> {}   the currency this person sees
+export interface Money {
+  default: string // halOS's currency, which the admin chose
+  own: string | null
+  rates: Record<string, number> // what a US dollar costs, by currency
+  read: Record<string, number> // the same without the admin's own rate
+}
+// The model API's answers have usage.cost, in US dollars, where the model has a price (report.rs).
+// The lists of models have "price": Quote | null.
+//
 // GET /api/costs?range=7d|30d|all -> Costs    PUT /api/costs CostSettings -> {}    (admin)
 // POST /api/costs/prices -> {}   reads the public price list again. halOS does that once a day
 export interface Price { input: number; output: number; cached?: number | null } // US dollars for a million tokens
@@ -623,7 +651,7 @@ export interface CostModel {
   input: number
   cached: number // of those, still known to the engine
   output: number
-  requests: number
+  requests: number; input_cost: number; output_cost: number
   // like: the model on the list whose price this is, found by its name, by what it was made from, or by its size
   price: { price: Price; like: string; how: 'yours' | 'same' | 'name' | 'base' | 'size' } | null
 }
@@ -634,7 +662,7 @@ export interface Costs {
   power_since: number | null
   energy: Energy // measured at the chip, so without the rest of the machine
   sensor: boolean
-  days: { day: number /* since 1970, in UTC */; energy: Energy; models: Record<string, { input: number; output: number; cached: number }> }[]
+  days: { day: number /* since 1970, in UTC */; energy: Energy; models: Record<string, { input: number; output: number; cached: number; input_cost: number; output_cost: number }> }[]
   list: { at: number; models: number; error: string }
 }
 

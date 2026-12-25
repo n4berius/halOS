@@ -19,6 +19,7 @@ use halos::{audio, system};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::audio_time::{History, Size};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
 use crate::usage::{Named, Sum};
@@ -41,6 +42,58 @@ pub struct Audio {
     pulling: AtomicBool,
     /// The settings the container was started with.
     up: Mutex<Option<String>>,
+    /// The sound on the way.
+    now: Mutex<Option<Making>>,
+}
+
+#[derive(Clone)]
+struct Making {
+    /// Who asked for it on halOS's own page. Nobody else is told more than that there is one.
+    owner: Option<String>,
+    since: Instant,
+    expected: f64,
+    learned: bool,
+}
+
+/// Notes the sound on the way, and forgets it however it ends.
+struct Noted(Shared);
+
+impl Drop for Noted {
+    fn drop(&mut self) {
+        *lock(&self.0.audio.now) = None;
+    }
+}
+
+fn times_file(app: &App) -> std::path::PathBuf {
+    app.env.secure.join("audio-times.json")
+}
+
+/// What decides how long it takes, with audio.cpp's own choices for what a request leaves out.
+fn size_asked(m: &Model, request: &Value) -> Size {
+    let music = is_music(m);
+    let option = |name: &str| request["options"][name].as_f64();
+    let (length, steps) = if music {
+        ("num_inference_steps", 15.0)
+    } else {
+        ("num_steps", 100.0)
+    };
+    Size {
+        length: option("duration_sec").unwrap_or(if music { 30.0 } else { 10.0 }),
+        steps: option(length).unwrap_or(steps),
+    }
+}
+
+/// How far the sound on the way is, for the page that waits for it.
+pub async fn progress(State(app): State<Shared>, who: Someone) -> Json<Value> {
+    let now = lock(&app.audio.now).clone();
+    Json(match now {
+        Some(n) if n.owner.as_deref() == Some(who.0.name.as_str()) => json!({ "making": {
+            "elapsed": n.since.elapsed().as_secs(),
+            "expected": n.expected.round() as u64,
+            "learned": n.learned,
+        }, "waiting": false }),
+        other => json!({ "making": null, "waiting": other.is_some() }),
+    })
 }
 
 /// What a model takes to download.
@@ -451,8 +504,18 @@ fn in_their_form(f: &Fail) -> Value {
     json!({ "error": { "message": f.1, "type": kind, "code": kind } })
 }
 
-async fn produce(app: &Shared, m: &Model, request: Value) -> Answer<Bytes> {
+async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>) -> Answer<Bytes> {
     let _turn = app.audio.turn.lock().await;
+    let size = size_asked(m, &request);
+    let (expected, learned) = History::load(&times_file(app)).estimate(&m.id, is_music(m), size);
+    let since = Instant::now();
+    *lock(&app.audio.now) = Some(Making {
+        owner,
+        since,
+        expected,
+        learned,
+    });
+    let _noted = Noted(app.clone());
     let (app2, m2) = (app.clone(), m.clone());
     let port = blocking(move || {
         let e = audio::engine();
@@ -502,6 +565,12 @@ async fn produce(app: &Shared, m: &Model, request: Value) -> Answer<Bytes> {
             format!("The sound couldn't be made: {message}"),
         );
     }
+    let file = times_file(app);
+    let mut history = History::load(&file);
+    history.add(&m.id, size, since.elapsed().as_secs_f64());
+    if let Err(e) = history.save(&file) {
+        eprintln!("halosd: audio: {e:#}");
+    }
     Ok(body)
 }
 
@@ -522,12 +591,14 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     };
     let request = json!({ "model": m.id, "input": "rain on a tin roof",
                           "response_format": "wav", "options": options });
-    produce(app, m, request).await.map_err(|f| f.1)
+    produce(app, m, request, None).await.map_err(|f| f.1)
 }
 
 /// Makes the sound and counts that it was made.
 async fn counted(app: Shared, who: Caller, m: Model, request: Value) -> Answer<Bytes> {
-    let sound = produce(&app, &m, request).await?;
+    // Only a sign-in: an app that uses somebody's key isn't their page.
+    let owner = who.key.is_none().then(|| who.name.clone());
+    let sound = produce(&app, &m, request, owner).await?;
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),

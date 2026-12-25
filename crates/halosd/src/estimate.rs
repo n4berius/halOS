@@ -255,7 +255,16 @@ fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64
             nothing,
         );
     };
+    let small = || {
+        format!(
+            "This model needs a machine with at least {} GB of memory.",
+            installed_gib(model.min_memory_gib)
+        )
+    };
     let Some(n) = need(engine, model, choice, memory) else {
+        if memory < model.min_memory_gib {
+            return answer(vec![("Free", total)], 0.0, "too_big", small(), nothing);
+        }
         return answer(
             vec![("Free", total)],
             0.0,
@@ -279,11 +288,7 @@ fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64
     segments.push(("Free", left - reserve));
 
     if memory < model.min_memory_gib {
-        let text = format!(
-            "This model needs a machine with at least {} GB of memory.",
-            installed_gib(model.min_memory_gib)
-        );
-        return answer(segments, used, "too_big", text, nothing);
+        return answer(segments, used, "too_big", small(), nothing);
     }
     let verdict = n.verdict(total);
     let fix = if verdict == "fits" {
