@@ -300,7 +300,13 @@ fn model(
     wanted: &[String],
     size: u64,
 ) -> Result<Model> {
-    let gib = size as f64 / (1u64 << 30) as f64;
+    let drive: u64 = wanted
+        .iter()
+        .filter(|p| stays_on_drive(p))
+        .filter_map(|p| t.files.get(p))
+        .map(|f| f.size)
+        .sum();
+    let gib = (size - drive) as f64 / (1u64 << 30) as f64;
     let removed = refusals_removed(version) || t.refusals_removed || refusals_removed(name);
     let mut slug: String = format!("loom-{served}-{version}")
         .to_lowercase()
@@ -365,6 +371,13 @@ fn model(
         tags,
         files,
     })
+}
+
+/// A table a package reads off the drive while it runs, such as the Engram tables of Hy4.1-Flash.
+/// It is downloaded like the weights and takes no memory. The package card doesn't say which files
+/// these are, so halOS goes by the name their maker gives them.
+pub fn stays_on_drive(path: &str) -> bool {
+    path.starts_with("parameter/engram_") && path.ends_with(".safetensors")
 }
 
 /// A package says how large its weights are, and little else. Ten GiB more is what nemochonk, the
@@ -438,6 +451,14 @@ mod tests {
             assert!(!belongs(no), "{no}");
         }
         assert!(!plain_path("../x") && !plain_path("a//b") && plain_path("a/b.c"));
+    }
+
+    #[test]
+    fn engram_tables_take_no_memory() {
+        assert!(stays_on_drive("parameter/engram_11.safetensors"));
+        for no in ["parameter/experts_01_10.safetensors", "program/engram.loom"] {
+            assert!(!stays_on_drive(no), "{no}");
+        }
     }
 
     #[test]
