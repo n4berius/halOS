@@ -209,6 +209,8 @@ input[type="file"].in { padding: 8px; }
 .sort span { width: 12px; font-size: 10px; }
 .tally { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
 .tally > :first-child { grid-column: 1 / -1; }
+.tally.even > :first-child { grid-column: auto; }
+.chart .help { margin: -6px 0 0; }
 .tally dt { color: var(--mut); }
 .tally dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .own { margin: 4px 0; display: grid; gap: 6px; }
