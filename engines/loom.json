@@ -4,7 +4,7 @@
   "experimental": true,
   "about": "AMD's own Loom server, which builds a model's program for this machine at each start. It has an OpenAI compatible chat API, and no Anthropic one.",
   "version": "0.3.0",
-  "image": "ghcr.io/n4berius/halos-loom@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "image": "ghcr.io/n4berius/halos-loom@sha256:ef96a7bc5393c7f483972da718ca44bac2d5f221df61f2117886d439fa399725",
   "licence_url": "https://github.com/ROCm/hrx-system/blob/v0.3.0/LICENSE",
   "docs_url": "https://github.com/ROCm/hrx-system/tree/v0.3.0/loom",
   "notes_url": "https://github.com/ROCm/hrx-system/releases/tag/v0.3.0",

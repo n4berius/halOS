@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.5
+
+- A new engine, Loom, marked Experimental: AMD's own server for Loom programs, beside Halogen's Loom support. It has ports of Qwen4-35B-A3B and NemoChonk, and a tiny model to check quickly that it runs on your machine. It has not yet run a model on a graphics chip through halOS. Apps can use its OpenAI compatible chat API, not the Anthropic one.
+
 ## 0.1.4
 
 - A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.

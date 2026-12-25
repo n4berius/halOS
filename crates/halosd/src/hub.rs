@@ -383,6 +383,10 @@ impl Hub {
         if e.gguf.is_some() {
             return self.gguf_variants(t);
         }
+        // An engine whose models all name their own settings, such as Loom, runs no others.
+        if !e.models.is_empty() && !e.models.iter().any(|m| e.checkpoint(m).is_some()) {
+            return Ok(Vec::new());
+        }
         if t.files.contains_key("model.json")
             && let Some(v) = self.loom(t)?
         {
