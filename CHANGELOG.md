@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- While a song or a sound effect is made, a bar shows how far it is and about how long is left. audio.cpp doesn't say, so halOS estimates from the sounds made before on your machine.
 - If an update to a model you added doesn't start, halOS goes back to the version before by itself, starts it, and tells you why under the bell. It doesn't offer that same version again in the alerts.
 - When an engine stops, the page shows the engine's own last words, without podman's notes about its container. The engine's log page leaves them out too.
 - Models, "From a share" is now "SMB/NFS/USB": this machine and a NAS or another computer side by side. Copy models either way with the arrows. Each model says whether the other side has it, and whether it is being copied.

@@ -169,7 +169,7 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -1032,6 +1032,7 @@ class Test:
         sound = r.read()
         check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
         check(asked() == count + 1, "the request was not counted")
+        check(a.api("GET", "/audio/progress") == {"making": None, "waiting": False}, "nothing is being made")
         check(a.raw("POST", "/v1/audio/speech", {**ask, "options": {"abc_file": "/etc/passwd"}}).status == 400, "only known options")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
         check(a.api("GET", "/self-test")["swap_for_sound"] is None, "nothing has to be swapped")

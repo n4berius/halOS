@@ -98,7 +98,7 @@ const freePort = () => new Promise((resolve, reject) => {
 async function startAll(more = {}) {
   const [port, hf] = [await freePort(), await freePort()]
   const lines = []
-  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', ...process.env, ...more, HALOS_LISTEN: '127.0.0.1:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
+  const p = spawn(path.join(__dirname, 'run.sh'), { env: { FAKE_LOAD_S: '4', FAKE_PULL_S: '2', FAKE_SOUND_S: '5', ...process.env, ...more, HALOS_LISTEN: '127.0.0.1:' + port, FAKE_HF_PORT: String(hf), FAKE_HF_RATE: '5000000' } })
   await new Promise((resolve, reject) => {
     const read = (d) => { lines.push(String(d)); if (lines.join('').includes('run.sh: ready at ')) resolve() }
     p.stdout.on('data', read)
@@ -253,6 +253,9 @@ async function main() {
       await page.getByRole('combobox', { name: 'What to make' }).selectOption({ label: 'Sound effects' })
       await page.getByRole('textbox', { name: 'What sound?' }).fill('Rain on a tin roof')
       await page.getByRole('button', { name: 'Make sound' }).click()
+      await visible(page.getByRole('progressbar', { name: 'Making the sound' }))
+      await visible(page.getByText(/left\.$|^Almost done/))
+      await shot('sound-progress')
       await visible(page.getByRole('link', { name: 'Save' }), 60)
       await shot('sounds')
       // The chat model is still the one that answers.
