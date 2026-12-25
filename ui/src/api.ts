@@ -77,6 +77,7 @@ export interface EngineSummary {
   description: string
   version: string // image tag, "0.24.1"
   state: EngineState
+  active: boolean // set to run; only one engine is at a time
   message: string // progress or the reason it failed, in plain words; may be empty
   // accepted: an admin has read the warning about removed refusals and takes responsibility
   model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: boolean; makes: Makes | null } | null
