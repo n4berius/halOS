@@ -412,7 +412,7 @@ fn cpu() -> (f64, f64) {
     (total - v[3] - v[4], total)
 }
 
-fn memory_used() -> Option<f64> {
+pub(crate) fn memory_used() -> Option<f64> {
     let text = read("/proc/meminfo");
     let get = |k: &str| {
         let l = text.lines().find_map(|l| l.strip_prefix(k))?;
@@ -462,11 +462,11 @@ fn net() -> (f64, f64) {
     sum
 }
 
-fn gpu_busy() -> Option<f64> {
+pub(crate) fn gpu_busy() -> Option<f64> {
     (0..4).find_map(|n| number(format!("/sys/class/drm/card{n}/device/gpu_busy_percent")))
 }
 
-fn temperature() -> Option<f64> {
+pub(crate) fn temperature() -> Option<f64> {
     fs::read_dir("/sys/class/hwmon")
         .ok()?
         .flatten()
@@ -504,6 +504,15 @@ fn ask_engine(app: &App) -> Option<String> {
         .ok()
 }
 
+/// What the chip uses now. While developing there is no sensor, so it is made up.
+pub(crate) fn watts(app: &App, working: bool) -> Option<f64> {
+    let pretend = app
+        .env
+        .fake_memory
+        .map(|_| if working { 110.0 } else { 14.0 });
+    power::status().watts.or(pretend)
+}
+
 /// Takes one reading. Called every two seconds.
 pub fn sample(app: &App) {
     let m = &app.machine;
@@ -520,11 +529,7 @@ pub fn sample(app: &App) {
         get("llamacpp:prompt_tokens_total").unwrap_or(0.0),
     );
     let working = get("llamacpp:requests_processing").is_some_and(|n| n > 0.0);
-    let pretend = app
-        .env
-        .fake_memory
-        .map(|_| if working { 110.0 } else { 14.0 });
-    let watts = power::status().watts.or(pretend);
+    let watts = watts(app, working);
     // After a longer gap nobody knows what it used meanwhile.
     if let (Some(w), Some(s)) = (watts, s.filter(|s| *s < 15.0)) {
         crate::usage::burn(app, w, s, working);
@@ -615,7 +620,7 @@ fn chip() -> String {
         .map_or(String::new(), |(_, n)| n.trim().to_owned())
 }
 
-fn system_json(app: &App) -> Value {
+pub(crate) fn system_json(app: &App) -> Value {
     let dmi = |f: &str| {
         let t = read(format!("/sys/class/dmi/id/{f}")).trim().to_owned();
         let useless = [

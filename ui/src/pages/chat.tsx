@@ -71,7 +71,7 @@ async function answer(model: string, earlier = NONE) {
   // Until the engine tells the real numbers, and if the reply is stopped before that: one token for each part, and four letters a token.
   const asked = talk.list.at(-1)
   const guess = total(talk.list).used + Math.ceil((asked?.text.length ?? 0) / 4)
-  let parts = 0, began = 0
+  let parts = 0, began = 0, last = 0, timed = false
   const set = (read: number, known: number, wrote: number, about?: boolean) => {
     me.count = { read: earlier.read + read, known: earlier.known + known, wrote: earlier.wrote + wrote, used: read + wrote, about: about || earlier.about }
   }
@@ -98,13 +98,16 @@ async function answer(model: string, earlier = NONE) {
       if (c?.finish_reason === 'length') me.cut = true
       if (c?.delta?.content || c?.delta?.reasoning_content) {
         parts++
-        began ||= performance.now()
-        const s = (performance.now() - began) / 1000
+        last = performance.now()
+        began ||= last
+        const s = (last - began) / 1000
         if (s > 0.5) me.speed = parts / s
         set(guess, 0, parts, true)
       }
       const t = d.timings, u = d.usage
-      if (t?.predicted_per_second) me.speed = t.predicted_per_second
+      if (t?.predicted_per_second) { me.speed = t.predicted_per_second; timed = true }
+      // A part can hold several tokens. Where the engine gives no speed, its count of them is better.
+      else if (!timed && u?.completion_tokens > 1 && last - began > 500) me.speed = (u.completion_tokens - 1) / ((last - began) / 1000)
       if (u?.prompt_tokens) set(u.prompt_tokens, u.prompt_tokens_details?.cached_tokens ?? 0, u.completion_tokens ?? parts)
       else if (t?.predicted_n) set((t.prompt_n ?? 0) + (t.cache_n ?? 0), t.cache_n ?? 0, t.predicted_n)
       redraw()

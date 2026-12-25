@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::{
     auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, models,
-    recovery, speed, updates,
+    recovery, selftest, speed, updates,
 };
 
 /// An answer that isn't a success, with a sentence for the user.
@@ -154,6 +154,7 @@ pub struct App {
     pub idle: idle::Idle,
     pub line: crate::line::Line,
     pub speed: speed::Speed,
+    pub selftest: selftest::SelfTest,
     pub updates: updates::Updates,
     pub programs: loom::Programs,
     pub shares: crate::shares::Shares,
@@ -188,6 +189,7 @@ impl App {
             autosave: Default::default(),
             idle: Default::default(),
             speed: Default::default(),
+            selftest: Default::default(),
             updates: Default::default(),
             programs: Default::default(),
             shares: Default::default(),

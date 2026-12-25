@@ -1,5 +1,6 @@
 //! A speed test of the running model, so that settings can be compared on this very machine.
 
+use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::{Shared, engines, machine};
+use crate::{Shared, engines, machine, selftest};
 
 /// Results that are kept, newest first.
 const KEEP: usize = 20;
@@ -44,22 +45,101 @@ pub struct Score {
     read_tokens: u64,
     write_tps: f64,
     write_tokens: u64,
+    /// The engine didn't say how fast it was, so halOS timed its reply.
+    #[serde(default)]
+    timed: bool,
 }
 
-/// What the engine measured for one request.
+/// How fast one request was.
 #[derive(Debug, PartialEq)]
 struct Timing {
     read: (u64, f64),
     write: (u64, f64),
+    /// Measured by halOS, not by the engine.
+    timed: bool,
 }
 
+/// What the engine itself measured.
 fn timing(answer: &Value) -> Option<Timing> {
     let t = &answer["timings"];
     let part = |n: &str, ms: &str| Some((t[n].as_u64()?, t[ms].as_f64()? / 1000.0));
     Some(Timing {
         read: part("prompt_n", "prompt_ms")?,
         write: part("predicted_n", "predicted_ms")?,
+        timed: false,
     })
+}
+
+/// A streamed reply, as far as its speed goes. Not every engine says how fast it was: Halogen
+/// doesn't for a Loom package. Then the time until the first words is the reading, and the time
+/// from there to the last ones is the writing.
+#[derive(Default)]
+struct Heard {
+    engine: Option<Timing>,
+    first: Option<Duration>,
+    last: Duration,
+    /// Tokens of the prompt that weren't known already, and tokens written.
+    usage: Option<(u64, u64)>,
+}
+
+impl Heard {
+    /// Takes one line of the stream, which came this long after the question was sent. None:
+    /// the engine says the question was wrong, as with a text that is too long.
+    fn line(&mut self, line: &str, after: Duration) -> Result<Option<()>> {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            return Ok(Some(()));
+        };
+        if data == "[DONE]" {
+            return Ok(Some(()));
+        }
+        let v: Value = serde_json::from_str(data).context("the engine's answer can't be read")?;
+        if !v["error"].is_null() {
+            if v["error"]["code"] == 400 {
+                return Ok(None);
+            }
+            bail!("the engine stopped during the test");
+        }
+        if let Some(t) = timing(&v) {
+            self.engine = Some(t);
+        }
+        let u = &v["usage"];
+        if let (Some(read), Some(wrote)) =
+            (u["prompt_tokens"].as_u64(), u["completion_tokens"].as_u64())
+        {
+            let known = u["prompt_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap_or(0);
+            self.usage = Some((read.saturating_sub(known), wrote));
+        }
+        let choice = &v["choices"][0];
+        let words = ["content", "reasoning_content", "reasoning"]
+            .iter()
+            .any(|k| choice["delta"][k].as_str().is_some_and(|t| !t.is_empty()));
+        // A first token can be one that shows nothing, so the end of the reply counts too.
+        if words || choice["finish_reason"].is_string() {
+            self.first.get_or_insert(after);
+            self.last = after;
+        }
+        Ok(Some(()))
+    }
+
+    fn timing(self) -> Option<Timing> {
+        if self.engine.is_some() {
+            return self.engine;
+        }
+        let ((read, wrote), first) = (self.usage?, self.first?);
+        // The first token ended the reading, so it isn't part of the writing. A reply that came
+        // all at once says nothing about the speed.
+        let writing = (self.last - first).as_secs_f64();
+        Some(Timing {
+            read: (read, first.as_secs_f64()),
+            write: (
+                wrote.saturating_sub(1),
+                if writing < 0.05 { 0.0 } else { writing },
+            ),
+            timed: true,
+        })
+    }
 }
 
 fn rate((tokens, seconds): (u64, f64)) -> Option<f64> {
@@ -97,6 +177,13 @@ struct Engine {
 impl Engine {
     /// None: the text is too long for this model's settings.
     fn ask(&self, text: &str, tokens: u32) -> Result<Option<Timing>> {
+        let body = json!({
+            "model": self.model, "stream": true, "stream_options": { "include_usage": true },
+            "max_tokens": tokens, "temperature": 0,
+            "messages": [{ "role": "user", "content": text }],
+        })
+        .to_string();
+        let sent = Instant::now();
         let mut answer = self
             .agent
             .post(format!(
@@ -105,13 +192,7 @@ impl Engine {
             ))
             .header("Authorization", format!("Bearer {}", self.key))
             .header("Content-Type", "application/json")
-            .send(
-                json!({
-                    "model": self.model, "stream": false, "max_tokens": tokens, "temperature": 0,
-                    "messages": [{ "role": "user", "content": text }],
-                })
-                .to_string(),
-            )
+            .send(body)
             .context("the engine didn't answer")?;
         if answer.status().as_u16() == 400 {
             return Ok(None);
@@ -119,11 +200,17 @@ impl Engine {
         if !answer.status().is_success() {
             bail!("the engine refused the test ({})", answer.status().as_u16());
         }
-        let text = answer.body_mut().read_to_string()?;
-        let v: Value = serde_json::from_str(&text).context("the engine's answer can't be read")?;
-        timing(&v)
+        let mut heard = Heard::default();
+        for line in BufReader::new(answer.body_mut().as_reader()).lines() {
+            let line = line.context("the engine stopped during the test")?;
+            if heard.line(&line, sent.elapsed())?.is_none() {
+                return Ok(None);
+            }
+        }
+        heard
+            .timing()
             .map(Some)
-            .context("this engine doesn't say how fast it was")
+            .context("the engine's answer says neither how fast it was nor how long")
     }
 }
 
@@ -146,6 +233,7 @@ fn run(app: &App) -> Result<()> {
     // The better of two: something else can slow one down, and nothing speeds one up.
     step("Reading a long text");
     let mut read: Option<(f64, u64)> = None;
+    let mut timed = false;
     for words in LENGTHS {
         for _ in 0..2 {
             if let Some(t) = engine.ask(&text(words)?, 1)?
@@ -153,6 +241,7 @@ fn run(app: &App) -> Result<()> {
                 && read.is_none_or(|(best, _)| r > best)
             {
                 read = Some((r, t.read.0));
+                timed |= t.timed;
             }
         }
         if read.is_some() {
@@ -170,6 +259,7 @@ fn run(app: &App) -> Result<()> {
             && write.is_none_or(|(best, _)| r > best)
         {
             write = Some((r, t.write.0));
+            timed |= t.timed;
         }
     }
     let (write_tps, write_tokens) = write.context("the engine wrote nothing")?;
@@ -196,6 +286,7 @@ fn run(app: &App) -> Result<()> {
         read_tokens,
         write_tps,
         write_tokens,
+        timed,
     };
     app.change_web(|w| {
         w.speed.insert(0, score);
@@ -232,6 +323,12 @@ pub async fn start(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             return refuse(
                 StatusCode::CONFLICT,
                 "The model is answering someone right now, which would spoil the test. Try again in a moment.",
+            );
+        }
+        if selftest::runs(&app) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "The self-test is running. Try again when it is done.",
             );
         }
         {
@@ -277,6 +374,47 @@ mod tests {
         assert_eq!(timing(&json!({ "usage": {} })), None);
         assert_eq!(rate((0, 1.0)), None);
         assert_eq!(rate((5, 0.0)), None);
+    }
+
+    fn heard(lines: &[(u64, Value)]) -> Option<Timing> {
+        let mut h = Heard::default();
+        for (ms, v) in lines {
+            h.line(&format!("data: {v}"), Duration::from_millis(*ms))
+                .unwrap()?;
+        }
+        h.line("data: [DONE]", Duration::from_secs(60)).unwrap();
+        h.timing()
+    }
+
+    #[test]
+    fn a_reply_without_times_is_timed_here() {
+        let delta = |d: Value| json!({ "choices": [{ "delta": d, "finish_reason": null }] });
+        let end = json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] });
+        let usage = json!({ "choices": [], "usage": { "prompt_tokens": 8100,
+            "completion_tokens": 101, "prompt_tokens_details": { "cached_tokens": 100 } } });
+        let t = heard(&[
+            (10, delta(json!({ "role": "assistant", "content": "" }))),
+            (4000, delta(json!({ "reasoning_content": "Hm" }))),
+            (6000, delta(json!({ "content": "Hi" }))),
+            (6000, end.clone()),
+            (6100, usage.clone()),
+        ])
+        .unwrap();
+        assert!(t.timed);
+        assert_eq!((rate(t.read), rate(t.write)), (Some(2000.0), Some(50.0)));
+        // One token that shows nothing still ends the reading, and says nothing about writing.
+        let t = heard(&[(2000, end), (2000, usage)]).unwrap();
+        assert_eq!((rate(t.read), rate(t.write)), (Some(4000.0), None));
+    }
+
+    #[test]
+    fn a_refusal_in_the_stream_is_not_a_time() {
+        let mut h = Heard::default();
+        let long = r#"data: {"error": {"message": "too long", "code": 400}}"#;
+        assert_eq!(h.line(long, Duration::ZERO).unwrap(), None);
+        let broke = r#"data: {"error": {"message": "gone", "code": 502}}"#;
+        assert!(h.line(broke, Duration::ZERO).is_err());
+        assert_eq!(h.line(": keepalive", Duration::ZERO).unwrap(), Some(()));
     }
 
     #[test]

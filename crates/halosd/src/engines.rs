@@ -663,6 +663,8 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             Seen::Loading => ("starting", loading(load_seconds(app, &e.id))),
             Seen::Ended => ("failed", live.why.clone()),
             Seen::Nothing if nap.is_some() => ("asleep", String::new()),
+            // Woken, and the start has not begun. Without this it looks stopped for a moment.
+            Seen::Nothing if idle::waking(app) => ("starting", loading(load_seconds(app, &e.id))),
             Seen::Nothing => ("stopped", String::new()),
         }
     };
