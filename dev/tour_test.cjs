@@ -27,7 +27,8 @@ async function main() {
   // A step shows its title, and outlines one thing on its page.
   const at = async (number, title) => {
     await card().getByText(`Tour, step ${number} of`).waitFor()
-    await heading(title).waitFor()
+    // Not by its role: a page can have a heading with the same words.
+    await page.locator('#tour-title').getByText(title, { exact: true }).waitFor()
     // By its name: the outline of the step before can still be there for a moment.
     await page.locator(`[data-toured][data-tour="${TARGETS[title]}"]`).waitFor()
     check(await page.locator('[data-toured]').count() === 1, title + ': one thing is outlined')
