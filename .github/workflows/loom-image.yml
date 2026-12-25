@@ -1,0 +1,38 @@
+name: Loom image
+# Builds the container of the Loom engine, tries it, and on main publishes it. No machine runs it
+# until engines/loom.json names its digest, which needs halOS's maker's "Approve" like every engine
+# file.
+on:
+  pull_request:
+    paths: ["images/loom/**", ".github/workflows/loom-image.yml"]
+  push:
+    branches: [main]
+    paths: ["images/loom/**", ".github/workflows/loom-image.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f images/loom/Containerfile -t loom images/loom
+      - run: images/loom/test.sh loom
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/halos-loom
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker tag loom "$IMAGE:0.3.0"
+          docker push "$IMAGE:0.3.0"
+          # The engine file names the image by this.
+          echo "\`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:0.3.0")\`" >> "$GITHUB_STEP_SUMMARY"
