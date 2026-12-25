@@ -133,6 +133,7 @@ export function Sounds() {
       {!m && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it. It runs beside your chat model.</p>}
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2><span class="mut sm">{m.name}</span></div>
+        <p class="mut sm">This is new and not yet tried on real hardware.{music && ' A song can take several minutes.'}</p>
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m) }}>
           {models.length > 1 && <label class="f">What to make<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
             {models.map((x) => <option key={x.id} value={x.id}>{x.makes}</option>)}
