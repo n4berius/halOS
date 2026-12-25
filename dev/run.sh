@@ -49,6 +49,8 @@ export HALOS_RATES=$HALOS_HF_ENDPOINT/rates
 export HALOS_ENGINE_FEED=${HALOS_ENGINE_FEED:-$HALOS_HF_ENDPOINT/none}
 # dev/bin/mount finds pretend servers here: DIR/server/folder. The name is tester, the password secret.
 export HALOS_SHARES_DIR=$dir/mounted FAKE_SHARES=${FAKE_SHARES:-$dir/shares}
+# dev/bin/lsblk plugs in a pretend USB drive for each folder here, named format_label: exfat_MODELS.
+export FAKE_USB=${FAKE_USB:-$dir/usb}
 mkdir -p "$HALOS_STATE_DIR" "$HALOS_MODELS_DIR"
 "$here/bin/nmcli" --start
 [ -e "$HALOS_HOSTNAME_FILE" ] || cat /proc/sys/kernel/hostname > "$HALOS_HOSTNAME_FILE"

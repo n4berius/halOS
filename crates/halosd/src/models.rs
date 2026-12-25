@@ -98,7 +98,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
-                    "makes": m.makes(),
+                    "makes": m.makes(), "fixed": crate::sends::stays(m),
                 }));
             }
             if npu || from_user {
@@ -373,6 +373,12 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
             return refuse(
                 StatusCode::CONFLICT,
                 "It is still downloading. Cancel the download instead.",
+            );
+        }
+        if app.jobs.sending(&id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "It is being copied to a share. Wait or cancel that first.",
             );
         }
         let conf = app.config()?;

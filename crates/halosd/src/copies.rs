@@ -1,6 +1,8 @@
 //! Brings in models from a share: finds the ones an engine here can run, and copies them with the
-//! same checks as a download.
+//! same checks as a download. What halOS itself put there comes back as what it was, if Hugging
+//! Face or halOS's own lists confirm every file. See sends.rs.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -8,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
-use axum::extract::{Path as UrlPath, Query, State};
+use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use halos::engine::{Engine, Model, ModelFile, refusals_removed};
 use halos::model::{self, Watch, bytes_in, fetch, folder_in, free_bytes, marker};
@@ -19,9 +21,10 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::Admin;
-use crate::hub::{Entry, Hub, Tree, Variant};
+use crate::hub::{Entry, Hub, Tree, Variant, is_repo};
 use crate::jobs::{What, add_model, give_to_engine, sizes};
 use crate::models::{hub, installed};
+use crate::sends::{self, NOTE, Note};
 use crate::shares::{self, Mounted};
 use crate::{Body, Shared, newer};
 
@@ -30,6 +33,9 @@ pub const FROM_SHARE: &str = "_share/";
 /// More than any model has. A share can hold a whole archive.
 const MOST_FILES: usize = 3000;
 const DEPTH: usize = 3;
+/// How far the whole share is looked through for models.
+const LOOK_DEPTH: usize = 5;
+const MOST_FOLDERS: usize = 1500;
 
 /// A model on a share.
 struct Candidate {
@@ -61,7 +67,10 @@ fn tree(m: &Arc<Mounted>, path: &str) -> Result<Tree> {
                     size: i.size,
                     sha256: None,
                 };
-                files.insert(name, entry);
+                // halOS's own note about the model isn't part of it.
+                if i.name != NOTE {
+                    files.insert(name, entry);
+                }
             } else if depth < DEPTH {
                 todo.push((name + "/", depth + 1));
             }
@@ -260,6 +269,101 @@ fn copy(from: &Mounted, there: &str, to: &Path, watch: &dyn Watch) -> Result<Str
     Ok(hex(&hash.finalize()))
 }
 
+/// What halOS noted about the model in this folder. The share isn't trusted: it only says where to
+/// look, and every file has to match what that place says.
+fn note(m: &Mounted, path: &str) -> Option<Note> {
+    let text = m.read(&format!("{path}/{NOTE}"), 1 << 20).ok()?;
+    let mut n: Note = serde_json::from_slice(&text).ok()?;
+    n.name = n
+        .name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(120)
+        .collect();
+    Some(n)
+}
+
+impl Note {
+    /// The repository it came from, if it came from Hugging Face.
+    fn origin(&self) -> Option<&str> {
+        let repo = self.repo.as_str();
+        let commit =
+            self.revision.len() == 40 && self.revision.bytes().all(|b| b.is_ascii_hexdigit());
+        (is_repo(repo) && commit && !repo.starts_with(FROM_SHARE.trim_end_matches('/')))
+            .then_some(repo)
+    }
+}
+
+/// What to accept, and whether there is anything to accept, before it is copied. `hub`: also ask
+/// Hugging Face, which a look through a whole share doesn't.
+fn warned(hub: Option<&Hub>, t: &Tree, c: &Candidate, note: Option<&Note>) -> (String, bool) {
+    let origin = note.and_then(Note::origin);
+    let removed = c.refusals_removed(t)
+        || note.is_some_and(|n| n.refusals_removed)
+        // Its tags may say it, which neither the folder nor the note has to.
+        || origin.zip(hub).is_some_and(|(r, h)| h.tree(r, None).is_ok_and(|x| x.refusals_removed));
+    (origin.unwrap_or(&t.repo).to_owned(), removed)
+}
+
+/// The model as it was before it went to the share: from halOS's own lists or from Hugging Face,
+/// and only if what was copied is exactly that. With it, whether the engine's file lacks it.
+fn original(
+    app: &Shared,
+    hub: &Hub,
+    e: &Engine,
+    note: &Note,
+    sha: &dyn Fn(&str) -> Option<String>,
+) -> Option<(Model, bool)> {
+    let repo = note.origin()?;
+    // Every copied file is the one named, and at least one was copied.
+    let same = |m: &Model| {
+        m.files.iter().any(|f| sha(&f.path).is_some())
+            && m.files
+                .iter()
+                .all(|f| sha(&f.path).is_none_or(|s| s == f.sha256))
+    };
+    let at = |m: &&Model| m.repo == repo && m.revision == note.revision;
+    if let Some(m) = e.models.iter().filter(at).find(|m| same(m)) {
+        return Some((m.clone(), false));
+    }
+    let id = |variant: &str| match e.any_model(&note.id) {
+        Err(_) if is_plain(&note.id) => note.id.clone(),
+        _ => crate::jobs::new_id(e, repo, variant),
+    };
+    let program = app
+        .programs
+        .all()
+        .into_iter()
+        .find(|p| at(&&p.model) && p.model.name == note.name);
+    if let Some(p) = program
+        && let Ok(m) = crate::loom::ready(app, &p)
+        && same(&m)
+    {
+        return Some((m, true));
+    }
+    let removed = hub.tree(repo, None).ok()?.refusals_removed;
+    let mut t = hub.tree(repo, Some(&note.revision)).ok()?;
+    t.refusals_removed |= removed;
+    for v in hub.variants(e, &t).ok()? {
+        if let Ok(m) = hub.model(e, &t, &v, &id(&v.name))
+            && same(&m)
+        {
+            return Some((m, true));
+        }
+    }
+    None
+}
+
+/// A name that is safe for a folder.
+fn is_plain(id: &str) -> bool {
+    id.len() <= 64
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        && id != "npu"
+}
+
 /// What the job that copies tells along the way.
 pub struct Told<'a> {
     pub id: &'a str,
@@ -277,6 +381,8 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         .into_iter()
         .find(|c| c.name == name)
         .context("this model isn't on the share any more")?;
+    let note = note(&from, path);
+    let (accept_as, removed) = warned(Some(&hub), &t, &c, note.as_ref());
     let e = &c.engine;
     let missing = c.missing(&hub)?;
     (job.total)(c.size() + missing);
@@ -319,19 +425,39 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
             (m.clone(), false)
         }
         Kind::Files(_, Some(m)) if same(m) => (m.clone(), false),
+        Kind::Files(v, _)
+            if let Some(found) = note.as_ref().and_then(|n| {
+                (job.say)("Checking where it came from".into());
+                original(app, &hub, e, n, &|p| {
+                    t.files.get(p).and_then(|f| f.sha256.clone())
+                })
+            }) =>
+        {
+            found
+        }
         Kind::Files(v, _) => {
             // What was copied counts, not what is on the share by now.
             t.on_share = None;
             t.commit = commit(&t);
+            t.refusals_removed |= removed;
             let id = crate::jobs::new_id(e, &t.repo, &v.name);
             let card = |p: &str| fs::read(stage.join(p)).map_err(Into::into);
             let mut m = hub.model_with(e, &t, v, &id, &card)?;
             m.about = "Copied from a share.".into();
+            if let Some(n) = note.as_ref().filter(|n| !n.name.is_empty()) {
+                m.name = n.name.clone();
+            }
             (m, true)
         }
     };
     m.check(e)
         .with_context(|| format!("{} can't be used safely", m.name))?;
+    // Accepted before the copy began, under the name known then.
+    if m.refusals_removed() && !removed {
+        crate::accept::needed(app, &m.repo).map_err(|f| anyhow::anyhow!(f.1))?;
+    } else if m.refusals_removed() && m.repo != accept_as {
+        crate::accept::carry(app, &accept_as, &m.repo).map_err(|f| anyhow::anyhow!(f.1))?;
+    }
     ensure!(
         !installed(app, e, &m),
         "{} is on this machine already",
@@ -409,50 +535,161 @@ fn commit(t: &Tree) -> String {
 
 type Json_ = Answer<Json<Value>>;
 
-#[derive(Deserialize)]
-pub struct Place {
-    #[serde(default)]
-    path: String,
+/// What a share holds: each folder, with the files directly in it and their sizes.
+#[derive(Default)]
+pub struct Index {
+    pub folders: BTreeMap<String, BTreeMap<String, u64>>,
+    /// There was more than halOS looks through.
+    pub more: bool,
 }
 
-/// A folder of a share: what is in it, and which models an engine here can run.
-pub async fn browse(
-    State(app): State<Shared>,
-    _: Admin,
-    UrlPath(id): UrlPath<String>,
-    Query(q): Query<Place>,
-) -> Json_ {
-    blocking(move || {
-        let m = shares::reading(&app, &id).map_err(bad)?;
-        let items = m.list(&q.path).map_err(bad)?;
-        let file = |ends: &str| items.iter().any(|i| !i.folder && i.name.ends_with(ends));
-        let mut models = Vec::new();
-        let mut note = String::new();
-        if file(".hgn") || file(".hnpw") || items.iter().any(|i| i.name == "model.json") {
-            let hub = hub(&app);
-            match tree(&m, &q.path).and_then(|t| Ok((find(&app, &hub, &t)?, t))) {
-                Ok((found, t)) => {
-                    for c in found {
-                        models.push(json!({
-                            "name": c.name, "engine": c.engine.id, "format": c.format, "size": c.size(),
-                            "missing": c.missing(&hub).unwrap_or(0), "here": c.here(&app),
-                            "npu": matches!(c.what, Kind::Npu(_)),
-                            "repo": t.repo, "refusals_removed": c.refusals_removed(&t),
-                        }));
-                    }
-                }
-                Err(e) => note = crate::app::sentence(&e),
+pub fn index(m: &Mounted) -> Result<Index> {
+    let mut index = Index::default();
+    let mut todo = std::collections::VecDeque::from([(String::new(), 0)]);
+    while let Some((folder, depth)) = todo.pop_front() {
+        let items = match m.list(&folder) {
+            Ok(i) => i,
+            // The top has to open. A folder inside that doesn't is left out.
+            Err(e) if folder.is_empty() => return Err(e),
+            Err(_) => continue,
+        };
+        let mut files = BTreeMap::new();
+        for i in items {
+            if !i.folder {
+                files.insert(i.name, i.size);
+            } else if depth < LOOK_DEPTH && index.folders.len() + todo.len() < MOST_FOLDERS {
+                todo.push_back((join(&folder, &i.name), depth + 1));
+            } else {
+                index.more = true;
             }
-        } else if file(".gguf") || file(".safetensors") {
-            note = "No engine on this halOS can run these files. halOS runs GGUF files, .hgn files and Loom packages.".into();
         }
-        let folders: Vec<_> = items.iter().filter(|i| i.folder).map(|i| &i.name).collect();
-        let files: Vec<_> = items
+        index.folders.insert(folder, files);
+    }
+    Ok(index)
+}
+
+pub fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+impl Index {
+    /// Whether one folder holds all of these files, with these sizes.
+    pub fn holds(&self, files: &[(String, u64)]) -> bool {
+        let Some((first, size)) = files.first() else {
+            return false;
+        };
+        let has = |folder: &str, path: &str, size: u64| {
+            let path = join(folder, path);
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
+            self.folders.get(dir).and_then(|f| f.get(name)) == Some(&size)
+        };
+        self.folders.keys().any(|folder| {
+            has(folder, first, *size) && files.iter().all(|(p, n)| has(folder, p, *n))
+        })
+    }
+
+    /// The folders that may be a model. What is inside a package is part of it.
+    fn models(&self) -> Vec<&str> {
+        let package =
+            |f: &BTreeMap<String, u64>| f.contains_key("model.json") || f.contains_key(NOTE);
+        let inside_one = |path: &str| {
+            let mut at = path;
+            while let Some((up, _)) = at.rsplit_once('/') {
+                if self.folders.get(up).is_some_and(package) {
+                    return true;
+                }
+                at = up;
+            }
+            !path.is_empty() && self.folders.get("").is_some_and(package)
+        };
+        let weights = |n: &String| [".hgn", ".hnpw", ".gguf"].iter().any(|e| n.ends_with(e));
+        self.folders
             .iter()
-            .filter(|i| !i.folder)
-            .map(|i| json!({ "name": i.name, "size": i.size }))
-            .collect();
-        Ok(Json(json!({ "folders": folders, "files": files, "models": models, "note": note })))
+            .filter(|(path, f)| (package(f) || f.keys().any(weights)) && !inside_one(path))
+            .map(|(path, _)| path.as_str())
+            .collect()
+    }
+}
+
+/// The models on a share that an engine here can run.
+fn on_share(app: &Shared, m: &Arc<Mounted>, index: &Index) -> (Vec<Value>, String) {
+    let hub = hub(app);
+    let mut note_text = String::new();
+    // One entry for each main file. A folder and the one it is in may both show it: the one with
+    // more of its files is better, and then the nearer one.
+    let mut all: BTreeMap<String, ((usize, usize), Value)> = BTreeMap::new();
+    for path in index.models() {
+        let t = match tree(m, path) {
+            Ok(t) => t,
+            Err(e) => {
+                note_text = crate::app::sentence(&e);
+                continue;
+            }
+        };
+        let found = match find(app, &hub, &t) {
+            Ok(f) => f,
+            Err(e) => {
+                note_text = crate::app::sentence(&e);
+                continue;
+            }
+        };
+        let note = note(m, path);
+        for c in found {
+            let (repo, removed) = warned(None, &t, &c, note.as_ref());
+            let main = match &c.what {
+                Kind::Files(v, _) if !v.main().is_empty() => join(path, v.main()),
+                _ => join(path, &c.name),
+            };
+            let label = match note.as_ref().filter(|n| !n.name.is_empty()) {
+                Some(n) => n.name.clone(),
+                None if c.name.contains(' ') || c.name == "model" => title(path),
+                None => c.name.clone(),
+            };
+            let rank = (c.own.len(), path.len());
+            if all.get(&main).is_some_and(|(r, _)| *r >= rank) {
+                continue;
+            }
+            let value = json!({
+                "path": path, "name": c.name, "label": label, "engine": c.engine.id, "format": c.format,
+                "size": c.size(), "missing": c.missing(&hub).unwrap_or(0), "here": c.here(app),
+                "npu": matches!(c.what, Kind::Npu(_)), "repo": repo, "refusals_removed": removed,
+            });
+            all.insert(main, (rank, value));
+        }
+    }
+    let mut list: Vec<Value> = all.into_values().map(|x| x.1).collect();
+    list.sort_by_key(|m| m["label"].as_str().unwrap_or_default().to_lowercase());
+    (list, note_text)
+}
+
+/// Both sides of the SMB/NFS page: the models on the share, and which of this machine's are there.
+pub async fn models(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        let share = shares::find(&app, &id)?;
+        // Looked at afresh: the other machine may have changed, and so may halOS have.
+        app.shares.close(&id);
+        let m = shares::reading(&app, &id).map_err(bad)?;
+        let index = index(&m).map_err(bad)?;
+        let (models, note) = on_share(&app, &m, &index);
+        let mut present = BTreeSet::new();
+        for (_, model, dir) in sends::local(&app) {
+            let files: Option<Vec<(String, u64)>> = model
+                .files
+                .iter()
+                .map(|f| Some((f.path.clone(), fs::metadata(dir.join(&f.path)).ok()?.len())))
+                .collect();
+            if files.is_some_and(|f| index.holds(&f)) {
+                present.insert(model.id);
+            }
+        }
+        Ok(Json(json!({
+            "write": share.write, "free": m.free().ok(), "models": models, "present": present,
+            "note": note, "more": index.more,
+        })))
     })
     .await
 }
@@ -484,13 +721,15 @@ pub async fn begin(
                 "This model isn't on the share any more.",
             );
         };
-        if c.refusals_removed(&t) {
-            crate::accept::needed(&app, &t.repo)?;
+        let note = note(&from, &w.path);
+        let (repo, removed) = warned(Some(&hub(&app)), &t, c, note.as_ref());
+        if removed {
+            crate::accept::needed(&app, &repo)?;
         }
-        let title = if w.name.contains(' ') || w.name == "model" {
-            title(&w.path)
-        } else {
-            w.name.clone()
+        let title = match note.filter(|n| !n.name.is_empty()) {
+            Some(n) => n.name,
+            None if w.name.contains(' ') || w.name == "model" => title(&w.path),
+            None => w.name.clone(),
         };
         let what = What::Share {
             share,
