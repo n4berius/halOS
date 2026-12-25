@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://n4berius.github.io/halOS/">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/ui.md">See the web UI</a> ·
   <a href="INSTALL.md">Install</a> ·
@@ -89,6 +90,7 @@ Each engine is one file in [`engines/`](engines/): its container, devices, setti
 | `dev/` | Stand-ins for the engine, Podman and Hugging Face, and tests that use them |
 | `docs/` | The help that the pages show (`help/`), the tour of the web UI, its pictures, and the logo |
 | `engines/` | One file per engine |
+| `site/` | The [website](https://n4berius.github.io/halOS/), built from this README and the docs: `npm ci && npm run build` |
 | `image/` | The system image, on Fedora bootc |
 | `installer/` | The questions of an install, and preparing the disk |
 | `netboot/` | The USB drive and the network start |

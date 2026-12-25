@@ -2,3 +2,5 @@ target/
 output/
 test-output/
 __pycache__/
+site/dist/
+node_modules/
