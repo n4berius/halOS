@@ -2,7 +2,7 @@
 // POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
+import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, ShareModel, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -90,9 +90,11 @@ function scene(name: string) {
       one('my-old-model.gguf', '', 8.1, { source: 'local', engine: null, family: '' }),
     ]
     w.config.npu_models = w.installed.filter((m) => m.in_use).map((m) => m.id)
+    for (const m of w.installed) if (m.makes) m.fixed = true
   }
   w.engine = { ...w.engine, state: 'running', since: now() - 11000 }
   w.jobs = [
+    ...(name === 'full' ? [{ id: 's1', kind: 'model', title: 'NemoChonk', state: 'running', done: 44 * GB, total: 71 * GB, rate: 280e6, message: '', model: null, copy: true, share: 'a1', sends: 'johnlockejrr/NemoChonk-LoomNemoChonk', updated: now() } as unknown as Job] : []),
     { id: 'j1', kind: 'model', title: 'Qwen3.8-27B', state: 'running', done: 4.1 * GB, total: 13.7 * GB, rate: 62e6, message: '', model: 'qwen38-27b', updated: now() },
     { id: 'j2', kind: 'model', title: 'Read text aloud', state: 'paused', done: 1.2 * GB, total: 3.1 * GB, rate: 0, message: '', model: 'npu-tts', updated: now() },
     { id: 'j3', kind: 'model', title: 'Qwen4-35B-A3B (4-bit)', state: 'done', done: 37.5 * GB, total: 37.5 * GB, rate: 0, message: '', model: 'qwen4-35b-ht4', updated: now() - 9000 },
@@ -161,7 +163,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', issues_url: 'https://github.com/peonist-ai/halogen-flash-server/issues', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -189,7 +191,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], audio: [], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
+    engines: [summary()], audio: [], sound_engine: { name: 'audio.cpp', about: 'Makes music and sound effects, beside the model that chats.', version: '0.9.9', state: 'no_model', issues_url: 'https://github.com/0xShug0/audio.cpp/issues' }, now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
     alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }, ...w.asks.map((ask) => ({ id: 'more-' + ask, level: 'info', ask, title: ask.split(':')[1] + ' asks for more', text: '87% of the limit is used. A yes starts it again from nothing, for this time only.', link: '/credentials/users' }))].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
@@ -248,12 +250,22 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
   if (r === 'GET /system/drives') return { drives: [], spare: [] }
+  if (r === 'GET /pool') return { on: false, works_for: null, code: null, lead_address: null, new_address: null, workers: [] }
   if (r === 'GET /system') return { version: '0.1.0', hostname: 'halos', uptime_s: 270000, name: 'Ryzen AI Halo', chip: 'AMD Ryzen AI Max+ 395', memory_gib: 128, usable_gib: 125.1, gpu: { present: true, name: 'Radeon 8060S', supported: true }, npu: { present: true }, disk: disk(), drives: [{ id: 'nvme0', name: 'Samsung SSD 990 PRO 2TB', temp_c: 41, worn: 2, hours: 612, lost: 0, problem: '' }], addresses: ['http://halos.local', 'http://192.168.1.40'] }
   if (r === 'POST /system/power') return {}
   if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null, passkeys: 0 }
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
-  if (r === 'GET /shares') return [{ id: 'a1', name: 'backups on nas.local', kind: 'smb', server: 'nas.local', folder: 'backups', user: 'maria', domain: '' }]
+  if (r === 'GET /shares') return [{ id: 'a1', name: 'models on nas.local', kind: 'smb', server: 'nas.local', folder: 'models', user: 'maria', domain: '', write: true }]
+  if (r === 'GET /usb') return [{ id: 'usb-1', name: 'SanDisk Extreme', size: 2e12, format: 'exFAT', problem: '', ejected: false }]
+  if (r === 'GET /shares/a1/models' || r === 'GET /shares/usb-1/models') {
+    const theirs = (label: string, gb: number, path: string, more: Partial<ShareModel> = {}): ShareModel => ({ path, name: label, label, engine: 'halogen', format: 'native', size: gb * GB, missing: 0, here: false, npu: false, repo: '_share/' + label, refusals_removed: false, ...more })
+    const copy = (label: string) => w.installed.filter((m) => m.name === label).map((m) => theirs(label, m.size / GB, 'halos-models/' + label.toLowerCase().replace(/[^a-z0-9.]+/g, '-'), { here: true, format: m.format }))
+    const there = [...copy('Qwen3.8-Flash-Next'), ...copy('Qwen4-35B-A3B (5-bit)'), ...copy('gpt-oss 20B')]
+    return { write: true, free: 3.4e12, note: '', more: false, present: w.installed.filter((m) => there.some((x) => x.label === m.name)).map((m) => m.id), models: [...there, theirs('Flint-27B', 14.6, 'old/Flint-27B'), theirs('my-finetune', 21.3, 'work/my-finetune', { missing: 0.2 * GB })] }
+  }
+  if (r === 'POST /shares/a1/send/check') return { size: 113 * GB, free: 3.4e12 }
+  if (r === 'POST /shares/a1/send' || r === 'POST /shares/a1/copy') return { job: 'new' }
   if (r === 'GET /backup/auto') return { share: 'a1', share_name: 'backups on nas.local', folder: 'halos', weekly: false, keep: 14, last: now() - 30000, error: '' }
   if (/^\w+ \/backup\/auto/.test(r)) return {}
   if (r === 'POST /backup') return { halos_backup: 1 }

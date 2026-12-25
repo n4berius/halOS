@@ -44,6 +44,8 @@ pub enum What {
         path: String,
         name: String,
     },
+    /// A model of this machine, to a folder of a share.
+    Send { share: String, model: String },
 }
 
 /// An unfinished download, as kept over a restart.
@@ -158,7 +160,14 @@ impl Job {
             Some(What::Repo { repo, .. }) => Some(repo),
             _ => i.plan.as_ref().and_then(|p| Some(&p.models.last()?.repo)),
         };
-        json!({ "id": self.id, "kind": self.kind, "copy": matches!(self.what, Some(What::Share { .. })), "title": i.title, "state": i.state, "done": done,
+        // What the SMB/NFS page marks while it is on its way.
+        let (share, sends, fetches) = match &self.what {
+            Some(What::Send { share, model }) => (Some(share), Some(model), None),
+            Some(What::Share { share, path, name }) => (Some(share), None, Some((path, name))),
+            _ => (None, None, None),
+        };
+        let fetches = fetches.map(|(path, name)| json!({ "path": path, "name": name }));
+        json!({ "id": self.id, "kind": self.kind, "copy": share.is_some(), "share": share, "sends": sends, "fetches": fetches, "title": i.title, "state": i.state, "done": done,
                 "total": total, "rate": rate, "message": i.message, "model": i.model, "repo": repo, "updated": i.updated })
     }
 
@@ -190,8 +199,16 @@ impl Jobs {
         all
     }
 
-    pub fn copying_from(&self, id: &str) -> bool {
-        let is = |w: &Option<What>| matches!(w, Some(What::Share { share, .. }) if share == id);
+    pub fn copying_with(&self, id: &str) -> bool {
+        let is = |w: &Option<What>| matches!(w, Some(What::Share { share, .. } | What::Send { share, .. }) if share == id);
+        lock(&self.all)
+            .iter()
+            .any(|j| is(&j.what) && matches!(j.state(), "running" | "paused"))
+    }
+
+    /// Whether this model is on its way to a share, so its files have to stay.
+    pub fn sending(&self, id: &str) -> bool {
+        let is = |w: &Option<What>| matches!(w, Some(What::Send { model, .. }) if model == id);
         lock(&self.all)
             .iter()
             .any(|j| is(&j.what) && matches!(j.state(), "running" | "paused"))
@@ -308,11 +325,16 @@ fn save(app: &Shared) -> Answer<()> {
             })
         })
         .collect();
-    // Apart, so that halOS still reads its settings after going back to a version without shares.
-    let (copies, downloads) = list
+    // Apart, so that halOS still reads its settings after going back to a version without shares,
+    // or without copying to them.
+    let (sends, rest): (Vec<_>, Vec<_>) = list
+        .into_iter()
+        .partition(|s| matches!(s.what, What::Send { .. }));
+    let (copies, downloads) = rest
         .into_iter()
         .partition(|s| matches!(s.what, What::Share { .. }));
     app.change_web(|w| {
+        w.sends = sends;
         w.copies = copies;
         w.downloads = downloads;
         Ok(())
@@ -321,7 +343,7 @@ fn save(app: &Shared) -> Answer<()> {
 
 /// Goes on with what wasn't finished before a restart or while the settings were locked.
 pub fn load(app: &Shared) {
-    let Ok(saved) = app.web(|w| [&w.downloads[..], &w.copies[..]].concat()) else {
+    let Ok(saved) = app.web(|w| [&w.downloads[..], &w.copies[..], &w.sends[..]].concat()) else {
         return;
     };
     for s in saved {
@@ -394,6 +416,10 @@ fn go_on(app: &Shared, j: &Arc<Job>) {
 fn clean(app: &Shared, j: &Job) {
     if matches!(j.what, Some(What::Share { .. })) {
         let _ = fs::remove_dir_all(crate::newer::staged(app, &j.id));
+        return;
+    }
+    if let Some(What::Send { share, model }) = &j.what {
+        crate::sends::clean(app, share, model);
         return;
     }
     let Some(p) = lock(&j.info).plan.clone() else {
@@ -484,7 +510,7 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
                 restart_at: None,
             });
         }
-        What::Share { .. } => bail!("a share has no list to download"),
+        What::Share { .. } | What::Send { .. } => bail!("a share has no list to download"),
         What::Repo { repo, files } => {
             let t = hub.tree(repo, None)?;
             let mut found = None;
@@ -591,6 +617,20 @@ pub fn add_model(app: &Shared, e: &Engine, m: &Model) -> Result<()> {
 
 fn work(app: &Shared, j: &Job) -> Result<()> {
     let what = j.what.as_ref().context("nothing to download")?;
+    if let What::Send { share, model } = what {
+        j.done.store(0, Ordering::Relaxed);
+        return crate::sends::work(
+            app,
+            share,
+            model,
+            &crate::copies::Told {
+                id: &j.id,
+                watch: j,
+                total: &|n| j.total.store(n, Ordering::Relaxed),
+                say: &|text| j.set("running", text),
+            },
+        );
+    }
     if let What::Share { share, path, name } = what {
         on_models_disk(app)?;
         j.set("running", "Reading the files on the share");

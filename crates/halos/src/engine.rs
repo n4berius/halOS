@@ -438,6 +438,22 @@ fn is_plain_word(s: &str) -> bool {
 }
 
 impl Engine {
+    /// Where problems with the engine itself are reported: the issues of the project its docs are
+    /// in. Empty when that isn't on GitHub. Worked out here, so engine files need no field for it.
+    pub fn issues_url(&self) -> String {
+        let mut parts = self
+            .docs_url
+            .strip_prefix("https://github.com/")
+            .unwrap_or_default()
+            .split('/');
+        match (parts.next(), parts.next()) {
+            (Some(owner), Some(repo)) if !owner.is_empty() && !repo.is_empty() => {
+                format!("https://github.com/{owner}/{repo}/issues")
+            }
+            _ => String::new(),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Engine> {
         let engine: Engine = serde_json::from_str(text)?;
         engine.check()?;

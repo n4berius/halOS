@@ -1,6 +1,14 @@
 # Engine settings
 
-The engine is the program that runs a model. halOS has two: **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+The engine is the program that runs a model. **Engines** lists them by what they make.
+
+For **chat**, halOS has two: **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+
+For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects.
+
+Each engine has a link to its own issues on GitHub, for problems with the engine itself. The **Loom** tab links to textiles, where the packages come from. Report problems with halOS with **Report an issue**.
+
+**Check for updates** on the Engines page looks for newer versions, and **Update** asks whether to restart now or later. **Choose version** runs another version that halOS's maker has approved, an older one too. It stays until you choose another. audio.cpp is updated with halOS.
 
 Open **Engines** and choose **Settings**.
 

@@ -193,6 +193,9 @@ input[type="file"].in { padding: 8px; }
 .mark:hover .tip, .mark button:focus-visible + .tip, .mark.open .tip { display: block; }
 .fam > .r { padding: 10px 12px 6px; border-top: 1px solid var(--ln); gap: 10px; }
 .fam .ml { margin-left: 12px; border-left: 3px solid var(--ln); }
+/* A group of panels, on the Engines page. */
+.sh { margin-top: 10px; }
+.sh p { margin-top: 2px; font-size: 14px; }
 @media (max-width: 640px) {
   .mr-head { grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'fold what size' 'fold what do'; padding: 8px 4px 8px 0; gap: 4px 8px; }
   .mr-head > .fold { grid-area: fold; } .mr-head > .mr-what { grid-area: what; } .mr-head > .mr-size { grid-area: size; align-self: end; } .mr-head > .mr-do { grid-area: do; align-self: start; }
@@ -315,6 +318,28 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
 .steps .n { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--fr); color: var(--mut); }
 .steps .now .n { background: var(--btn); color: #fff; } .steps .done .n { background: var(--okb); color: var(--ok); }
 .steps b { align-self: center; } .steps li:not(.now) b { color: var(--mut); }
+
+/* The two sides of the SMB/NFS page, with the arrows between them. */
+.sides { display: grid; gap: var(--gap-page); align-items: start; }
+.sides .arrows { display: flex; flex-direction: column; gap: 10px; align-items: stretch; text-align: center; }
+.sides .wide { display: none; }
+/* Stacked, the buttons would be far from what was picked: they stay in sight. */
+@container page (max-width: 859px) {
+  .sides .arrows.picked { position: sticky; bottom: 8px; z-index: 2; background: var(--bg); border: 1px solid var(--ln); border-radius: var(--radius-s); padding: 8px; }
+}
+@container page (min-width: 860px) {
+  .sides { grid-template-columns: minmax(0, 1fr) 76px minmax(0, 1fr); }
+  .sides .arrows { position: sticky; top: 16px; margin-top: 48px; }
+  .sides .wide { display: inline; font-weight: 700; }
+  .sides .narrow { display: none; }
+}
+.side-group { font-size: 13px; color: var(--mut); margin: 8px 0 2px; }
+.side-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--ln); }
+.side-row > input { width: 18px; height: 18px; margin-top: 3px; }
+.side-what { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 14px; }
+.presence { display: inline-flex; gap: 6px; align-items: center; }
+.presence .glyph { font-weight: 700; }
+.presence.yes { color: var(--ok); } .presence.no { color: var(--er); } .presence.busy { color: var(--wa); }
 
 @media (max-width: 860px) {
   .app { flex-direction: column; }
