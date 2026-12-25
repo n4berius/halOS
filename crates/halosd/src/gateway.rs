@@ -2,6 +2,7 @@
 //! one of its keys. Answers go through as they come, and their use is counted.
 
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -16,7 +17,7 @@ use crate::Shared;
 use crate::app::{Answer, App, Fail, lock, refuse};
 use crate::auth::{Caller, api_caller};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{engines, idle};
+use crate::{engines, idle, line};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -363,6 +364,14 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     then.await
 }
 
+/// Tells apps how much of the limit was used before this request, so that they can warn early.
+fn warn(headers: &mut HeaderMap, part: f64, resets: Option<u64>) {
+    headers.insert("x-halos-limit-used-percent", ((part * 100.0) as u64).into());
+    if let Some(at) = resets {
+        headers.insert("x-halos-limit-resets-at", at.into());
+    }
+}
+
 async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<Response> {
     let Some((e, key)) = engines::running(&app) else {
         return refuse(
@@ -375,6 +384,29 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
     let model = answering(&app, to.path());
+    let near = if counts {
+        crate::usage::nearest(&app, &who).ok().flatten()
+    } else {
+        None
+    };
+    // The engine takes requests in the order they come, so the ones it has no room for wait here.
+    // Helpers on the NPU have a line of their own.
+    let place = match engines::slots(&app) {
+        Some(room) if counts && model.id != HELPERS => {
+            let since = SystemTime::now().duration_since(UNIX_EPOCH);
+            let at = since.map_or(0, |d| d.as_millis() as u64);
+            let rank = crate::usage::rank(&app, &who);
+            let Some(place) = line::enter(&app, room, rank, at).await else {
+                let f = Fail(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "The model has been busy for an hour. Try again later.".into(),
+                );
+                return Ok(too_many(&f));
+            };
+            Some(place)
+        }
+        _ => None,
+    };
     let mut headers = passed_on(&parts.headers);
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
@@ -424,6 +456,7 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         Was::Refused
     });
     let parts = Box::pin(answer.bytes_stream());
+    let held = (held, place);
     let stream = unfold((parts, count, held), |(mut parts, mut count, held)| async {
         let part = parts.next().await;
         match (&part, &mut count) {
@@ -441,6 +474,9 @@ async fn forward(app: Shared, who: Caller, req: Request, held: Held) -> Answer<R
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
+    if let Some((part, resets)) = near {
+        warn(r.headers_mut(), part, resets);
+    }
     // For a proxy in front of halOS: don't hold the stream back.
     r.headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));

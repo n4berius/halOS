@@ -264,7 +264,8 @@ export function Alerts() {
     <div class="rows">{(overview?.alerts ?? []).map((a) => (
       <div key={a.id} class="r">
         <div class="grow">{a.level === 'error' && <><Chip kind="er">Problem</Chip> </>}{a.level === 'warning' && <><Chip kind="wa">Warning</Chip> </>}<b>{a.title}</b><p class="mut sm">{a.text}</p></div>
-        <div class="r">{a.link && <button type="button" class="b" onClick={() => go(a.link!)}>Open</button>}<Btn run={async () => { await post('/alerts/' + encodeURIComponent(a.id) + '/dismiss'); await refresh() }}>Dismiss</Btn></div>
+        <div class="r">{a.link && <button type="button" class="b" onClick={() => go(a.link!)}>Open</button>}{a.ask ? [true, false].map((yes) => <Btn key={String(yes)} label={(yes ? 'Yes, ' : 'No, ') + a.title} run={async () => { await post('/usage/answer', { id: a.ask, yes }); await refresh(); say(yes ? 'The limit starts again from nothing' : 'Answered with no') }}>{yes ? 'Yes' : 'No'}</Btn>)
+          : <Btn run={async () => { await post('/alerts/' + encodeURIComponent(a.id) + '/dismiss'); await refresh() }}>Dismiss</Btn>}</div>
       </div>
     ))}</div>
   )

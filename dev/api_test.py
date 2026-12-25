@@ -5,7 +5,7 @@
   dev/api_test.py --more              also: gated and unusable repositories, a dropped connection, a small machine's limits
   dev/api_test.py --base http://127.0.0.1:8080 --hf http://127.0.0.1:18090
                                       tests a fresh halOS that already runs (no password set yet)
-  --model ID                          the recommended model to download (default: the smallest that fits)
+  --model ID                          the recommended model to download (default: the smallest Halogen one that fits, which the stand-in has)
 
 It stops at the first failure, and exits 0 only when every step passed.
 """
@@ -168,11 +168,11 @@ ROUTES = {
     """,
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
-    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview
     """,
     "admin": """
-    DELETE /users/{name}/factors, GET /usage, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /network, PUT /network, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
@@ -277,7 +277,7 @@ class Test:
         for x in m["recommended"]:
             seg = sum(s["gib"] for s in x["estimate"]["segments"])
             check(abs(seg - x["estimate"]["total_gib"]) < 1 or x["estimate"]["verdict"] == "too_big", f"{x['id']}: the memory segments add up to {seg}, not {x['estimate']['total_gib']}")
-        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native"]
+        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native" and x["engine"] == "halogen"]
         pick = next((x for x in m["recommended"] if x["id"] == self.want), None) if self.want else min(fits, key=lambda x: x["download"], default=None)
         check(pick, f"no model to test with; recommended: {[x['id'] for x in m['recommended']]}")
         step(f"Download {pick['name']}")
@@ -508,6 +508,41 @@ class Test:
         e = json.loads(ask(sam, small["secret"]).text)["error"]
         check(limit()["most"] == 7 and "7 tokens" in e["message"] and "Wednesday" in e["message"] and "New York time" in e["message"], f"who has a preset gets its change: {e}")
         a.api("PUT", path, {"limit": None})
+        step("Ask for more, and get it with one tap")
+        asks = lambda: [x for x in a.api("GET", "/overview")["alerts"] if x.get("ask")]
+        plans["presets"][0]["tokens"] = {"week": 100000, "five_hours": 5}
+        a.api("PUT", "/limits", plans)
+        sam.api("POST", "/usage/ask", {}, expect=404)  # no limit
+        a.api("PUT", "/users/sam", {"limit": {"most": 10**9, "every": "week"}})
+        sam.api("POST", "/usage/ask", {}, expect=409)  # most of it is left
+        r = ask(sam, secret)
+        check(r.status == 200 and r.headers["x-halos-limit-used-percent"] == "0" and int(r.headers["x-halos-limit-resets-at"]) > time.time(), f"apps see how much is used: {r.headers}")
+        a.api("PUT", "/users/sam", {"limit": {"preset": "Standard"}})
+        check(ask(sam).status == 429, "the 5 hours are used up")
+        sam.api("POST", "/usage/ask", {})
+        sam.api("POST", "/usage/ask", {})
+        sam.api("POST", "/usage/ask", {"key": "nobodys"}, expect=404)
+        check([x["ask"] for x in asks()] == ["user:sam"] and sam.api("GET", "/usage/me")["limit"]["asked"] == "waiting", f"one alert: {asks()}")
+        sam.api("POST", "/usage/answer", {"id": "user:sam", "yes": True}, expect=403)
+        a.api("POST", "/usage/answer", {"id": "user:sam", "yes": False})
+        check(not asks() and sam.api("GET", "/usage/me")["limit"]["asked"] == "no" and ask(sam).status == 429, "a no changes nothing")
+        sam.api("POST", "/usage/ask", {}, expect=429)
+        a.api("POST", "/usage/answer", {"id": "user:sam", "yes": True}, expect=404)
+        a.api("PUT", "/users/sam", {"limit": None})
+        a.api("PUT", path, {"limit": {"preset": "Standard"}})
+        check(ask(sam, small["secret"]).status == 429, "the key's 5 hours are used up")
+        sam.api("POST", "/usage/ask", {"key": small["key"]["id"]})
+        a.api("POST", "/usage/answer", {"id": asks()[0]["ask"], "yes": True})
+        check(limit()["used"] == 0 and limit()["asked"] is None and ask(sam, small["secret"]).status == 200, f"a yes starts it again: {limit()}")
+        a.api("PUT", path, {"limit": None})
+        step("More requests than the engine takes at once")
+        results = []
+        many = [threading.Thread(target=lambda c=c, s=s: results.append(ask(c, s).status)) for c, s in [(sam, secret)] * 7 + [(a, None)] * 7]
+        for t in many:
+            t.start()
+        for t in many:
+            t.join(120)
+        check(results == [200] * 14, f"all get their answer: {results}")
         step("What it cost here, and what it would have cost elsewhere")
         sam.api("GET", "/costs", expect=403)
         check(sam.api("GET", "/overview")["own"] == [], "only an admin sees what halOS uses")

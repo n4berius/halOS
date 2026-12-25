@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::costs::{parts, size};
 
 /// Those that no engine file names.
-const MORE: [&str; 3] = ["NemoChonk", "Flint", "Inkling-2-Mini"];
+const MORE: [&str; 4] = ["NemoChonk", "Flint", "Inkling-2-Mini", "Hy4.1-Flash"];
 
 pub struct Families(Vec<(Vec<String>, String)>);
 
@@ -101,6 +101,7 @@ mod tests {
                 "Quat3rnion/NemoChonk-Nano-95B-A7B-Preview-Halogen-Loom",
                 "NemoChonk",
             ),
+            ("Quat3rnion/Hy4.1-Flash-INT4-Halogen-Loom", "Hy4.1-Flash"),
             ("johnlockejrr/flint-v1.1-abliterated-loom", "Flint"),
             ("johnlockejrr/Inkling-2-Mini-Unbound-HGN", "Inkling-2-Mini"),
             ("_share/Qwen4_35B_A3B", "Qwen4-35B-A3B"),

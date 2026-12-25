@@ -6,7 +6,7 @@ import { theEngine, useGet, useStore } from '../store'
 import { CopyLine, EngineChip, Wait } from '../ui'
 import { Account } from './account'
 import { KeyTable, NewKey } from './keys'
-import { LimitUse } from './limits'
+import { LimitUse, Near } from './limits'
 import { SignInPanel } from './signin'
 
 export function MyAccess() {
@@ -17,6 +17,8 @@ export function MyAccess() {
   const e = theEngine(overview)
   return (
     <>
+      <Near limit={usage.data?.limit} asked={usage.reload} />
+      {keys.data?.filter((k) => k.limit_by_admin).map((k) => <Near key={k.id} limit={k.limit} id={k.id} name={k.name} asked={keys.reload} />)}
       <div class="g2 even">
         <section class="pn c">
           <h2>Connect your app</h2>

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use halos::config::Choice;
-use halos::engine::{Engine, Format, Model};
+use halos::engine::{Engine, Format, Model, READS_IMAGES};
+use halos::unit;
 use serde_json::{Value, json};
 
 use crate::app::App;
@@ -48,10 +49,17 @@ impl Need {
     }
 }
 
-/// The value in effect: the user's, or else the starting one for this machine.
-fn value(model: &Model, choice: &Choice, memory: u64, env: &str) -> Option<String> {
-    let set = choice.settings.get(env).cloned();
-    set.or_else(|| model.defaults_for(memory).remove(env))
+/// The values in effect: the user's, or else the starting ones for this machine.
+fn values(
+    engine: &Engine,
+    model: &Model,
+    choice: &Choice,
+    memory: u64,
+) -> BTreeMap<String, String> {
+    let mut values = model.defaults_for(memory);
+    values.extend(choice.settings.clone());
+    unit::start_values(engine, Some(model), &mut values);
+    values
 }
 
 /// Whether the model reads pictures with these settings.
@@ -59,20 +67,43 @@ pub fn reads_images(engine: &Engine, model: &Model, choice: &Choice, memory: u64
     let Some(s) = &engine.memory else {
         return false;
     };
-    value(model, choice, memory, &s.images).as_deref() == Some("on")
+    match &s.images {
+        Some(env) => {
+            values(engine, model, choice, memory)
+                .get(env)
+                .map(String::as_str)
+                == Some("on")
+        }
+        None => model.tags.iter().any(|t| t == READS_IMAGES),
+    }
+}
+
+/// How many answers the engine writes at a time. None: nobody knows.
+pub fn slots(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<usize> {
+    let env = &engine.memory.as_ref()?.slots;
+    let set = values(engine, model, choice, memory)
+        .get(env)
+        .and_then(|v| v.parse().ok());
+    set.or(model.memory.as_ref().map(|m| m.slots as usize))
+        .filter(|n| *n > 0)
 }
 
 /// None when nobody knows what this model takes.
 pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
     let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);
-    let get = |env: &str| value(model, choice, memory, env);
-    let num = |env: &str| get(env).and_then(|v| v.parse::<u64>().ok());
-    let on = |env: &str| get(env).as_deref() == Some("on");
+    let values = values(engine, model, choice, memory);
+    let num = |env: &str| values.get(env).and_then(|v| v.parse::<u64>().ok());
+    let on = |env: &Option<String>| {
+        env.as_ref()
+            .and_then(|e| values.get(e))
+            .is_some_and(|v| v == "on")
+    };
     let context = num(&s.context).unwrap_or(NATIVE_CONTEXT);
     let slots = num(&s.slots).unwrap_or(m.slots.into());
     // The engine reads in smaller parts by itself then.
     let stretched = model.reach.unwrap_or_default().stretch(context).is_some();
-    let small_batch = stretched || num(&s.batch).is_some_and(|b| b <= SMALL_BATCH);
+    let batch = s.batch.as_deref().and_then(num);
+    let small_batch = stretched || batch.is_some_and(|b| b <= SMALL_BATCH);
     let position = if on(&s.compact) {
         m.position_bytes_compact
     } else {
@@ -92,7 +123,11 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
             m.work_gib
         },
         npu: npu.iter().map(|m| m.download_gib as f64).sum(),
-        reserve: num(&s.reserve).map_or(m.reserve_gib, |r| r as f64),
+        reserve: s
+            .reserve
+            .as_deref()
+            .and_then(num)
+            .map_or(m.reserve_gib, |r| r as f64),
     };
     let talk = |pool: u64| pool as f64 * position / GIB + slots as f64 * SLOT_GIB;
     n.pool = num(&s.pool).unwrap_or_else(|| {
@@ -122,6 +157,8 @@ fn fix(
     let s = engine.memory.as_ref()?;
     let batches: &[bool] = if now.small_batch {
         &[true]
+    } else if s.batch.is_none() {
+        &[false]
     } else {
         &[false, true]
     };
@@ -142,8 +179,8 @@ fn fix(
                 if context != now.context {
                     change.insert(s.context.clone(), context.to_string());
                 }
-                if small && !now.small_batch {
-                    change.insert(s.batch.clone(), SMALL_BATCH.to_string());
+                if let Some(batch) = s.batch.as_ref().filter(|_| small && !now.small_batch) {
+                    change.insert(batch.clone(), SMALL_BATCH.to_string());
                 }
                 let mut c = choice.clone();
                 c.settings.extend(change.clone());
@@ -274,6 +311,11 @@ pub fn default_value(engine: &Engine, model: Option<&Model>, env: &str, memory: 
         if let Some(v) = m.defaults_for(memory).remove(env) {
             return v;
         }
+        let mut started = BTreeMap::new();
+        unit::start_values(engine, Some(m), &mut started);
+        if let Some(v) = started.remove(env) {
+            return v;
+        }
         if let (Some(s), Some(n)) = (&engine.memory, need(engine, m, &plain, memory)) {
             if env == s.context {
                 return n.context.to_string();
@@ -281,7 +323,7 @@ pub fn default_value(engine: &Engine, model: Option<&Model>, env: &str, memory: 
                 return n.pool.to_string();
             } else if env == s.slots {
                 return n.slots.to_string();
-            } else if env == s.reserve {
+            } else if Some(env) == s.reserve.as_deref() {
                 return format!("{:.0}", n.reserve);
             }
         }

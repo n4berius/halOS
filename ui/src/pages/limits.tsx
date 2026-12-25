@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks'
-import { get, put, type Limit, type Limits, type Plans, type Size, type Unit, type UsedLimit } from '../api'
+import { get, post, put, type Limit, type Limits, type Plans, type Size, type Unit, type UsedLimit } from '../api'
 import { moment, num, tokens } from '../format'
 import { isAdmin, say, useGet } from '../store'
-import { Bar, Chip, Form, Wait } from '../ui'
+import { Bar, Btn, Chip, Form, Wait } from '../ui'
 import { ModelPrices } from './costs'
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -92,6 +92,30 @@ export function LimitUse({ limit: l }: { limit: UsedLimit | null }) {
   )
 }
 
+/** How much is used, from 0 to 1, of the week or of the 5 hours: whichever is further along. */
+const part = (l: UsedLimit) => Math.max(l.used / l.most, l.five && l.five_hours ? l.five.used / l.five_hours : 0)
+const NEAR = 0.8
+
+/** A warning before the limit is used up, and the way to ask for more. `id`: a key's, or else it is the account's. */
+export function Near({ limit: l, id, name, asked }: { limit: UsedLimit | null | undefined; id?: string; name?: string; asked: () => void }) {
+  if (!l || part(l) < NEAR) return null
+  const week = l.used / l.most >= Math.min(1, part(l)), up = part(l) >= 1
+  const again = week ? l.resets : l.five?.resets
+  return (
+    <div class="note wa r" role="status" style={{ marginBottom: '8px' }}>
+      <span class="grow">{up ? 'You have used all' : `You have used ${Math.floor(part(l) * 100)}%`} of {name ? `the limit of ${name}` : 'your limit'} {week ? WHEN[l.every] : 'for these 5 hours'}.{again ? ` It starts again ${moment(again)}.` : ''}
+        {l.asked === 'waiting' && ' You asked for more. An admin has to say yes.'}{l.asked === 'no' && ' An admin said no to more.'}</span>
+      {!isAdmin() && !l.asked && <Btn label={'Ask for more' + (name ? ' for ' + name : '')} run={async () => { await post('/usage/ask', id ? { key: id } : {}); asked(); say('Your admin sees that you ask for more') }}>Ask for more</Btn>}
+    </div>
+  )
+}
+
+/** The same for the chat. */
+export function MyLimit({ busy }: { busy: boolean }) {
+  const { data, reload } = useGet<{ limit: UsedLimit | null }>('/usage/me', String(busy), 30000)
+  return <Near limit={data?.limit} asked={reload} />
+}
+
 export function Presets() {
   const { data, error, reload } = useGet<Limits>('/limits')
   return data ? <><Edit limits={data} saved={reload} /><ModelPrices /></> : <Wait error={error} retry={reload} />
@@ -103,6 +127,7 @@ function Edit({ limits, saved }: { limits: Limits; saved: () => void }) {
   const [unit, setUnit] = useState(plans.unit)
   const [day, setDay] = useState(plans.day)
   const [zone, setZone] = useState(plans.zone ?? HERE)
+  const [priority, setPriority] = useState(plans.priority)
   const text = (s: Size, u: Unit) => ({ week: written(s.week, u), five: written(s.five_hours, u) })
   const [rows, setRows] = useState<Row[]>(plans.presets.map((p) => ({ tokens: text(p.tokens, 'tokens'), credits: text(p.credits, 'credits') })))
   const zones = [...new Set([zone, HERE, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])]
@@ -115,7 +140,7 @@ function Edit({ limits, saved }: { limits: Limits; saved: () => void }) {
       <h2>Presets</h2>
       <p class="mut">Ready-made limits to give to a person or a key. A change here reaches everybody who has the preset right away. The week always wins: once it is used up, new 5 hours give nothing more.</p>
       <Form ok="Save" busy="Saving" run={async () => {
-        const all: Plans = { unit, day, zone, presets: plans.presets.map((p, i) => ({ name: p.name, tokens: size(rows[i], 'tokens'), credits: size(rows[i], 'credits') })) }
+        const all: Plans = { unit, day, zone, priority, presets: plans.presets.map((p, i) => ({ name: p.name, tokens: size(rows[i], 'tokens'), credits: size(rows[i], 'credits') })) }
         await put('/limits', all)
         say('Saved')
         saved()
@@ -128,6 +153,7 @@ function Edit({ limits, saved }: { limits: Limits; saved: () => void }) {
             <Amount label="In 5 hours (optional)" unit={unit} value={rows[i][unit].five} set={(five) => change(i, { five })} max={rows[i][unit].week} help={rows[i][unit].five ? said(rows[i][unit].five) || undefined : 'No limit'} />
           </fieldset>
         ))}</div>
+        <label class="radio"><input type="checkbox" checked={priority} onChange={(e) => setPriority(e.currentTarget.checked)} /><span>Higher presets go first when the machine is busy<span class="mut sm" style={{ display: 'block' }}>Each step up is worth a minute of waiting, so nobody waits forever. People without a limit go like Max, those with a custom limit like Standard.</span></span></label>
         <h2>Start of the week</h2>
         <p class="mut">For every weekly limit, with and without a preset. It starts again at midnight.</p>
         <div class="g3">

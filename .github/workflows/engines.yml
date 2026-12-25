@@ -1,5 +1,5 @@
 name: Engines
-# Looks for a newer Halogen, which then waits here for halOS's maker to press "Approve". After that the
+# Looks for newer versions of the engines, which then wait here for halOS's maker to press "Approve". After that the
 # new engine file and its approval go to main together, and machines offer the version. A file that
 # somebody changed on main waits for the same click. See signing/README.md.
 on:
@@ -36,7 +36,7 @@ jobs:
           # The whole history: the page below compares each file with its last approved version.
           fetch-depth: 0
       - run: signing/environment.sh
-      - name: Look for a newer Halogen
+      - name: Look for newer engine versions
         run: scripts/engine-news.py /tmp/notes.md
       - id: look
         run: |
