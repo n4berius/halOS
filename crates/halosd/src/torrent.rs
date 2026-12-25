@@ -195,11 +195,32 @@ pub fn listing(env: &Env, net: &Net, site: Site, repo: &str) -> Result<Listing> 
     let body = net.get(site, &url)?.ok_or_else(missing)?;
     let v: Value =
         serde_json::from_slice(&body).with_context(|| format!("{name}'s answer is damaged"))?;
+    // OpenFace also carries models that need terms accepted, and doesn't say which. Hugging Face
+    // does, asked the same way as everything here. When it can't be reached, nothing is known.
+    if site == Site::OpenFace {
+        match net.get(site, &format!("{}/api/models/{repo}", env.hugging_face)) {
+            Ok(Some(b)) if gated(&b) => {
+                return Err(not_open(
+                    site,
+                    repo,
+                    "its maker asks you to accept terms first",
+                ));
+            }
+            Ok(None) => return Err(not_open(site, repo, "it was removed where it came from")),
+            _ => {}
+        }
+    }
     match site {
         Site::OpenFace => open_face(base, repo, &v),
         _ => pirate_face(base, repo, &v),
     }?
     .ok_or_else(missing)
+}
+
+/// What Hugging Face says about a model: whether its maker asks for terms to be accepted.
+fn gated(info: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(info)
+        .is_ok_and(|v| v["gated"] != false && !v["gated"].is_null())
 }
 
 fn not_open(site: Site, repo: &str, why: &str) -> anyhow::Error {
@@ -630,6 +651,13 @@ mod tests {
         }
         assert!(Torrent::read(&[b'l'; 100_000], false).is_err());
         assert!(Torrent::read(b"d4:info99999999999999999999:e", false).is_err());
+    }
+
+    #[test]
+    fn a_gated_model_is_told_apart() {
+        assert!(gated(br#"{"gated":"auto"}"#));
+        assert!(gated(br#"{"gated":true}"#));
+        assert!(!gated(br#"{"gated":false}"#));
     }
 
     #[test]
