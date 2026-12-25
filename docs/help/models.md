@@ -31,7 +31,11 @@ At the bottom of **Find models** you choose where downloads come from: Hugging F
 
 ## Models you have
 
-**On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
+**Installed** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Tags show the engine that runs a model and what it can do.
+
+Select a model to open it. There you can delete it to make room on the drive, or update it when it has a newer version, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
+
+With four or more models, you can search by name or maker, use **Filter** to show only some, such as those that read images, and choose **Largest** to see what takes the most room.
 
 ## Copy models to and from another computer
 

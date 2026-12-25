@@ -169,7 +169,7 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -931,7 +931,7 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and not m["makes"]}
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["makes"]}
         name = "NemoChonk Nano"
         m = wait("the Loom catalog", lambda: loom().get(True), 20)
         check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
@@ -1032,6 +1032,7 @@ class Test:
         sound = r.read()
         check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
         check(asked() == count + 1, "the request was not counted")
+        check(a.api("GET", "/audio/progress") == {"making": None, "waiting": False}, "nothing is being made")
         check(a.raw("POST", "/v1/audio/speech", {**ask, "options": {"abc_file": "/etc/passwd"}}).status == 400, "only known options")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
         check(a.api("GET", "/self-test")["swap_for_sound"] is None, "nothing has to be swapped")

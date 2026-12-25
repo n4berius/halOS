@@ -128,6 +128,11 @@ export interface AudioModel {
   state: 'available' | 'downloading' | 'installed'
   terms: string | null // the repository whose terms have to be accepted first
 }
+// GET /api/audio/progress -> AudioProgress   how far the sound on the way is
+export interface AudioProgress {
+  making: { elapsed: number; expected: number; learned: boolean } | null // the signed-in user's own
+  waiting: boolean // somebody else's is being made
+}
 export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
@@ -460,6 +465,7 @@ export interface InstalledModel {
   previous: number | null // bytes that deleting the version before the update would free
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
+  context?: number | null // the longest conversation it takes, in tokens, where halOS knows it
   makes: Makes | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now

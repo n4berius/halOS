@@ -98,7 +98,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "update": crate::newer::offer(app, &m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
-                    "makes": m.makes(), "fixed": crate::sends::stays(m),
+                    "makes": m.makes(), "context": m.reach.map(|r| r.most), "fixed": crate::sends::stays(m),
                 }));
             }
             if npu || from_user {
