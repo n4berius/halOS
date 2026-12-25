@@ -2,6 +2,7 @@
 
 ## 0.1.6
 
+- An engine's Settings tab offers ready-made setups for the model, such as many requests at once or one very long conversation. Each says where it comes from and whether it fits your machine. You can share your own settings, and paste somebody else's.
 - More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
 - The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
 
