@@ -64,6 +64,9 @@ pub fn arguments(settings: &str) -> [&str; 4] {
     ["server", "--config", settings, "--no-ui"]
 }
 
+/// The image would run it as a user of its own, which in a rootless container is neither the engine
+/// account nor root: it couldn't read the settings. Container root is the engine account, as for the
+/// chat engines, and has no rights beyond it.
 fn quadlet(engine: &Engine, here: &[&Model], settings_file: &str) -> Result<String> {
     let mut u = String::new();
     write!(
@@ -80,6 +83,8 @@ fn quadlet(engine: &Engine, here: &[&Model], settings_file: &str) -> Result<Stri
          ContainerName={CONTAINER}\n\
          PublishPort=127.0.0.1:{port}:{port}\n\
          Network={NETWORK}\n\
+         User=0\n\
+         Group=0\n\
          DropCapability=all\n\
          NoNewPrivileges=true\n\
          ReadOnly=true\n\
@@ -135,6 +140,8 @@ pub fn start(engine: &Engine, here: &[&Model]) -> Result<()> {
         0o644,
     )?;
     run(as_engine_user("systemctl").args(["--user", "daemon-reload"]))?;
+    // After a few failed starts systemd refuses more until told otherwise.
+    let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
     run(as_engine_user("systemctl").args(["--user", "start", &service()]))
         .with_context(|| format!("{} didn't start", engine.name))?;
     Ok(())
@@ -171,6 +178,7 @@ mod tests {
         let u = quadlet(&e, &sfx, "/run/halos/audio/server.json").unwrap();
         assert!(u.contains("PublishPort=127.0.0.1:8733:8733\n"));
         assert!(u.contains("Network=halos-engine.network\n"));
+        assert!(u.contains("\nUser=0\nGroup=0\n"));
         assert!(u.contains("moss-soundeffect-v2:ro,z") && !u.contains("ace-music"));
         assert!(u.contains("Exec=server --config /halos/server.json --no-ui\n"));
         let s = settings(&e, &sfx, "/models", "0.0.0.0");
