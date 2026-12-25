@@ -149,7 +149,7 @@ function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
-  const pages = isAdmin() ? (s.session!.machines ? [...ADMIN.slice(0, -1), MACHINES, ...ADMIN.slice(-1)] : ADMIN) : USER
+  const pages = isAdmin() ? (s.session!.machines ? ADMIN.flatMap((p) => (p.id === 'system' ? [MACHINES, p] : [p])) : ADMIN) : USER
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
