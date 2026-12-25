@@ -12,7 +12,7 @@ base=https://raw.githubusercontent.com/ROCm/hrx-system/v0.3.0/loom/docs/examples
 # The model's maker fetches it, so halOS needn't know its files. Everything is pinned to the tag.
 # FETCH_ARGS is for a machine behind a proxy.
 # shellcheck disable=SC2086
-docker run --rm ${FETCH_ARGS:-} -v "$work:/out" "$image" loom-fetch "$base/model.json" --materialize=copy --output=/out/tiny > /dev/null
+docker run --rm ${FETCH_ARGS:-} --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$work:/out" "$image" loom-fetch "$base/model.json" --materialize=copy --output=/out/tiny > /dev/null
 chmod -R a+rX "$work"
 
 docker run -d --name $name --network=none --cap-drop=all --security-opt=no-new-privileges --read-only \
