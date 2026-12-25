@@ -76,7 +76,7 @@ export function WhenFields({ now, at, set }: { now: string; at: string | null; s
 }
 export const seconds = (at: string) => Math.floor(new Date(at).getTime() / 1000)
 
-function Install({ u, close, done }: { u: Update; close: () => void; done: () => void }) {
+export function Install({ u, close, done }: { u: Update; close: () => void; done: () => void }) {
   const [later, setLater] = useState(false)
   const [at, setAt] = useState(tonight)
   const next = u.available ?? u.downloaded
