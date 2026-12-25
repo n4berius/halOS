@@ -20,6 +20,14 @@ You don't need to change anything: halOS uses recommended settings for each mode
 
 Changes count when you choose **Restart and apply**. Answers being written then stop.
 
+## Ready-made setups
+
+People use the same model in different ways, so the settings page offers setups for many of them, such as many requests at once or one very long conversation. Each says where it comes from: the engine's makers, the model's maker, a user, or a suggestion by halOS that nobody has measured. It also says whether it fits your machine.
+
+**Use this** only fills in the settings. Nothing happens until you choose **Restart and apply**, and you can change every value first. **Recommended** goes back to halOS's own choice.
+
+**Share yours** turns your settings into a short text to copy or to post on GitHub. **Paste a setup** reads such a text, or lines such as `HALOGEN_KV_SLOTS=8` from a model card. Only settings halOS knows are taken, never folders, names or other variables, and you see what will change first.
+
 ## GPU and NPU
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.

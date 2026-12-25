@@ -45,6 +45,7 @@ mod recovery;
 mod report;
 mod selftest;
 mod sends;
+mod setups;
 mod shares;
 mod sounds;
 mod speed;
