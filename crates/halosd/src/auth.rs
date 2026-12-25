@@ -81,6 +81,12 @@ pub struct Web {
     /// Where alerts go by email, and which did, with the time.
     pub mail: Option<crate::mail::Account>,
     pub mailed: BTreeMap<String, u64>,
+    /// The same for alerts to the phone.
+    pub phone: Option<crate::phone::Settings>,
+    pub phoned: BTreeMap<String, u64>,
+    /// And to the webhook.
+    pub hook: Option<crate::webhook::Settings>,
+    pub hooked: BTreeMap<String, u64>,
     /// The most each performance mode was seen to use.
     pub peak_watts: BTreeMap<String, f64>,
     /// Results of the speed test.
@@ -222,6 +228,8 @@ pub struct Kept {
     hf_token: String,
     hf_account: Option<crate::hub::Account>,
     mail: Option<crate::mail::Account>,
+    phone: Option<crate::phone::Settings>,
+    hook: Option<crate::webhook::Settings>,
     shares: Vec<crate::shares::Share>,
     autosave: Option<crate::autosave::Plan>,
     limits: BTreeMap<String, Saved>,
@@ -239,6 +247,8 @@ impl Web {
             hf_token: self.hf_token.clone(),
             hf_account: self.hf_account.clone(),
             mail: self.mail.clone(),
+            phone: self.phone.clone(),
+            hook: self.hook.clone(),
             shares: self.shares.clone(),
             autosave: self.autosave.clone(),
             limits: self.limits.clone(),
@@ -255,6 +265,8 @@ impl Web {
         self.hf_token = k.hf_token;
         self.hf_account = k.hf_account;
         self.mail = k.mail;
+        self.phone = k.phone;
+        self.hook = k.hook;
         self.shares = k.shares;
         self.autosave = k.autosave;
         self.limits = k.limits;

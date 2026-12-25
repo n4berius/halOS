@@ -1,7 +1,5 @@
 //! Sends the alerts by email, through the mail account that the user sets up.
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -14,14 +12,10 @@ use lettre::{Message, SmtpTransport, Transport};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app::{Answer, App, bad, blocking, lock, now, sentence};
+use crate::app::{Answer, App, bad, blocking};
 use crate::auth::Admin;
+use crate::outbox::{self, Outbox};
 use crate::{Body, Shared, machine};
-
-/// After a failed try, so that a wrong password doesn't lock the mail account.
-const AGAIN_S: u64 = 15 * 60;
-/// An alert that comes and goes is sent once in this time.
-const QUIET_S: u64 = 86400;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,16 +41,7 @@ pub struct Account {
 
 #[derive(Default)]
 pub struct Mail {
-    state: Mutex<Sending>,
-}
-
-#[derive(Default)]
-struct Sending {
-    /// The alerts of the look before. One that lasts for two looks is sent.
-    seen: Vec<String>,
-    /// Why the last email didn't go out, and when to try again.
-    error: String,
-    again: u64,
+    outbox: Outbox,
 }
 
 fn send(a: &Account, subject: &str, text: String) -> Result<()> {
@@ -114,32 +99,22 @@ pub fn look(app: &Shared) {
         return;
     };
     let alerts = machine::alerts(app);
-    let id = |a: &Value| a["id"].as_str().unwrap_or("").to_owned();
-    let ids: Vec<String> = alerts.iter().map(id).collect();
-    let new: Vec<&Value> = {
-        let mut s = lock(&app.mail.state);
-        let before = std::mem::replace(&mut s.seen, ids.clone());
-        if now() < s.again {
-            return;
-        }
-        alerts
-            .iter()
-            .filter(|a| before.contains(&id(a)) && !mailed.contains_key(&id(a)))
-            // Of no use by email.
-            .filter(|a| !id(a).starts_with("mail-"))
-            .collect()
-    };
-    let old = |i: &str, at: u64| !ids.iter().any(|x| x == i) && at + QUIET_S < now();
-    if new.is_empty() && !mailed.iter().any(|(i, at)| old(i, *at)) {
+    let Some(new) = app.mail.outbox.due(&alerts, &mailed) else {
         return;
-    }
-    if let [first, rest @ ..] = new.as_slice() {
+    };
+    let wanted: Vec<&Value> = new
+        .iter()
+        .copied()
+        // Of no use by email.
+        .filter(|a| !outbox::id(a).starts_with("mail-"))
+        .collect();
+    if let [first, rest @ ..] = wanted.as_slice() {
         let more = match rest.len() {
             0 => String::new(),
             n => format!(" and {n} more"),
         };
         let title = first["title"].as_str().unwrap_or("");
-        let text: Vec<String> = new
+        let text: Vec<String> = wanted
             .iter()
             .map(|a| {
                 let part = |k: &str| a[k].as_str().unwrap_or("").to_owned();
@@ -151,27 +126,22 @@ pub fn look(app: &Shared) {
             &format!("{}: {title}{more}", machine::hostname()),
             text.join("\n\n") + &footer(),
         );
-        let mut s = lock(&app.mail.state);
         if let Err(e) = sent {
             eprintln!("halosd: no email: {e:#}");
-            s.error = sentence(&e);
-            s.again = now() + if app.env.dev() { 2 } else { AGAIN_S };
+            app.mail.outbox.failed(&e, app.env.dev());
             return;
         }
-        s.error.clear();
+        app.mail.outbox.worked();
     }
-    let sent: Vec<String> = new.into_iter().map(id).collect();
     let _ = app.change_web(|w| {
-        w.mailed.retain(|i, at| !old(i, *at));
-        w.mailed.extend(sent.into_iter().map(|i| (i, now())));
+        Outbox::remember(&mut w.mailed, &alerts, &wanted);
         Ok(())
     });
 }
 
 /// Why alerts don't go out.
 pub fn problem(app: &App) -> Option<String> {
-    let e = lock(&app.mail.state).error.clone();
-    (!e.is_empty()).then_some(e)
+    app.mail.outbox.problem()
 }
 
 // ---- Routes ------------------------------------------------------------------------------------------
@@ -227,16 +197,13 @@ pub async fn set(
         let a = check(account, app.web(|w| w.mail.clone())?).map_err(bad)?;
         test(&a).map_err(bad)?;
         // Those that are there now were seen on the page.
-        let known: BTreeMap<String, u64> = machine::alerts(&app)
-            .iter()
-            .filter_map(|x| Some((x["id"].as_str()?.to_owned(), now())))
-            .collect();
+        let known = outbox::known(&machine::alerts(&app));
         app.change_web(|w| {
             w.mail = Some(a);
             w.mailed = known;
             Ok(())
         })?;
-        *lock(&app.mail.state) = Sending::default();
+        app.mail.outbox.reset();
         Ok(Json(json!({})))
     })
     .await
@@ -249,7 +216,7 @@ pub async fn send_test(State(app): State<Shared>, _: Admin) -> Answer<Json<Value
             .context("email isn't set up")
             .map_err(bad)?;
         test(&a).map_err(bad)?;
-        *lock(&app.mail.state) = Sending::default();
+        app.mail.outbox.reset();
         Ok(Json(json!({})))
     })
     .await
@@ -261,7 +228,7 @@ pub async fn off(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         w.mailed.clear();
         Ok(())
     })?;
-    *lock(&app.mail.state) = Sending::default();
+    app.mail.outbox.reset();
     Ok(Json(json!({})))
 }
 

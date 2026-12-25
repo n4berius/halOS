@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sends alerts by email through a stand-in mail server, changes the machine's address, and
+"""Sends alerts by email and to the phone through stand-in servers, changes the machine's address, and
 goes back to an earlier version."""
 import base64
 import email
@@ -88,6 +88,94 @@ def certificate(directory, name):
     c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     c.load_cert_chain(*files)
     return files[0], c
+
+
+class Ntfy(http.server.BaseHTTPRequestHandler):
+    """Enough of an ntfy server. `code` is what it answers with."""
+    got, code = [], 200
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.send_response(Ntfy.code)
+        self.end_headers()
+        if Ntfy.code == 200:
+            Ntfy.got.append(body)
+            self.wfile.write(b'{"id": "stand-in"}')
+
+    def log_message(self, *args):
+        pass
+
+
+def phone(a):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ntfy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    step("Alerts to the phone, with a test")
+    # So that asking for a certificate below raises a new alert.
+    a.api("DELETE", "/https")
+    wait("no alert about HTTPS", lambda: not any(x["id"].startswith("https-") for x in a.api("GET", "/overview")["alerts"]), 20)
+    check(a.api("GET", "/phone") == {"setup": None, "error": ""}, "it starts off")
+    a.api("POST", "/phone/test", expect=400)
+    a.api("PUT", "/phone", {"server": "ftp://x"}, expect=400)
+    s = a.api("PUT", "/phone", {"server": address + "/"})["setup"]
+    check(s["server"] == address and s["topic"].startswith("halos-") and len(s["topic"]) == 26, f"the setup: {s}")
+    check(s["link"] == f"ntfy://127.0.0.1:{server.server_port}/{s['topic']}?display=halOS&secure=false" and "<svg" in s["picture"], s["link"])
+    time.sleep(3)
+    check(not Ntfy.got, f"alerts that were there before aren't sent: {Ntfy.got}")
+    a.api("POST", "/phone/test")
+    check(len(Ntfy.got) == 1 and Ntfy.got[0]["topic"] == s["topic"], f"the test: {Ntfy.got}")
+    again = a.api("PUT", "/phone", {"server": address})["setup"]
+    check(again["topic"] == s["topic"], "the topic stays while it is on")
+
+    step("A new alert reaches the phone once, as a headline")
+    Ntfy.code = 429
+    a.api("PUT", "/https", {"name": "phone.example.org", "provider": None, "credentials": {}})
+    wait("the error", lambda: "too many messages" in a.api("GET", "/phone")["error"], 40)
+    wait("the alert about the phone", lambda: any(x["id"].startswith("phone-") for x in a.api("GET", "/overview")["alerts"]), 10)
+    Ntfy.code = 200
+    wait("the alert", lambda: len(Ntfy.got) > 1, 20)
+    time.sleep(4)
+    check(len(Ntfy.got) == 2, f"it should come once: {Ntfy.got}")
+    m = Ntfy.got[1]
+    check(m["message"] == "HTTPS needs your attention" and m["title"].startswith("halOS on "), f"only the headline: {m}")
+    check(not a.api("GET", "/phone")["error"], "the error should be gone")
+    a.api("DELETE", "/phone")
+    check(a.api("GET", "/phone")["setup"] is None, "it should be off")
+    check(a.api("PUT", "/phone", {"server": address})["setup"]["topic"] != s["topic"], "a new topic after off")
+    a.api("DELETE", "/phone")
+    server.shutdown()
+
+
+def webhook(a):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ntfy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}/hook/secret-part"
+    step("Alerts to a webhook, with a test")
+    Ntfy.got.clear()
+    a.api("DELETE", "/https")
+    wait("no alert about HTTPS", lambda: not any(x["id"].startswith("https-") for x in a.api("GET", "/overview")["alerts"]), 20)
+    check(a.api("GET", "/webhook") == {"setup": None, "error": ""}, "it starts off")
+    a.api("POST", "/webhook/test", expect=400)
+    a.api("PUT", "/webhook", {"url": ""}, expect=400)
+    a.api("PUT", "/webhook", {"url": "example.org"}, expect=400)
+    s = a.api("PUT", "/webhook", {"url": address})["setup"]
+    check(s["server"] == "127.0.0.1" and "secret-part" not in json.dumps(s), f"the address must not come back: {s}")
+    a.api("POST", "/webhook/test")
+    check(len(Ntfy.got) == 1 and Ntfy.got[0]["text"] == Ntfy.got[0]["content"], f"the test: {Ntfy.got}")
+    a.api("PUT", "/webhook", {"url": "", "kinds": s["kinds"]})
+
+    step("A new alert reaches the webhook once")
+    Ntfy.code = 500
+    a.api("PUT", "/https", {"name": "hook.example.org", "provider": None, "credentials": {}})
+    error = wait("the error", lambda: a.api("GET", "/webhook")["error"], 40) and a.api("GET", "/webhook")["error"]
+    check("error 500" in error and "secret-part" not in error, error)
+    Ntfy.code = 200
+    wait("the alert", lambda: len(Ntfy.got) > 1, 20)
+    time.sleep(4)
+    check(len(Ntfy.got) == 2 and Ntfy.got[1]["alerts"] == [{"title": "HTTPS needs your attention", "level": "warning"}], f"once, as a headline: {Ntfy.got}")
+    a.api("DELETE", "/webhook")
+    check(a.api("GET", "/webhook")["setup"] is None, "it should be off")
+    server.shutdown()
 
 
 def mail(a, trusted, stranger):
@@ -353,6 +441,8 @@ def main():
             iommu(a)
             address(a, run.base)
             mail(a, trusted, stranger)
+            phone(a)
+            webhook(a)
             restored_engines(a, os.path.join(d, "halos"))
             print("Every step passed.")
             code = 0
