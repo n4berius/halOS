@@ -6,7 +6,8 @@ import sys
 
 a = sys.argv[1:]
 kind = a[a.index("-t") + 1] if "-t" in a else ""
-if kind not in ("cifs", "nfs"):
+usb = os.environ.get("FAKE_USB") and a[-2:] and a[-2].startswith(os.environ["FAKE_USB"] + "/")
+if kind not in ("cifs", "nfs") and not usb:
     os.execv("/usr/bin/mount", ["mount", *a])
 options = dict(o.partition("=")[::2] for o in a[a.index("-o") + 1].split(","))
 source, target = a[-2:]
@@ -20,6 +21,10 @@ if not {"nosuid", "nodev", "noexec"} <= set(options):
     sys.exit("a share must not bring programs or devices")
 server, _, folder = source.lstrip("/").partition("/")
 server = server.rstrip(":")
+if usb:
+    os.rmdir(target)
+    os.symlink(source, target)
+    sys.exit(0)
 root = os.path.join(os.environ["FAKE_SHARES"], server)
 if not os.path.isdir(root):
     fail((113, "could not connect: No route to host"))
