@@ -2,6 +2,7 @@
 
 mod accept;
 mod app;
+mod asks;
 mod auth;
 mod autosave;
 mod backup;
@@ -22,6 +23,7 @@ mod idle;
 mod iommu;
 mod jobs;
 mod limits;
+mod line;
 mod live;
 mod loom;
 mod machine;
@@ -106,6 +108,8 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/usage/ask", post(asks::ask))
+        .route("/usage/answer", post(asks::answer))
         .route("/limits", get(limits::get).put(limits::set))
         .route("/costs", get(costs::get).put(costs::set))
         .route("/costs/prices", post(costs::read_again))
