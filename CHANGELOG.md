@@ -2,6 +2,8 @@
 
 ## 0.1.3
 
+- Alerts on your phone, through the free ntfy app for Android and iPhone: updates, drive problems, requests for more tokens and the rest, each of which you can turn off. System, Alerts shows a QR code and has a test button. Choose the official server, ntfy.sh, or local only with your own ntfy server. Only a short headline goes, and nothing can be approved from the phone.
+- Alerts to a webhook: halOS posts them as JSON to an address you choose, such as a Discord or Slack webhook or your home automation. With the same choice of kinds and a test button.
 - Copying a model from a share could stop with "This model isn't on the share any more", although it was there. It happened with folders made by Hugging Face's own tools, when something else on the machine moved a file at that moment.
 - Several network ports: System, Network shows each port with its speed. Combine ports so that one cable may fail, or for more total speed with a switch that supports LACP, and take them apart again. A port can have a fixed address without a router, for a cable straight to another machine.
 - Change the machine's name under System, Network, or in the menu on the display. NAME.local follows at once, and an install from a network or USB start keeps the name.
