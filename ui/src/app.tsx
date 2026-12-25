@@ -18,6 +18,7 @@ import { Gate } from './pages/gate'
 import { Halogen } from './pages/halogen'
 import { Help } from './pages/help'
 import { InstallPage, LivePanel } from './pages/live'
+import { MachinesPage, WorkerNote } from './pages/machines'
 import { ModelsPage } from './pages/models'
 import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
@@ -48,6 +49,8 @@ const ADMIN: Page[] = [
 ]
 // Not in the menu: it opens by itself.
 const INSTALL: Page = { id: 'install', name: 'Install halOS', icon: '', page: InstallPage }
+// Only once adding machines is turned on.
+const MACHINES: Page = { id: 'machines', name: 'Machines', icon: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01', page: MachinesPage }
 const USER: Page[] = [CHAT, SOUNDS, CONNECT, { id: 'access', name: 'My access', icon: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-6 7-6s7 2 7 6', page: MyAccess }, HELP]
 
 const Logo = ({ today }: { today: Today | null }) => <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true"><path d="M17 9v46M17 42a12.5 12.5 0 0 1 25 0v13" stroke="currentColor" stroke-width="9" stroke-linecap="round" /><Halo today={today} /></svg>
@@ -149,7 +152,7 @@ function Frame() {
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
   // Only an admin can switch models, so a user gets Music & sounds while one that makes audio is chosen.
-  const pages = isAdmin() ? ADMIN : USER.filter((p) => p !== SOUNDS || theEngine(s.overview)?.model?.makes)
+  const pages = isAdmin() ? (s.session!.machines ? ADMIN.flatMap((p) => (p.id === 'system' ? [MACHINES, p] : [p])) : ADMIN) : USER.filter((p) => p !== SOUNDS || theEngine(s.overview)?.model?.makes)
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
@@ -191,6 +194,7 @@ function Frame() {
         <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1>{page !== HELP && <a class="about" href={'#/help/' + helpFor(route)}>Help<span class="vh"> about {title}</span></a>}<Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
         {page !== INSTALL && <Tour />}
         {isAdmin() && page !== INSTALL && <LivePanel />}
+        {isAdmin() && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
         <Body key={page.id} sub={sub} />
       </main>
       {dock.shown && <Dock d={dock} />}
