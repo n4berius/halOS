@@ -146,8 +146,8 @@ function Frame() {
   const s = useStore()
   const [first, ...sub] = useRoute()
   const [menu, setMenu] = useState(false)
-  // Only an admin can switch models, so a user gets Music & sounds while one that makes audio is chosen.
-  const pages = isAdmin() ? (s.session!.machines ? [...ADMIN.slice(0, -1), MACHINES, ...ADMIN.slice(-1)] : ADMIN) : USER.filter((p) => p !== SOUNDS || theEngine(s.overview)?.model?.makes)
+  // Only an admin can switch models, so a user gets Music & sounds while one that makes audio runs.
+  const pages = isAdmin() ? (s.session!.machines ? [...ADMIN.slice(0, -1), MACHINES, ...ADMIN.slice(-1)] : ADMIN) : USER.filter((p) => p !== SOUNDS || (theEngine(s.overview)?.audio && theEngine(s.overview)?.model?.makes))
   const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
   const inEngine = page.id === 'engines' && sub[0]
   const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name

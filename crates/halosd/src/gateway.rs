@@ -335,6 +335,11 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         return Ok(used_up(&o));
     }
+    if req.uri().path() == "/v1/audio/speech"
+        && let Some(why) = engines::audio_stuck(&app)
+    {
+        return refuse(StatusCode::NOT_IMPLEMENTED, why);
+    }
     let turn = match crate::usage::turn(&app, &who) {
         Ok(turn) => turn,
         Err(f) => return Ok(too_many(&f)),

@@ -131,6 +131,15 @@ export function Sounds() {
   const ready = !!makes && (e!.state === 'running' || e!.state === 'asleep')
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   const music = makes === 'Music'
+  // The engine can't do this yet: say so, and give the way back to chat.
+  if (e && !e.audio) return (
+    <section class="pn c">
+      <h2>Not possible yet</h2>
+      <p>{e.name} {e.version} can’t make music or sound effects. halOS turns this page on when a newer version can.</p>
+      <p class="mut">Nothing is wrong with your machine. A model you downloaded stays, and you can delete it under Models.</p>
+      {makes && isAdmin() && <p>To chat, <a href="#/models/installed">switch to a chat model</a>.</p>}
+    </section>
+  )
   return (
     <>
       {!makes && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it.</p>}

@@ -163,7 +163,7 @@ pub struct Plans {
     /// Where it is midnight then, such as "Europe/Berlin". None until an admin saved a limit: UTC.
     pub zone: Option<String>,
     pub presets: Vec<Preset>,
-    /// Higher presets go ahead when the engine is busy. Since 0.1.1.
+    /// Higher presets go ahead when the engine is busy. Since 0.1.2.
     #[serde(default = "yes")]
     pub priority: bool,
 }
