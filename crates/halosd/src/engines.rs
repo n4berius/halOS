@@ -1019,6 +1019,29 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
     })
 }
 
+/// The ready-made setups for the chosen model, each with whether it fits this machine.
+fn setups_json(e: &Engine, m: &Model, c: &Choice, memory: u64) -> Vec<Value> {
+    crate::setups::for_model(e, m)
+        .into_iter()
+        .map(|s| {
+            let tried = Choice {
+                settings: s.settings.clone(),
+                npu_models: c.npu_models.clone(),
+                ..c.clone()
+            };
+            let values: BTreeMap<&str, String> = s
+                .settings
+                .iter()
+                .map(|(k, v)| (k.as_str(), to_web(e, k, v)))
+                .collect();
+            json!({
+                "id": s.id, "name": s.name, "about": s.about, "values": values, "source": s.source,
+                "verdict": crate::estimate::verdict(e, m, &tried, memory),
+            })
+        })
+        .collect()
+}
+
 fn with_commas(n: &str) -> String {
     let mut out = String::new();
     for (i, c) in n.chars().enumerate() {
@@ -1068,6 +1091,18 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     out["modes"] = json!(modes);
     out["npu_models"] = json!(npu);
     out["estimate"] = estimate_here(app, &e, m, &c);
+    out["setups"] = json!(m.map_or_else(Vec::new, |m| setups_json(&e, m, &c, memory)));
+    out["shareable"] = json!(crate::setups::shareable(&e));
+    // Settings that decide memory: a setup that leaves one out means the recommended value.
+    out["sizing"] = json!(e.memory.as_ref().map_or_else(Vec::new, |s| {
+        let more = [&s.compact, &s.batch];
+        [&s.context, &s.pool, &s.slots]
+            .into_iter()
+            .chain(more.into_iter().flatten())
+            .collect()
+    }));
+    out["model_repo"] = json!(m.map(|m| &m.repo));
+    out["memory_gib"] = json!(crate::estimate::installed_gib(memory));
     Ok(out)
 }
 
