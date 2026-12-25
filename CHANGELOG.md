@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.4
+
+- A machine installed from a network or USB start is called halos again, unless you gave it another name before. In 0.1.3 it took a name that the network offered, so halos.local didn't lead to it. halOS no longer takes a name from the network at all.
+
 ## 0.1.3
 
 - A second drive can hold more models: add it on the Storage page. If it is taken out or fails, only its models are gone.
