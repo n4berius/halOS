@@ -27,6 +27,7 @@ use crate::auth::Admin;
 use crate::convert;
 use crate::hub::Hub;
 use crate::models::hub;
+use crate::sources;
 
 /// What was asked for.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -512,7 +513,7 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
         }
         What::Share { .. } | What::Send { .. } => bail!("a share has no list to download"),
         What::Repo { repo, files } => {
-            let t = hub.tree(repo, None)?;
+            let t = sources::tree(app, &hub, repo)?;
             let mut found = None;
             for e in app.engines() {
                 // A model for the NPU is always one of the engine file's.
@@ -561,7 +562,11 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
     };
     let mut total = 0;
     for m in &models {
-        total += sizes(&hub, m)?.values().sum::<u64>();
+        total += match sizes(&hub, m) {
+            Ok(s) => s.values().sum(),
+            // Hugging Face can't say. The site the files come from can.
+            Err(e) => sources::sizes(app, m).ok_or(e)?,
+        };
     }
     Ok(Plan {
         engine,
@@ -730,6 +735,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     );
 
     let agent = model::agent();
+    let mut torrents = sources::Torrents::new(app)?;
     for m in &plan.models {
         let dir = plan.folder(app, &e, m);
         // A helper that is here works, even if there is a newer one.
@@ -746,7 +752,17 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         }
         fs::create_dir_all(&dir)?;
         let _ = fs::remove_file(marker(&dir));
+        let here = match &mut torrents {
+            Some(t) => {
+                j.set("running", format!("Downloading from {}", t.site.name()));
+                t.fetch(app, m, &dir, j)?
+            }
+            None => Default::default(),
+        };
         for (n, f) in m.files.iter().enumerate() {
+            if here.contains(&f.path) {
+                continue;
+            }
             j.set("running", format!("File {} of {}", n + 1, m.files.len()));
             // The Hugging Face token is only for Hugging Face.
             let (url, token) = match &f.from {

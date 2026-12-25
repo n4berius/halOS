@@ -6,6 +6,7 @@ import { ModelPrice } from '../money'
 import { activeJobs, ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links, WantToken } from './huggingface'
 import { FromShare } from './shares'
+import { Sources } from './sources'
 import { Terms } from './sounds'
 import { WhenFields, seconds } from './updates'
 import { Bar, Btn, Chip, Dialog, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
@@ -294,6 +295,7 @@ function Find({ free, here }: Finding) {
       {hits && (hits.length ? <Hits hits={hits} free={free} here={here} /> : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
       {!hits && !direct && <Makers free={free} here={here} />}
       <WantToken />
+      <Sources />
     </>
   )
 }

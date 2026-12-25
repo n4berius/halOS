@@ -26,7 +26,7 @@ ARG HALOS_VERSION
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
 RUN dnf -y --setopt=install_weak_deps=False install \
       amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils \
-      dosfstools jq openssl pciutils cifs-utils nfs-utils && \
+      dosfstools jq openssl pciutils cifs-utils nfs-utils aria2 wireguard-tools iproute curl && \
     dnf -y remove \
       nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \
       cirrus-audio-firmware brcmfmac-firmware tiwilink-firmware nxpwireless-firmware qcom-wwan-firmware \
@@ -34,7 +34,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
     dnf clean all && rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf && \
     for c in podman crun cryptsetup systemd-cryptenroll mkfs.xfs firewall-cmd nmcli restorecon chpasswd \
       mkfs.vfat jq openssl lspci sfdisk wipefs setfiles skopeo flock dmsetup swapoff efibootmgr \
-      mount.cifs mount.nfs; do \
+      mount.cifs mount.nfs aria2c wg ip curl setpriv; do \
       command -v "$c" > /dev/null || { echo "missing: $c" >&2; exit 1; }; done && \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 

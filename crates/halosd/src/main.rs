@@ -45,13 +45,16 @@ mod selftest;
 mod sends;
 mod shares;
 mod sounds;
+mod sources;
 mod speed;
 mod ssh;
+mod torrent;
 mod tries;
 mod updates;
 mod usage;
 mod usb;
 mod visitor;
+mod vpn;
 mod webhook;
 
 use std::net::SocketAddr;
@@ -217,6 +220,7 @@ fn routes(app: Shared) -> Router {
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/models", get(models::get))
+        .route("/models/from", get(sources::get).put(sources::change))
         .route("/models/accept", post(accept::accept))
         .route("/models/terms", get(models::terms))
         .route("/models/search", get(models::search))

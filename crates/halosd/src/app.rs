@@ -82,6 +82,8 @@ pub struct Env {
     /// Set: engines are run with this program directly, not through systemd.
     pub podman: Option<String>,
     pub hugging_face: String,
+    pub pirate_face: String,
+    pub open_face: String,
     pub github_api: String,
     pub github_raw: String,
     /// The list of public prices. See costs.rs.
@@ -126,6 +128,8 @@ impl Env {
             podman: var("HALOS_PODMAN"),
             hugging_face: var("HALOS_HF_ENDPOINT")
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
+            pirate_face: var("HALOS_PIRATEFACE").unwrap_or("https://pirateface.co".into()),
+            open_face: var("HALOS_OPENFACE").unwrap_or("https://openface.co".into()),
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
             prices: var("HALOS_PRICES").unwrap_or(crate::costs::LIST.into()),

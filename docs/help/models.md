@@ -18,6 +18,17 @@ A model marked **Refusals removed** was changed so that it no longer turns reque
 
 **Downloads** shows the progress. You can pause, resume or stop one. A download goes on when you close the page.
 
+## Download from
+
+At the bottom of **Find models** you choose where downloads come from: Hugging Face, which is the usual choice, Pirate Face or OpenFace. The last two hand out torrents: the file comes from other people who have it, or from a web address the torrent names, often Hugging Face itself.
+
+- Only models with an open licence that are still public are taken from them.
+- halOS keeps a file only if it is exactly the one it expected.
+- Not every model is there. If a download says so, set **Download from** back to Hugging Face.
+- Others who share the same torrent can see your internet address. halOS sends them next to nothing and stops once the model is here.
+
+**VPN.** You can add the WireGuard file that your VPN provider gives you. Then everything halOS asks of Pirate Face or OpenFace, and the download itself, goes through the VPN, and stops if the VPN does. Nothing else on the machine uses it.
+
 ## Models you have
 
 **On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
