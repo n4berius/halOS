@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.6
+
+- An engine's Settings tab offers ready-made setups for the model, such as many requests at once or one very long conversation. Each says where it comes from and whether it fits your machine. You can share your own settings, and paste somebody else's.
+
 ## 0.1.5
 
 - Models, "On this machine", is now called Installed. Each model folds to one line with tags for its engine and what it can do, and opens for its details, update and delete.

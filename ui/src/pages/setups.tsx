@@ -19,7 +19,8 @@ function Lines({ values, known }: { values: Values; known: Setting[] }) {
 export function Setups({ data, config, known, edit }: { data: EngineDetail; config: Config; known: Setting[]; edit: (c: Partial<Config>) => void }) {
   const [open, setOpen] = useState<'paste' | 'share' | null>(null)
   const [all, setAll] = useState(false)
-  if (!data.model) return null
+  // An engine without a list of settings that may be shared has nothing to offer here.
+  if (!data.model || !data.shareable.length) return null
   const { sizing, setups } = data
   const before = setups.find((s) => inUse(config.values, s.values, sizing, known))
   const choose = (values: Values) => {
