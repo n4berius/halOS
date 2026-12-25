@@ -608,6 +608,14 @@ impl Summary {
                 self.name
             );
         }
+        // Who accepted a model's removed refusals is for admins too. When stays.
+        if let Some(a) = self
+            .model
+            .as_mut()
+            .and_then(|m| m["accepted"].as_object_mut())
+        {
+            a.remove("by");
+        }
         self
     }
 }
@@ -703,7 +711,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         message,
         model: model.map(|m| {
             let removed = m.refusals_removed();
-            let accepted = removed && crate::accept::accepted(app, &m.repo).is_ok_and(|a| a.is_some());
+            let accepted = crate::accept::accepted(app, &m.repo).ok().flatten().filter(|_| removed);
             json!({ "id": m.id, "name": m.name, "repo": m.repo, "refusals_removed": removed, "accepted": accepted,
                 "makes": m.makes() })
         }),
