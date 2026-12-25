@@ -383,6 +383,10 @@ impl Hub {
         if e.gguf.is_some() {
             return self.gguf_variants(t);
         }
+        // An engine with no variable for a model of the user's, such as Tessera, runs only its own.
+        if checkpoint_env(e).is_none() {
+            return Ok(Vec::new());
+        }
         if t.files.contains_key("model.json")
             && let Some(v) = self.loom(t)?
         {

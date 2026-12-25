@@ -29,7 +29,7 @@ function wanted(name: string, removed: string | false, body: Parameters<typeof d
 function RunsOn({ engine }: { engine: string | null }) {
   const { overview } = useStore()
   const e = overview?.engines.find((x) => x.id === engine)
-  return e ? <Chip>Runs on {e.name}</Chip> : null
+  return e ? <><Chip>Runs on {e.name}</Chip>{e.experimental && <Chip kind="wa">Experimental</Chip>}</> : null
 }
 
 /** Two versions can have the same name from their maker. Then the repository tells them apart. */
@@ -134,7 +134,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     return (
       <li key={m.id} class={'mr' + (m.in_use && m.kind === 'main' ? ' on' : '')}>
         <div class="mr-what">
-          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
+          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{engine?.experimental && <Chip kind="wa">Experimental</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
           <div class="mut sm" title={m.repo}>{[maker(m), m.kind === 'main' && !m.makes && engine?.name].filter(Boolean).join(' · ')}</div>
         </div>
         <span class="mr-size">{bytes(m.size)}</span>
