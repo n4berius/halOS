@@ -804,6 +804,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
         let now = app.machine.now();
         Ok(Json(json!({
             "engines": engines,
+            "audio": crate::audio::ready(&app),
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,

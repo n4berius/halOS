@@ -17,7 +17,7 @@ use crate::Shared;
 use crate::app::{Answer, App, Fail, lock, refuse};
 use crate::auth::{Caller, api_caller};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{engines, idle, line};
+use crate::{audio, engines, idle, line};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -315,6 +315,23 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         && let Some(o) = over()?
     {
         return Ok(used_up(&o));
+    }
+    // Sounds are made beside the engine, which they neither wake nor wait for.
+    let mut req = req;
+    if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
+        let patient = req.headers().contains_key("x-halos-patient");
+        let (parts, body) = req.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, audio::LARGEST).await else {
+            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
+        };
+        if let Some((m, request)) = audio::wanted(&body) {
+            let _turn = match crate::usage::turn(&app, &who) {
+                Ok(turn) => turn,
+                Err(f) => return Ok(too_many(&f)),
+            };
+            return Ok(audio::answer(app, who, m, request, patient).await);
+        }
+        req = Request::from_parts(parts, Body::from(body));
     }
     let held = Held {
         _turn: match crate::usage::turn(&app, &who) {

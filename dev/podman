@@ -434,6 +434,9 @@ def supervise(name, cid):
     c = read(cpath(name))
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/root", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", **c["Passed"], **c["Env"]}
     api = int(c["Env"].get("HALOGEN_API_PORT") or 8731) if (c["Env"].get("HALOGEN_API_PORT") or "8731").isdigit() else 8731
+    program = "fake_halogen.py"
+    if "/audio.cpp" in c["Image"]:
+        api, program = 8733, "fake_audiocpp.py"
     listen = [f"{p['host_ip'] or '0.0.0.0'}:{p['host_port']}" for p in c["Ports"] if p["container_port"] == api]
     if "host" in c["Networks"]:
         listen = [f"0.0.0.0:{api}"]
@@ -442,7 +445,7 @@ def supervise(name, cid):
         env["FAKE_MOUNTS"] = json.dumps({"/none": "/nonexistent"})
     count = c["RestartCount"]
     while True:
-        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "fake_halogen.py")], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/")
+        p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, program)], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd="/")
         if not update(name, cid, Supervisor=os.getpid(), RestartCount=count, Status="running", Running=True, Restarting=False, Pid=p.pid, ConmonPid=os.getpid(), ExitCode=0, OOMKilled=False, Error="", StartedAt=stamp(), FinishedAt=ZERO):
             p.kill()
             return

@@ -3,6 +3,7 @@
 mod accept;
 mod app;
 mod asks;
+mod audio;
 mod auth;
 mod autosave;
 mod backup;
@@ -158,6 +159,9 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/audio", get(audio::get))
+        .route("/audio/{id}/download", post(audio::download))
+        .route("/audio/{id}", delete(audio::remove))
         .route("/sleep", get(idle::get).put(idle::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
