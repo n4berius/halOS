@@ -95,7 +95,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "family": family, "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
-                    "update": app.newer.json(&m.id), "updating": app.jobs.downloading(&m.id),
+                    "update": crate::newer::offer(app, &m.id), "updating": app.jobs.downloading(&m.id),
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
                     "makes": m.makes(), "fixed": crate::sends::stays(m),
@@ -174,6 +174,7 @@ fn list(app: &Shared) -> Answer<Value> {
     {
         m["best"] = json!(true);
     }
+    crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
 }
 
@@ -236,7 +237,9 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let engines = app.engines();
         let families = Families::new(&app, &engines);
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
-        found.map(|r| Json(json!({ "results": r }))).map_err(bad)
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        Ok(Json(json!({ "results": found })))
     })
     .await
 }
@@ -254,6 +257,7 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             let mut models = hub.by(&engines, &families, m).map_err(bad)?;
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
+            crate::costs::tag(&app, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))
@@ -417,7 +421,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
                 }
             })?;
         }
-        crate::newer::forget_previous(&app, &id)?;
+        crate::newer::forget_model(&app, &id)?;
         let mut added = run::added_models(&app.env.secure, &e.id);
         if added.iter().any(|a| a.id == id) {
             added.retain(|a| a.id != id);

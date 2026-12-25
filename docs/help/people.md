@@ -14,7 +14,7 @@ You can limit how much a person or a key may use. By the week is the recommended
 
 **Presets** (Standard, Pro, Ultra and Max) under **Limits** save typing. Change what one holds, and everybody who has it gets the change.
 
-A limit counts **tokens** or **credits**. A token is about three quarters of a word, and input and output count together. Credits are what the tokens would cost in US dollars at an online service. They only measure, and nobody pays anything.
+A limit counts **tokens** or **credits**. A token is about three quarters of a word, and input and output count together. Credits are what the tokens cost in US dollars at each model’s price per million tokens. They only measure, and nobody pays anything.
 
 At 80% of a limit, halOS warns. Whoever has used most of a limit can ask for more, on the page or in Chat. An admin gets an alert and answers with one tap. A yes starts that limit again from nothing, that time only.
 
@@ -26,4 +26,10 @@ A service token is for a proxy, such as LiteLLM, that already manages its own us
 
 ## What it costs
 
-**Reporting**, **Costs** estimates what the electricity of the whole machine costs. It needs only your electricity price. You can also turn on whether the machine has paid for itself.
+**Reporting**, **Costs** shows two things. **Electricity** is an estimate for the whole machine, and needs only your electricity price. **What each model costs** is a price per million tokens, in and out. halOS takes public prices once a day, and you can set your own. Each request is counted at the price then, and the token totals show it in parentheses. Tokens from before halOS kept count of this are at the price of the day it began. Nobody pays these amounts.
+
+You can also turn on whether the machine has paid for itself.
+
+**Show money in** changes the currency you see. Exchange rates come from the European Central Bank once a day; an admin can write one by hand under **Change the price**.
+
+Apps get each request's cost too: the answer of the model API has `usage.cost`, in US dollars.
