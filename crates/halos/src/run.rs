@@ -273,7 +273,7 @@ pub fn stop_running() -> Result<()> {
 pub fn stop() -> Result<()> {
     let mut conf = config::load()?;
     stop_running()?;
-    conf.active = None;
+    conf.stop();
     config::save(&conf)
 }
 

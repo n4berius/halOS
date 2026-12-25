@@ -1,0 +1,602 @@
+//! Music and sound effects. audio.cpp makes them in a container of its own (see halos::audio), so
+//! the chat model keeps running beside it. It starts when somebody asks for a sound, and apps ask
+//! as OpenAI's speech API is asked: POST /v1/audio/speech with one of these models.
+
+use std::fs;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use halos::engine::{Engine, MUSIC, Model};
+use halos::model::{folder_in, is_here};
+use halos::{audio, system};
+use serde_json::{Map, Value, json};
+
+use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::auth::{Admin, Caller, Someone};
+use crate::jobs::What;
+use crate::usage::{Named, Sum};
+use crate::{Shared, engines};
+
+/// Where apps ask for a sound.
+pub const PATH: &str = "/v1/audio/speech";
+/// The most a request may hold: a description and lyrics.
+pub const LARGEST: usize = 1 << 20;
+/// What the image takes to download.
+const IMAGE_BYTES: u64 = 1_318_996_941;
+/// A song of ten minutes takes about half an hour.
+const PATIENCE: Duration = Duration::from_secs(60 * 60);
+
+#[derive(Default)]
+pub struct Audio {
+    /// One sound at a time: they share the GPU and the memory.
+    turn: tokio::sync::Mutex<()>,
+    /// Its image is on the way.
+    pulling: AtomicBool,
+    /// The settings the container was started with.
+    up: Mutex<Option<String>>,
+}
+
+/// What a model takes to download.
+fn size_of(m: &Model) -> u64 {
+    if is_music(m) {
+        6_772_988_896
+    } else {
+        4_001_175_520
+    }
+}
+
+/// Memory that should be free before a model is loaded, in GiB. For music it is what somebody
+/// measured on Strix Halo (about 20), for effects a guess from the size of its files.
+fn needs_gib(m: &Model) -> u64 {
+    if is_music(m) { 20 } else { 8 }
+}
+
+fn is_music(m: &Model) -> bool {
+    m.tags.iter().any(|t| t == MUSIC)
+}
+
+fn makes(m: &Model) -> &str {
+    m.tags.first().map_or("", String::as_str)
+}
+
+/// The repository whose terms a model's use is under, if its maker set some.
+fn terms_of(m: &Model) -> Option<&'static str> {
+    is_music(m).then_some("ACE-Music/ACE-Music-V1-Flash")
+}
+
+fn unaccepted(app: &App, m: &Model) -> Answer<Option<&'static str>> {
+    let Some(repo) = terms_of(m) else {
+        return Ok(None);
+    };
+    let accepted = crate::accept::accepted(app, &crate::accept::terms_key(repo))?;
+    Ok(accepted.is_none().then_some(repo))
+}
+
+fn downloaded<'a>(app: &App, e: &'a Engine) -> Vec<&'a Model> {
+    let here = |m: &&Model| is_here(&folder_in(&app.env.models, e, m), m);
+    e.models.iter().filter(here).collect()
+}
+
+/// The models that are ready to make something, for the pages.
+pub fn ready(app: &App) -> Vec<Value> {
+    let e = audio::engine();
+    downloaded(app, &e)
+        .into_iter()
+        .map(|m| json!({ "id": m.id, "name": m.name, "makes": makes(m) }))
+        .collect()
+}
+
+pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
+    blocking(move || {
+        let e = audio::engine();
+        let here = downloaded(&app, &e);
+        let mut models = Vec::new();
+        for m in &e.models {
+            let state = if here.iter().any(|x| x.id == m.id) {
+                "installed"
+            } else if app.jobs.downloading(&m.id) {
+                "downloading"
+            } else {
+                "available"
+            };
+            models.push(json!({
+                "id": m.id, "name": m.name, "makes": makes(m), "about": m.about,
+                "download": size_of(m), "state": state, "terms": unaccepted(&app, m)?,
+                "memory": needs_gib(m) << 30,
+            }));
+        }
+        let image = if engines::has_image(&app, &e) {
+            0
+        } else {
+            IMAGE_BYTES
+        };
+        Ok(Json(json!({ "models": models, "engine_download": image })))
+    })
+    .await
+}
+
+pub async fn download(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        let e = audio::engine();
+        let Ok(m) = e.model(&id) else {
+            return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that model.");
+        };
+        if unaccepted(&app, m)?.is_some() {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Read and accept its maker's terms first.",
+            );
+        }
+        let what = What::Known {
+            engine: audio::ID.into(),
+            model: id.clone(),
+        };
+        let job = app.jobs.add(&app, what, m.name.clone())?;
+        // Its container comes along, so that the first sound doesn't wait for it.
+        if !engines::has_image(&app, &e) && !app.audio.pulling.swap(true, Ordering::SeqCst) {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Err(err) = engines::pull(&app, &e, &AtomicBool::new(false)) {
+                    eprintln!("halosd: {err:#}");
+                }
+                app.audio.pulling.store(false, Ordering::SeqCst);
+            });
+        }
+        Ok(Json(json!({ "job": job })))
+    })
+    .await
+}
+
+pub async fn remove(
+    State(app): State<Shared>,
+    _: Admin,
+    UrlPath(id): UrlPath<String>,
+) -> Answer<Json<Value>> {
+    // Not under a sound that is being made.
+    let _turn = app.audio.turn.try_lock().map_err(|_| {
+        Fail(
+            StatusCode::CONFLICT,
+            "A sound is being made. Delete it once that is done.".into(),
+        )
+    })?;
+    let inner = app.clone();
+    blocking(move || {
+        let e = audio::engine();
+        let Ok(m) = e.model(&id) else {
+            return refuse(StatusCode::NOT_FOUND, "That model is gone already.");
+        };
+        if inner.jobs.downloading(&id) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "It is still downloading. Cancel the download instead.",
+            );
+        }
+        stop(&inner)?;
+        let dir = folder_in(&inner.env.models, &e, m);
+        // First, so a delete that stops halfway doesn't leave a model that looks whole.
+        let _ = fs::remove_file(halos::model::marker(&dir));
+        if dir.exists() {
+            crate::drives::delete(&inner, &dir).map_err(anyhow::Error::from)?;
+        }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+// ---- The container --------------------------------------------------------------------------------
+
+fn dev_stop(app: &App) {
+    let _ = engines::podman(app)
+        .args(["rm", "-f", "-t", "5", audio::CONTAINER])
+        .stdin(Stdio::null())
+        .output();
+}
+
+fn stop(app: &App) -> anyhow::Result<()> {
+    *lock(&app.audio.up) = None;
+    if app.env.dev() {
+        dev_stop(app);
+        return Ok(());
+    }
+    audio::stop()
+}
+
+/// The same container as halos::audio describes, for a machine without systemd user services.
+fn start_here(app: &App, e: &Engine, here: &[&Model]) -> anyhow::Result<()> {
+    let file = app.env.secure.join("audio.json");
+    let text = audio::settings(e, here, "/models", "0.0.0.0");
+    system::write_file(&file, text.as_bytes(), 0o644)?;
+    let mut c: Command = engines::podman(app);
+    c.args(["run", "--detach", "--replace", "--name", audio::CONTAINER]);
+    c.arg(format!("--publish=127.0.0.1:{0}:{0}", e.port));
+    c.args([
+        "--cap-drop=all",
+        "--security-opt=no-new-privileges",
+        "--read-only",
+    ]);
+    c.arg(format!("--volume={}:/halos/server.json:ro", file.display()));
+    for m in here {
+        let dir = folder_in(&app.env.models, e, m);
+        c.arg(format!("--volume={}:/models/{}:ro", dir.display(), m.id));
+    }
+    c.arg(&e.image).args(audio::arguments("/halos/server.json"));
+    system::run(&mut c).map(|_| ())
+}
+
+/// Starts it, or starts it again when other models are here than it knows.
+fn ensure_up(app: &Shared, e: &Engine) -> anyhow::Result<()> {
+    let here = downloaded(app, e);
+    let wanted = audio::settings(e, &here, "/models", "0.0.0.0");
+    let same = lock(&app.audio.up).as_deref() == Some(wanted.as_str());
+    if same && halos::run::healthy(e) {
+        return Ok(());
+    }
+    if !engines::has_image(app, e) {
+        engines::pull(app, e, &Default::default())?;
+    }
+    stop(app)?;
+    if app.env.dev() {
+        start_here(app, e, &here)?;
+    } else {
+        audio::start(e, &here)?;
+    }
+    let end = Instant::now() + Duration::from_secs(e.health.timeout_s);
+    while !halos::run::healthy(e) {
+        anyhow::ensure!(Instant::now() < end, "{} didn't start", e.name);
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    *lock(&app.audio.up) = Some(wanted);
+    Ok(())
+}
+
+/// What audio.cpp says at this address, or nothing when it isn't there.
+fn ask(e: &Engine, path: &str, post: bool) -> Option<Value> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .into();
+    let url = format!("http://127.0.0.1:{}{path}", e.port);
+    let answer = if post {
+        agent.post(&url).send_empty()
+    } else {
+        agent.get(&url).call()
+    };
+    serde_json::from_str(&answer.ok()?.body_mut().read_to_string().ok()?).ok()
+}
+
+/// Takes its models out of memory, for the chat model that is about to load. The next sound loads
+/// them again.
+pub fn release(app: &App) {
+    let e = audio::engine();
+    if lock(&app.audio.up).is_some() {
+        ask(&e, "/v1/tasks/unload_all_models", true);
+    }
+}
+
+/// Memory that programs can still take, in GiB.
+fn free_gib() -> Option<u64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kib >> 20)
+}
+
+/// A plain no, rather than a machine that runs out of memory halfway.
+fn room_for(app: &App, e: &Engine, m: &Model) -> Answer<()> {
+    if app.env.dev() {
+        return Ok(());
+    }
+    let list = ask(e, "/v1/models", false).unwrap_or_default();
+    let all = list["data"].as_array();
+    let loaded =
+        |id: &str| all.is_some_and(|a| a.iter().any(|x| x["id"] == id && x["loaded"] == true));
+    if loaded(&m.id) {
+        return Ok(());
+    }
+    // The other one would leave for it anyway.
+    ask(e, "/v1/tasks/unload_all_models", true);
+    let (Some(free), need) = (free_gib(), needs_gib(m)) else {
+        return Ok(());
+    };
+    if free < need {
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "There isn't enough free memory for {}: it takes about {need} GB and {free} GB \
+                 is free. Choose a smaller chat model, or stop the engine under Engines.",
+                m.name
+            ),
+        );
+    }
+    Ok(())
+}
+
+// ---- Requests -------------------------------------------------------------------------------------
+
+/// The settings a request may give, with what each takes.
+enum Takes {
+    Number(f64, f64),
+    Text(usize),
+}
+
+fn settings_of(m: &Model) -> &'static [(&'static str, Takes)] {
+    if is_music(m) {
+        &[
+            ("duration_sec", Takes::Number(1.0, 600.0)),
+            ("lyrics", Takes::Text(6000)),
+            ("language", Takes::Text(10)),
+            ("num_inference_steps", Takes::Number(1.0, 100.0)),
+        ]
+    } else {
+        &[
+            ("duration_sec", Takes::Number(0.1, 30.0)),
+            ("negative_prompt", Takes::Text(1000)),
+            ("num_steps", Takes::Number(1.0, 200.0)),
+            ("guidance_scale", Takes::Number(0.0, 20.0)),
+        ]
+    }
+}
+
+/// What goes on to audio.cpp: only what halOS knows. It has settings that read files.
+fn checked(m: &Model, request: &Map<String, Value>) -> Result<Value, String> {
+    let input = request.get("input").and_then(Value::as_str).map(str::trim);
+    let input = match input {
+        Some(t) if !t.is_empty() && t.len() <= 4000 => t,
+        _ => return Err("Describe the sound in \"input\", in at most 4000 letters.".into()),
+    };
+    if request.get("stream").is_some_and(|s| s != false) || request.contains_key("stream_format") {
+        return Err("Sounds come in one piece. Leave \"stream\" out.".into());
+    }
+    let format = request.get("response_format");
+    if format.is_some_and(|f| f != "wav") {
+        return Err("Sounds are WAV files. Leave \"response_format\" out, or say \"wav\".".into());
+    }
+    let mut out = json!({ "model": m.id, "input": input, "response_format": "wav" });
+    if let Some(seed) = request.get("seed") {
+        if !seed.is_u64() {
+            return Err("\"seed\" is a whole number.".into());
+        }
+        out["seed"] = seed.clone();
+    }
+    let given = match request.get("options") {
+        None | Some(Value::Null) => return Ok(out),
+        Some(Value::Object(o)) => o,
+        Some(_) => return Err("\"options\" is an object.".into()),
+    };
+    let known = settings_of(m);
+    let mut options = Map::new();
+    for (name, value) in given {
+        let Some((_, takes)) = known.iter().find(|k| k.0 == name) else {
+            let all: Vec<&str> = known.iter().map(|k| k.0).collect();
+            return Err(format!(
+                "\"{name}\" isn't an option of {}. It takes: {}.",
+                m.id,
+                all.join(", ")
+            ));
+        };
+        let fits = match *takes {
+            Takes::Number(least, most) => value.as_f64().is_some_and(|n| n >= least && n <= most),
+            Takes::Text(most) => value.as_str().is_some_and(|t| t.len() <= most),
+        };
+        if !fits {
+            return Err(match *takes {
+                Takes::Number(least, most) => {
+                    format!("\"{name}\" is a number from {least} to {most}.")
+                }
+                Takes::Text(most) => format!("\"{name}\" is text of at most {most} letters."),
+            });
+        }
+        options.insert(name.clone(), value.clone());
+    }
+    out["options"] = Value::Object(options);
+    Ok(out)
+}
+
+/// The sound model a request is for, if it is for one.
+pub fn wanted(body: &[u8]) -> Option<(Model, Map<String, Value>)> {
+    let request: Map<String, Value> = serde_json::from_slice(body).ok()?;
+    let name = request.get("model")?.as_str()?;
+    let m = audio::engine().model(name).ok()?.clone();
+    Some((m, request))
+}
+
+fn in_their_form(f: &Fail) -> Value {
+    let kind = if f.0.is_server_error() {
+        "server_error"
+    } else {
+        "invalid_request_error"
+    };
+    json!({ "error": { "message": f.1, "type": kind, "code": kind } })
+}
+
+async fn produce(app: &Shared, m: &Model, request: Value) -> Answer<Bytes> {
+    let _turn = app.audio.turn.lock().await;
+    let (app2, m2) = (app.clone(), m.clone());
+    let port = blocking(move || {
+        let e = audio::engine();
+        if !downloaded(&app2, &e).iter().any(|x| x.id == m2.id) {
+            return refuse(
+                StatusCode::NOT_FOUND,
+                format!(
+                    "{} isn't downloaded. An admin can get it under Music & sounds.",
+                    m2.name
+                ),
+            );
+        }
+        ensure_up(&app2, &e).map_err(|err| {
+            eprintln!("halosd: audio: {err:#}");
+            Fail(StatusCode::SERVICE_UNAVAILABLE, sentence(&err))
+        })?;
+        room_for(&app2, &e, &m2)?;
+        Ok(e.port)
+    })
+    .await?;
+    let failed = |err: reqwest::Error| {
+        eprintln!("halosd: audio: {err}");
+        Fail(
+            StatusCode::BAD_GATEWAY,
+            "The sound maker stopped while making it. It may have run out of memory.".into(),
+        )
+    };
+    let answer = app
+        .http
+        .post(format!("http://127.0.0.1:{port}{PATH}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .timeout(PATIENCE)
+        .body(request.to_string())
+        .send()
+        .await
+        .map_err(failed)?;
+    let status = answer.status();
+    let body = answer.bytes().await.map_err(failed)?;
+    if !status.is_success() {
+        let said: Value = serde_json::from_slice(&body).unwrap_or_default();
+        let message = said["error"]["message"]
+            .as_str()
+            .unwrap_or("it didn't say why");
+        eprintln!("halosd: audio: {status}: {message}");
+        return refuse(
+            StatusCode::BAD_GATEWAY,
+            format!("The sound couldn't be made: {message}"),
+        );
+    }
+    Ok(body)
+}
+
+/// The model to try the sound maker with: an effect is quicker to make than a song.
+pub fn to_try(app: &App) -> Option<Model> {
+    let e = audio::engine();
+    let mut all = downloaded(app, &e);
+    all.sort_by_key(|m| is_music(m));
+    all.first().map(|m| (*m).clone())
+}
+
+/// A short sound, for the self-test. It counts for nobody.
+pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
+    let options = if is_music(m) {
+        json!({ "duration_sec": 10, "lyrics": "[Instrumental]" })
+    } else {
+        json!({ "duration_sec": 2 })
+    };
+    let request = json!({ "model": m.id, "input": "rain on a tin roof",
+                          "response_format": "wav", "options": options });
+    produce(app, m, request).await.map_err(|f| f.1)
+}
+
+/// Makes the sound and counts that it was made.
+async fn counted(app: Shared, who: Caller, m: Model, request: Value) -> Answer<Bytes> {
+    let sound = produce(&app, &m, request).await?;
+    let named = Named {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        repo: m.repo.clone(),
+    };
+    let one = Sum {
+        requests: 1,
+        ..Default::default()
+    };
+    app.count(&who, &named, one);
+    Ok(sound)
+}
+
+/// Answers a request for a sound. `patient`: halOS's own page asks. Making a song takes longer than
+/// a browser waits for an answer to begin, so it begins at once, and holds the sound or the reason
+/// there is none.
+pub async fn answer(
+    app: Shared,
+    who: Caller,
+    m: Model,
+    request: Map<String, Value>,
+    patient: bool,
+) -> Response {
+    let request = match checked(&m, &request) {
+        Ok(r) => r,
+        Err(why) => {
+            let f = Fail(StatusCode::BAD_REQUEST, why);
+            return (f.0, Json(in_their_form(&f))).into_response();
+        }
+    };
+    let made = counted(app, who, m, request);
+    let guard = [
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        ),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    if !patient {
+        return match made.await {
+            Ok(sound) => (guard, [(header::CONTENT_TYPE, "audio/wav")], sound).into_response(),
+            Err(f) => (f.0, Json(in_their_form(&f))).into_response(),
+        };
+    }
+    let body = Body::from_stream(futures_util::stream::once(async move {
+        let out = match made.await {
+            Ok(sound) => sound,
+            Err(f) => Bytes::from(in_their_form(&f).to_string()),
+        };
+        Ok::<_, std::convert::Infallible>(out)
+    }));
+    (guard, [("x-accel-buffering", "no")], body).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str) -> Model {
+        audio::engine().model(id).unwrap().clone()
+    }
+
+    fn of(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn only_what_halos_knows_goes_on() {
+        let music = model("ace-music-v1-flash");
+        let out = checked(
+            &music,
+            &of(json!({ "model": "x", "input": " a song ", "voice": "alloy", "seed": 3,
+                        "voice_ref": "/etc/passwd", "options": { "duration_sec": 30, "lyrics": "" } })),
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            json!({ "model": "ace-music-v1-flash", "input": "a song", "response_format": "wav",
+                    "seed": 3, "options": { "duration_sec": 30, "lyrics": "" } })
+        );
+        for bad in [
+            json!({ "input": "" }),
+            json!({ "input": "a", "stream": true }),
+            json!({ "input": "a", "response_format": "mp3" }),
+            json!({ "input": "a", "options": { "abc_file": "/etc/passwd" } }),
+            json!({ "input": "a", "options": { "duration_sec": 601 } }),
+            json!({ "input": "a", "options": { "negative_prompt": "x" } }),
+        ] {
+            assert!(checked(&music, &of(bad.clone())).is_err(), "{bad}");
+        }
+        let effects = model("moss-soundeffect-v2");
+        let long = json!({ "input": "rain", "options": { "duration_sec": 31 } });
+        assert!(checked(&effects, &of(long)).is_err());
+    }
+
+    #[test]
+    fn a_request_for_another_model_is_left_alone() {
+        assert!(wanted(br#"{"model":"moss-soundeffect-v2","input":"a"}"#).is_some());
+        assert!(wanted(br#"{"model":"kokoro","input":"a"}"#).is_none());
+        assert!(wanted(b"not json").is_none());
+    }
+}

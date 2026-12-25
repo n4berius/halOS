@@ -2,6 +2,8 @@
 
 mod accept;
 mod app;
+mod asks;
+mod audio;
 mod auth;
 mod autosave;
 mod backup;
@@ -16,6 +18,7 @@ mod estimate;
 mod factors;
 mod family;
 mod gateway;
+mod gguf;
 mod health;
 mod https;
 mod hub;
@@ -23,6 +26,7 @@ mod idle;
 mod iommu;
 mod jobs;
 mod limits;
+mod line;
 mod live;
 mod loom;
 mod machine;
@@ -31,6 +35,7 @@ mod models;
 mod network;
 mod newer;
 mod own;
+mod pool;
 mod recovery;
 mod selftest;
 mod shares;
@@ -91,6 +96,7 @@ fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
         .route("/setup", post(auth::setup))
+        .route("/tour/done", post(auth::tour_done))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
         .route("/unlock", post(auth::unlock))
@@ -107,6 +113,8 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/usage/ask", post(asks::ask))
+        .route("/usage/answer", post(asks::answer))
         .route("/limits", get(limits::get).put(limits::set))
         .route("/costs", get(costs::get).put(costs::set))
         .route("/costs/prices", post(costs::read_again))
@@ -154,6 +162,22 @@ fn routes(app: Shared) -> Router {
             "/power",
             get(updates::power_modes).put(updates::set_power_mode),
         )
+        .route("/audio", get(audio::get))
+        .route("/audio/{id}/download", post(audio::download))
+        .route("/audio/{id}", delete(audio::remove))
+        .route("/pool", get(pool::get).put(pool::set))
+        .route(
+            "/pool/join",
+            post(pool::start_joining).delete(pool::stop_joining),
+        )
+        .route("/pool/leave", post(pool::leave))
+        .route("/pool/allow", post(pool::allow))
+        .route("/pool/workers", post(pool::add))
+        .route(
+            "/pool/workers/{id}",
+            put(pool::move_worker).delete(pool::remove),
+        )
+        .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
@@ -353,6 +377,7 @@ async fn main() -> Result<()> {
         idle::load(&start);
         engines::first_look(&start);
         jobs::load(&start);
+        pool::load(&start);
         selftest::recover(&start);
         if let Err(e) = https::load(&start) {
             eprintln!("halosd: {e:#}");
@@ -367,10 +392,13 @@ async fn main() -> Result<()> {
         let open = a.env.open();
         if !OPEN.swap(open, Ordering::Relaxed) && open {
             jobs::load(a);
+            pool::load(a);
             selftest::recover(a);
             let _ = https::load(a);
         }
     });
+    pool::settle(&app).await;
+    tokio::spawn(pool::watch_workers(app.clone()));
     machine::load_history(&app);
     every(&app, Duration::from_secs(30 * 60), |a| {
         machine::save_history(a)

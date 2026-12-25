@@ -670,12 +670,22 @@ impl Run<'_> {
     fn sound(&mut self, e: Option<&Engine>, wanted: bool) {
         let title = "Music and sounds";
         let app = self.app;
+        // The sound maker runs beside the chat model, so nothing has to make way.
+        if let Some(m) = crate::audio::to_try(app) {
+            self.step("Making a sound");
+            let done = self.beside(&m);
+            self.done(title, done);
+            return;
+        }
         let Some(e) = e else {
             return self.skip(
                 title,
                 "No model that makes music or sound effects is downloaded.",
             );
         };
+        if !engines::can_make_audio(app, e) {
+            return self.skip(title, &engines::no_audio(e));
+        }
         let running = state(app, e) == "running";
         if running && let Some(m) = chosen(app, e).filter(|m| m.makes_audio()) {
             self.step("Making a sound");
@@ -703,6 +713,20 @@ impl Run<'_> {
         }
         let done = self.swapped(e, m);
         self.done(title, done);
+    }
+
+    fn beside(&self, m: &Model) -> Result<String> {
+        let began = Instant::now();
+        let wav = self
+            .handle
+            .block_on(crate::audio::sample(self.app, m))
+            .map_err(|why| anyhow!(why))?;
+        audible(&wav)?;
+        let took = began.elapsed().as_secs();
+        Ok(format!(
+            "{} made a sound in {took} seconds, beside the chat model. Listen to one under Music & sounds to judge how it sounds.",
+            m.name
+        ))
     }
 
     /// Runs the audio model in the place of the user's, for one sound.
@@ -834,10 +858,11 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             .as_deref()
             .is_some_and(|e| matches!(state(&app, e), "running" | "asleep"));
         // The sound check has to swap models, and there is one to swap in.
-        let swap = e.as_deref().and_then(|e| {
+        let beside = crate::audio::to_try(&app).is_some();
+        let swap = e.as_deref().filter(|_| !beside).and_then(|e| {
             let audio = chosen(&app, e).is_some_and(Model::makes_audio);
             sound_model(&app, e)
-                .filter(|_| !(audio && running))
+                .filter(|_| !(audio && running) && engines::can_make_audio(&app, e))
                 .map(|m| m.name.clone())
         });
         Ok(Json(json!({

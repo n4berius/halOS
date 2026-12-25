@@ -344,7 +344,7 @@ pub fn load(app: &Shared) {
         if let Some(p) = &lock(&j.info).plan {
             j.total.store(p.total, Ordering::Relaxed);
             if s.paused
-                && let Ok(e) = app.engine(&p.engine)
+                && let Ok(e) = app.downloads_for(&p.engine)
             {
                 let have: u64 = p
                     .models
@@ -399,7 +399,9 @@ fn clean(app: &Shared, j: &Job) {
     let Some(p) = lock(&j.info).plan.clone() else {
         return;
     };
-    let Ok(e) = app.engine(&p.engine) else { return };
+    let Ok(e) = app.downloads_for(&p.engine) else {
+        return;
+    };
     for m in &p.models {
         let dir = p.folder(app, &e, m);
         if p.update || !is_complete(&dir, m) {
@@ -451,7 +453,7 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
     let hub = hub(app);
     let (engine, models, added) = match what {
         What::Known { engine, model } => {
-            let e = app.engine(engine)?;
+            let e = app.downloads_for(engine)?;
             let m = e.any_model(model)?;
             ensure!(
                 !m.repo.starts_with(crate::copies::FROM_SHARE),
@@ -629,7 +631,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     ensure!(!j.stop(), "stopped");
     j.total.store(plan.total, Ordering::Relaxed);
     j.done.store(0, Ordering::Relaxed);
-    let e = app.engine(&plan.engine)?;
+    let e = app.downloads_for(&plan.engine)?;
     for m in &plan.models {
         m.check(&e)
             .with_context(|| format!("{} can't be downloaded safely", m.name))?;

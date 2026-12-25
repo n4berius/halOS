@@ -163,6 +163,13 @@ pub struct Plans {
     /// Where it is midnight then, such as "Europe/Berlin". None until an admin saved a limit: UTC.
     pub zone: Option<String>,
     pub presets: Vec<Preset>,
+    /// Higher presets go ahead when the engine is busy. Since 0.1.2.
+    #[serde(default = "yes")]
+    pub priority: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for Plans {
@@ -184,6 +191,7 @@ impl Default for Plans {
             unit: Unit::Tokens,
             day: 0,
             zone: None,
+            priority: true,
             presets: vec![
                 preset("Standard", (5, 1), (100, 25)),
                 preset("Pro", (20, 4), (500, 100)),
@@ -208,6 +216,22 @@ impl Plans {
             five_hours: size.five_hours,
             preset: Some(p.name.clone()),
         })
+    }
+
+    /// How far ahead somebody with this limit goes: by the step of the preset. Without a limit it is
+    /// the highest, and a limit without a preset is the lowest.
+    pub fn rank(&self, limit: Option<&Limit>) -> u64 {
+        let top = self.presets.len().saturating_sub(1);
+        let step = match limit {
+            _ if !self.priority => 0,
+            None => top,
+            Some(l) => {
+                let mut all = self.presets.iter();
+                all.position(|p| Some(&p.name) == l.preset.as_ref())
+                    .unwrap_or(0)
+            }
+        };
+        step as u64
     }
 
     fn check(&self) -> Answer<()> {
@@ -407,6 +431,9 @@ mod tests {
             ..Default::default()
         };
         assert!(has("Gold").settled(&p).is_err());
+        let rank = |l: Option<&Limit>| p.rank(l);
+        let ranks = (rank(None), rank(Some(&has("Pro"))), rank(Some(&has(""))));
+        assert_eq!(ranks, (3, 1, 0));
         let pro = has("Pro").settled(&p).unwrap();
         assert_eq!((pro.most, pro.five_hours), (20_000_000, Some(4_000_000)));
         let own = Limit {

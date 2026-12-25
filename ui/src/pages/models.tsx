@@ -67,14 +67,14 @@ function Recommended({ data }: { data: Models }) {
   return (
     <>
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
-      <div class="cols">{data.recommended.map((m) => {
+      <div class="cols" data-tour="models">{data.recommended.map((m) => {
         const here = installedOf(m, data.installed)
         const room = m.download < data.disk.room
         const fits = m.estimate.verdict !== 'too_big'
         return (
           <section key={m.id} class="pn c">
             <div class="r">
-              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/sounds" class="sm">Use it under Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
+              <div class="r grow"><h2>{m.name}</h2>{m.best && <Chip kind="in2">Best match</Chip>}<Fit est={m.estimate} />{m.format === 'loom' && <Chip>Loom</Chip>}{m.makes && <a href="#/chat/sounds" class="sm">Use it under Chat, Music &amp; sounds</a>}<RunsOn engine={m.engine} /><Tags tags={m.tags} /></div>
               {m.state === 'in_use' ? <Chip kind="ok">In use</Chip>
                 : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                   : m.state === 'installed' ? <Btn kind="p" busy="Starting" disabled={!fits} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>

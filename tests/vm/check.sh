@@ -49,6 +49,7 @@ ok "a password set at the machine ends the sign-ins from before" "web /api/users
 ok "the new password signs in" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
 ok "the web shows halos.local as an address" "web /api/system | jq -e '.addresses | index(\"http://halos.local\")'"
 ok "the web lists Halogen" "web /api/overview | jq -e '.engines[] | select(.id == \"halogen\")'"
+ok "the web lists llama.cpp" "web /api/overview | jq -e '.engines[] | select(.id == \"llama\")'"
 
 case "$stage" in
   first)

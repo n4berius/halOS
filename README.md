@@ -37,7 +37,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
-- Runs engines in locked-down Podman containers without internet access. The first is [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages.
+- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, and [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files.
 - Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.
 
@@ -55,6 +55,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Saves all settings in one file, locked with a password. It can go to an SMB or NFS share by itself, every day or week.
 - Signs people in with a passkey instead of the password once HTTPS is on, or asks for a code from an authenticator app after the password. Both are optional.
 - Shows a small menu on the display: address, network, password reset, restart.
+- Takes `halos_admin` through a short tour at the first sign-in, from an empty machine to a first answer. [Help](docs/help/first-steps.md) is built into the pages and works without internet.
 
 **Installing**
 - Installs from a USB drive or the network, set up in a browser or on the machine's display. You choose the password for `halos_admin` on the first visit to its page.
@@ -86,7 +87,7 @@ Each engine is one file in [`engines/`](engines/): its container, devices, setti
 | `crates/halosd` | The service behind the web UI, and the model API for apps |
 | `ui/` | The web pages |
 | `dev/` | Stand-ins for the engine, Podman and Hugging Face, and tests that use them |
-| `docs/` | The tour of the web UI, its pictures, and the logo |
+| `docs/` | The help that the pages show (`help/`), the tour of the web UI, its pictures, and the logo |
 | `engines/` | One file per engine |
 | `image/` | The system image, on Fedora bootc |
 | `installer/` | The questions of an install, and preparing the disk |

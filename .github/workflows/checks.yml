@@ -113,6 +113,9 @@ jobs:
       - name: Models from shared folders
         timeout-minutes: 10
         run: python3 dev/shares_test.py
+      - name: A lead and its worker
+        timeout-minutes: 10
+        run: python3 dev/pool_test.py
       - name: Certificates
         timeout-minutes: 10
         run: python3 dev/https_test.py
@@ -122,6 +125,9 @@ jobs:
       - name: The pages in a browser
         timeout-minutes: 15
         run: node dev/e2e.cjs
+      - name: The tour and the help in a browser
+        timeout-minutes: 5
+        run: node dev/tour_test.cjs
       - name: Make keys and approve a version in a browser
         timeout-minutes: 5
         run: node signing/test.cjs

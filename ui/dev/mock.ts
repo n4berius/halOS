@@ -1,5 +1,5 @@
 // An in-memory stand-in for halosd, for working on the UI without a machine: `npm run dev:mock`.
-// POST /__mock {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
+// POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
@@ -40,8 +40,10 @@ const world = () => ({
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
+  tour: 'done' as 'due' | 'offer' | 'done',
+  asks: [] as string[],
   costs: { currency: 'USD', per_dollar: 1, per_kwh: 0.14, extra_watts: 0, paid: null, prices: {} } as CostSettings,
-  plans: { unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
+  plans: { priority: true, unit: 'tokens', day: 0, zone: null, presets: ([['Standard', 5, 1, 1, 0.25], ['Pro', 20, 4, 5, 1], ['Ultra', 50, 10, 12, 3], ['Max', 100, 20, 25, 5]] as const).map(([name, a, b, c, d]) => ({ name, tokens: { week: a * 1e6, five_hours: b * 1e6 }, credits: { week: c * 1e6, five_hours: d * 1e6 } })) } as Plans,
 })
 let w = world()
 
@@ -55,7 +57,7 @@ const RESETS = { day: 5 * 3600, week: 3.2 * 86400, month: 8 * 86400, total: 0 }
 const used = (some: Partial<Limit> | null | undefined, n: number, five = 0): UsedLimit | null => {
   if (!some) return null
   const l = filled(some)
-  return { ...l, used: n, resets: l.every === 'total' ? null : now() + RESETS[l.every], five: l.five_hours ? { used: five, resets: five ? now() + 2.4 * 3600 : null } : null }
+  return { ...l, used: n, resets: l.every === 'total' ? null : now() + RESETS[l.every], asked: null, five: l.five_hours ? { used: five, resets: five ? now() + 2.4 * 3600 : null } : null }
 }
 function scene(name: string) {
   w = world()
@@ -78,10 +80,11 @@ function scene(name: string) {
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
   w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
-  Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ preset: 'Standard' }, 2.1e6, 410000) })
+  Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ preset: 'Standard' }, 2.1e6, 870000) })
   const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, limit: null, limit_by_admin: false })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
+  if (name !== 'user') { w.asks = ['user:sam']; w.users.find((u) => u.name === 'sam')!.limit!.asked = 'waiting' }
   w.keys[0].limit = used({ most: 2e6, five_hours: 5e5 }, 1432000, 5e5)
   w.keys[2].limit = used({ preset: 'Max' }, 1e8, 3e6)
   if (name === 'user') w.user = { name: 'sam', role: 'user' }
@@ -138,7 +141,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: !!m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -151,7 +154,8 @@ class Fail extends Error { constructor(public status: number, m: string) { super
 type Body = Record<string, never> & Record<string, unknown>
 function answer(method: string, path: string, q: URLSearchParams, b: Body): unknown {
   const r = method + ' ' + path
-  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined })
+  const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined, tour: w.user?.name === 'halos_admin' ? w.tour : undefined })
+  if (r === 'POST /tour/done') { w.tour = 'done'; return {} }
   if (r === 'GET /session') return session()
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
@@ -165,9 +169,9 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
+    engines: [summary()], audio: [], now: null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
-    alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }].filter((a) => !w.dismissed.includes(a.id)) : [],
+    alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }, ...w.asks.map((ask) => ({ id: 'more-' + ask, level: 'info', ask, title: ask.split(':')[1] + ' asks for more', text: '87% of the limit is used. A yes starts it again from nothing, for this time only.', link: '/credentials/users' }))].filter((a) => !w.dismissed.includes(a.id)) : [],
   }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
@@ -179,6 +183,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (admin && (m = r.match(/^PUT \/keys\/(.+)$/))) { const k = w.keys.find((k) => k.id === m![1])!; k.limit = used(b.limit, k.limit?.used ?? 0); return {} }
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
   if (r === 'GET /limits') return { plans: w.plans, model: { name: 'Qwen3.8-Flash-Next', price: { input: 0.2, output: 0.8 }, known: true } }
+  if (r === 'POST /usage/ask') { const l = b.key ? w.keys.find((k) => k.id === b.key)!.limit! : w.users.find((u) => u.name === w.user!.name)!.limit!; l.asked = 'waiting'; return {} }
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
@@ -210,6 +215,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
       list: { at: now() - 4 * 3600, models: 312, error: '' },
     } satisfies Costs
   }
+  if (r === 'POST /usage/answer') { const u = w.users.find((u) => 'user:' + u.name === b.id)!; w.asks = []; if (b.yes) Object.assign(u.limit!, { used: 0, five: { used: 0, resets: null } }); return {} }
   if (r === 'PUT /limits') {
     w.plans = b as unknown as Plans
     for (const x of [...w.users, ...w.keys]) if (x.limit?.preset) x.limit = used({ preset: x.limit.preset }, x.limit.used, x.limit.five?.used)
@@ -337,7 +343,7 @@ export const mock = (): Plugin => ({
     server.httpServer?.on('close', () => clearInterval(t))
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url!, 'http://x')
-      if (url.pathname === '/__mock') { scene((await read(req)).scene); return res.end('{}') }
+      if (url.pathname === '/__mock') { const b = await read(req); if (b.scene) scene(b.scene); if (b.tour) w.tour = b.tour; return res.end('{}') }
       if (url.pathname === '/v1/chat/completions') {
         await read(req)
         if (w.engine.state === 'asleep') {

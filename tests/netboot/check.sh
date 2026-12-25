@@ -134,6 +134,12 @@ case "$stage" in
     sign_in
     ok "the web page offers version $how" "web updates/check '{}' | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
     [ "$failed" = 0 ] || bootc status --format=json | jq -c '.status | {booted, staged, rollback} | map_values({image, cachedUpdate}?)'
+    # Why the page had no answer: its own words, and what halosd wrote.
+    if [ "$failed" != 0 ]; then
+      curl -s -b /tmp/cookies -H 'x-halos: 1' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1/api/updates/check || true
+      echo
+      journalctl -b --no-pager -u 'halos*' | tail -n 40
+    fi
     ok "the update starts" "web updates/halos/install '{}'"
     exit "$failed"
     ;;

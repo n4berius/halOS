@@ -82,6 +82,10 @@ impl Amount {
         Amount(self.0.saturating_add(o.0), self.1.saturating_add(o.1))
     }
 
+    fn less(self, o: Amount) -> Amount {
+        Amount(self.0.saturating_sub(o.0), self.1.saturating_sub(o.1))
+    }
+
     fn max(self, o: Amount) -> Amount {
         Amount(self.0.max(o.0), self.1.max(o.1))
     }
@@ -105,6 +109,18 @@ struct Entry {
     halves: BTreeMap<u64, Amount>,
     /// The 5 hours that began with the first request after the 5 before: since when, and how much.
     five: Option<(u64, Amount)>,
+    /// An admin let the limits start again before their time. Since 0.1.2.
+    given: Option<Given>,
+}
+
+/// What was used by then in each stretch of time, which no longer counts.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct Given {
+    at: u64,
+    day: Amount,
+    week: Amount,
+    month: Amount,
+    all: Amount,
 }
 
 impl Entry {
@@ -247,22 +263,62 @@ impl Totals {
         let today = at / DAY_S;
         let nothing = Entry::default();
         let e = self.by.get(id).unwrap_or(&nothing);
+        // What an admin gave counts in the stretch it was given in.
+        let less = |used: Amount, from: u64, of: fn(&Given) -> Amount| {
+            let given = e.given.as_ref().filter(|g| g.at >= from);
+            given.map_or(used, |g| used.less(of(g)))
+        };
         let (used, resets) = match l.every {
             Every::Week => {
                 let (first, next) = plans.week(at);
-                (e.since(first), Some(next))
+                (less(e.since(first), first, |g| g.week), Some(next))
             }
-            Every::Day => (e.since_day(today), Some((today + 1) * DAY_S)),
+            Every::Day => (
+                less(e.since_day(today), today * DAY_S, |g| g.day),
+                Some((today + 1) * DAY_S),
+            ),
             Every::Month => {
                 let first = month_start(today);
-                (e.since_day(first), Some(month_start(first + 31) * DAY_S))
+                let used = less(e.since_day(first), first * DAY_S, |g| g.month);
+                (used, Some(month_start(first + 31) * DAY_S))
             }
-            Every::Total => (Amount::of(&e.all), None),
+            Every::Total => (less(Amount::of(&e.all), 0, |g| g.all), None),
         };
         (used.by(l.unit), resets)
     }
 
-    /// The same for the 5 hours that are going on. No time: the next request begins them.
+    /// Lets every limit of this key or person start from nothing now.
+    fn start_again(&mut self, id: &str, plans: &Plans, at: u64) {
+        let e = self.by.entry(id.to_owned()).or_default();
+        let today = at / DAY_S;
+        e.given = Some(Given {
+            at,
+            day: e.since_day(today),
+            week: e.since(plans.week(at).0),
+            month: e.since_day(month_start(today)),
+            all: Amount::of(&e.all),
+        });
+        e.five = None;
+    }
+
+    /// How much of a limit is used, 1 for all, and when that starts again. Of the week and the 5
+    /// hours, the one that is further along.
+    fn part(&self, id: &str, l: &Limit, plans: &Plans, at: u64) -> (f64, Option<u64>) {
+        let part = |used: u64, most: u64| used as f64 / most.max(1) as f64;
+        let (used, resets) = self.toward(id, l, plans, at);
+        let all = (part(used, l.most), resets);
+        let Some(most) = l.five_hours else { return all };
+        let (used, resets) = self.in_five(id, l.unit, at);
+        let five = (part(used, most), resets);
+        // A used-up week is what matters, however the 5 hours stand.
+        if all.0 >= 1.0 || all.0 >= five.0 {
+            all
+        } else {
+            five
+        }
+    }
+
+    /// The same as `toward` for the 5 hours that are going on. No time: the next request begins them.
     fn in_five(&self, id: &str, unit: Unit, at: u64) -> (u64, Option<u64>) {
         let five = self.by.get(id).and_then(|e| e.five_at(at));
         five.map_or((0, None), |(since, used)| {
@@ -447,10 +503,12 @@ pub fn burn(app: &App, watts: f64, seconds: f64, busy: bool) {
 }
 
 /// A limit and how much of it is used, for the lists. The id is as in `Totals::by`.
-pub fn limit_json(app: &App, id: &str, limit: Option<&Saved>, plans: &Plans) -> Value {
+pub fn limit_json(app: &App, w: &Web, id: &str, limit: Option<&Saved>) -> Value {
     let Some(Saved(l)) = limit else {
         return Value::Null;
     };
+    let plans = &w.plans;
+    let asked = w.asks.get(id).map(|a| a.json());
     let at = now();
     let read = |t: &mut Totals| {
         let all = (t.toward(id, l, plans, at), t.in_five(id, l.unit, at));
@@ -458,7 +516,7 @@ pub fn limit_json(app: &App, id: &str, limit: Option<&Saved>, plans: &Plans) -> 
     };
     let ((used, resets), five) = with(app, read).unwrap_or_default();
     json!({ "unit": l.unit, "most": l.most, "every": l.every, "five_hours": l.five_hours,
-            "preset": l.preset, "used": used, "resets": resets,
+            "preset": l.preset, "used": used, "resets": resets, "asked": asked,
             "five": l.five_hours.map(|_| json!({ "used": five.0, "resets": five.1 })) })
 }
 
@@ -496,10 +554,21 @@ fn over(t: &Totals, what: &str, id: &str, l: &Limit, plans: &Plans, at: u64) -> 
     })
 }
 
-/// The limit that keeps this key or its owner from using more, if one does. An answer that is being
-/// written goes on to its end. Of several, the one that lasts longest is the answer.
-pub fn used_up(app: &App, who: &Caller) -> Answer<Option<Over>> {
-    let (limits, plans) = app.web(|w| {
+/// How much of this limit is used, and when that starts again. The id is as in `Totals::by`.
+pub fn part(app: &App, id: &str, l: &Limit, plans: &Plans) -> Result<(f64, Option<u64>)> {
+    with(app, |t| (t.part(id, l, plans, now()), false))
+}
+
+/// Lets the limits of this key or person start from nothing.
+pub fn start_again(app: &App, id: &str, plans: &Plans) -> Result<()> {
+    with(app, |t| (t.start_again(id, plans, now()), true))
+}
+
+type Held = (&'static str, String, Saved);
+
+/// The limits that hold for this caller: the key's own and its owner's.
+fn limits_of(app: &App, who: &Caller) -> Answer<(Vec<Held>, Plans)> {
+    app.web(|w| {
         let mut all = Vec::new();
         if let Some(k) = w.keys.iter().find(|k| who.key.as_ref() == Some(&k.id))
             && let Some(l) = &k.limit
@@ -517,7 +586,38 @@ pub fn used_up(app: &App, who: &Caller) -> Answer<Option<Over>> {
             all.push(("This account", format!("user:{}", who.name), l.clone()));
         }
         (all, w.plans.clone())
+    })
+}
+
+/// How far ahead this caller goes when the engine is busy. A key's own limit says it, or else its
+/// owner's.
+pub fn rank(app: &App, who: &Caller) -> u64 {
+    let Ok((limits, plans)) = limits_of(app, who) else {
+        return 0;
+    };
+    plans.rank(limits.first().map(|l| &l.2.0))
+}
+
+/// Of the limits of this caller, the one that is furthest along: how much of it is used, and when
+/// it starts again.
+pub fn nearest(app: &App, who: &Caller) -> Answer<Option<(f64, Option<u64>)>> {
+    let (limits, plans) = limits_of(app, who)?;
+    if limits.is_empty() {
+        return Ok(None);
+    }
+    let at = now();
+    let all = with(app, |t| {
+        let all = limits.iter();
+        let all = all.map(|(_, id, l)| t.part(id, &l.0, &plans, at));
+        (all.max_by(|a, b| a.0.total_cmp(&b.0)), false)
     })?;
+    Ok(all)
+}
+
+/// The limit that keeps this key or its owner from using more, if one does. An answer that is being
+/// written goes on to its end. Of several, the one that lasts longest is the answer.
+pub fn used_up(app: &App, who: &Caller) -> Answer<Option<Over>> {
+    let (limits, plans) = limits_of(app, who)?;
     if limits.is_empty() {
         return Ok(None);
     }
@@ -879,6 +979,25 @@ mod tests {
         };
         assert!(refused(&t, &credits(9), "2026-12-23T08:00:00Z").is_some());
         assert!(refused(&t, &credits(10), "2026-12-23T08:00:00Z").is_none());
+        // An admin lets it start again: the week, the 5 hours and the rest.
+        let when = "2026-12-23T08:00:00Z";
+        assert!(t.part("user:sam", &l, &p, at(when)).0 > 1.0);
+        let before = t.clone();
+        t.start_again("user:sam", &p, at(when));
+        let fresh = t.part("user:sam", &l, &p, at(when));
+        assert_eq!(fresh, (0.0, Some(at("2026-12-28T00:00:00Z"))));
+        ask(&mut t, 30, "2026-12-23T09:00:00Z");
+        let five = t.part("user:sam", &l, &p, at("2026-12-23T09:01:00Z"));
+        assert_eq!(five, (0.75, Some(at("2026-12-23T14:00:00Z"))));
+        for every in [Every::Day, Every::Week, Every::Month, Every::Total] {
+            let used = toward(&t, "user:sam", every, at("2026-12-23T10:00:00Z")).0;
+            assert_eq!(used, 30, "{every:?}");
+        }
+        // What was given is only for that week.
+        ask(&mut t, 50, "2026-12-29T09:00:00Z");
+        let next = toward(&t, "user:sam", Every::Week, at("2026-12-29T10:00:00Z"));
+        assert_eq!(next.0, 50);
+        t = before;
         // An older halOS drops the half hours. The whole days still count.
         let e = t.by.get_mut("user:sam").unwrap();
         e.halves.clear();
