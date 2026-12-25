@@ -78,6 +78,14 @@ pub fn reads_images(engine: &Engine, model: &Model, choice: &Choice, memory: u64
     }
 }
 
+/// How many answers the engine writes at a time. None: nobody knows.
+pub fn slots(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<usize> {
+    let set = value(model, choice, memory, &engine.memory.as_ref()?.slots);
+    let set = set.and_then(|v| v.parse().ok());
+    set.or(model.memory.as_ref().map(|m| m.slots as usize))
+        .filter(|n| *n > 0)
+}
+
 /// None when nobody knows what this model takes.
 pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
     let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);
