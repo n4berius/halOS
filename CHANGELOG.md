@@ -12,6 +12,7 @@
 - Tests your machine with one button, under System, Self-test: chat, power readings, drives, sleep and sound. It says in plain words what works, puts everything back, and gives you the result to copy.
 - Makes music and sound effects, with ACE Music V1 Flash and MOSS SoundEffect v2.0, on a new page: describe it, listen and save. halOS converts their files itself, and shows ACE Music's terms before the download. Such a model takes the engine's one place, so chat waits while it runs. Not yet tried on real hardware.
 - Dresses up a little on a few days of the year, such as New Year: the logo's halo, a greeting, and some snow or confetti in the menu. Turn it off under Account.
+- Fixes the speed test with Loom models, which ended with "This engine doesn't say how fast it was." halOS now times such replies itself and says so beside the result. Chat's tokens per second is more accurate for them too.
 
 ## 0.0.9
 

@@ -343,7 +343,7 @@ class Test:
         s = wait("its result", lambda: (lambda s: s["step"] is None and s)(self.admin.api("GET", "/speed")), 90)
         check(not s["error"] and len(s["results"]) == 1, f"speed: {s}")
         r = s["results"][0]
-        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {r}")
+        check(r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000 and not r["timed"], f"speed: {r}")
 
     def change(self):
         a = self.admin
@@ -881,6 +881,11 @@ class Test:
         self.running(after=t)
         e = self.engine()
         check(e["model"]["name"] == name and e["model"]["refusals_removed"] and e["model"]["accepted"] and e["model_name"].endswith("abliterated"), f"engine: {e}")
+        # A Loom package's replies don't say how fast they were, so halOS times them.
+        wait("the test to start", lambda: a.raw("POST", "/api/speed", {}).status == 200, 20)
+        s = wait("its result", lambda: (lambda s: s["step"] is None and s)(a.api("GET", "/speed")), 90)
+        r = s["results"][0]
+        check(not s["error"] and r["timed"] and r["read_tps"] > 0 and r["write_tps"] > 0 and r["read_tokens"] > 1000, f"speed: {s}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
