@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// Every page at the widths of a phone, with long names in it, on the stand-ins of dev/run.sh: folded and
+// opened, and with each dialog. A new page or dialog is looked at by itself once its page is in PAGES.
+//
+//   node dev/phone_test.cjs
+//   E2E_SHOTS=DIR      also keep a picture of everything that was looked at
+//   PHONE_WIDTHS=360   only these widths
+//
+// What it can find: a page wider than the phone, something cut off at its edge, text on top of other text,
+// and text squeezed into a narrow column. It can't say whether a page looks good.
+'use strict'
+const { chromium } = require('playwright')
+const { execFileSync } = require('child_process')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const { startAll } = require('./e2e.cjs')
+
+const PASSWORD = 'correct horse battery'
+const USER = { name: 'alexandra.longbottom-worthington', password: 'a long password of a user' }
+// Android phones are 360 to 430 px wide in the browser. The narrowest and a common wide one.
+const WIDTHS = (process.env.PHONE_WIDTHS || '360,412').split(',').map(Number)
+const HEIGHT = 800
+const SHOTS = process.env.E2E_SHOTS
+
+// Repositories of dev/fake_hf.py whose names are as long as real ones.
+const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next']
+const SEARCHED = 'qwen'
+const PAGES = [
+  'dashboard', 'chat', 'chat/sounds', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'engines/halogen/version', 'engines/halogen/log', 'models/recommended', 'models/installed', 'models/find', 'models/share',
+  'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
+  'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
+  'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/speed', 'reporting/prometheus',
+  'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
+  'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
+]
+const USER_PAGES = ['chat', 'connect', 'access', 'help']
+// Buttons that are not pressed in the search for dialogs: they leave the page, or take the sign-in away.
+const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS)/
+
+/** Runs in the page: what is wrong with how it is laid out now. */
+function faults() {
+  const out = []
+  const wide = document.documentElement.scrollWidth - innerWidth
+  if (wide > 1) out.push(`the page is ${wide} px wider than the phone`)
+  const root = document.querySelector('dialog[open]') ?? document.body
+  const say = (el) => {
+    const t = (el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')
+    return `<${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? ' class="' + el.className + '"' : ''}> “${t.slice(0, 60)}”`
+  }
+  // Kept for screen readers only, in one pixel.
+  const unseen = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).clipPath === 'inset(50%)') return true; return false }
+  const hidden = (el) => unseen(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.fall, [hidden], details:not([open]) > :not(summary)')
+  // Things that lie over the page on purpose.
+  const above = (el) => el.closest('.pop, .toasts, .tip, .lost, .stick, .arrows.picked')
+  // The nearest ancestor that cuts off or scrolls what sticks out of it, sideways.
+  const holder = (from) => {
+    for (let p = from; p && p !== document.body; p = p.parentElement) {
+      const x = getComputedStyle(p).overflowX
+      if (x !== 'visible') return [p, x]
+    }
+    return [null, 'visible']
+  }
+  const texts = []
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const el = n.parentElement
+    if (!n.textContent.trim() || el.closest('script, style, option, textarea') || hidden(el)) continue
+    const range = document.createRange()
+    range.selectNodeContents(n)
+    let rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)
+    const [box, how] = holder(el)
+    if (box) {
+      const b = box.getBoundingClientRect()
+      if (how === 'hidden' && getComputedStyle(box).textOverflow !== 'ellipsis' && rects.some((r) => r.right > b.right + 2 && r.left < b.right)) out.push('cut off: ' + say(el))
+      // What is scrolled out of sight can't lie on top of anything.
+      rects = rects.filter((r) => r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+    } else if (rects.some((r) => r.right > innerWidth + 1)) out.push('past the edge: ' + say(el))
+    if (!rects.length) continue
+    const lines = new Set(rects.map((r) => Math.round(r.top))).size
+    const own = Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left))
+    if (lines >= 3 && own < 90) out.push(`squeezed into ${lines} lines of ${Math.round(own)} px: ` + say(el))
+    if (!above(el)) texts.push({ el, rects })
+  }
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const a = texts[i], b = texts[j]
+    // The menu bar stays at the top while the page scrolls under it.
+    if (!a.el.closest('.nav') !== !b.el.closest('.nav')) continue
+    const hit = a.rects.some((r) => b.rects.some((s) => Math.min(r.right, s.right) - Math.max(r.left, s.left) > 2 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 0.4 * Math.min(r.height, s.height)))
+    if (hit) out.push('on top of each other: ' + say(a.el) + ' and ' + say(b.el))
+  }
+  for (const el of root.querySelectorAll('button, a.b, input, select, .ch, .seg')) {
+    if (hidden(el) || above(el)) continue
+    const r = el.getBoundingClientRect()
+    if (!r.width) continue
+    if (el.matches('button, a.b, .ch') && el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0 && getComputedStyle(el).overflowX === 'visible') out.push('text sticks out of: ' + say(el))
+    if (!holder(el.parentElement)[0] && r.right > innerWidth + 1) out.push('past the edge: ' + say(el))
+    if (el.matches('.seg') && el.scrollWidth > el.clientWidth + 2) out.push('cut off: ' + say(el))
+  }
+  return [...new Set(out)]
+}
+
+const found = new Map() // fault -> where it was seen
+let looked = 0
+
+async function look(page, where) {
+  await page.waitForTimeout(150)
+  const dialog = await page.locator('dialog[open]').count()
+  looked++
+  const all = await page.evaluate(faults)
+  for (const f of all) found.set(f, [...(found.get(f) ?? []), where])
+  if (SHOTS) {
+    fs.mkdirSync(SHOTS, { recursive: true })
+    await page.screenshot({ path: path.join(SHOTS, where.replace(/[^a-z0-9]+/gi, '-') + (all.length ? '-BAD' : '') + '.png'), fullPage: !dialog })
+  }
+}
+
+async function visit(page, base, to) {
+  await page.goto('about:blank')
+  await page.goto(base + '/#/' + to)
+  await page.locator('h1').first().waitFor()
+  await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {})
+  await page.waitForTimeout(250)
+}
+
+/** Opens everything that folds, also what appears only once its parent is open. */
+async function unfold(page) {
+  for (let round = 0; round < 3; round++) {
+    const closed = page.locator('main button[aria-expanded="false"]:not(.head *)')
+    const n = await closed.count()
+    if (!n) break
+    // From the last, so that the ones before keep their place in the list.
+    for (let i = n - 1; i >= 0; i--) await closed.nth(i).click({ timeout: 1000 }).catch(() => {})
+    await page.waitForTimeout(300)
+  }
+  await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true }))
+}
+
+/** Presses every button of a page, one after the other, and looks at the dialog or form that it opens. */
+async function dialogs(page, base, to, where, seen, atEveryWidth) {
+  const buttons = 'main button:not([role="switch"]):not([aria-expanded]):not([aria-pressed]):not(:disabled):not(.head *)'
+  await visit(page, base, to)
+  await unfold(page)
+  const names = await page.locator(buttons).evaluateAll((all) => all.map((b) => b.getAttribute('aria-label') || b.textContent.trim()))
+  // Rows of a list have the same buttons; one of each is enough.
+  const kinds = new Set()
+  for (let i = 0; i < names.length; i++) {
+    const kind = names[i].replace(/ (of|to|for) .*| [\w.-]*[-/.\d][\w.-]*.*/, '')
+    if (LEAVE.test(names[i]) || kinds.has(kind)) continue
+    kinds.add(kind)
+    await visit(page, base, to)
+    await unfold(page)
+    const before = await page.locator('main form').count()
+    await page.locator(buttons).nth(i).click({ timeout: 2000 }).catch(() => {})
+    await page.waitForTimeout(400)
+    const dialog = page.locator('dialog[open]')
+    if (await dialog.count()) {
+      const title = (await dialog.locator('h2').first().innerText().catch(() => kind)).trim()
+      seen.push(title)
+      await atEveryWidth(`${where}, dialog “${title}”`, (w) => look(page, w))
+    } else if (await page.locator('main form').count() > before) await atEveryWidth(`${where}, after “${kind}”`, (w) => look(page, w))
+  }
+}
+
+async function main() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'halos-phone-'))
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
+  execFileSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import shares_test; shares_test.fill(sys.argv[2])', __dirname, path.join(dir, 'nas')], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
+  const own = await startAll({ FAKE_SHARES: dir, FAKE_HF_RATE: '0' })
+  const base = own.base
+  let browser, code = 1
+  const problems = []
+  try {
+    browser = await chromium.launch()
+    const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: HEIGHT }, hasTouch: true, isMobile: true })
+    const page = await context.newPage()
+    page.setDefaultTimeout(15000)
+    page.on('pageerror', (e) => problems.push(e.message))
+    const atEveryWidth = async (where, run) => {
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: HEIGHT })
+        await run(`${where} at ${width}`)
+      }
+      await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT })
+    }
+    const api = async (method, to, data) => {
+      const r = await page.request.fetch(base + '/api' + to, { method, headers: { 'X-Halos': '1' }, ...(data && { data }) })
+      const answer = await r.json().catch(() => ({}))
+      if (!r.ok()) throw new Error(`${method} /api${to} answered ${r.status()}: ${answer.error}`)
+      return answer
+    }
+    const until = async (what, test) => {
+      for (const end = Date.now() + 90000; Date.now() < end; await page.waitForTimeout(500)) if (await test()) return
+      throw new Error('Waited for ' + what)
+    }
+
+    console.log('The first setup')
+    await page.goto(base)
+    await page.getByRole('heading', { name: 'Welcome to halOS' }).waitFor()
+    await atEveryWidth('first setup', (where) => look(page, where))
+    await api('POST', '/setup', { password: PASSWORD })
+    await visit(page, base, 'dashboard')
+    await atEveryWidth('the tour', (where) => look(page, where))
+    await api('POST', '/tour/done', {})
+    console.log('Pages of an empty machine')
+    for (const to of ['dashboard', 'chat', 'models/installed', 'models/downloads', 'credentials/keys']) {
+      await visit(page, base, to)
+      await atEveryWidth('empty ' + to, (where) => look(page, where))
+    }
+
+    console.log('Filling halOS with models, people and keys that have long names')
+    // Before the list of models: one of them asks for access.
+    await api('PUT', '/settings', { hf_token: 'hf_test' })
+    for (const repo of MODELS) {
+      await api('POST', '/models/accept', { repo })
+      const info = await api('GET', '/models/repo?source=huggingface&repo=' + encodeURIComponent(repo))
+      await api('POST', '/models/download', { source: 'huggingface', repo, files: info.variants[0].files })
+    }
+    const overview = () => api('GET', '/overview')
+    await until('the downloads', async () => (await overview()).jobs.every((j) => j.state !== 'running'))
+    const installed = (await api('GET', '/models')).installed
+    await api('POST', '/engines/halogen/use', { model: installed.find((m) => m.kind === 'main').id })
+    await until('the engine', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
+    await api('POST', '/users', { ...USER, role: 'user' })
+    await api('POST', '/keys', { name: 'Open WebUI on the living room computer', kind: 'user', limit: { tokens: 20000000, every: 'month' } })
+    await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
+    await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
+    await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
+    await api('PUT', '/pool', { on: true })
+    // One answer in the chat, with a long word in the question.
+    await visit(page, base, 'chat')
+    await page.getByLabel('Your message').fill('What is in huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2?')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
+    await page.locator('.use summary').click()
+    await atEveryWidth('a chat with an answer', (where) => look(page, where))
+
+    const seen = []
+    for (const to of PAGES) {
+      console.log(to)
+      await visit(page, base, to)
+      await atEveryWidth(to, (where) => look(page, where))
+      await unfold(page)
+      await atEveryWidth(to + ' opened', (where) => look(page, where))
+      if (!to.startsWith('help')) await dialogs(page, base, to, to, seen, atEveryWidth)
+    }
+
+    console.log('A search for models, the menu and what the buttons at the top open')
+    await visit(page, base, 'models/find')
+    await page.getByRole('searchbox').fill(SEARCHED)
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    await page.getByRole('button', { name: /^See versions|^Other versions/ }).first().waitFor()
+    await unfold(page)
+    await atEveryWidth('models/find, a search', (where) => look(page, where))
+    await visit(page, base, 'dashboard')
+    await page.getByRole('button', { name: 'Menu' }).click()
+    await atEveryWidth('the menu', (where) => look(page, where))
+    for (const name of ['Jobs', 'Alerts', 'Account']) {
+      await visit(page, base, 'dashboard')
+      await page.locator('.head').getByRole('button', { name: new RegExp('^' + name) }).click()
+      await atEveryWidth(name + ' at the top', (where) => look(page, where))
+    }
+
+    console.log('A user who is not an admin, and the sign-in page')
+    await api('POST', '/logout', {})
+    await visit(page, base, '').catch(() => {})
+    await page.getByRole('heading', { name: 'Sign in' }).waitFor()
+    await atEveryWidth('sign in', (where) => look(page, where))
+    await api('POST', '/login', USER)
+    for (const to of USER_PAGES) {
+      await visit(page, base, to)
+      await unfold(page)
+      await atEveryWidth('user ' + to, (where) => look(page, where))
+      if (to !== 'help') await dialogs(page, base, to, 'user ' + to, seen, atEveryWidth)
+    }
+
+    console.log(`Looked at ${looked} states, with these dialogs: ${[...new Set(seen)].join('; ')}`)
+    if (problems.length) throw new Error('The browser reported:\n' + [...new Set(problems)].join('\n'))
+    if (found.size) throw new Error(`${found.size} things don't fit on a phone:\n` + [...found].map(([f, at]) => `- ${f}\n    ${at.slice(0, 3).join(', ')}${at.length > 3 ? ` and ${at.length - 3} more` : ''}`).join('\n'))
+    console.log('Everything fits.')
+    code = 0
+  } catch (e) {
+    console.error('FAILED: ' + e.message)
+  } finally {
+    await browser?.close()
+    await own.stop()
+  }
+  process.exit(code)
+}
+main().catch((e) => { console.error('FAILED: ' + e.message); process.exit(1) })
