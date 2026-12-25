@@ -126,6 +126,16 @@ jobs:
             cp "approved/${f#engines/}" "$f"
             signing/approval.py engine "$f" "$APPROVAL"
             git add "$f" "$f.sig"
+            # Every approved version stays, so that people can choose an older one.
+            id="$(jq -er .id "$f")"
+            version="$(jq -er .version "$f")"
+            [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "$f: $version isn't a version."; exit 1; }
+            mkdir -p "engines/versions/$id"
+            cp "$f" "engines/versions/$id/$version.json"
+            cp "$f.sig" "engines/versions/$id/$version.json.sig"
+            touch "engines/versions/$id.list"
+            grep -qxF "$version" "engines/versions/$id.list" || echo "$version" >> "engines/versions/$id.list"
+            git add "engines/versions/$id" "engines/versions/$id.list"
           done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

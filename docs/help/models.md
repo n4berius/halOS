@@ -22,6 +22,12 @@ A model marked **Refusals removed** was changed so that it no longer turns reque
 
 **On this machine** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Choose **Largest** to see what takes the most room on the drive, and delete what you no longer use. When a model has a newer version, you can update it, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
 
-## Copy models from another computer
+## Copy models to and from another computer
 
-**From a share** copies models from a NAS or another computer on your network, over SMB or NFS. halOS only reads from it.
+**SMB/NFS/USB** shows the models on this machine beside those on a NAS or another computer on your network. Connect the shared folder once. It is **read only** until you choose **Copy models both ways** for it.
+
+Each model says whether the other side has it: a green check mark for yes, a red cross for no, and a yellow triangle while it is being copied. Pick models and press **>>** to copy them to the share, or **<<** to copy them to this machine. On a phone the two sides stand one above the other. halOS checks that it may write there and that there is room, then asks you to confirm. Nothing is ever deleted on either side.
+
+Models that halOS copies to a share go into a folder named **halos-models**. When one comes back, halOS checks every file against where it came from, so it keeps its name and its updates. Music and sound effect models that halOS builds on the machine can't be copied to a share.
+
+A **USB drive** shows up on the same page as soon as you plug it in, and needs no setting up. halOS reads drives formatted as exFAT, NTFS, ext4 or FAT32, and never formats one. FAT32 can't hold a file over 4 GB, so use exFAT for large models. Press **Safely remove** before you unplug. A USB drive is only for copying: models don't run from it.

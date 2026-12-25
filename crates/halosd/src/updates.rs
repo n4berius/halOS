@@ -36,6 +36,8 @@ pub struct Updates {
     /// What is going on or went wrong, by engine or "halos".
     busy: Mutex<BTreeMap<String, (bool, String)>>,
     checked: Mutex<Option<u64>>,
+    /// The versions of each engine that halOS's maker approved, as of the last look, newest first.
+    versions: Mutex<BTreeMap<String, Vec<String>>>,
     /// The newer halOS found at the last look.
     system: Mutex<Option<String>>,
     /// While developing there is no systemd to wait for the time.
@@ -167,6 +169,10 @@ pub fn look(app: &Shared) -> Result<()> {
             .and_then(|mut r| r.body_mut().read_to_string())
     };
     for e in app.engines() {
+        // Which older ones can be chosen. Without the list, that is none.
+        if let Ok(list) = read(format!("{feed}/versions/{}.list", e.id)) {
+            lock(&app.updates.versions).insert(e.id.clone(), versions_in(&list));
+        }
         let address = format!("{feed}/{}.json", e.id);
         let text = read(address.clone());
         match text {
@@ -215,6 +221,57 @@ pub fn look(app: &Shared) -> Result<()> {
         Some(e) => Err(e.context("halOS couldn't look for updates. Check the internet connection")),
         None => Ok(()),
     }
+}
+
+/// A version is numbers and dots, since it goes into an address.
+fn is_version(v: &str) -> bool {
+    v.split('.')
+        .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The list of approved versions, newest first. The list itself isn't signed: it only says what to
+/// ask for, and each file that comes has its own approval.
+fn versions_in(list: &str) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for v in list.lines().map(str::trim).filter(|v| is_version(v)) {
+        if !all.iter().any(|x| x == v) {
+            all.push(v.into());
+        }
+    }
+    all.sort_by(|a, b| match (newer(a, b), newer(b, a)) {
+        (true, _) => std::cmp::Ordering::Less,
+        (_, true) => std::cmp::Ordering::Greater,
+        _ => std::cmp::Ordering::Equal,
+    });
+    all.truncate(30);
+    all
+}
+
+/// Fetches one approved version of an engine.
+fn fetch_version(id: &str, version: &str) -> Result<Offer> {
+    ensure!(is_version(version), "that isn't a version");
+    let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
+    let address = format!("{feed}/versions/{id}/{version}.json");
+    let agent = halos::model::agent();
+    let read = |url: &str| {
+        agent
+            .get(url)
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string())
+            .context("halOS couldn't get that version. Check the internet connection")
+    };
+    let text = read(&address)?;
+    let approval = read(&format!("{address}.sig"))?;
+    approved(&keys(), &text, &approval)?;
+    let new = Engine::parse(&text)?;
+    ensure!(
+        new.id == id && new.version == version,
+        "that file is for another version"
+    );
+    Ok(Offer {
+        text,
+        approval: Some(approval),
+    })
 }
 
 /// (id, name, version) of what has something newer, for the bell.
@@ -289,7 +346,7 @@ fn row(app: &App, id: &str, name: &str, version: &str) -> Value {
     let busy = lock(&app.updates.busy).get(id).cloned();
     json!({
         "id": id, "name": name, "version": version, "available": null, "downloaded": null, "previous": null, "patch": false,
-        "notes_url": "", "restart_at": waits_until(app, id),
+        "notes_url": "", "restart_at": waits_until(app, id), "versions": [],
         "busy": busy.as_ref().is_some_and(|b| b.0),
         "message": busy.map_or(String::new(), |b| b.1),
     })
@@ -322,6 +379,12 @@ fn list(app: &App) -> Value {
         let version = running.clone().unwrap_or_else(|| e.version.clone());
         let mut r = row(app, &e.id, &e.name, &version);
         r["notes_url"] = json!(e.notes_url);
+        r["versions"] = json!(
+            lock(&app.updates.versions)
+                .get(&e.id)
+                .cloned()
+                .unwrap_or_default()
+        );
         if version != e.version {
             // Downloaded, while the version before still runs.
             r["downloaded"] = json!(e.version);
@@ -350,6 +413,14 @@ fn download_engine(app: &Shared, id: &str) -> Result<()> {
         .get(id)
         .cloned()
         .context("there is nothing newer to download")?;
+    change_to(app, id, &new)?;
+    lock(&app.updates.found).remove(id);
+    Ok(())
+}
+
+/// Downloads the version in this file and takes it into use at the next restart. The one before is
+/// kept. It stays until somebody chooses another: engines never update by themselves.
+fn change_to(app: &Shared, id: &str, new: &Offer) -> Result<()> {
     let engine = Engine::parse(&new.text)?;
     fits(app, &engine)?;
     engines::pull(app, &engine, &AtomicBool::new(false))?;
@@ -357,9 +428,7 @@ fn download_engine(app: &Shared, id: &str) -> Result<()> {
         std::fs::create_dir_all(app.env.secure.join("engines/previous"))?;
         write_with_approval(&previous_file(app, id), &old.text, old.approval.as_deref())?;
     }
-    use_file(app, id, &new)?;
-    lock(&app.updates.found).remove(id);
-    Ok(())
+    use_file(app, id, new)
 }
 
 /// Writes an engine file with its approval beside it, so that a backup can show later that halOS's
@@ -544,6 +613,8 @@ pub async fn check(State(app): State<Shared>, _: Admin) -> Json_ {
 pub struct When {
     /// Unix seconds. None: restart as soon as it is ready.
     at: Option<u64>,
+    /// An approved version of an engine, older ones included. None: the newest.
+    version: Option<String>,
 }
 
 fn known(app: &App, id: &str) -> Answer<()> {
@@ -569,6 +640,10 @@ pub async fn install(
             if id == HALOS {
                 if !newest_is_here(app)? {
                     download_system(app)?;
+                }
+            } else if let Some(v) = &w.version {
+                if app.engine(id)?.version != *v {
+                    change_to(app, id, &fetch_version(id, v)?)?;
                 }
             } else if lock(&app.updates.found).contains_key(id) {
                 download_engine(app, id)?;
@@ -752,6 +827,12 @@ mod tests {
     const PEM: &str = include_str!("../testdata/key.pem");
     const FILE: &str = include_str!("../testdata/engine.json");
     const APPROVAL: &str = include_str!("../testdata/engine.json.sig");
+
+    #[test]
+    fn the_list_of_versions_is_sorted_and_holds_only_versions() {
+        let list = "0.9.0\n0.24.2\n\n../x\n0.24.2\n1.\n{\"id\": 1}\n0.10.0\n";
+        assert_eq!(versions_in(list), ["0.24.2", "0.10.0", "0.9.0"]);
+    }
 
     #[test]
     fn a_patch_has_the_same_release() {
