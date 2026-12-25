@@ -94,6 +94,8 @@ pub struct Web {
     /// Downloads that aren't finished.
     pub downloads: Vec<crate::jobs::Saved>,
     pub copies: Vec<crate::jobs::Saved>,
+    /// And copies to a share.
+    pub sends: Vec<crate::jobs::Saved>,
     pub shares: Vec<crate::shares::Share>,
     /// When each person last signed in here.
     pub last_login: BTreeMap<String, u64>,
