@@ -2,6 +2,16 @@
 
 ## 0.1.5
 
+- Models, "From a share" is now "SMB/NFS/USB": this machine and a NAS or another computer side by side. Copy models either way with the arrows. Each model says whether the other side has it, and whether it is being copied.
+- Models can be copied to a share, once you allow it for that share. Shares stay read only until then. halOS checks that it may write there and that there is room before it asks you to confirm, and a copy that stops halfway never looks like a whole model.
+- A model that halOS copied to a share keeps its name, where it came from and its updates when it comes back.
+- Models for llama.cpp (GGUF) on a share are found.
+- USB drives work the same way. A plugged-in drive shows up by itself, and "Safely remove" says when you can unplug it. halOS reads exFAT, NTFS, ext4 and FAT32 (which can't hold a file over 4 GB), and never formats a drive. Models don't run from a USB drive.
+- The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
+- Tessera, as an experimental engine, with Qwen3.8 27B, Gemma 4 E4B and a tiny Qwen3 to try it with. It has not yet run on a Strix Halo machine with halOS.
+- The Engines page shows whether each engine is up to date, checks for updates and installs them.
+- Choose which version of an engine runs, among those halOS's maker has approved, older ones included. It stays until you choose another.
+- Each engine links to its own issues on GitHub, and the Loom tab to the issues of textiles, where the packages come from.
 - A new engine, Loom, marked Experimental: AMD's own server for Loom programs, beside Halogen's Loom support. It has ports of Qwen4-35B-A3B and NemoChonk, and a tiny model to check quickly that it runs on your machine. It has not yet run a model on a graphics chip through halOS. Apps can use its OpenAI compatible chat API, not the Anthropic one.
 
 ## 0.1.4

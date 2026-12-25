@@ -28,12 +28,12 @@ pub struct Engine {
     /// What changed in this version, for people to read.
     #[serde(default)]
     pub notes_url: String,
-    /// Not yet proven on real machines, and shown so.
-    #[serde(default)]
-    pub experimental: bool,
     /// The engine can run models that make music or sound effects. An engine update turns it on.
     #[serde(default)]
     pub audio: bool,
+    /// New and not proven on this hardware: shown with a label, listed last and never suggested.
+    #[serde(default)]
+    pub experimental: bool,
     /// The port the engine's API answers on, inside the container and on the machine.
     pub port: u16,
     pub health: Health,
@@ -53,6 +53,10 @@ pub struct Engine {
     /// Arguments after the image name. Empty: the image's own command.
     #[serde(default)]
     pub command: Vec<String>,
+    /// For a program that takes no variables: the value of each of these is added to the command,
+    /// after its flag.
+    #[serde(default)]
+    pub arguments: BTreeMap<String, String>,
     /// Fixed variables users can't change.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
@@ -434,13 +438,29 @@ fn is_device(s: &str) -> bool {
 }
 
 /// Text systemd and Podman read as it stands, with nothing to escape.
-fn is_plain_word(s: &str) -> bool {
+pub(crate) fn is_plain_word(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_graphic() && !"\"'\\$%".contains(c))
 }
 
 impl Engine {
+    /// Where problems with the engine itself are reported: the issues of the project its docs are
+    /// in. Empty when that isn't on GitHub. Worked out here, so engine files need no field for it.
+    pub fn issues_url(&self) -> String {
+        let mut parts = self
+            .docs_url
+            .strip_prefix("https://github.com/")
+            .unwrap_or_default()
+            .split('/');
+        match (parts.next(), parts.next()) {
+            (Some(owner), Some(repo)) if !owner.is_empty() && !repo.is_empty() => {
+                format!("https://github.com/{owner}/{repo}/issues")
+            }
+            _ => String::new(),
+        }
+    }
+
     pub fn parse(text: &str) -> Result<Engine> {
         let engine: Engine = serde_json::from_str(text)?;
         engine.check()?;
@@ -485,6 +505,12 @@ impl Engine {
             self.command.iter().all(|a| is_plain_word(a)),
             "command arguments can't have spaces, quotes, $, % or \\"
         );
+        for (k, v) in &self.arguments {
+            ensure!(
+                is_env_name(k) && v.starts_with("--") && is_plain_word(v),
+                "bad argument {k:?}"
+            );
+        }
         for w in &self.writable {
             ensure!(
                 w.len() > 1

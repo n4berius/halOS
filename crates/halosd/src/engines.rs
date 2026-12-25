@@ -585,7 +585,10 @@ pub struct Summary {
     name: String,
     description: String,
     pub version: String,
+    /// New and not proven here.
     experimental: bool,
+    /// Where problems with the engine itself are reported, or empty.
+    issues_url: String,
     /// It can run models that make audio.
     pub audio: bool,
     pub state: &'static str,
@@ -712,6 +715,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         description: e.about.clone(),
         version: e.version.clone(),
         experimental: e.experimental,
+        issues_url: e.issues_url(),
         audio: can_make_audio(app, e),
         state,
         active: current,
@@ -1234,6 +1238,7 @@ mod tests {
             description: String::new(),
             version: String::new(),
             experimental: false,
+            issues_url: String::new(),
             audio: false,
             state,
             active: true,
@@ -1267,6 +1272,19 @@ mod tests {
             "halogen: HALOGEN_X=1 is not a mode: use off"
         );
         assert_eq!(reason(""), None);
+    }
+
+    #[test]
+    fn each_engine_has_its_own_projects_issues() {
+        let halogen = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        for (e, repo) in [
+            (halogen, "peonist-ai/halogen-flash-server"),
+            (llama, "ggml-org/llama.cpp"),
+            (halos::audio::engine(), "0xShug0/audio.cpp"),
+        ] {
+            assert_eq!(e.issues_url(), format!("https://github.com/{repo}/issues"));
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://n4berius.github.io/halOS/">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/ui.md">See the web UI</a> ·
   <a href="INSTALL.md">Install</a> ·
@@ -33,11 +34,11 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 - Recommends models that fit your machine's memory, and shows how much each one needs.
 - Downloads only what you pick, from Hugging Face, and checks every file.
 - Shows when a model has a newer version, and updates it when you say so.
-- Copies models you already have from an SMB or NFS share.
+- Copies models to and from an SMB or NFS share or a USB drive, and shows which ones each side has.
 - Lets you chat with the running model in the browser, also on a phone. It shows how full the context is, and keeps your chats for you alone.
 
 **Engines**
-- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, and [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files.
+- Runs engines in locked-down Podman containers without internet access. [Halogen](https://github.com/peonist-ai/halogen-flash-server), with its Loom packages, [llama.cpp](https://github.com/ggml-org/llama.cpp), for GGUF files, and, as an experiment, [Tessera](https://github.com/kindlingai/tessera).
 - Uses the GPU, or the GPU with small helper models on the NPU. Without the NPU you can turn the IOMMU off, which makes the GPU faster.
 - Turns engine settings into a form that estimates memory use before you apply a change.
 
@@ -89,6 +90,7 @@ Each engine is one file in [`engines/`](engines/): its container, devices, setti
 | `dev/` | Stand-ins for the engine, Podman and Hugging Face, and tests that use them |
 | `docs/` | The help that the pages show (`help/`), the tour of the web UI, its pictures, and the logo |
 | `engines/` | One file per engine |
+| `site/` | The [website](https://n4berius.github.io/halOS/), built from this README and the docs: `npm ci && npm run build` |
 | `image/` | The system image, on Fedora bootc |
 | `installer/` | The questions of an install, and preparing the disk |
 | `netboot/` | The USB drive and the network start |

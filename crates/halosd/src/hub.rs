@@ -383,8 +383,8 @@ impl Hub {
         if e.gguf.is_some() {
             return self.gguf_variants(t);
         }
-        // An engine whose models all name their own settings, such as Loom, runs no others.
-        if !e.models.is_empty() && !e.models.iter().any(|m| e.checkpoint(m).is_some()) {
+        // An engine with no variable for a model of the user's, such as Tessera, runs only its own.
+        if checkpoint_env(e).is_none() {
             return Ok(Vec::new());
         }
         if t.files.contains_key("model.json")

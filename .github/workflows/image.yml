@@ -3,7 +3,8 @@ name: Image
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    # The website has its own workflow, pages.yml.
+    paths-ignore: ["**.md", "site/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
   # From patch.yml: the system image is then a published one with Fedora's security fixes.
   workflow_call:
