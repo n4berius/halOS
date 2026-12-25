@@ -2,7 +2,7 @@
 // POST /__mock {"tour": "due"} shows the tour. {"scene": "first" | "empty" | "ready" | "user" | "failed" | "loom" | "sparse" | "asleep"} jumps to a state. Any password works except "wrong".
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
-import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
+import type { Costs, CostModel, CostSettings, Limit, Plans, UsedLimit, CatalogModel, Config, ShareModel, EngineState, Estimate, InstalledModel, Job, Key, History, Metrics, Setting, UsageRow, User } from '../src/api'
 
 const GB = 1e9
 const now = () => Math.floor(Date.now() / 1000)
@@ -90,9 +90,11 @@ function scene(name: string) {
       one('my-old-model.gguf', '', 8.1, { source: 'local', engine: null, family: '' }),
     ]
     w.config.npu_models = w.installed.filter((m) => m.in_use).map((m) => m.id)
+    for (const m of w.installed) if (m.makes) m.fixed = true
   }
   w.engine = { ...w.engine, state: 'running', since: now() - 11000 }
   w.jobs = [
+    ...(name === 'full' ? [{ id: 's1', kind: 'model', title: 'NemoChonk', state: 'running', done: 44 * GB, total: 71 * GB, rate: 280e6, message: '', model: null, copy: true, share: 'a1', sends: 'johnlockejrr/NemoChonk-LoomNemoChonk', updated: now() } as unknown as Job] : []),
     { id: 'j1', kind: 'model', title: 'Qwen3.8-27B', state: 'running', done: 4.1 * GB, total: 13.7 * GB, rate: 62e6, message: '', model: 'qwen38-27b', updated: now() },
     { id: 'j2', kind: 'model', title: 'Read text aloud', state: 'paused', done: 1.2 * GB, total: 3.1 * GB, rate: 0, message: '', model: 'npu-tts', updated: now() },
     { id: 'j3', kind: 'model', title: 'Qwen4-35B-A3B (4-bit)', state: 'done', done: 37.5 * GB, total: 37.5 * GB, rate: 0, message: '', model: 'qwen4-35b-ht4', updated: now() - 9000 },
@@ -267,7 +269,16 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /https') return { name: '', provider: null, providers: [{ id: 'cloudflare', name: 'Cloudflare', help: 'Sample help.', link: 'https://example.org', fields: [{ id: 'token', label: 'API token', secret: true }] }], busy: false, step: '', error: '', url: null, expires: null, passkeys: 0 }
   if (r === 'PUT /https' || r === 'DELETE /https') return {}
   if (r === 'GET /live') return { live: false }
-  if (r === 'GET /shares') return [{ id: 'a1', name: 'backups on nas.local', kind: 'smb', server: 'nas.local', folder: 'backups', user: 'maria', domain: '' }]
+  if (r === 'GET /shares') return [{ id: 'a1', name: 'models on nas.local', kind: 'smb', server: 'nas.local', folder: 'models', user: 'maria', domain: '', write: true }]
+  if (r === 'GET /usb') return [{ id: 'usb-1', name: 'SanDisk Extreme', size: 2e12, format: 'exFAT', problem: '', ejected: false }]
+  if (r === 'GET /shares/a1/models' || r === 'GET /shares/usb-1/models') {
+    const theirs = (label: string, gb: number, path: string, more: Partial<ShareModel> = {}): ShareModel => ({ path, name: label, label, engine: 'halogen', format: 'native', size: gb * GB, missing: 0, here: false, npu: false, repo: '_share/' + label, refusals_removed: false, ...more })
+    const copy = (label: string) => w.installed.filter((m) => m.name === label).map((m) => theirs(label, m.size / GB, 'halos-models/' + label.toLowerCase().replace(/[^a-z0-9.]+/g, '-'), { here: true, format: m.format }))
+    const there = [...copy('Qwen3.8-Flash-Next'), ...copy('Qwen4-35B-A3B (5-bit)'), ...copy('gpt-oss 20B')]
+    return { write: true, free: 3.4e12, note: '', more: false, present: w.installed.filter((m) => there.some((x) => x.label === m.name)).map((m) => m.id), models: [...there, theirs('Flint-27B', 14.6, 'old/Flint-27B'), theirs('my-finetune', 21.3, 'work/my-finetune', { missing: 0.2 * GB })] }
+  }
+  if (r === 'POST /shares/a1/send/check') return { size: 113 * GB, free: 3.4e12 }
+  if (r === 'POST /shares/a1/send' || r === 'POST /shares/a1/copy') return { job: 'new' }
   if (r === 'GET /backup/auto') return { share: 'a1', share_name: 'backups on nas.local', folder: 'halos', weekly: false, keep: 14, last: now() - 30000, error: '' }
   if (/^\w+ \/backup\/auto/.test(r)) return {}
   if (r === 'POST /backup') return { halos_backup: 1 }
