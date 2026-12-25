@@ -290,6 +290,10 @@ pub const READS_IMAGES: &str = "Reads images";
 pub const MUSIC: &str = "Music";
 pub const SOUND_EFFECTS: &str = "Sound effects";
 
+/// The tags of the models that make pictures, and of those that also change a picture one gives them.
+pub const PICTURES: &str = "Pictures";
+pub const CHANGES_PICTURES: &str = "Changes pictures";
+
 /// The tag of a model that was changed so that it no longer refuses.
 pub const REFUSALS_REMOVED: &str = "Refusals removed";
 

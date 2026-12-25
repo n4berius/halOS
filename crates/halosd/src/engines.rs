@@ -384,6 +384,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let e = app.engine(id)?;
     // The chat model gets the memory first.
     crate::audio::release(app);
+    crate::images::release(app);
     let say = |state, text: String| *lock(&op.phase) = (state, text);
     if run(podman(app).args(["image", "exists", &e.image])).is_err() {
         say(
@@ -1278,6 +1279,7 @@ mod tests {
             (halogen, "peonist-ai/halogen-flash-server"),
             (llama, "ggml-org/llama.cpp"),
             (halos::audio::engine(), "0xShug0/audio.cpp"),
+            (halos::images::engine(), "leejet/stable-diffusion.cpp"),
         ] {
             assert_eq!(e.issues_url(), format!("https://github.com/{repo}/issues"));
         }

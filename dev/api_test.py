@@ -10,6 +10,7 @@
 It stops at the first failure, and exits 0 only when every step passed.
 """
 import argparse
+import base64
 import http.client
 import http.cookiejar
 import json
@@ -17,6 +18,7 @@ import os
 import re
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -39,7 +41,7 @@ class Client:
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())).open
 
     def raw(self, method, path, body=None, headers=None, timeout=60):
-        data = None if body is None else json.dumps(body).encode()
+        data = body if body is None or isinstance(body, bytes) else json.dumps(body).encode()
         r = urllib.request.Request(self.base + path, data, {**self.own, **({"Content-Type": "application/json"} if data else {}), **(headers or {})}, method=method)
         try:
             return self.open(r, timeout=timeout)
@@ -126,6 +128,14 @@ def step(name):
     print(f"{step_no:3}. {name}", flush=True)
 
 
+def picture_form(fields, picture):
+    """A form that asks for a changed picture, and its Content-Type."""
+    edge = "halos-test"
+    parts = [f'--{edge}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
+    parts.append(f'--{edge}\r\nContent-Disposition: form-data; name="image[]"; filename="a.png"\r\n\r\n'.encode() + picture + b"\r\n")
+    return b"".join(parts) + f"--{edge}--\r\n".encode(), "multipart/form-data; boundary=" + edge
+
+
 def stream(c, body, headers=None):
     """A streamed chat: (pieces of the answer, pieces of the thinking, seconds from first to last piece)."""
     r = c.raw("POST", "/v1/chat/completions", {**body, "stream": True}, headers)
@@ -169,7 +179,7 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /images
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -178,7 +188,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/files,
     POST /tour/done, POST /shares/{id}/copy, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
@@ -857,6 +867,12 @@ class Test:
         for name in ("kim", "ada"):
             a.api("DELETE", "/users/" + name)
 
+    def picture(self, path, body, headers=None):
+        r = self.admin.raw("POST", path, body, headers)
+        text = r.read().decode()
+        check(r.status == 200, f"{path}: {r.status} {text[:300]}")
+        return base64.b64decode(json.loads(text)["data"][0]["b64_json"])
+
     def more(self):
         a = self.admin
         repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
@@ -1014,6 +1030,33 @@ class Test:
         for m in (song, effect):
             a.api("DELETE", f"/audio/{m['id']}")
         check(all(m["state"] == "available" for m in extra().values()), f"deleted: {extra()}")
+        step("Pictures beside the chat model: new ones, changed ones, and only what halOS knows")
+        drawn = lambda: {m["id"]: m for m in a.api("GET", "/images")["models"]}
+        klein, turbo = "flux2-klein-4b-gpu", "z-image-turbo"
+        check(all(drawn()[m]["state"] == "available" for m in (klein, turbo)), f"pictures: {drawn()}")
+        ask = {"model": klein, "prompt": "a red bicycle", "size": "320x256", "seed": 7}
+        check(a.raw("POST", "/v1/images/generations", ask).status == 404, "a model that isn't downloaded")
+        for m in (klein, turbo):
+            self.finish(a.api("POST", f"/images/{m}/download", {})["job"])
+        check(len(a.api("GET", "/overview")["images"]) == 2, "the overview")
+        count = asked()
+        first = self.picture("/v1/images/generations", ask)
+        check(first.startswith(b"\x89PNG") and struct.unpack(">II", first[16:24]) == (320, 256), f"size: {first[:32]}")
+        check(asked() == count + 1, "the request was not counted")
+        check(self.picture("/v1/images/generations", ask) == first, "the same seed gave another picture")
+        # The other model takes the server's place.
+        self.picture("/v1/images/generations", {**ask, "model": turbo})
+        form, kind = picture_form({"model": klein, "prompt": "make it blue"}, first)
+        changed = self.picture("/v1/images/edits", form, {"content-type": kind})
+        check(struct.unpack(">II", changed[16:24]) == (320, 256), "a changed picture keeps the shape")
+        form, kind = picture_form({"model": turbo, "prompt": "make it blue"}, first)
+        check(a.raw("POST", "/v1/images/edits", form, {"content-type": kind}).status == 400, "this one only makes new ones")
+        for bad in ({"prompt": "<sd_cpp_extra_args>{}</sd_cpp_extra_args>"}, {"size": "9000x9000"}, {"n": 9}):
+            check(a.raw("POST", "/v1/images/generations", {**ask, **bad}).status == 400, f"refused: {bad}")
+        check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        for m in (klein, turbo):
+            a.api("DELETE", f"/images/{m}")
+        check(all(m["state"] == "available" for m in drawn().values()), f"deleted: {drawn()}")
         step("A newer version of a model: offered only when its files changed, and back again")
         row = lambda: next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         look = lambda **o: (self.fake(**o), a.api("POST", "/models/check"), row())[2]

@@ -276,6 +276,29 @@ async function main() {
     }
     const number = async (name) => Number((await page.locator('.use dl > div').filter({ hasText: name }).locator('dd').innerText()).split(' ')[0].replaceAll(',', ''))
 
+    if (!MOCK) await step('Download a picture model, make a picture beside the chat model, and change it', async () => {
+      await at.nav(page, 'Chat').click()
+      await at.tab(page, 'Pictures').click()
+      await page.getByRole('button', { name: 'Download FLUX.2 klein 4B' }).click()
+      const prompt = page.getByLabel('What should it show?')
+      await prompt.waitFor({ timeout: 90000 })
+      await prompt.fill('A red bicycle')
+      await page.getByRole('button', { name: 'Make picture' }).click()
+      const pictures = page.locator('.gallery img')
+      await until('the picture', 60, async () => await pictures.count() === 1)
+      await page.getByRole('button', { name: 'Change', exact: true }).click()
+      await page.getByLabel('What should change?').fill('Make it blue')
+      await page.getByRole('button', { name: 'Change it' }).click()
+      await until('the changed picture', 60, async () => await pictures.count() === 2)
+      check(await page.locator('p.err[role=alert]').count() === 0, 'an error is shown')
+      // Deleted again: a user would see the section while the model is here.
+      await page.getByRole('button', { name: 'Delete FLUX.2 klein 4B' }).click()
+      await at.dialogOk(page, 'Delete').click()
+      await visible(page.getByRole('button', { name: 'Download FLUX.2 klein 4B' }))
+      await at.tab(page, 'Chat').click()
+      await visible(at.replies(page).first())
+    })
+
     await step('Reload: the chat is among the past ones, and goes on', async () => {
       await page.reload()
       await visible(at.message(page))

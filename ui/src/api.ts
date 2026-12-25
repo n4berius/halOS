@@ -90,6 +90,8 @@ export interface Overview {
   engines: EngineSummary[]
   audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
   sound_engine: SoundEngine
+  images: { id: string; name: string; changes: boolean }[] // the models ready to make pictures
+  picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
@@ -127,6 +129,17 @@ export interface AudioModel {
   terms: string | null // the repository whose terms have to be accepted first
 }
 export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
+// GET /api/images: the models that make pictures. They run beside the chat model, in stable-diffusion.cpp.
+export interface PictureModel {
+  id: string // also what apps send as "model" to /v1/images/generations
+  name: string
+  about: string
+  changes: boolean // it can also change a picture it is given
+  download: number
+  memory: number // about what it takes while it makes something
+  state: 'available' | 'downloading' | 'installed'
+}
+export interface PictureModels { models: PictureModel[]; engine_download: number /* 0 once the program is here */ }
 export interface EngineSummary {
   id: string // "halogen"
   name: string

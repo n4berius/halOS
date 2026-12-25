@@ -316,7 +316,7 @@ pub fn release(app: &App) {
 }
 
 /// Memory that programs can still take, in GiB.
-fn free_gib() -> Option<u64> {
+pub(crate) fn free_gib() -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     let line = text.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
     let kib: u64 = line.split_whitespace().next()?.parse().ok()?;

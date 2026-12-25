@@ -421,12 +421,30 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
 pub fn fake_trees(app: &App) -> Result<HashMap<String, Tree>> {
     let hub = Hub::new(&app.env.hugging_face, None);
     let mut out = HashMap::new();
-    let audio = Arc::new(halos::audio::engine());
-    for e in app.engines().into_iter().chain([audio]) {
+    let beside = [halos::audio::engine(), halos::images::engine()].map(Arc::new);
+    for e in app.engines().into_iter().chain(beside) {
         for m in e.all_models() {
             let Ok(mut t) = hub.tree(&m.repo, None) else {
                 continue;
             };
+            // Files from another repository are learnt there.
+            for f in m.files.iter().filter(|f| f.from.is_some()) {
+                let Some(from) = &f.from else { continue };
+                let Ok(mut other) = hub.tree(&from.repo, None) else {
+                    continue;
+                };
+                if let Ok(sha) = hub.sha256(&other, &from.path)
+                    && let Some(x) = other.files.get_mut(&from.path)
+                {
+                    x.sha256 = Some(sha);
+                }
+                let known = out
+                    .entry(from.repo.clone())
+                    .or_insert_with(|| other.clone());
+                if let Some(x) = other.files.remove(&from.path) {
+                    known.files.insert(from.path.clone(), x);
+                }
+            }
             for f in &m.files {
                 if let Ok(sha) = hub.sha256(&t, &f.path)
                     && let Some(x) = t.files.get_mut(&f.path)
@@ -448,7 +466,13 @@ pub fn use_files_of(e: &mut Engine, trees: &HashMap<String, Tree>) {
         };
         m.revision = t.commit.clone();
         m.files.retain_mut(|f| {
-            let sha = t.files.get(&f.path).and_then(|x| x.sha256.clone());
+            let sha = match &mut f.from {
+                Some(from) => trees.get(&from.repo).and_then(|other| {
+                    from.revision = other.commit.clone();
+                    other.files.get(&from.path).and_then(|x| x.sha256.clone())
+                }),
+                None => t.files.get(&f.path).and_then(|x| x.sha256.clone()),
+            };
             f.sha256 = sha.clone().unwrap_or_default();
             sha.is_some()
         });

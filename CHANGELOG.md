@@ -2,6 +2,7 @@
 
 ## 0.1.5
 
+- Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
 - The Engines page is grouped by what each engine makes, chat or music and sound effects, and lists audio.cpp too. Halogen is marked as recommended.
 - The Engines page shows whether each engine is up to date, checks for updates and installs them.
 - Choose which version of an engine runs, among those halOS's maker has approved, older ones included. It stays until you choose another.

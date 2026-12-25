@@ -1,0 +1,111 @@
+{
+  "id": "images",
+  "name": "stable-diffusion.cpp",
+  "about": "Makes and changes pictures, beside the model that chats.",
+  "version": "eaff304",
+  "image": "ghcr.io/leejet/stable-diffusion.cpp@sha256:7ca84d8ead21d02f2d21adf6395285b5d295e82463399871cb780ee39ef64183",
+  "licence_url": "https://github.com/leejet/stable-diffusion.cpp/blob/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b/LICENSE",
+  "docs_url": "https://github.com/leejet/stable-diffusion.cpp/tree/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b/examples/server",
+  "notes_url": "https://github.com/leejet/stable-diffusion.cpp/commit/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b",
+  "port": 8738,
+  "health": {
+    "path": "/v1/models",
+    "timeout_s": 120
+  },
+  "devices": [
+    "/dev/dri"
+  ],
+  "writable": [
+    "/root",
+    "/tmp"
+  ],
+  "models": [
+    {
+      "id": "flux2-klein-4b-gpu",
+      "name": "FLUX.2 klein 4B",
+      "about": "Pictures in four steps, and changes to a picture you give it.",
+      "min_memory_gib": 32,
+      "download_gib": 9,
+      "repo": "leejet/FLUX.2-klein-4B-GGUF",
+      "revision": "3b1f5a9dc3abb32238b053aeb3d823c30afdacbd",
+      "env": {
+        "SD_DIFFUSION_MODEL": "{dir}/flux-2-klein-4b-Q8_0.gguf",
+        "SD_VAE": "{dir}/flux2-vae.safetensors",
+        "SD_LLM": "{dir}/Qwen3-4B-Q8_0.gguf",
+        "SD_CFG_SCALE": "1.0",
+        "SD_STEPS": "4"
+      },
+      "tags": [
+        "Pictures",
+        "Changes pictures"
+      ],
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q8_0.gguf",
+          "sha256": "0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28"
+        },
+        {
+          "path": "flux2-vae.safetensors",
+          "sha256": "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+          "from": {
+            "repo": "Comfy-Org/flux2-klein-4B",
+            "revision": "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+            "path": "split_files/vae/flux2-vae.safetensors"
+          }
+        },
+        {
+          "path": "Qwen3-4B-Q8_0.gguf",
+          "sha256": "eed555233267a33c7e8ee31682762cc7751b3f6d224039086e0e846f05fffa5d",
+          "from": {
+            "repo": "unsloth/Qwen3-4B-GGUF",
+            "revision": "22c9fc8a8c7700b76a1789366280a6a5a1ad1120",
+            "path": "Qwen3-4B-Q8_0.gguf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "z-image-turbo",
+      "name": "Z-Image Turbo",
+      "about": "Photo-like pictures in eight steps.",
+      "min_memory_gib": 32,
+      "download_gib": 11,
+      "repo": "leejet/Z-Image-Turbo-GGUF",
+      "revision": "c61c0e422dc8b541b7548cf33a4ef8302b0f8085",
+      "env": {
+        "SD_DIFFUSION_MODEL": "{dir}/z_image_turbo-Q8_0.gguf",
+        "SD_VAE": "{dir}/ae.safetensors",
+        "SD_LLM": "{dir}/Qwen3-4B-Instruct-2507-Q8_0.gguf",
+        "SD_CFG_SCALE": "1.0",
+        "SD_STEPS": "8"
+      },
+      "tags": [
+        "Pictures"
+      ],
+      "files": [
+        {
+          "path": "z_image_turbo-Q8_0.gguf",
+          "sha256": "df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1"
+        },
+        {
+          "path": "ae.safetensors",
+          "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38",
+          "from": {
+            "repo": "Comfy-Org/z_image_turbo",
+            "revision": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+            "path": "split_files/vae/ae.safetensors"
+          }
+        },
+        {
+          "path": "Qwen3-4B-Instruct-2507-Q8_0.gguf",
+          "sha256": "391c1e410fd9f4cf2de2b510273b56a84c19ce18f4fa3bfb3774031dac4ef068",
+          "from": {
+            "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+            "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+            "path": "Qwen3-4B-Instruct-2507-Q8_0.gguf"
+          }
+        }
+      ]
+    }
+  ]
+}

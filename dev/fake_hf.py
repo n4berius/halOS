@@ -307,7 +307,22 @@ def build():
     # The ready-made files audio.cpp runs.
     repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
     repos.append(Repo("audio-cpp/audio.cpp-gguf", {"MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB)}, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    repos.extend(picture_repos())
     return {r.id: r for r in repos}
+
+
+def picture_repos():
+    """The repositories that the picture models' files come from, as halOS's own file names them."""
+    with open(os.path.join(HERE, "..", "crates", "halos", "src", "images.json")) as f:
+        models = json.load(f)["models"]
+    made = {}
+    for m in models:
+        for f in m["files"]:
+            origin = f.get("from") or {"repo": m["repo"], "revision": m["revision"], "path": f["path"]}
+            files = made.setdefault((origin["repo"], origin["revision"]), {})
+            files[origin["path"]] = Big(origin["repo"] + origin["path"], 3 * MB)
+    for (repo, revision), files in made.items():
+        yield Repo(repo, files, 40, ["license:apache-2.0"], revision)
 
 
 GH_COMMIT = hashlib.sha1(b"textiles").hexdigest()

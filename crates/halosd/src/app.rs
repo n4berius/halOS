@@ -182,6 +182,7 @@ pub struct App {
     pub webhook: crate::webhook::Webhook,
     pub network: crate::network::Network,
     pub audio: crate::audio::Audio,
+    pub images: crate::images::Images,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
@@ -224,6 +225,7 @@ impl App {
             webhook: Default::default(),
             network: Default::default(),
             audio: Default::default(),
+            images: Default::default(),
             http: reqwest::Client::builder().no_proxy().build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),
@@ -297,10 +299,14 @@ impl App {
             .with_context(|| format!("there is no engine called {id}"))
     }
 
-    /// The engine a download is for, which can also be the maker of sounds.
+    /// The engine a download is for, which can also be the maker of sounds or of pictures.
     pub fn downloads_for(&self, id: &str) -> Result<Arc<Engine>> {
-        if id == halos::audio::ID {
-            let mut e = halos::audio::engine();
+        let beside = match id {
+            halos::audio::ID => Some(halos::audio::engine()),
+            halos::images::ID => Some(halos::images::engine()),
+            _ => None,
+        };
+        if let Some(mut e) = beside {
             models::use_files_of(&mut e, &lock(&self.fake_files));
             return Ok(Arc::new(e));
         }

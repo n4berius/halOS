@@ -19,7 +19,7 @@ use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, engines, idle, line, pool};
+use crate::{audio, engines, idle, images, line, pool};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -300,6 +300,12 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|k| k.to_ascii_lowercase().starts_with("application/json"))
 }
 
+fn is_form(headers: &HeaderMap) -> bool {
+    let kind = headers.get(header::CONTENT_TYPE);
+    kind.and_then(|k| k.to_str().ok())
+        .is_some_and(|k| k.to_ascii_lowercase().starts_with("multipart/form-data"))
+}
+
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     // The lead has already asked who it is, checked the limits, and counts the tokens.
     if req.extensions().get::<FromLead>().is_some() {
@@ -349,6 +355,32 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Err(f) => return Ok(too_many(&f)),
             };
             return Ok(audio::answer(app, who, m, request, patient).await);
+        }
+        req = Request::from_parts(parts, Body::from(body));
+    }
+    // Pictures too, when the request names one of their models.
+    let path = req.uri().path();
+    let new = path == images::NEW && is_json(req.headers());
+    let change = path == images::CHANGE && is_form(req.headers());
+    if req.method() == Method::POST && (new || change) {
+        let patient = req.headers().contains_key("x-halos-patient");
+        let (parts, body) = req.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, images::LARGEST).await else {
+            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
+        };
+        let wanted = if new {
+            images::wanted(&body)
+        } else {
+            let kind = parts.headers.get(header::CONTENT_TYPE);
+            let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
+            images::wanted_change(kind, body.clone()).await
+        };
+        if let Some((m, picture)) = wanted {
+            let _turn = match crate::usage::turn(&app, &who) {
+                Ok(turn) => turn,
+                Err(f) => return Ok(too_many(&f)),
+            };
+            return Ok(images::answer(app, who, m, picture, patient).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }

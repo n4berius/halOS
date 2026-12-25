@@ -382,3 +382,10 @@ textarea.in { padding: 10px 12px; min-height: var(--tap); resize: vertical; }
 .terms { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .clip { overflow-wrap: anywhere; }
 audio { width: 100%; }
+.gallery { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); align-items: start; }
+.gallery figure { margin: 0; min-width: 0; }
+.gallery figure.big { grid-column: 1 / -1; }
+.gallery .view { padding: 0; border: 0; background: none; cursor: zoom-in; justify-self: start; }
+.gallery .big .view { cursor: zoom-out; }
+.gallery img { display: block; max-width: 100%; max-height: 75vh; border-radius: var(--radius-s); }
+img.source { max-width: 180px; max-height: 180px; border-radius: var(--radius-s); }
