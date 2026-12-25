@@ -241,6 +241,31 @@ async function main() {
       await visible(at.replies(page).first()) // the conversation is still there
     })
 
+    await step('Download the models that make audio, and make a sound beside the chat model', async () => {
+      await at.nav(page, 'Chat').click()
+      await at.tab(page, 'Music & sounds').click()
+      await page.getByRole('button', { name: 'Download ACE Music V1 Flash' }).click()
+      await page.getByRole('checkbox', { name: /accept them/ }).check()
+      await page.getByRole('button', { name: /Accept and download/ }).click()
+      await page.getByRole('button', { name: 'Download MOSS SoundEffect v2.0' }).click()
+      await visible(page.getByRole('button', { name: 'Delete MOSS SoundEffect v2.0' }), 60)
+      await visible(page.getByRole('heading', { name: 'Make music' }), 60)
+      await page.getByRole('combobox', { name: 'What to make' }).selectOption({ label: 'Sound effects' })
+      await page.getByRole('textbox', { name: 'What sound?' }).fill('Rain on a tin roof')
+      await page.getByRole('button', { name: 'Make sound' }).click()
+      await visible(page.getByRole('link', { name: 'Save' }), 60)
+      // The chat model is still the one that answers.
+      await at.tab(page, 'Chat').click()
+      check(await at.message(page).isEnabled(), 'Chat stopped working')
+      await at.tab(page, 'Music & sounds').click()
+      for (const name of ['ACE Music V1 Flash', 'MOSS SoundEffect v2.0']) {
+        await page.getByRole('button', { name: 'Delete ' + name }).click()
+        await at.dialogOk(page, 'Delete').click()
+        await visible(page.getByRole('button', { name: 'Download ' + name }))
+      }
+      await at.tab(page, 'Chat').click()
+    })
+
     // What the chat says about its tokens: context, speed, in, out.
     const counts = async () => {
       const text = await page.locator('.use summary').innerText()
