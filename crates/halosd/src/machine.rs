@@ -852,6 +852,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
         Ok(Json(json!({
             "engines": engines,
             "audio": crate::audio::ready(&app),
+            "sound_engine": crate::audio::program(&app),
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
