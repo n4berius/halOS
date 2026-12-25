@@ -1,0 +1,4 @@
+{
+  "text": "{\"type\":\"halOS engine file\",\"id\":\"llama\",\"version\":\"1.2.0\",\"sha256\":\"05308d7c142ac4d84237cd9d3fec136057d1ca8f407a8f7b8f67db5035adf120\"}",
+  "signature": "3045022100c75192806a17d824ff8f06cf8938c3e5d4674b026b5407307374474e560e842f0220283eb24a74e779b6881d4618760f152dba4c906299d2b5687a7b3fb669e0885f"
+}

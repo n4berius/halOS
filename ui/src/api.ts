@@ -155,7 +155,10 @@ export interface Job {
   total: number // 0 when unknown
   rate: number // bytes per second
   message: string // e.g. "Checking files", or the error
-  copy?: boolean // from a share, not a download
+  copy?: boolean // to or from a share, not a download
+  share?: string | null // the share it copies to or from
+  sends?: string | null // the model on its way to the share
+  fetches?: { path: string; name: string } | null // the one on its way from it
   model?: string // InstalledModel.id it will become
   repo?: string | null // null until halOS knows it
   updated: number
@@ -379,6 +382,7 @@ export interface Network {
 // ---- Updates and power (admin) ----
 // GET  /api/updates -> Updates                POST /api/updates/check -> Updates   asks the internet
 // POST /api/updates/{id}/install {at?} -> {}  downloads if needed, then restarts now or at that time
+// POST /api/updates/{id}/install {version, at?} -> {}   that approved version of an engine, older ones included
 // POST /api/updates/{id}/back -> {}           to `previous`, at once
 // POST /api/updates/{id}/cancel -> {}         no restart at that time; the download stays
 export interface Updates {
@@ -394,6 +398,7 @@ export interface Update {
   available: string | null
   downloaded: string | null // waits for a restart
   previous: string | null // an older version to go back to
+  versions: string[] // engines: what halOS's maker approved, newest first. install {version, at?} takes one
   patch: boolean // the newer one has only security fixes
   notes_url: string
   restart_at: number | null
@@ -443,6 +448,7 @@ export interface CatalogModel {
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
+  fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
   name: string
   source: 'huggingface' | 'openface' | 'local'
@@ -467,21 +473,28 @@ export interface InstalledModel {
 // DELETE /api/models/{id}/previous -> {}
 // Folders on other machines
 // GET /api/shares -> Share[]   PUT /api/shares ShareForm -> Share (saved only if it opens)   DELETE /api/shares/{id} -> {}
-export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string }
+export interface Share { id: string; name: string; kind: 'smb' | 'nfs'; server: string; folder: string; user: string; domain: string; write: boolean }
 export type ShareForm = Omit<Share, 'id' | 'name' | 'domain'> & { id?: string; domain?: string; password: string }
 // GET /api/backup/auto -> AutoBackup, or {share: ""} while they are off   PUT /api/backup/auto AutoBackupForm -> AutoBackup (kept once a first backup worked)
 // POST /api/backup/auto/run -> AutoBackup     saves one now. DELETE /api/backup/auto turns them off
 export interface AutoBackup { share: string; share_name: string; folder: string; weekly: boolean; keep: number; last: number | null; error: string }
 export type AutoBackupForm = Pick<AutoBackup, 'share' | 'folder' | 'weekly' | 'keep'> & { password: string /* empty: the one from before */ }
-// GET /api/shares/{id}/files?path= -> ShareFolder
-export interface ShareFolder {
-  folders: string[]
-  files: { name: string; size: number }[]
-  models: ShareModel[] // what an engine here can run
-  note: string // why there are none, if there is a reason
+// GET /api/usb -> Drive[], the drives in USB ports. Each id also works where a share's does.
+// POST /api/usb/{id}/eject or /open -> {}
+export interface Drive { id: string; name: string; size: number; format: string; problem: string; ejected: boolean }
+// GET /api/shares/{id}/models -> ShareModels
+export interface ShareModels {
+  write: boolean
+  free: number | null
+  models: ShareModel[] // on the share, and an engine here can run them
+  present: string[] // ids of this machine's models that are on the share, by names and sizes
+  note: string
+  more: boolean // there was more than halOS looks through
 }
-export interface ShareModel { name: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
 export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
+// POST /api/shares/{id}/send/check {models: id[]} -> {size, free}: may halOS write there, is there room
+// POST /api/shares/{id}/send {model: id} -> {job}
 // POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
 
 // POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428

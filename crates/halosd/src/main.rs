@@ -40,6 +40,7 @@ mod phone;
 mod pool;
 mod recovery;
 mod selftest;
+mod sends;
 mod setups;
 mod shares;
 mod sounds;
@@ -48,6 +49,7 @@ mod ssh;
 mod tries;
 mod updates;
 mod usage;
+mod usb;
 mod visitor;
 mod webhook;
 
@@ -223,8 +225,12 @@ fn routes(app: Shared) -> Router {
         .route("/models/{id}/back", post(newer::back))
         .route("/models/{id}/previous", delete(newer::forget))
         .route("/shares", get(shares::get).put(shares::save))
+        .route("/usb", get(usb::get))
+        .route("/usb/{id}/{action}", post(usb::act))
         .route("/shares/{id}", delete(shares::remove))
-        .route("/shares/{id}/files", get(copies::browse))
+        .route("/shares/{id}/models", get(copies::models))
+        .route("/shares/{id}/send", post(sends::begin))
+        .route("/shares/{id}/send/check", post(sends::check))
         .route("/shares/{id}/copy", post(copies::begin))
         .route("/engines/{id}", get(engines::get))
         .route("/engines/{id}/estimate", post(engines::estimate_route))
