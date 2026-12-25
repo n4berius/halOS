@@ -20,7 +20,7 @@ export function Storage() {
         { name: 'Free', size: free, text: bytes(free) },
       ]} />
       <p class="mut">{low ? 'Delete a model you no longer use to make room.' : 'Models take most of the room. You can delete the ones you no longer use.'}</p>
-      <a class="b" href="#/models/installed">See models on this machine</a>
+      <a class="b" href="#/models/installed">See installed models</a>
     </section>
     <MoreDrives />
     {data.drives.map((d) => (

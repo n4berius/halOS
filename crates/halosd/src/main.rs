@@ -4,6 +4,7 @@ mod accept;
 mod app;
 mod asks;
 mod audio;
+mod audio_time;
 mod auth;
 mod autosave;
 mod backup;
@@ -183,6 +184,7 @@ fn routes(app: Shared) -> Router {
             get(updates::power_modes).put(updates::set_power_mode),
         )
         .route("/audio", get(audio::get))
+        .route("/audio/progress", get(audio::progress))
         .route("/audio/{id}/download", post(audio::download))
         .route("/audio/{id}", delete(audio::remove))
         .route("/images", get(images::get))

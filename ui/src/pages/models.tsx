@@ -43,7 +43,7 @@ export function ModelsPage({ sub }: { sub: string[] }) {
   const busy = activeJobs(overview).filter((j) => j.kind === 'model').length
   return (
     <>
-      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'On this machine'], ['find', 'Find models'], ['share', 'SMB/NFS/USB'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
+      <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'Installed'], ['find', 'Find models'], ['share', 'SMB/NFS/USB'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
       {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare data={data} reload={reload} /> : !data ? <Wait error={error} retry={reload} />
         : tab === 'find' ? <Find free={data.disk.room} here={data.installed} />
         : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
@@ -108,6 +108,14 @@ const total = (list: InstalledModel[]) => list.reduce((a, m) => a + m.size, 0)
 /** Who made it, or where it came from. */
 const maker = (m: InstalledModel) => m.source === 'local' ? 'Copied from a share' : m.repo.split('/')[0]
 
+/** What a filter can ask for. Choices of one kind add up; each further kind narrows. */
+type Facet = 'can' | 'engine' | 'size' | 'more'
+const FACETS: [Facet, string][] = [['can', 'Can'], ['engine', 'Engine'], ['size', 'Size'], ['more', 'Also']]
+const SIZES = ['Under 20 GB', '20 to 60 GB', 'Over 60 GB']
+const sizeOf = (bytes: number) => SIZES[bytes < 20e9 ? 0 : bytes <= 60e9 ? 1 : 2]
+/** Only what halOS knows: nothing is guessed from a name. */
+const can = (m: InstalledModel) => m.kind === 'npu' ? ['NPU helper'] : m.makes ? [m.makes] : !m.engine ? [] : ['Chat', ...(m.tags.includes('Reads images') ? ['Images'] : []), ...(m.context && m.context >= 1_000_000 ? ['Long context'] : [])]
+
 function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const { overview } = useStore()
   const now = theEngine(overview)
@@ -115,14 +123,32 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const [updating, setUpdating] = useState<InstalledModel | null>(null)
   const [sort, setSort] = useState<Sort>('name')
   const [helpers, setHelpers] = useState(false)
+  const [open, setOpen] = useState<string[]>([])
+  const [text, setText] = useState('')
+  const [filtering, setFiltering] = useState(false)
+  const [picked, setPicked] = useState<Partial<Record<Facet, string[]>>>({})
   const path = (m: InstalledModel) => '/models/' + encodeURIComponent(m.id)
   const check = async () => {
     const { found } = await post<{ found: number }>('/models/check')
     reload()
     say(found ? plain(found, 'model') + ' with a newer version' : 'Every model is up to date')
   }
-  const main = data.installed.filter((m) => m.kind === 'main')
-  const npu = data.installed.filter((m) => m.kind === 'npu')
+  // A tag has room for "Halogen", not for "Halogen Flash Server".
+  const engineName = (m: InstalledModel) => overview?.engines.find((e) => e.id === m.engine)?.name.replace(/( Flash)? Server$/, '')
+  const experimental = (m: InstalledModel) => !!overview?.engines.find((e) => e.id === m.engine)?.experimental
+  const tags: Record<Facet, (m: InstalledModel) => string[]> = {
+    can,
+    engine: (m) => [engineName(m) ?? 'No engine'],
+    size: (m) => [sizeOf(m.size)],
+    more: (m) => [m.in_use && 'In use', m.update && 'Newer version', m.format === 'loom' && 'Loom', experimental(m) && 'Experimental', m.source === 'local' && 'From a share', m.refusals_removed && 'Refusals removed'].filter((x): x is string => !!x),
+  }
+  const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const chosen = FACETS.reduce((a, [k]) => a + (picked[k]?.length ?? 0), 0)
+  const narrowed = chosen > 0 || words.length > 0
+  const shown = data.installed.filter((m) => words.every((w) => [m.name, m.repo, m.family].join(' ').toLowerCase().includes(w))
+    && FACETS.every(([k]) => !picked[k]?.length || tags[k](m).some((t) => picked[k]!.includes(t))))
+  const main = shown.filter((m) => m.kind === 'main')
+  const npu = shown.filter((m) => m.kind === 'npu')
   const chat = main.filter((m) => m.engine && !m.makes)
   const audio = main.filter((m) => m.engine && m.makes)
   const stuck = main.filter((m) => !m.engine)
@@ -130,28 +156,52 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const bySort = (a: [string, InstalledModel[]], b: [string, InstalledModel[]]) => sort === 'size' ? total(b[1]) - total(a[1]) : a[0].localeCompare(b[0])
   // Versions of one model stand together. A model with no other version needs no heading.
   const sets = (list: InstalledModel[]) => [...byFamily(list)].flatMap(([family, l]): [string, InstalledModel[]][] => family && l.length > 1 ? [[family, l]] : l.map((m) => [m.name, [m]])).sort(bySort)
+  const toggle = (id: string) => setOpen(open.includes(id) ? open.filter((x) => x !== id) : [...open, id])
+  const pick = (k: Facet, v: string) => { const l = picked[k] ?? []; setPicked({ ...picked, [k]: l.includes(v) ? l.filter((x) => x !== v) : [...l, v] }) }
+  const clear = () => { setText(''); setPicked({}) }
 
   const row = (m: InstalledModel) => {
-    const engine = overview?.engines.find((e) => e.id === m.engine)
+    const is = open.includes(m.id)
+    const can_ = can(m)
     return (
       <li key={m.id} class={'mr' + (m.in_use && m.kind === 'main' ? ' on' : '')}>
-        <div class="mr-what">
-          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{engine?.experimental && <Chip kind="wa">Experimental</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
-          <div class="mut sm" title={m.repo}>{[maker(m), m.kind === 'main' && !m.makes && engine?.name].filter(Boolean).join(' · ')}</div>
-          {m.price && <div class="mut sm"><ModelPrice price={m.price} /></div>}
+        <div class="mr-head" onClick={(e) => { if (!(e.target as Element).closest('button, a, .mark')) toggle(m.id) }}>
+          <button type="button" class={'fold' + (is ? ' open' : '')} aria-expanded={is} aria-label={'Details of ' + m.name} onClick={() => toggle(m.id)}><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.5" d="m9 5 7 7-7 7" /></svg></button>
+          <div class="mr-what">
+            <span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>
+            <span class="tagline">
+              {m.kind === 'main' && m.engine && !m.makes && <Chip kind="in2">{engineName(m)}</Chip>}
+              {experimental(m) && <Chip kind="wa">Experimental</Chip>}
+              {can_.filter((t) => t !== 'Chat').map((t) => <Chip key={t}>{t}</Chip>)}
+              {m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}
+              {m.update && !m.updating && <Chip kind="wa">Newer version</Chip>}
+            </span>
+            {m.price && <span class="mut sm"><ModelPrice price={m.price} /></span>}
+          </div>
+          <span class="mr-size">{bytes(m.size)}</span>
+          <div class="r nw mr-do">
+            {m.kind === 'npu' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/engines/halogen/hardware">Set up</a>)
+              : m.makes ? <a class="b" href="#/chat/sounds">Make {m.makes === 'Music' ? 'music' : 'sounds'}</a>
+                : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
+          </div>
         </div>
-        <span class="mr-size">{bytes(m.size)}</span>
-        <div class="r nw mr-do">
-          {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
-          {m.kind === 'npu' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/engines/halogen/hardware">Set up</a>)
-            : m.makes ? <a class="b" href="#/chat/sounds">Make {m.makes === 'Music' ? 'music' : 'sounds'}</a>
-              : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
-          {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del(path(m)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
-        </div>
-        {m.refusals_removed && !m.accepted && <div class="mr-warn"><RemovedBanner /></div>}
-        {m.previous !== null && !m.updating && <div class="mr-more r sm"><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
-          <button type="button" class="b link" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
-          <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
+        {m.refusals_removed && !m.accepted && <div class="mr-more"><RemovedBanner /></div>}
+        {is && <div class="mr-more">
+          <dl class="facts sm">
+            <div><dt>Maker</dt><dd>{m.source === 'local' ? maker(m) : <span class="mono">{m.repo}</span>}</dd></div>
+            {m.source !== 'local' && <div><dt>From</dt><dd>{m.source === 'openface' ? 'OpenFace' : 'Hugging Face'}</dd></div>}
+            {m.context && <div><dt>Longest conversation</dt><dd>{num(m.context)} tokens</dd></div>}
+            {!m.engine && <div><dt>Engine</dt><dd>No engine on this machine can run it.</dd></div>}
+          </dl>
+          {m.previous !== null && !m.updating && <div class="r sm"><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
+            <button type="button" class="b link" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
+            <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
+          <div class="r">
+            {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
+            {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del(path(m)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
+            {m.in_use && <span class="mut sm">It can’t be deleted while it is in use.</span>}
+          </div>
+        </div>}
       </li>
     )
   }
@@ -167,29 +217,38 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
       ))}
     </section>
   )
+  // A few models can be taken in at a glance, without tools for finding one.
+  const many = data.installed.length > 3
   return (
     <>
       <section class="pn c">
         <div class="r"><h2>Room for models</h2><span class="sp" /><span class="mut">{bytes(d.free)} free of {bytes(d.total)}</span></div>
         <Segments height={12} parts={[{ name: 'Models', size: d.models, text: bytes(d.models), color: 'var(--s1)' }, { name: 'Everything else', size: d.total - d.free - d.models, text: bytes(Math.max(0, d.total - d.free - d.models)), color: 'var(--s2)' }, { name: 'Free', size: d.free, text: bytes(d.free) }]} legend="small" />
-        {!data.installed.length ? <><p class="mut">No models here yet.</p><a class="b p" href="#/models/recommended">Choose a model</a></> : (
-          <div class="r">
-            <span class="mut sm">Sort by</span>
-            <div class="seg" role="group" aria-label="Sort by">{([['name', 'Name'], ['size', 'Largest']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>{label}</button>)}</div>
-            <span class="sp" />
-            <Btn busy="Checking" run={check}>Check for newer versions</Btn>
-          </div>
-        )}
+        {!data.installed.length && <><p class="mut">No models here yet.</p><a class="b p" href="#/models/recommended">Choose a model</a></>}
       </section>
+      {many && <section class="pn c tight" role="search">
+        <div class="r">
+          <input type="search" class="in grow" placeholder="Search by name or maker" aria-label="Search installed models" value={text} onInput={(e) => setText(e.currentTarget.value)} />
+          <button type="button" class="b" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>Filter{chosen > 0 && <Chip kind="in2">{chosen}</Chip>}</button>
+          <div class="seg" role="group" aria-label="Sort by">{([['name', 'Name'], ['size', 'Largest']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>{label}</button>)}</div>
+        </div>
+        {filtering && FACETS.map(([k, label]) => {
+          const all = [...new Set(data.installed.flatMap(tags[k]))].sort((a, b) => k === 'size' ? SIZES.indexOf(a) - SIZES.indexOf(b) : a.localeCompare(b))
+          return all.length > 0 && <div key={k} class="r facet" role="group" aria-label={label}><span class="mut sm">{label}</span>
+            {all.map((v) => <button key={v} type="button" class="pill" aria-pressed={!!picked[k]?.includes(v)} onClick={() => pick(k, v)}>{v}</button>)}</div>
+        })}
+        {narrowed && <div class="r sm"><span class="mut" role="status">{shown.length} of {plain(data.installed.length, 'model')}</span><button type="button" class="b link" onClick={clear}>Show all</button></div>}
+      </section>}
       {section('Chat models', chat)}
       {section('Music and sound effects', audio, 'These run beside your chat model.')}
       {npu.length > 0 && <section class="pn c tight">
-        <div class="r"><h2>NPU helpers</h2><span class="mut sm grow">{running} in use, {npu.length} downloaded, {bytes(total(npu))}</span>
-          <button type="button" class="b" aria-expanded={helpers} onClick={() => setHelpers(!helpers)}>{helpers ? 'Hide' : 'Show'}</button></div>
-        {helpers && <ul class="ml">{npu.map(row)}</ul>}
+        <div class="r"><h2>NPU helpers</h2><span class="mut sm grow">{running} in use, {npu.length} installed, {bytes(total(npu))}</span>
+          {!narrowed && <button type="button" class="b" aria-expanded={helpers} onClick={() => setHelpers(!helpers)}>{helpers ? 'Hide' : 'Show'}</button>}</div>
+        {(helpers || narrowed) && <ul class="ml">{npu.map(row)}</ul>}
       </section>}
       {section('No engine can run these', stuck)}
-      {data.installed.length > 0 && <p class="mut sm">halOS looks for newer versions twice a day. Nothing updates by itself.</p>}
+      {narrowed && !shown.length && <section class="pn c"><p class="mut">No installed model matches.</p><button type="button" class="b" onClick={clear}>Show all</button></section>}
+      {data.installed.length > 0 && <div class="r"><p class="mut sm grow">halOS looks for newer versions twice a day. Nothing updates by itself.</p><Btn busy="Checking" run={check}>Check for newer versions</Btn></div>}
       {updating?.update && <UpdateModel m={updating} free={d.free} close={() => setUpdating(null)} />}
     </>
   )
@@ -336,12 +395,12 @@ function Family({ name, hits, free, here, open: first }: { name: string; hits: S
   return (
     <section>
       <h3><button type="button" class="fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span aria-hidden="true">{open ? '▾' : '▸'}</span><span class="fill">{name}</span>
-        <span class="mut sm">{fresh.length > 0 && plain(fresh.length, 'model')}{fresh.length > 0 && have.length > 0 && ', '}{have.length > 0 && have.length + ' on this machine'}</span></button></h3>
+        <span class="mut sm">{fresh.length > 0 && plain(fresh.length, 'model')}{fresh.length > 0 && have.length > 0 && ', '}{have.length > 0 && have.length + ' installed'}</span></button></h3>
       <div id={id} hidden={!open}>
         {fresh.length > 0 && <div class={'rows' + (all ? ' scroll' : '')} {...(all && { tabIndex: 0, role: 'region', 'aria-label': 'Versions of ' + name })}><HitRows hits={all ? fresh : fresh.slice(0, FIRST)} free={free} here={here} /></div>}
         {more > 0 && <button type="button" class="b" style={{ marginTop: '14px' }} onClick={() => setAll(!all)}>{all ? 'Show fewer' : 'Show ' + more + ' more'}</button>}
         {have.length > 0 && <div class="c" style={{ marginTop: fresh.length ? '14px' : 0 }}>
-          <div class="r"><span class="mut sm grow">{have.length === 1 ? 'You already have one of these.' : `You already have ${have.length} of these.`} <a href="#/models/installed">On this machine</a></span>
+          <div class="r"><span class="mut sm grow">{have.length === 1 ? 'You already have one of these.' : `You already have ${have.length} of these.`} <a href="#/models/installed">Installed</a></span>
             <button type="button" class="b s" aria-expanded={mine} aria-label={(mine ? 'Hide' : 'Show') + ' what you have of ' + name} onClick={() => setMine(!mine)}>{mine ? 'Hide' : 'Show'}</button></div>
           {mine && <div class="rows"><HitRows hits={have} free={free} here={here} /></div>}
         </div>}
@@ -405,9 +464,9 @@ function Repo({ repo, free, here }: { repo: string } & Finding) {
     <div class="c box">
       {data.refusals_removed && <RemovedBanner />}
       {data.note && <p>{data.note}</p>}
-      {!v && data.variants.length ? <p>{data.variants.length > 1 ? 'You already have every version of this model.' : 'You already have this model.'} <a href="#/models/installed">On this machine</a></p> : !v ? <p class="mut">{data.engine ? 'There is nothing to download here.' : 'No engine on this machine can run this model.'} It holds {plain(data.files.length, 'file')}, {bytes(data.size)} in total.</p> : <>
+      {!v && data.variants.length ? <p>{data.variants.length > 1 ? 'You already have every version of this model.' : 'You already have this model.'} <a href="#/models/installed">Installed</a></p> : !v ? <p class="mut">{data.engine ? 'There is nothing to download here.' : 'No engine on this machine can run this model.'} It holds {plain(data.files.length, 'file')}, {bytes(data.size)} in total.</p> : <>
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, padding: '0 0 8px' }}>{data.variants.length > 1 ? 'Choose a version. Smaller ones use less memory and are a little less exact.' : 'Version'}</legend>
-          {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} disabled={x.here} onChange={() => setPick(i)} /><span class="fill">{x.name}{x.here && <> <Chip kind="ok">On this machine</Chip></>}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
+          {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} disabled={x.here} onChange={() => setPick(i)} /><span class="fill">{x.name}{x.here && <> <Chip kind="ok">Installed</Chip></>}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
         </fieldset>
         {v.size > free ? <p class="note wa">There is not enough room on the drive. {bytes(free)} is free.</p>
           : <Btn kind="p" busy="Starting" run={async () => wanted(data.repo.split('/')[1], data.refusals_removed && data.repo, { source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}

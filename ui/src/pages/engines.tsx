@@ -1,4 +1,4 @@
-// The engines, grouped by what they make. The names of the groups are those of Models, On this machine.
+// The engines, grouped by what they make. The names of the groups are those of Models, Installed.
 import { useState } from 'preact/hooks'
 import { post, type SoundEngine, type Update, type Updates } from '../api'
 import { Progress, StartStop } from '../engine'
