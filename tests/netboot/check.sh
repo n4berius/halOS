@@ -47,6 +47,7 @@ ok "the display shows the menu" "systemctl is-active halos-menu"
 case "$stage" in installed | replaced | before | update | after | return | again | refuse | older | unsigned) live="" ;; *) live=yes ;; esac
 if [ -n "$live" ]; then
   ok "it knows it isn't installed" "halos live | jq -e .live"
+  ok "it is called halos" "hostname | grep -x halos || { hostnamectl >&2; false; }"
   ok "the GPU driver isn't in the first system" "! journalctl -b -o cat | grep -i 'amdgpu.*initramfs'"
   echo "Memory before anything is downloaded or picked:"; free -m
   df -h --output=target,used / /run | cat
@@ -81,7 +82,7 @@ its_own() {
   ok "it follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
   ok "the start menu waits and names halOS" "grep -x 'set timeout=5' /boot/grub2/custom.cfg && grep -h '^title halOS [0-9]' /boot/loader/entries/*.conf"
   ok "the firmware's list has halOS" "efibootmgr | tee /dev/stderr | grep -E '^Boot[0-9A-F]+\*? halOS'"
-  ok "it is called halos" "hostname | grep -x halos"
+  ok "it is called halos" "hostname | grep -x halos || { hostnamectl >&2; false; }"
   ok "the settings opened by themselves" "halos vault status | grep -x open"
 }
 sign_in() {
