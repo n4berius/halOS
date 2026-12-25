@@ -101,6 +101,20 @@ function Recommended({ data }: { data: Models }) {
   )
 }
 
+/** Stands before the name of a model without refusals. Who accepted that, and when, shows on hover or a tap. */
+function RemovedMark({ accepted }: { accepted: InstalledModel['accepted'] }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <span class={'mark' + (open ? ' open' : '')}>
+      <button type="button" aria-label="Refusals removed" aria-describedby={id} aria-expanded={open} onClick={() => setOpen(!open)} onBlur={() => setOpen(false)} onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2 1 21h22L12 2Zm-1 7h2v6h-2V9Zm0 8h2v2h-2v-2Z" /></svg>
+      </button>
+      <span class="tip" role="tooltip" id={id}><b>This model has had its refusals removed.</b> {accepted ? `Accepted by ${accepted.by} on ${date(accepted.at)}.` : 'Not accepted yet.'}</span>
+    </span>
+  )
+}
+
 type Sort = 'name' | 'size'
 const total = (list: InstalledModel[]) => list.reduce((a, m) => a + m.size, 0)
 /** Who made it, or where it came from. */
@@ -134,7 +148,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     return (
       <li key={m.id} class={'mr' + (m.in_use && m.kind === 'main' ? ' on' : '')}>
         <div class="mr-what">
-          <div class="r tags"><b>{m.name}</b>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
+          <div class="r tags"><span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>{m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}{m.makes && <Chip>{m.makes}</Chip>}{m.update && !m.updating && <Chip kind="in2">Newer version</Chip>}</div>
           <div class="mut sm" title={m.repo}>{[maker(m), m.kind === 'main' && !m.makes && engine?.name].filter(Boolean).join(' · ')}</div>
         </div>
         <span class="mr-size">{bytes(m.size)}</span>
@@ -145,7 +159,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
               : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
           {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del(path(m)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
         </div>
-        {m.refusals_removed && <div class="mr-warn" role="note"><b><span aria-hidden="true">⚠</span> WARNING: This model has had its refusals removed</b>{m.accepted && <span> Accepted by {m.accepted.by} on {date(m.accepted.at)}.</span>}</div>}
+        {m.refusals_removed && !m.accepted && <div class="mr-warn"><RemovedBanner /></div>}
         {m.previous !== null && !m.updating && <div class="mr-more r sm"><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
           <button type="button" class="b link" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
           <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
