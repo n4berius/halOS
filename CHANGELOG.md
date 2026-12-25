@@ -3,6 +3,8 @@
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
+- More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
+- The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
 
 ## 0.1.5
 

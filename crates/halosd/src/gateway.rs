@@ -2,7 +2,7 @@
 //! one of its keys. Answers go through as they come, and their use is counted.
 
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -157,6 +157,30 @@ impl Count {
     }
 }
 
+/// Whether a part of a streamed answer holds some of the reply itself, in any of the APIs' forms.
+/// An engine may send other parts first, such as who speaks or how far it is with the prompt.
+fn replies(part: &[u8]) -> bool {
+    const TEXT: [&str; 6] = [
+        "content",
+        "reasoning_content",
+        "reasoning",
+        "thinking",
+        "text",
+        "delta",
+    ];
+    // What follows "name": where it stands.
+    let holds = |name: &str, begins: u8| {
+        let name = format!("\"{name}\":");
+        part.windows(name.len()).enumerate().any(|(i, w)| {
+            let mut rest = part[i + w.len()..].iter().skip_while(|c| **c == b' ');
+            w == name.as_bytes()
+                && rest.next() == Some(&begins)
+                && rest.next().is_some_and(|c| !b"\"]".contains(c))
+        })
+    };
+    TEXT.iter().any(|t| holds(t, b'"')) || holds("tool_calls", b'[')
+}
+
 /// Tokens read and written by a request. `said` is what the answer reported, and `over` whether
 /// the engine ended it. An engine tells the numbers at the end, so for a client that left before
 /// then the prompt counts by its size, and the answer by its pieces.
@@ -181,6 +205,9 @@ impl Drop for Count {
         let (input, output) = charged(said, self.was == Was::Over, self.events, estimate);
         let cached = known(&self.head, &self.tail).min(input);
         let requests = 1;
+        if self.model.id != HELPERS {
+            self.app.machine.used(input + output);
+        }
         self.app.count(
             &self.who,
             &self.model,
@@ -612,6 +639,13 @@ struct Sent {
     near: Option<(f64, Option<u64>)>,
 }
 
+impl Sent {
+    /// Whether this machine's main model answers it, so that its speed says something.
+    fn timed(&self) -> bool {
+        !self.far && self.model.id != HELPERS
+    }
+}
+
 async fn send(
     sent: Sent,
     request: reqwest::RequestBuilder,
@@ -631,6 +665,7 @@ async fn send(
         .as_ref()
         .and_then(|_| costs::known(&sent.app, &sent.model));
     // From here on it counts, also if the client leaves before the engine answers.
+    let timed = sent.timed();
     let mut count = sent.who.map(|who| Count {
         app: sent.app.clone(),
         who,
@@ -642,6 +677,7 @@ async fn send(
         was: Was::Sent,
     });
     let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
+    let asked_at = Instant::now();
     let answered = request.body(reqwest::Body::wrap_stream(body)).send().await;
     let answer = match answered {
         Ok(a) => a,
@@ -672,13 +708,27 @@ async fn send(
     } else {
         Was::Refused
     });
+    // Only a streamed answer shows when the reply began.
+    let streamed = answer
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|k| k.to_str().ok())
+        .is_some_and(|k| k.starts_with("text/event-stream"));
+    let mut waiting = (timed && streamed && status.is_success()).then(|| sent.app.clone());
     let mut report = price
         .filter(|_| status.is_success())
         .and_then(|p| report::Report::new(p, answer.headers()));
     if report.is_some() {
         headers.remove(header::CONTENT_LENGTH);
     }
-    let parts = Box::pin(answer.bytes_stream());
+    let parts = Box::pin(answer.bytes_stream().inspect(move |part| {
+        if let Ok(b) = part
+            && replies(b)
+            && let Some(app) = waiting.take()
+        {
+            app.machine.first_token(asked_at.elapsed().as_secs_f64());
+        }
+    }));
     let state = (parts, count, report.take(), held, false);
     let stream = unfold(
         state,
@@ -721,6 +771,25 @@ async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_word_of_a_reply_is_told_from_what_comes_before_it() {
+        let yes = |p: &str| replies(p.as_bytes());
+        assert!(!yes(
+            r#"data: {"delta":{"role":"assistant","content":null}}"#
+        ));
+        assert!(!yes(r#"data: {"delta":{"role":"assistant","content":""}}"#));
+        assert!(!yes(
+            r#"data: {"prompt_progress":{"total":9,"processed":3}}"#
+        ));
+        assert!(!yes(r#"data: {"content_block":{"type":"text","text":""}}"#));
+        assert!(!yes(r#"data: {"delta":{"tool_calls":[]}}"#));
+        assert!(yes(r#"data: {"delta":{"content":"Hi"}}"#));
+        assert!(yes(r#"data: {"delta": {"content": "Hi"}}"#));
+        assert!(yes(r#"data: {"delta":{"reasoning_content":"Well"}}"#));
+        assert!(yes(r#"data: {"delta":{"type":"text_delta","text":"Hi"}}"#));
+        assert!(yes(r#"data: {"delta":{"tool_calls":[{"index":0}]}}"#));
+    }
 
     #[test]
     fn only_the_model_api_is_reached() {

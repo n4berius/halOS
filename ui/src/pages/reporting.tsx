@@ -1,8 +1,8 @@
 import { useState } from 'preact/hooks'
-import { api, post, type History, type SpeedTest } from '../api'
-import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, historyOf, type Range } from '../charts'
+import { api, post, type EngineNow, type History, type SpeedTest } from '../api'
+import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, engineCharts, historyOf, type Range } from '../charts'
 import { start } from '../engine'
-import { ago, num } from '../format'
+import { ago, bytes, num } from '../format'
 import { ask, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Tabs, Wait } from '../ui'
 import { CostPage } from './costs'
@@ -27,6 +27,8 @@ function Charts({ which }: { which: 'engine' | 'system' }) {
   // Keep the old charts, faded, until the answer for the new range is here.
   if (data && data !== asked) { setAsked(data); setShown({ range, data }) }
   const stale = shown?.range !== range
+  const now = useStore().overview?.engine_now
+  const defs = !shown ? [] : which === 'engine' ? engineCharts(now, shown.data) : CHARTS.system
   return (
     <>
       <div class="r ranges">
@@ -37,9 +39,26 @@ function Charts({ which }: { which: 'engine' | 'system' }) {
         <button type="button" class="b" onClick={() => setTable(!table)}>{table ? 'Show charts' : 'Show as a table'}</button>
       </div>
       {error && <p class="err" role="alert">{error}</p>}
-      {!shown ? <Wait error={error} retry={reload} /> : table ? <HistoryTable defs={CHARTS[which]} data={shown.data} />
-        : <div class="g2">{CHARTS[which].map((d) => <Chart key={d.title} def={d} data={shown.data} fade={stale && loading} />)}</div>}
+      {!shown ? <Wait error={error} retry={reload} /> : table ? <HistoryTable defs={defs} data={shown.data} />
+        : <div class="g2">{defs.map((d) => <Chart key={d.title} def={d} data={shown.data} fade={stale && loading} />)}</div>}
+      {which === 'engine' && now?.saved && <Saved now={now} />}
     </>
+  )
+}
+
+function Saved({ now }: { now: EngineNow }) {
+  const s = now.saved!
+  return (
+    <section class="pn c">
+      <h2>Saved conversations, right now</h2>
+      <p class="mut lead">The engine keeps earlier conversations ready, so that the next message starts sooner. This is also called the prompt cache.</p>
+      <dl class="tally">
+        <div><dt>Kept</dt><dd>{num(s.entries)}{s.bytes !== null && ' in ' + bytes(s.bytes)}</dd></div>
+        {s.dropped !== null && <div><dt>Removed to make room since the start</dt><dd>{num(s.dropped)}</dd></div>}
+        {s.disk_bytes !== null && <div><dt>Also on the drive</dt><dd>{bytes(s.disk_bytes)}{s.disk_budget !== null && ' of ' + bytes(s.disk_budget)}</dd></div>}
+        {now.waiting_for_memory !== null && <div><dt>Requests waiting for conversation memory</dt><dd>{num(now.waiting_for_memory)}</dd></div>}
+      </dl>
+    </section>
   )
 }
 

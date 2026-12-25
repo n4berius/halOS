@@ -28,7 +28,7 @@ is "SMB: a wrong password is refused with a reason" "$(api PUT shares "$smb\"wro
 is "SMB: a folder that isn't there" "$(api PUT shares "${smb/llm/nothing}\"secret\"}")" '.error | test("no shared folder")'
 said="$(api PUT shares "$smb\"secret\"}")"; id="$(jq -r .id <<< "$said")"
 is "SMB: connects" "$said" '.name == "llm on 10.0.2.2"'
-is "SMB: lists the folder" "$(api GET "shares/$id/files?path=")" '.folders | index("My tune")'
+is "SMB: lists the models" "$(api GET "shares/$id/models")" '[.models[].path] | index("My tune")'
 is "SMB: a model is copied" "$(copy "$id" "$loom/blobs")" '.state == "done"'
 for m in $(api GET models | jq -r '.installed[] | select(.source == "local") | .id'); do
   is "the engine's account owns the copy" "\"$(stat -c %U "/var/lib/halos/models/$m")\"" '. == "halos-engine"'
@@ -37,8 +37,9 @@ for m in $(api GET models | jq -r '.installed[] | select(.source == "local") | .
 done
 said="$(api PUT shares "{\"kind\": \"nfs\", \"server\": \"10.0.2.2\", \"folder\": \"$2\", \"user\": \"\", \"password\": \"\"}")"; id="$(jq -r .id <<< "$said")"
 is "NFS: connects" "$said" '.kind == "nfs"'
-is "NFS: finds a model behind links" "$(api GET "shares/$id/files?path=$loom/snapshots/0a1b")" '.models[0].format == "loom"'
-is "NFS: a link to the machine's own files isn't followed" "$(api GET "shares/$id/files?path=Links")" '.models == [] and .files == []'
+there="$(api GET "shares/$id/models")"
+is "NFS: finds a model behind links" "$there" '.models | any(.path == "'"$loom"'/snapshots/0a1b" and .format == "loom")'
+is "NFS: a link to the machine's own files isn't followed" "$there" '(.models | length > 0) and all(.models[]; .path | startswith("Links") | not)'
 is "NFS: the model is copied" "$(copy "$id" "$loom/snapshots/0a1b")" '.state == "done"'
 is "shares are read-only, without programs" "\"$(findmnt -rno OPTIONS -t nfs4,cifs | grep -vcE '^ro,nosuid,nodev,noexec')\"" '. == "0"'
 is "no password is left in a file" "\"$(find /run/halos/shares -maxdepth 1 -type f | wc -l)\"" '. == "0"'

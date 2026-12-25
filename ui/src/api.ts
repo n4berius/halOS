@@ -97,6 +97,7 @@ export interface Overview {
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
+  engine_now: EngineNow | null // admin; null while no engine runs
   own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
@@ -691,6 +692,17 @@ export interface Metrics {
   queued: number | null
   pool_used: number | null // percent of conversation memory
   cache_hit: number | null // percent of prompt text reused
+  first_token_s: number | null // seconds from the engine getting a request to the first word of its reply, streamed replies only
+  draft_hit: number | null // percent of guessed tokens that were right, for models that guess ahead
+  longest_tokens: number | null // the most one request used, prompt and reply together
+}
+// The engine that runs now, beside the readings. Never anything of what a request held.
+export interface EngineNow {
+  offers: (keyof Metrics)[] // the engine charts it can fill
+  slots: number | null // replies it writes at once
+  waiting_for_memory: number | null // requests held until conversation memory is free
+  // Earlier conversations kept so that they aren't read again. dropped: removed to make room since it started
+  saved: { entries: number; bytes: number | null; dropped: number | null; disk_bytes: number | null; disk_budget: number | null } | null
 }
 // ---- Chats: each person's own, kept in the encrypted area ----
 // GET /api/chats          -> SavedChat[], newest first. DELETE removes them all.
