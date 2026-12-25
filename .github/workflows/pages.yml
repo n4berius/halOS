@@ -1,0 +1,62 @@
+name: Website
+# Builds the website from the README, the docs and site/, and publishes it on GitHub Pages.
+# The repository's Pages setting has to name "GitHub Actions" as its source.
+# A pull request only builds it, which also finds broken links.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", "docs/**", "netboot/README.md", "README.md", "INSTALL.md", "CHANGELOG.md", "SECURITY.md", "ui/src/guide.ts", ".github/workflows/pages.yml"]
+  pull_request:
+    paths: ["site/**", "docs/**", "netboot/README.md", "README.md", "INSTALL.md", "CHANGELOG.md", "SECURITY.md", "ui/src/guide.ts", ".github/workflows/pages.yml"]
+  # So that "What's new" and the download button name the release that just came out.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # After a release, not the commit that was released, but what main says now.
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || '' }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build
+        working-directory: site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          HALOS_RELEASE="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" npm run build
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/dist
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # One at a time, and a running one is left to finish.
+    concurrency: pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
