@@ -5,7 +5,7 @@
   dev/api_test.py --more              also: gated and unusable repositories, a dropped connection, a small machine's limits
   dev/api_test.py --base http://127.0.0.1:8080 --hf http://127.0.0.1:18090
                                       tests a fresh halOS that already runs (no password set yet)
-  --model ID                          the recommended model to download (default: the smallest that fits)
+  --model ID                          the recommended model to download (default: the smallest Halogen one that fits, which the stand-in has)
 
 It stops at the first failure, and exits 0 only when every step passed.
 """
@@ -277,7 +277,7 @@ class Test:
         for x in m["recommended"]:
             seg = sum(s["gib"] for s in x["estimate"]["segments"])
             check(abs(seg - x["estimate"]["total_gib"]) < 1 or x["estimate"]["verdict"] == "too_big", f"{x['id']}: the memory segments add up to {seg}, not {x['estimate']['total_gib']}")
-        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native"]
+        fits = [x for x in m["recommended"] if x["estimate"]["verdict"] != "too_big" and x["format"] == "native" and x["engine"] == "halogen"]
         pick = next((x for x in m["recommended"] if x["id"] == self.want), None) if self.want else min(fits, key=lambda x: x["download"], default=None)
         check(pick, f"no model to test with; recommended: {[x['id'] for x in m['recommended']]}")
         step(f"Download {pick['name']}")

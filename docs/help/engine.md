@@ -1,6 +1,8 @@
 # Engine settings
 
-The engine is the program that runs a model. Open **Engines** and choose **Settings**.
+The engine is the program that runs a model. halOS has two: **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+
+Open **Engines** and choose **Settings**.
 
 You don't need to change anything: halOS uses recommended settings for each model. The memory bar at the top follows your changes, before you apply them. **Make it fit** lowers what is too much.
 

@@ -42,7 +42,7 @@ Once a week the workflow also asks `cargo audit` and `npm audit` whether a packa
 
 ## Engines
 
-The **Engines** workflow finds new versions of Halogen by itself (`scripts/engine-news.py`). A new version or a changed file in `engines/` reaches machines only after halOS's maker approves it there. See [signing](signing/README.md).
+The **Engines** workflow finds new versions of Halogen and llama.cpp by itself (`scripts/engine-news.py`). A new version or a changed file in `engines/` reaches machines only after halOS's maker approves it there. See [signing](signing/README.md).
 
 ## Releases
 
