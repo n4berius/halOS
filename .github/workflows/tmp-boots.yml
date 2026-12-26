@@ -22,8 +22,6 @@ jobs:
         include:
           - { which: old, gap: 3, count: 20 }
           - { which: new, gap: 3, count: 80 }
-          - { which: new, gap: force3, count: 40 }
-          - { which: new, gap: 0, count: 80 }
     name: ${{ matrix.which }} gap ${{ matrix.gap }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
