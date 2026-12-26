@@ -4,13 +4,14 @@ import { useEffect, useReducer, useState } from 'preact/hooks'
 import { del, post, type PictureModel, type PictureModels } from '../api'
 import { bytes, duration } from '../format'
 import { ask, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
+import { LONGEST, SHORTEST, STEP, sizeProblem } from '../size'
 import { Btn, Chip, Wait } from '../ui'
 
 interface Made { id: number; title: string; url: string; file: string }
 // Kept outside the page, so that a picture goes on being made while you look at another one.
 const made = {
   owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
-  prompt: '', from: '', size: '1024x1024', n: 1, pick: '',
+  prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, pick: '',
   redraw: () => {},
 }
 function forget() {
@@ -57,7 +58,7 @@ async function make(model: string) {
       body = form
     } else {
       headers['content-type'] = 'application/json'
-      body = JSON.stringify({ model, prompt, n: made.n, size: made.size })
+      body = JSON.stringify({ model, prompt, n: made.n, size: made.size === 'custom' ? Number(made.width) + 'x' + Number(made.height) : made.size })
     }
     const r = await fetch(url, { method: 'POST', signal: abort.signal, headers, body })
     if (r.status === 401) signedOut()
@@ -127,6 +128,8 @@ export function Pictures() {
   if (made.from && !m?.changes) made.from = ''
   // Some only change pictures: theirs has to be there first.
   const needs = !!m && !m.makes && !made.from
+  const custom = !!m?.makes && !made.from && made.size === 'custom'
+  const wrong = custom ? sizeProblem(made.width, made.height) : ''
   const source = async (file?: File) => {
     if (!file) return
     try { set('from', await asSource(file)) } catch { say('halOS can’t open ' + file.name + '. Try a JPEG or PNG picture.', true) }
@@ -137,7 +140,7 @@ export function Pictures() {
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{made.from || m.makes === false ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
         <p class="mut sm">This is new and not yet tried on real hardware.</p>
-        <form class="c" onSubmit={(ev) => { ev.preventDefault(); if (!needs) make(m.id) }}>
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); if (!needs && !wrong) make(m.id) }}>
           {models.length > 1 && <label class="f">Model<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
             {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select></label>}
@@ -147,16 +150,21 @@ export function Pictures() {
           {!made.from && m.changes && <label class="f">{m.makes ? 'Or change a picture of yours' : 'The picture to change'}<input class="in" type="file" accept="image/*" onChange={(ev) => { source(ev.currentTarget.files?.[0]); ev.currentTarget.value = '' }} /></label>}
           <div class="r">
             {!made.from && m.makes && <label class="f grow">Shape<select class="in" value={made.size} onChange={(ev) => set('size', ev.currentTarget.value)}>
-              <option value="1024x1024">Square</option><option value="1344x768">Wide</option><option value="768x1344">Tall</option>
+              <option value="1024x1024">Square</option><option value="1344x768">Wide</option><option value="768x1344">Tall</option><option value="custom">Custom size</option>
             </select></label>}
             <label class="f grow">How many<select class="in" value={made.n} onChange={(ev) => set('n', Number(ev.currentTarget.value))}>
               {[1, 2, 4].map((n) => <option key={n} value={n}>{n}</option>)}
             </select></label>
           </div>
+          {custom && <>
+            <div class="r">{(['width', 'height'] as const).map((side) => <label key={side} class="f grow">{side === 'width' ? 'Width' : 'Height'}
+              <input class="in" type="number" inputMode="numeric" min={SHORTEST} max={LONGEST} step={STEP} aria-invalid={!!wrong} value={made[side]} onInput={(ev) => set(side, ev.currentTarget.value)} /></label>)}</div>
+            <p class={wrong ? 'err' : 'mut sm'} role={wrong ? 'alert' : undefined}>{wrong || `In dots, ${SHORTEST} to ${LONGEST} a side, in steps of ${STEP}. Larger pictures take longer and more memory.`}</p>
+          </>}
           {made.busy ? <div class="r" role="status">
             <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.</span>
             <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop waiting</button>
-          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim() || needs}>{made.from || !m.makes ? 'Change it' : 'Make picture'}</button></div>}
+          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim() || needs || !!wrong}>{made.from || !m.makes ? 'Change it' : 'Make picture'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
         </form>
       </section>}

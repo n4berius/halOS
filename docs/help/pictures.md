@@ -16,6 +16,8 @@ halOS makes pictures from a description, and changes pictures you give it. A sep
 
 3. Describe what you want and press **Make picture**.
 
+**Shape** offers square, wide and tall. **Custom size** takes your own width and height: 256 to 2048 a side, in steps of 16, and together at most as many dots as 1536x1024. These limits are the same for every model. A changed picture keeps the shape of yours.
+
 To change a picture, pick one of yours under **Or change a picture of yours**, or press **Change** under one that halOS made. Say what should be different. FLUX.2 klein 4B and Qwen-Image-Edit 2511 can do this.
 
 ## Good to know
