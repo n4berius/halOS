@@ -17,16 +17,19 @@ const asText = (r: SelfTestReport) => [
   ...(r.engine ? [r.engine] : []),
   ...(r.finished ? [] : ['The test was cut off before it finished.']),
   '',
-  ...r.checks.map((c) => `${WORDS[c.result].toUpperCase()}: ${c.title}. ${c.text}`),
+  ...r.checks.flatMap((c) => [`${WORDS[c.result].toUpperCase()}: ${c.title}. ${c.text}`, ...(c.log ?? []).map((l) => '    ' + l)]),
 ].join('\n')
 
 export function SelfTestPanel() {
   const { data, error, reload } = useGet<SelfTest>('/self-test', '', 1500)
   const [sleep, setSleep] = useState(true)
   const [sound, setSound] = useState(true)
+  const [engines, setEngines] = useState(true)
   if (!data) return <Wait error={error} retry={reload} />
   const { step, report: r } = data
   const found = (result: string) => r?.checks.filter((c) => c.result === result).length ?? 0
+  const extra = data.other_engines.length > 0 || data.pictures
+  const tried = [...data.other_engines, ...(data.pictures ? ['pictures'] : [])].join(', ')
   const share = 'share' in navigator ? () => navigator.share({ text: asText(r!) }).catch(() => {}) : null
   return (
     <>
@@ -36,7 +39,8 @@ export function SelfTestPanel() {
         {!step && <>
           {data.can_sleep && <label class="radio"><input type="checkbox" checked={sleep} onChange={(e) => setSleep(e.currentTarget.checked)} /><span><b>Test sleep and wake.</b> Chat and apps wait while the model starts again, which can take a few minutes.</span></label>}
           {data.swap_for_sound && <label class="radio"><input type="checkbox" checked={sound} onChange={(e) => setSound(e.currentTarget.checked)} /><span><b>Test sound with {data.swap_for_sound}.</b> It takes the place of your model for a few minutes, so chat and apps don’t work meanwhile.</span></label>}
-          <div class="r"><Btn kind="p" busy="Starting" run={async () => { await post('/self-test', { sleep: data.can_sleep && sleep, sound: !!data.swap_for_sound && sound }); reload() }}>{r ? 'Test again' : 'Start the self-test'}</Btn></div>
+          {extra && <label class="radio"><input type="checkbox" checked={engines} onChange={(e) => setEngines(e.currentTarget.checked)} /><span><b>Try {tried} too.</b> Each one starts with a small model you have, one after another. Chat and apps don’t work meanwhile, which can take a while.</span></label>}
+          <div class="r"><Btn kind="p" busy="Starting" run={async () => { await post('/self-test', { sleep: data.can_sleep && sleep, sound: !!data.swap_for_sound && sound, engines: extra && engines }); reload() }}>{r ? 'Test again' : 'Start the self-test'}</Btn></div>
         </>}
         {step && <div class="c tight" role="status"><b>{step}</b><Bar part={null} label="Self-test" /><p class="mut sm">This takes a few minutes. You can close this page: the test goes on, and the result waits here.</p></div>}
       </section>
@@ -46,11 +50,12 @@ export function SelfTestPanel() {
           <div key={i} class="c tight">
             <div class="r nw"><b class="fill">{c.title}</b><Chip kind={KIND[c.result]}>{WORDS[c.result]}</Chip></div>
             <p class="mut sm">{c.text}</p>
+            {c.log && <pre tabIndex={0} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '240px' }}>{c.log.join('\n')}</pre>}
           </div>
         ))}</div>
         {!step && <>
           <div class="r"><Copy text={asText(r)} label="Copy the result" />{share && <button type="button" class="b" onClick={share}>Share</button>}</div>
-          <p class="mut sm">The copy holds no names, addresses or keys. If something didn’t work, the engine’s log under Engines often says why. Look through it before you send it.</p>
+          <p class="mut sm">The copy includes what an engine said when it failed, with keys, names and addresses taken out. Look through it before you send it.</p>
         </>}
       </section>}
     </>

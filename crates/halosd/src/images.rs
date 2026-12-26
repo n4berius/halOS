@@ -270,6 +270,37 @@ pub fn release(app: &App) {
     }
 }
 
+/// Whether the picture maker holds a model.
+pub fn holds_one(app: &App) -> bool {
+    lock(&app.images.up).is_some()
+}
+
+/// The smallest model for pictures on this machine, for the self-test.
+pub fn to_try(app: &App) -> Option<Model> {
+    let e = images::engine();
+    let mut all = downloaded(app, &e);
+    all.sort_by_key(|m| size_of(m).0);
+    all.first().map(|m| (*m).clone())
+}
+
+/// A small picture, for the self-test. It counts for nobody.
+pub async fn sample(app: &Shared, m: &Model) -> Result<(), String> {
+    let request = json!({ "model": m.id, "prompt": "a lighthouse by the sea", "size": "512x512" });
+    let picture = request
+        .as_object()
+        .ok_or_else(String::new)
+        .and_then(asked)?;
+    let body = produce(app, m, &picture).await.map_err(|f| f.1)?;
+    let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
+    match answer["data"][0]["b64_json"].as_str() {
+        Some(file) if file.len() > 100 => Ok(()),
+        _ => Err("The picture maker answered without a picture.".into()),
+    }
+}
+
+/// How the answer begins when a model doesn't fit beside what runs.
+pub const NO_ROOM: &str = "There isn't enough free memory";
+
 /// A plain no, rather than a machine that runs out of memory halfway.
 fn room_for(app: &App, m: &Model) -> Answer<()> {
     // One that already holds the model has taken its memory.
@@ -283,8 +314,8 @@ fn room_for(app: &App, m: &Model) -> Answer<()> {
         Some(free) if free < need => refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             format!(
-                "There isn't enough free memory for {}: it takes about {need} GB and {free} GB \
-                 is free. Choose a smaller chat model, or stop the engine under Engines.",
+                "{NO_ROOM} for {}: it takes about {need} GB and {free} GB is free. Choose a \
+                 smaller chat model, or stop the engine under Engines.",
                 m.name
             ),
         ),

@@ -790,18 +790,22 @@ export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', 
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = (p: string) => api('DELETE', p)
 
-// GET /api/self-test (admin) -> SelfTest. POST {sleep, sound} starts it, which takes a few minutes.
+// GET /api/self-test (admin) -> SelfTest. POST {sleep, sound, engines} starts it, which takes a few
+// minutes.
 export interface SelfTest {
   step: string | null // what the running test does; null: none runs
   report: SelfTestReport | null // the last one, or the one that grows now
   can_sleep: boolean // a model runs, so it can be put to sleep and woken
   swap_for_sound: string | null // the audio model that would be swapped in for the sound check
+  other_engines: string[] // engines that would be started one after another, besides the running one
+  pictures: boolean // a model for pictures is downloaded
 }
 export interface SelfTestReport {
   at: number
   version: string
   machine: string
   engine: string // with the chosen model, or ''
-  checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string }[]
+  // log: what the engine wrote when it failed, without keys, names and addresses
+  checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string; log?: string[] }[]
   finished: boolean // false: it still runs, or halOS restarted in the middle
 }

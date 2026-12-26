@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.8
+
+- The self-test starts every engine that has a model on your machine, one after another, gets one answer from each, and makes a picture if you have a picture model. It says which work, shows what an engine said when it failed, and puts your model back. It downloads nothing.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
