@@ -590,17 +590,17 @@ fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let e = app.engine(id)?;
+    // Asked for by an app's request, say: that brings back nothing somebody uninstalled.
+    ensure!(
+        !installed::uninstalled(app, id),
+        "{} was uninstalled. An admin can install it again under Engines",
+        e.name
+    );
     // The chat model gets the memory first.
     crate::audio::release(app);
     crate::images::release(app);
     let say = |state, text: String| *lock(&op.phase) = (state, text);
     if run(podman(app).args(["image", "exists", &e.image])).is_err() {
-        // Asked for by an app's request, say: that downloads nothing somebody uninstalled.
-        ensure!(
-            !installed::uninstalled(app, id),
-            "{} was uninstalled. An admin can install it again under Engines",
-            e.name
-        );
         say(
             "installing",
             format!("Downloading {} {}", e.name, e.version),

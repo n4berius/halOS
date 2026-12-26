@@ -80,6 +80,16 @@ impl Config {
         self.last = self.active.take().or(self.last.take());
     }
 
+    /// Makes `id` the engine that is set to run, unless an admin uninstalled it: what halOS does by
+    /// itself, such as going back after a failed start, never brings one of those back.
+    pub fn choose(&mut self, id: &str) -> bool {
+        if self.uninstalled.contains(id) {
+            return false;
+        }
+        self.active = Some(id.into());
+        true
+    }
+
     /// Notes that an engine was uninstalled, so that nothing starts it or goes back to it by
     /// itself. Its settings stay, for when it is installed again.
     pub fn uninstall(&mut self, id: &str) {
@@ -167,6 +177,9 @@ mod tests {
         assert!(c.uninstalled.contains("llama"));
         // Its settings wait for it.
         assert!(c.engines.contains_key("llama"));
+        // Going back to it, after another one failed, doesn't bring it back either.
+        assert!(!c.choose("llama"));
+        assert_eq!(c.active, None);
         // What another engine is set to stays.
         c.active = Some("halogen".into());
         c.uninstall("loom");

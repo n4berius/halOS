@@ -131,13 +131,12 @@ fn command(args: &[&str]) -> Result<()> {
         }
         ["engine", "install", id] => {
             run::install(&run::find(id)?)?;
-            // Wanted again, if it had been uninstalled.
-            let mut c = config::load()?;
-            if c.uninstalled.remove(*id) {
-                config::save(&c)?;
-            }
+            wanted(id)?;
         }
-        ["engine", "start", id] => run::start(id)?,
+        ["engine", "start", id] => {
+            wanted(id)?;
+            run::start(id)?;
+        }
         ["engine", "add", file] => {
             let e = run::add(std::path::Path::new(file))?;
             println!(
@@ -216,6 +215,15 @@ fn command(args: &[&str]) -> Result<()> {
         ["boot"] => run::boot()?,
         ["menu"] => menu::show()?,
         _ => bail!("I don't know that command. See: halos help"),
+    }
+    Ok(())
+}
+
+/// Somebody asked for this engine by name, so it may be downloaded and started again.
+fn wanted(id: &str) -> Result<()> {
+    let mut c = config::load()?;
+    if c.uninstalled.remove(id) {
+        config::save(&c)?;
     }
     Ok(())
 }

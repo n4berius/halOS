@@ -511,6 +511,10 @@ fn blocked(app: &Shared, id: &str, p: &Program) -> Option<&'static str> {
             if engines::starting_another(app, id) {
                 return Some("Another engine is starting. Uninstall this one once that is done.");
             }
+            // halOS's own start at power-on or at a set time, which may still be downloading.
+            if engines::start_under_way(app) {
+                return Some("halOS is starting an engine. Uninstall this one once that is done.");
+            }
             match engines::summary(app, e).state {
                 "running" => Some("It is running. Stop it first."),
                 "starting" | "installing" => Some("It is starting. Stop it first."),
