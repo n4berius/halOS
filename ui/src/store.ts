@@ -157,7 +157,11 @@ export function useGet<T>(path: string | null, watch: unknown = '', everyMs = 0)
 // ---- Address in the bar: #/models/downloads -> ['models', 'downloads'] ----
 // Pages that moved: links and bookmarks from before still open them.
 const MOVED: Record<string, string[]> = { sounds: ['chat', 'sounds'] }
-export const route = () => { const [first, ...rest] = parts(location.hash); return first === undefined ? [] : [...(Object.hasOwn(MOVED, first) ? MOVED[first] : [first]), ...rest] }
+export const route = () => {
+  const [first, ...rest] = parts(location.hash)
+  if (first === 'reporting' && rest[0] === 'speed') return ['benchmarks', 'speed']
+  return first === undefined ? [] : [...(Object.hasOwn(MOVED, first) ? MOVED[first] : [first]), ...rest]
+}
 export const go = (path: string) => { location.hash = '#' + path }
 export function useRoute() {
   const [r, setR] = useState(route)

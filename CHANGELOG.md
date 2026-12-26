@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.7
+
+- Benchmarks, a new page. Quality runs well-known tests (MMLU-Pro, GPQA Diamond, AIME 2026, IFEval, BigCodeBench, BFCL) on the running model, as a quick sample or in full, so you can compare models on your own machine. Not yet tried on real hardware.
+- The speed test moved from Reporting to Benchmarks, Speed. It now also measures texts of other lengths and several requests at once.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

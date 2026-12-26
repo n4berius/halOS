@@ -173,7 +173,7 @@ pub fn look(app: &Shared) {
     let Some((e, _)) = engines::running(app).filter(|_| time > 0) else {
         return;
     };
-    if machine::busy(app) || speed::runs(app) || selftest::runs(app) {
+    if machine::busy(app) || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app) {
         lock(&app.idle.now).last_use = now();
         return;
     }

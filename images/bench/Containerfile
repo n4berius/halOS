@@ -1,0 +1,14 @@
+# The questions and the scoring of the Benchmarks page. See bench.py.
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends git && \
+    pip install --no-cache-dir inspect-evals==0.30.0 pyarrow==21.0.0 langdetect==1.0.9 \
+      git+https://github.com/josejg/instruction_following_eval@0c495b2f95155e8b10acb919ae283bfb4d5be6e2 && \
+    apt-get purge -y --auto-remove git && rm -rf /var/lib/apt/lists/*
+
+# IFEval splits sentences with these, and the container has no network when it runs.
+ENV HOME=/opt/bench NLTK_DATA=/opt/bench/.cache/nltk_data
+RUN python -c "import nltk; [nltk.download(n, download_dir='$NLTK_DATA', raise_on_error=True) for n in ('punkt', 'punkt_tab')]"
+
+COPY bench.py /opt/bench/bench.py
+ENTRYPOINT ["python", "-P", "/opt/bench/bench.py"]

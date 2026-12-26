@@ -1,0 +1,37 @@
+name: Benchmarks image
+# Builds the container with the questions' scoring for the Benchmarks page, tries it, and on main
+# publishes it. No machine runs it until crates/halosd/src/bench.rs names its digest.
+on:
+  pull_request:
+    paths: ["images/bench/**", ".github/workflows/bench-image.yml"]
+  push:
+    branches: [main]
+    paths: ["images/bench/**", ".github/workflows/bench-image.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f images/bench/Containerfile -t bench images/bench
+      - run: images/bench/test.sh bench
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/halos-bench
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker tag bench "$IMAGE:1"
+          docker push "$IMAGE:1"
+          # bench.rs names the image by this.
+          echo "\`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:1")\`" >> "$GITHUB_STEP_SUMMARY"

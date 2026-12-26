@@ -22,6 +22,7 @@ import { MachinesPage, WorkerNote } from './pages/machines'
 import { ModelsPage } from './pages/models'
 import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
+import { Bench } from './pages/bench'
 import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
 import { SystemPage } from './pages/system'
@@ -38,6 +39,7 @@ const ADMIN: Page[] = [
   CHAT,
   { id: 'engines', name: 'Engines', icon: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', page: Engines },
   { id: 'models', name: 'Models', icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', page: ModelsPage },
+  { id: 'benchmarks', name: 'Benchmarks', icon: 'M4 18a8 8 0 1116 0M12 18l4-6', page: Bench },
   { id: 'storage', name: 'Storage', icon: 'M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0', page: Storage },
   { id: 'credentials', name: 'Credentials', icon: 'M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v4', page: Credentials },
   CONNECT,

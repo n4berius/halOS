@@ -8,6 +8,7 @@ mod audio_time;
 mod auth;
 mod autosave;
 mod backup;
+mod bench;
 mod chats;
 mod convert;
 mod copies;
@@ -216,6 +217,9 @@ fn routes(app: Shared) -> Router {
         .route("/logs/report", get(logs::report))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route("/bench", get(bench::get).post(bench::start))
+        .route("/bench/{id}", delete(bench::remove))
+        .route("/bench/{id}/{action}", post(bench::act))
         .route(
             "/speed",
             get(speed::get).post(speed::start).delete(speed::clear),
