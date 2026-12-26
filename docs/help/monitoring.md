@@ -3,7 +3,8 @@
 - **Dashboard** shows what runs and what needs your attention.
 - **Alerts** warn about a drive that is failing or full, heat, a stopped engine or a new update. halOS can also send them to you: see [Alerts on your phone and elsewhere](alerts.md).
 - **Jobs** shows downloads.
-- **Reporting** has charts of speed, memory, power and temperature, a speed test, and settings for Prometheus, a monitoring program some people already run.
+- **Benchmarks** tests how good and how fast a model is: see [Benchmarks](benchmarks.md).
+- **Reporting** has charts of speed, memory, power and temperature, and settings for Prometheus, a monitoring program some people already run.
 
 ## What the engine's numbers mean
 

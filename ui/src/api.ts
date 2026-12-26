@@ -724,6 +724,29 @@ export interface EngineNow {
 // DELETE /api/chats/{id}  -> {}
 export interface SavedChat { id: string; title: string; updated: number }
 
+// ---- Benchmarks of answer quality (admin) ----
+// GET /api/bench -> Benchmarks. POST /api/bench {tests, full} starts a run.
+// POST /api/bench/{id}/pause, resume or stop. DELETE /api/bench/{id} removes a run.
+export interface Benchmarks {
+  ready: boolean // false: this halOS has no questions yet
+  tests: BenchTest[]
+  measured: boolean // the times come from a speed test of this machine, else from a guess
+  step: string | null // what the running one does; null: none runs
+  runs: BenchRun[] // newest first
+}
+export interface BenchTest { id: string; area: string; name: string; total: number; quick: number; quick_s: number; full_s: number }
+export interface BenchRun {
+  id: string
+  at: number
+  engine: string
+  version: string
+  model: string
+  full: boolean
+  state: 'running' | 'paused' | 'stopped' | 'done'
+  note: string // why it paused by itself
+  parts: { test: string; count: number; done: number; right: number }[]
+}
+
 // GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
 export interface SpeedTest {
   step: string | null // what the running test does; null: none runs
@@ -743,6 +766,10 @@ export interface Score {
   write_tps: number
   /** halOS timed the reply, as the engine didn't say how fast it was. */
   timed?: boolean
+  /** Reading texts of other lengths: [tokens, tokens a second]. */
+  lengths?: [number, number][]
+  /** Writing for several at once: [requests, tokens a second in all]. */
+  together?: [number, number][]
   write_tokens: number
 }
 

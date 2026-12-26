@@ -3,7 +3,7 @@
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
-  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'engine' }, { id: 'apps', users: true },
+  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
   { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
@@ -14,7 +14,7 @@ export function helpFor([page, sub]: string[]): string {
   if (page === 'chat' && sub === 'sounds') return 'sounds'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
-    connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
+    benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
   }
   return by[page] ?? 'first-steps'
 }
