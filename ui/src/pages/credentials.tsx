@@ -21,7 +21,7 @@ function Users() {
   const { data, error, reload } = useGet<User[]>('/users')
   const [edit, setEdit] = useState<User | 'new' | null>(null)
   if (!data) return <Wait error={error} retry={reload} />
-  const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out and their API keys stop working. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
+  const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out, their API keys stop working, and their chats and artifacts are deleted. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
   const unlock = (u: User) => ask({ title: 'Remove the passkeys and authenticator app of ' + u.name + '?', text: 'For when they lost their phone or key. They are signed out, and their password alone opens the account again. If they forgot it too, set a new one under Change.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name) + '/factors'); say('Removed'); reload() } })
   return (
     <section class="pn c" data-tour="users">

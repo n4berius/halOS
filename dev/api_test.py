@@ -179,7 +179,8 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
+    GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -188,11 +189,12 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
-    GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
+    DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
+    GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
+    GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
@@ -949,10 +951,32 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["makes"]}
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["repo"].startswith("loom-fun/") and not m["makes"]}
         name = "NemoChonk Nano"
         m = wait("the Loom catalog", lambda: loom().get(True), 20)
         check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
+        step("A Loom model is listed once, for both engines that run it")
+        listed = a.api("GET", "/models")["recommended"]
+        ids = [x["id"] for x in listed]
+        check(len(ids) == len(set(ids)), f"listed twice: {ids}")
+        port = next(x for x in listed if x["id"] == "loom-qwen3-0.6b")
+        check(port["engine"] == "halogen" and port["engines"] == ["halogen", "loom"], f"port: {port}")
+        check(loom()[False]["engines"] == ["halogen", "loom"], f"from the catalog: {loom()[False]}")
+        step("One download of it runs on either engine, and is deleted for both")
+        port = loom()[False]["id"]
+        self.finish(a.api("POST", "/models/download", {"catalog": port})["job"])
+        state = lambda id_: next(e for e in a.api("GET", "/overview")["engines"] if e["id"] == id_)["state"]
+        mine = lambda: [x for x in a.api("GET", "/models")["installed"] if x["id"] == port]
+        for engine in ("halogen", "loom"):
+            a.api("POST", f"/engines/{engine}/use", {"model": port})
+            wait(f"{engine} to run it", lambda: state(engine) == "running", 90)
+            here = mine()
+            check(len(here) == 1 and here[0]["in_use"] and here[0]["engines"][0] == engine, f"on {engine}: {here}")
+        a.api("DELETE", "/models/" + port, expect=409)
+        a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
+        self.running()
+        a.api("DELETE", "/models/" + port)
+        check(not mine(), f"still here: {mine()}")
         step("A model without refusals waits until somebody accepts the warning")
         accept = lambda repo: a.api("POST", "/models/accept", {"repo": repo})
         e = a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)["error"]
@@ -1032,14 +1056,14 @@ class Test:
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
         check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
         step("The audio extra: its terms first, then sounds beside the chat model")
-        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"]}
+        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"] if m["makes"] in ("Music", "Sound effects")}
         song, effect = extra()["Music"], extra()["Sound effects"]
         check(song["state"] == effect["state"] == "available" and not effect["terms"], f"audio: {extra()}")
         ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
         check(a.raw("POST", "/v1/audio/speech", ask).status == 404, "a model that isn't downloaded")
         # The package of the same model has the same terms, so they may be accepted already.
         if song["terms"]:
-            a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
+            a.api("POST", f"/audio/{song['id']}/download", {}, expect=409)
             a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
         for m in (song, effect):
             self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
@@ -1059,6 +1083,44 @@ class Test:
         for m in (song, effect):
             a.api("DELETE", f"/audio/{m['id']}")
         check(all(m["state"] == "available" for m in extra().values()), f"deleted: {extra()}")
+        step("Speech: text read aloud, and recordings written down")
+        speech = lambda: {m["id"]: m for m in a.api("GET", "/audio")["models"] if m["makes"] in ("Read aloud", "Transcription")}
+        voices, words = speech()["supertonic-3"], speech()["parakeet-tdt-0.6b-v3"]
+        check(voices["terms"] == "Supertone/supertonic-3" and not words["terms"], f"speech: {speech()}")
+        a.api("POST", f"/audio/{voices['id']}/download", {}, expect=409)
+        check("stand-in" in a.api("GET", f"/models/terms?repo={voices['terms']}")["text"], "the terms")
+        a.api("POST", "/models/accept", {"repo": "terms:" + voices["terms"]})
+        for m in (voices, words):
+            self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", {"model": voices["id"], "input": "Dinner is ready.", "voice": "nova"})
+        check(r.status == 200 and r.headers["content-type"] == "audio/mpeg" and r.read()[:3] == b"ID3", f"mp3: {r.status}")
+        r = a.raw("POST", "/v1/audio/speech", {"model": voices["id"], "input": "Dinner is ready.", "response_format": "wav"})
+        spoken = r.read()
+        check(r.status == 200 and spoken[:4] == b"RIFF", f"wav: {r.status}")
+
+        def written(model, sound, **fields):
+            edge = "halos-test"
+            parts = [(f'name="{k}"', str(v).encode()) for k, v in {"model": model, **fields}.items()]
+            parts.append(('name="file"; filename="meeting.wav"', sound))
+            body = b"".join(f"--{edge}\r\nContent-Disposition: form-data; {n}\r\n\r\n".encode() + v + b"\r\n" for n, v in parts)
+            return a.raw("POST", "/v1/audio/transcriptions", body + f"--{edge}--\r\n".encode(), {"content-type": f"multipart/form-data; boundary={edge}"})
+
+        r = written(words["id"], spoken, language="de")
+        heard = json.loads(r.read())
+        check(r.status == 200 and words["id"] in heard["text"] and "Language: de" in heard["text"], f"written: {r.status} {heard}")
+        r = written(words["id"], spoken, response_format="text")
+        check(r.status == 200 and r.headers["content-type"].startswith("text/plain"), f"as text: {r.status}")
+        check(asked() == count + 4, "speech was not counted")
+        check(written(words["id"], b"not a sound at all").status == 400, "a file that is no sound")
+        check(written(voices["id"], spoken).status == 400, "a voice doesn't write")
+        made = [(x["kind"], x["ending"], x["title"]) for x in a.api("GET", "/artifacts")["items"]]
+        for one in (("speech", "mp3", "Dinner is ready."), ("speech", "wav", "Dinner is ready."), ("document", "md", "meeting.wav")):
+            check(one in made, f"kept: {made}")
+        r = a.raw("POST", "/v1/audio/speech", {"model": words["id"], "input": "a"})
+        check(r.status == 400, f"a writer doesn't speak: {r.status}")
+        for m in (voices, words):
+            a.api("DELETE", f"/audio/{m['id']}")
         step("Pictures beside the chat model: new ones, changed ones, and only what halOS knows")
         drawn = lambda: {m["id"]: m for m in a.api("GET", "/images")["models"]}
         klein, turbo = "flux2-klein-4b-gpu", "z-image-turbo"
@@ -1083,6 +1145,40 @@ class Test:
         for bad in ({"prompt": "<sd_cpp_extra_args>{}</sd_cpp_extra_args>"}, {"size": "9000x9000"}, {"n": 9}):
             check(a.raw("POST", "/v1/images/generations", {**ask, **bad}).status == 400, f"refused: {bad}")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        # One that only changes pictures.
+        qwen = "qwen-image-edit-2511"
+        self.finish(a.api("POST", f"/images/{qwen}/download", {})["job"])
+        check(a.raw("POST", "/v1/images/generations", {**ask, "model": qwen}).status == 400, "this one only changes pictures")
+        form, kind = picture_form({"model": qwen, "prompt": "make it blue"}, first)
+        self.picture("/v1/images/edits", form, {"content-type": kind})
+        step("Artifacts: what was made on the page is kept, each person's own, and admins get everybody's")
+        mine = lambda c, q="": c.api("GET", "/artifacts" + q)["items"]
+        count = len(mine(a))
+        check(count >= 4 and {"picture", "sound"} <= {x["kind"] for x in mine(a)}, f"kept: {mine(a)}")
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "painter", "kind": "user"})["secret"]}
+        r = Client(self.base).raw("POST", "/v1/images/generations", {**ask, "model": turbo}, bearer)
+        check(r.status == 200 and len(mine(a)) == count, f"an app's picture isn't kept: {r.status}")
+        a.api("POST", "/users", {"name": "robin", "password": "robins long password", "role": "user"})
+        robin = Client(self.base)
+        robin.api("POST", "/login", {"name": "robin", "password": "robins long password"})
+        check(mine(robin) == [], f"somebody else's: {mine(robin)}")
+        robin.api("GET", "/artifacts?all=true", expect=403)
+        theirs = mine(a)[0]["id"]
+        check(robin.raw("GET", f"/api/artifacts/{theirs}/file").status == 404, "somebody else's file")
+        robin.api("DELETE", f"/artifacts/{theirs}", expect=404)
+        check(Client(self.base).raw("GET", f"/api/artifacts/{theirs}/file").status == 401, "nobody signed in")
+        check(Client(self.base).raw("GET", f"/api/artifacts/{theirs}/file", headers=bearer).status == 401, "a key is no sign-in")
+        note = robin.api("POST", "/artifacts", {"text": "# A plan\nwater the plants"})
+        check(note["title"] == "A plan" and note["owner"] == "robin", f"a document: {note}")
+        check(robin.raw("GET", f"/api/artifacts/{note['id']}/file").read().endswith(b"water the plants"), "their own file")
+        r = robin.raw("GET", f"/api/artifacts/{note['id']}/file", headers={"Range": "bytes=2-5"})
+        check(r.status == 206 and r.read() == b"A pl", f"a part of a file: {r.status}")
+        check(a.raw("GET", f"/api/artifacts/{note['id']}/file").status == 200, "an admin gets everybody's")
+        check(len(mine(a, "?all=true")) == count + 1 and len(mine(a)) == count, "everybody's, for an admin")
+        a.api("DELETE", f"/artifacts/{theirs}")
+        check(len(mine(a)) == count - 1, "deleted")
+        a.api("DELETE", "/users/robin")
+        check(len(mine(a, "?all=true")) == count - 1, "a removed user leaves nothing behind")
         step("The self-test starts the other engines too, makes a picture, and comes back")
         self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "ggml-org/Qwen4-35B-A3B-GGUF"})["job"])
         gguf = next(m["id"] for m in a.api("GET", "/models")["installed"] if m["engine"] == "llama")
@@ -1101,7 +1197,7 @@ class Test:
         check(sum(t == "Back as before" for t in found) == 1 and self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
         check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
         a.api("DELETE", f"/models/{gguf}")
-        for m in (klein, turbo):
+        for m in (klein, turbo, qwen):
             a.api("DELETE", f"/images/{m}")
         check(all(m["state"] == "available" for m in drawn().values()), f"deleted: {drawn()}")
         step("A newer version of a model: offered only when its files changed, and back again")
@@ -1208,12 +1304,26 @@ class Test:
         e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
         check("Its last words" in e["message"], f"a failed engine should say why: {e['message']}")
         print("     it says: " + e["message"][:200])
+        check(e["go_back"] and e["go_back"]["engine"] == e["name"], f"it should offer what ran last: {e['go_back']}")
+        step("Go back to what ran last")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/go-back")
+        self.running(after=t)
+        check(self.engine()["go_back"] is None, "nothing to go back from")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
         step("The self-test says why it failed, and that the engine works with the usual settings")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", bad)
+        wait("the failure", lambda: self.engine()["state"] == "failed", 60)
         found = self.self_test(sleep=False, sound=False, engines=True)
         halogen = next(c for t, c in found.items() if t.startswith("Engine: Halogen "))
         check(found["Chat"]["result"] == "problem" and any("AGENT_GUARD" in l for l in found["Chat"]["log"]), f"why: {found['Chat']}")
         check(halogen["result"] == "works" and found["Back as before"]["result"] == "works", f"with the usual settings: {found}")
         check(a.api("GET", "/engines/halogen")["config"]["extra"] == bad["extra"], "the user's settings are theirs again")
+        # It is started again as it was, and fails again.
+        e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
+        check(e["go_back"], "what worked before the test is still what to go back to")
+        t = int(time.time())
         a.api("PUT", "/engines/halogen/config", d["config"])
         if self.engine()["state"] in ("failed", "stopped"):
             a.api("POST", "/engines/halogen/start")

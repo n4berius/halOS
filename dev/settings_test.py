@@ -332,6 +332,7 @@ class Feed(http.server.BaseHTTPRequestHandler):
     keys = None
     approved = False
     older = {}  # version -> engine file, for the versions that can be chosen
+    busy = 0  # how many of the next requests get "busy" for an answer
 
     @classmethod
     def approval(cls, text=None):
@@ -349,6 +350,11 @@ class Feed(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if Feed.busy:
+            Feed.busy -= 1
+            self.send_response(503)
+            self.end_headers()
+            return
         sig = self.path.endswith(".sig")
         text = self.text
         if self.path.endswith(".list"):
@@ -391,6 +397,8 @@ def versions(a):
     a.api("POST", "/updates/check")
     check(row("halogen")["available"] is None, f"nobody approved it, so it can't be offered: {row('halogen')}")
     Feed.approved = True
+    # The feed's host is busy for a moment, which is no reason to find nothing.
+    Feed.busy = 2
     a.api("POST", "/updates/check")
     check(row("halogen")["available"] == "99.1.0", f"it should be offered: {row('halogen')}")
     for _ in range(2):

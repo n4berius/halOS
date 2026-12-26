@@ -89,6 +89,9 @@ const RECIPES: [Recipe; 2] = [
 
 /// The version of the repository whose terms are shown.
 pub fn terms_at(repo: &str) -> Option<&'static str> {
+    if repo == crate::speech::VOICES {
+        return Some(crate::speech::VOICES_REVISION);
+    }
     let r = RECIPES.iter().find(|r| r.terms && r.repo == repo)?;
     Some(r.revision)
 }

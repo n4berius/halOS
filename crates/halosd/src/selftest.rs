@@ -150,17 +150,23 @@ fn state(app: &App, e: &Engine) -> &'static str {
     engines::summary(app, e).state
 }
 
-fn before(app: &App, e: &Engine) -> Result<Before> {
+/// Whether the engine that is set to run is up or coming up.
+fn up(app: &App) -> bool {
+    let active = app.config().ok().and_then(|c| c.active);
+    active.is_some_and(|id| {
+        app.engine(&id)
+            .is_ok_and(|e| matches!(state(app, &e), "running" | "starting" | "asleep"))
+    })
+}
+
+fn before(app: &App, e: &Engine, ran: bool) -> Result<Before> {
     let conf = app.config()?;
     Ok(Before {
         engine: e.id.clone(),
         active: conf.active.clone(),
         last: conf.last.clone(),
         asleep: idle::asleep(app),
-        ran: conf.active.as_deref().is_some_and(|id| {
-            app.engine(id)
-                .is_ok_and(|e| matches!(state(app, &e), "running" | "starting" | "asleep"))
-        }),
+        ran,
         choice: conf.engines.get(&e.id).cloned(),
     })
 }
@@ -437,6 +443,12 @@ fn sound_model<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
 
 // ---- Putting back ------------------------------------------------------------------------------
 
+/// Whether the test has its own choice in the place of the user's. What starts then is not what
+/// halOS should go back to after a failed start.
+pub fn holds_the_engine(app: &App) -> bool {
+    load::<Note>(note_file(app)).is_some_and(|n| n.set.is_some())
+}
+
 /// Brings the engine back to what it did before. It doesn't wait for a start to end. False:
 /// somebody else changed it meanwhile, so it stays as they have it.
 fn put_back(app: &Shared, note: &Note) -> Result<bool> {
@@ -494,6 +506,8 @@ pub fn recover(app: &Shared) {
 struct Run<'a> {
     app: &'a Shared,
     handle: Handle,
+    /// The user's engine was up when the test began. Later it may be on its way up again only.
+    ran: bool,
     report: Report,
 }
 
@@ -760,7 +774,7 @@ impl Run<'_> {
         let used = || machine::memory_used().unwrap_or(0.0);
         let held = used();
         let note = Note {
-            before: before(app, e)?,
+            before: before(app, e, self.ran)?,
             set: None,
         };
         save(note_file(app), &note)?;
@@ -869,7 +883,10 @@ impl Run<'_> {
         let app = self.app;
         let set = Choice {
             model: Some(m.id.clone()),
-            npu_models: before(app, e)?.choice.unwrap_or_default().npu_models,
+            npu_models: before(app, e, self.ran)?
+                .choice
+                .unwrap_or_default()
+                .npu_models,
             ..Default::default()
         };
         self.swap(
@@ -885,7 +902,7 @@ impl Run<'_> {
     fn swap(&mut self, e: &Engine, set: Choice, step: &str) -> Result<()> {
         let app = self.app;
         let note = Note {
-            before: before(app, e)?,
+            before: before(app, e, self.ran)?,
             set: Some(set.clone()),
         };
         save(note_file(app), &note)?;
@@ -1049,6 +1066,7 @@ fn run(app: &Shared, handle: Handle, sleep: bool, sound: bool, others: bool) {
     let mut r = Run {
         app,
         handle,
+        ran: up(app),
         report: Report {
             at: now(),
             version: halos::version().into(),
