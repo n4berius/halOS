@@ -640,12 +640,13 @@ pub fn to_try(app: &App) -> Option<Model> {
     all.first().map(|m| (*m).clone())
 }
 
-/// A short sound, for the self-test. It counts for nobody.
+/// A short sound, for the self-test. It counts for nobody. An effect is asked for as the page asks
+/// for one that nobody changed: five seconds in 50 steps.
 pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     let options = if is_music(m) {
         json!({ "duration_sec": 10, "lyrics": "[Instrumental]" })
     } else {
-        json!({ "duration_sec": 2 })
+        json!({ "duration_sec": 5, "num_steps": 50 })
     };
     let request = json!({ "model": m.id, "input": "rain on a tin roof",
                           "response_format": "wav", "options": options });
