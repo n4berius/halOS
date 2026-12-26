@@ -1,0 +1,28 @@
+name: Something doesn't work
+description: A bug in halOS. For a security problem, don't use this; report it privately instead.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: halOS version
+      description: The System page shows it.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Machine
+      description: Maker, model and how much memory it has.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report from the Logs page
+      description: If your version has it, System, then Logs, can download a report. Read it before you share it, since everyone can see this page.

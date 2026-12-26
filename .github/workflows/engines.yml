@@ -47,7 +47,8 @@ jobs:
           name="engines-$(sha256sum <<< "$request" | cut -c 1-16)"
           # Another run may wait for the click already: with the same files, that one is enough. With
           # others, this one takes its place.
-          for run in $(gh api "repos/$GH_REPO/actions/workflows/engines.yml/runs?status=waiting&per_page=100" --jq '.workflow_runs[].id'); do
+          for run in $(gh api "repos/$GH_REPO/actions/workflows/engines.yml/runs?status=waiting&branch=main&per_page=100" \
+              --jq '.workflow_runs[] | select(.head_repository.full_name == .repository.full_name) | .id'); do
             if [ "$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=$name" --jq .total_count)" != 0 ]; then
               echo "Run $run waits for the approval of these files already."; exit
             fi
@@ -57,16 +58,22 @@ jobs:
           {
             echo "# Approve to offer these to every machine with halOS"
             for f in "${files[@]}"; do
-              jq -r '"\n**\(.name // .id) \(.version)**, image `\(.image)`"' "$f"
+              jq -r '"\n**\(.name // .id) \(.version)**, image `\(.image)`"' "$f" | sed 's/</\&lt;/g'
               echo "([halOS's changes to its file](https://github.com/$GH_REPO/commits/$GITHUB_SHA/$f))"
             done
-            echo
-            cat /tmp/notes.md 2> /dev/null || true
             echo
             echo "## What changes in the files"
             echo
             echo "An engine file says which container a machine runs, and how. Read every line here before you approve."
             scripts/engine-diff.sh "${files[@]}"
+            echo
+            # Last, and without HTML: these are the engine makers' words.
+            if [ -s /tmp/notes.md ]; then
+              echo "---"
+              echo "**Below: notes about the new versions, with the engine makers' own words. halOS doesn't check them.**"
+              echo
+              sed 's/</\&lt;/g' /tmp/notes.md
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check that halOS can read them
         if: steps.look.outputs.files
