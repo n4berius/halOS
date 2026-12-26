@@ -60,6 +60,12 @@ def main():
         cookie = sign_in(Client(run.base), PASSWORD, {**HTTPS, "Forwarded": f"for={OTHER};proto=http"}).headers["Set-Cookie"]
         check("Secure" not in cookie, f"only one kind is read: {cookie}")
 
+        step("The sign-in page shows its numbers only to a neighbour")
+        a.api("PUT", "/proxy", {"addresses": ["127.0.0.1"]})
+        for headers, shown in (({"X-Forwarded-For": FAR}, "false"), ({"X-Forwarded-For": "192.168.1.2"}, "true"), ({}, "false")):
+            r = Client(run.base).raw("GET", "/api/glance", headers=headers).read().decode()
+            check(f'"shown":{shown}' in r, f"{headers}: {r}")
+
         step("Passkeys work at the proxy's address")
         a.api("PUT", "/proxy", {"addresses": ["127.0.0.1"], "address": "https://AI.example.org/"})
         check(a.api("GET", "/me/factors")["https"] == "https://ai.example.org", "the address")

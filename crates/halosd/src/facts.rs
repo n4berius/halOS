@@ -20,7 +20,11 @@ const UNSAID: [(&str, f64); 4] = [
 
 /// Billions of parameters, and those in use at a time if that is another number. A name goes first:
 /// what a file's header counts can include more than the model.
-fn parameters(names: &[&str], family: &str, header: Option<u64>) -> (Option<f64>, Option<f64>) {
+pub(crate) fn parameters(
+    names: &[&str],
+    family: &str,
+    header: Option<u64>,
+) -> (Option<f64>, Option<f64>) {
     let said = names
         .iter()
         .map(|n| size(&parts(n)))
