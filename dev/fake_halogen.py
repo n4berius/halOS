@@ -192,8 +192,12 @@ def loom(c):
     for p in paths({k: v for k, v in card.items() if k != "origins"}):
         if not isfile(f"{d}/{p}"):
             die(1, f"loom: open {d}/{p}: No such file or directory", "halogen: the engine exited after 0s without listening.")
-    preset = next(iter((card.get("presets") or {}).values()), {})
-    want = ENV.get("HALOGEN_LOOM_PRESET")
+    presets = card.get("presets") or {}
+    preset = next(iter(presets.values()), {})
+    want = ENV.get("HALOGEN_LOOM_PRESET") or ENV.get("LOOM_PRESET")
+    # Loom doesn't choose between several.
+    if not want and len(presets) > 1:
+        die(1, f"flash_serve-loom: package load failed: hrx/loom/src/loom/model/card.c:226: INVALID_ARGUMENT; select a preset explicitly ({len(presets)} choices)", "halogen: the engine exited after 0s without listening.")
     if want:
         if want not in (card.get("presets") or {}):
             die(1, f"loom: the package has no preset \"{want}\" (it has: {', '.join(card.get('presets') or {})})", "halogen: the engine exited after 0s without listening.")
