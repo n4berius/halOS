@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
@@ -76,8 +76,9 @@ function faults() {
     if (box) {
       const b = box.getBoundingClientRect()
       if (how === 'hidden' && getComputedStyle(box).textOverflow !== 'ellipsis' && rects.some((r) => r.right > b.right + 2 && r.left < b.right)) out.push('cut off: ' + say(el))
-      // What is scrolled out of sight can't lie on top of anything.
+      // What is scrolled out of sight can't lie on top of anything, such as the end of a title with "…".
       rects = rects.filter((r) => r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+        .map((r) => new DOMRect(Math.max(r.left, b.left), r.top, Math.min(r.right, b.right) - Math.max(r.left, b.left), r.height))
     } else if (rects.some((r) => r.right > innerWidth + 1)) out.push('past the edge: ' + say(el))
     if (!rects.length) continue
     const lines = new Set(rects.map((r) => Math.round(r.top))).size
@@ -253,6 +254,18 @@ async function main() {
     await page.getByRole('button', { name: 'Send' }).click()
     await page.locator('.msg.bot').nth(1).getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await atEveryWidth('a chat with a file that was sent', (where) => look(page, where))
+    // Speech and words, which stay on their page only until it is left.
+    await api('POST', '/models/accept', { repo: 'terms:Supertone/supertonic-3' })
+    for (const id of ['supertonic-3', 'parakeet-tdt-0.6b-v3', 'qwen3-asr-1.7b']) await api('POST', '/audio/' + id + '/download')
+    await until('the speech models', async () => (await overview()).audio.length === 3)
+    await visit(page, base, 'chat/speech')
+    await page.getByLabel('Text', { exact: true }).fill('Read me huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2')
+    await page.getByRole('button', { name: 'Read aloud' }).click()
+    await page.locator('audio').first().waitFor({ timeout: 60000 })
+    await page.locator('input[type=file]').setInputFiles({ name: 'minutes-of-the-quarterly-meeting-of-the-gardening-society-2026.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF\0\0\0\0WAVE') })
+    await page.getByRole('button', { name: 'Write it down' }).click()
+    await page.getByRole('button', { name: 'Copy' }).waitFor({ timeout: 60000 })
+    await atEveryWidth('speech and words', (where) => look(page, where))
 
     const seen = []
     for (const to of PAGES) {

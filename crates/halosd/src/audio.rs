@@ -1,4 +1,4 @@
-//! Music and sound effects. audio.cpp makes them in a container of its own (see halos::audio), so
+//! Music, sound effects and speech (see `speech`). audio.cpp makes them in a container of its own (see halos::audio), so
 //! the chat model keeps running beside it. It starts when somebody asks for a sound, and apps ask
 //! as OpenAI's speech API is asked: POST /v1/audio/speech with one of these models.
 
@@ -23,6 +23,7 @@ use crate::artifacts::{self, Kind, New};
 use crate::audio_time::{History, Size};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
+use crate::speech::{self, reads_aloud, transcribes};
 use crate::usage::{Named, Sum};
 use crate::{Shared, engines};
 
@@ -33,12 +34,12 @@ pub const LARGEST: usize = 1 << 20;
 /// What the image takes to download.
 const IMAGE_BYTES: u64 = 1_318_996_941;
 /// A song of ten minutes takes about half an hour.
-const PATIENCE: Duration = Duration::from_secs(60 * 60);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Default)]
 pub struct Audio {
-    /// One sound at a time: they share the GPU and the memory.
-    turn: tokio::sync::Mutex<()>,
+    /// One at a time: sounds and speech share the GPU and the memory.
+    pub(crate) turn: tokio::sync::Mutex<()>,
     /// Its image is on the way.
     pulling: AtomicBool,
     /// The settings the container was started with.
@@ -99,17 +100,36 @@ pub async fn progress(State(app): State<Shared>, who: Someone) -> Json<Value> {
 
 /// What a model takes to download.
 fn size_of(m: &Model) -> u64 {
-    if is_music(m) {
-        6_772_988_896
-    } else {
-        4_001_175_520
+    match m.id.as_str() {
+        "ace-music-v1-flash" => 6_772_988_896,
+        "moss-soundeffect-v2" => 4_001_175_520,
+        "supertonic-3" => 193_181_124,
+        "parakeet-tdt-0.6b-v3" => 915_735_472,
+        "qwen3-asr-1.7b" => 2_473_017_600,
+        _ => m.download_gib << 30,
     }
 }
 
 /// Memory that should be free before a model is loaded, in GiB. For music it is what somebody
-/// measured on Strix Halo (about 20), for effects a guess from the size of its files.
+/// measured on Strix Halo (about 20), for the others a guess from the size of their files and what
+/// they took on a processor.
 fn needs_gib(m: &Model) -> u64 {
-    if is_music(m) { 20 } else { 8 }
+    if is_music(m) {
+        20
+    } else if reads_aloud(m) {
+        2
+    } else if m.id.starts_with("parakeet") {
+        4
+    } else if transcribes(m) {
+        6
+    } else {
+        8
+    }
+}
+
+/// Whether it makes music or sound effects, and not speech or words.
+fn is_sound(m: &Model) -> bool {
+    !reads_aloud(m) && !transcribes(m)
 }
 
 fn is_music(m: &Model) -> bool {
@@ -122,6 +142,9 @@ fn makes(m: &Model) -> &str {
 
 /// The repository whose terms a model's use is under, if its maker set some.
 fn terms_of(m: &Model) -> Option<&'static str> {
+    if reads_aloud(m) {
+        return Some(speech::VOICES);
+    }
     is_music(m).then_some("ACE-Music/ACE-Music-V1-Flash")
 }
 
@@ -145,6 +168,13 @@ pub fn ready(app: &App) -> Vec<Value> {
         .into_iter()
         .map(|m| json!({ "id": m.id, "name": m.name, "makes": makes(m) }))
         .collect()
+}
+
+/// Whether a model that writes down recordings is here.
+pub fn transcribes_here(app: &App) -> bool {
+    downloaded(app, &audio::engine())
+        .iter()
+        .any(|m| transcribes(m))
 }
 
 /// audio.cpp for the Engines page. It isn't one of the engines: it runs beside the one that chats,
@@ -496,13 +526,60 @@ pub fn wanted(body: &[u8]) -> Option<(Model, Map<String, Value>)> {
     Some((m, request))
 }
 
-fn in_their_form(f: &Fail) -> Value {
+pub(crate) fn in_their_form(f: &Fail) -> Value {
     let kind = if f.0.is_server_error() {
         "server_error"
     } else {
         "invalid_request_error"
     };
     json!({ "error": { "message": f.1, "type": kind, "code": kind } })
+}
+
+/// The port of the sound maker, started and with room for this model.
+pub(crate) async fn ready_for(app: &Shared, m: &Model) -> Answer<u16> {
+    let (app, m) = (app.clone(), m.clone());
+    blocking(move || {
+        let e = audio::engine();
+        if !downloaded(&app, &e).iter().any(|x| x.id == m.id) {
+            let page = if is_sound(&m) {
+                "Music & sounds"
+            } else {
+                "Speech"
+            };
+            return refuse(
+                StatusCode::NOT_FOUND,
+                format!(
+                    "{} isn't downloaded. An admin can get it under {page}.",
+                    m.name
+                ),
+            );
+        }
+        ensure_up(&app, &e).map_err(|err| {
+            eprintln!("halosd: audio: {err:#}");
+            Fail(StatusCode::SERVICE_UNAVAILABLE, sentence(&err))
+        })?;
+        room_for(&app, &e, &m)?;
+        Ok(e.port)
+    })
+    .await
+}
+
+/// What to say when the sound maker gives no answer.
+pub(crate) fn unanswered(doing: &'static str) -> impl Fn(reqwest::Error) -> Fail {
+    move |err| {
+        eprintln!("halosd: audio: {err}");
+        Fail(
+            StatusCode::BAD_GATEWAY,
+            format!("The sound maker stopped while {doing}. It may have run out of memory."),
+        )
+    }
+}
+
+/// An answer that begins at once and holds what `made` gives when it is done.
+pub(crate) fn later(made: impl Future<Output = Bytes> + Send + 'static) -> Body {
+    Body::from_stream(futures_util::stream::once(async move {
+        Ok::<_, std::convert::Infallible>(made.await)
+    }))
 }
 
 async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>) -> Answer<Bytes> {
@@ -517,33 +594,8 @@ async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>)
         learned,
     });
     let _noted = Noted(app.clone());
-    let (app2, m2) = (app.clone(), m.clone());
-    let port = blocking(move || {
-        let e = audio::engine();
-        if !downloaded(&app2, &e).iter().any(|x| x.id == m2.id) {
-            return refuse(
-                StatusCode::NOT_FOUND,
-                format!(
-                    "{} isn't downloaded. An admin can get it under Music & sounds.",
-                    m2.name
-                ),
-            );
-        }
-        ensure_up(&app2, &e).map_err(|err| {
-            eprintln!("halosd: audio: {err:#}");
-            Fail(StatusCode::SERVICE_UNAVAILABLE, sentence(&err))
-        })?;
-        room_for(&app2, &e, &m2)?;
-        Ok(e.port)
-    })
-    .await?;
-    let failed = |err: reqwest::Error| {
-        eprintln!("halosd: audio: {err}");
-        Fail(
-            StatusCode::BAD_GATEWAY,
-            "The sound maker stopped while making it. It may have run out of memory.".into(),
-        )
-    };
+    let port = ready_for(app, m).await?;
+    let failed = unanswered("making it");
     let answer = app
         .http
         .post(format!("http://127.0.0.1:{port}{PATH}"))
@@ -552,9 +604,9 @@ async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>)
         .body(request.to_string())
         .send()
         .await
-        .map_err(failed)?;
+        .map_err(&failed)?;
     let status = answer.status();
-    let body = answer.bytes().await.map_err(failed)?;
+    let body = answer.bytes().await.map_err(&failed)?;
     if !status.is_success() {
         let said: Value = serde_json::from_slice(&body).unwrap_or_default();
         let message = said["error"]["message"]
@@ -565,6 +617,10 @@ async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>)
             StatusCode::BAD_GATEWAY,
             format!("The sound couldn't be made: {message}"),
         );
+    }
+    // Speech is quick, and says nothing about how long a sound takes.
+    if !is_sound(m) {
+        return Ok(body);
     }
     let file = times_file(app);
     let mut history = History::load(&file);
@@ -579,6 +635,7 @@ async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>)
 pub fn to_try(app: &App) -> Option<Model> {
     let e = audio::engine();
     let mut all = downloaded(app, &e);
+    all.retain(|m| is_sound(m));
     all.sort_by_key(|m| is_music(m));
     all.first().map(|m| (*m).clone())
 }
@@ -595,37 +652,66 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     produce(app, m, request, None).await.map_err(|f| f.1)
 }
 
-/// Makes the sound, counts that it was made, and keeps it when somebody made it on halOS's page.
+/// Keeps it in Artifacts. What was made is theirs even when it can't be kept, and the page says why.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn keep(
+    app: &Shared,
+    owner: String,
+    kind: Kind,
+    title: String,
+    m: &Model,
+    ending: &'static str,
+    reference: String,
+    bytes: Bytes,
+) -> Answer<()> {
+    let (app, model) = (app.clone(), m.name.clone());
+    blocking(move || {
+        let new = New {
+            kind,
+            title: &title,
+            model: &model,
+            ending,
+            r#ref: &reference,
+        };
+        let _ = artifacts::keep(&app, &owner, new, &bytes);
+        Ok(())
+    })
+    .await
+}
+
+/// Makes the sound or the speech, counts that it was made, and keeps it when somebody made it on
+/// halOS's page.
 async fn counted(
     app: Shared,
     who: Caller,
     m: Model,
     request: Value,
+    format: speech::Format,
     reference: String,
 ) -> Answer<Bytes> {
     // Only a sign-in: an app that uses somebody's key isn't their page.
     let owner = who.key.is_none().then(|| who.name.clone());
     let title = request["input"].as_str().unwrap_or_default().to_owned();
     let sound = produce(&app, &m, request, owner.clone()).await?;
+    let sound = speech::in_format(&app, sound, format).await?;
     if let Some(owner) = owner {
-        let (app, m, sound) = (app.clone(), m.clone(), sound.clone());
-        blocking(move || {
-            let kind = if is_music(&m) {
-                Kind::Music
-            } else {
-                Kind::Sound
-            };
-            let new = New {
-                kind,
-                title: &title,
-                model: &m.name,
-                ending: "wav",
-                r#ref: &reference,
-            };
-            // The sound is theirs even when it can't be kept, and the page says why.
-            let _ = artifacts::keep(&app, &owner, new, &sound);
-            Ok(())
-        })
+        let kind = if reads_aloud(&m) {
+            Kind::Speech
+        } else if is_music(&m) {
+            Kind::Music
+        } else {
+            Kind::Sound
+        };
+        keep(
+            &app,
+            owner,
+            kind,
+            title,
+            &m,
+            format.ending(),
+            reference,
+            sound.clone(),
+        )
         .await?;
     }
     let named = Named {
@@ -652,14 +738,28 @@ pub async fn answer(
     patient: bool,
     reference: String,
 ) -> Response {
-    let request = match checked(&m, &request) {
+    if transcribes(&m) {
+        let why = format!(
+            "{} writes down recordings. Send them to {}.",
+            m.name,
+            speech::PATH
+        );
+        let f = Fail(StatusCode::BAD_REQUEST, why);
+        return (f.0, Json(in_their_form(&f))).into_response();
+    }
+    let checked = if reads_aloud(&m) {
+        speech::checked(&m, &request)
+    } else {
+        checked(&m, &request).map(|r| (r, speech::Format::Wav))
+    };
+    let (request, format) = match checked {
         Ok(r) => r,
         Err(why) => {
             let f = Fail(StatusCode::BAD_REQUEST, why);
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = counted(app, who, m, request, reference);
+    let made = counted(app, who, m, request, format, reference);
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,
@@ -669,17 +769,21 @@ pub async fn answer(
     ];
     if !patient {
         return match made.await {
-            Ok(sound) => (guard, [(header::CONTENT_TYPE, "audio/wav")], sound).into_response(),
+            Ok(sound) => (
+                guard,
+                [(header::CONTENT_TYPE, format.content_type())],
+                sound,
+            )
+                .into_response(),
             Err(f) => (f.0, Json(in_their_form(&f))).into_response(),
         };
     }
-    let body = Body::from_stream(futures_util::stream::once(async move {
-        let out = match made.await {
+    let body = later(async move {
+        match made.await {
             Ok(sound) => sound,
             Err(f) => Bytes::from(in_their_form(&f).to_string()),
-        };
-        Ok::<_, std::convert::Infallible>(out)
-    }));
+        }
+    });
     (guard, [("x-accel-buffering", "no")], body).into_response()
 }
 

@@ -672,6 +672,30 @@ def cmd_logs(args):
     follow(c["Name"], c["Id"], 0 if int(tail) < 0 else max(0, total - int(tail)), on(opts, "timestamps"), on(opts, "follow"))
 
 
+def cmd_exec(args):
+    """Only what halosd runs inside a container: ffmpeg, on a file that comes on the input."""
+    opts, words = parse(args, set(), {"interactive"}, {"i": "interactive"}, stop_at_word=True)
+    c = need(words[0])
+    if not c["State"]["Running"]:
+        die(255, "can only create exec sessions on running containers: container state improper")
+    script = words[-1]
+    if "ffmpeg" not in script:
+        die(127, "the stand-in only knows ffmpeg")
+    data = sys.stdin.buffer.read()
+    sounds = (b"RIFF", b"ID3", b"OggS", b"fLaC", b"\x1aE\xdf\xa3")
+    if not (data.startswith(sounds) or data[4:8] == b"ftyp"):
+        print("[in#0] Error opening input: Invalid data found when processing input", file=sys.stderr)
+        sys.exit(183)
+    starts = {"-f mp3": b"ID3", "-f ogg": b"OggS", "-f flac": b"fLaC", "-f adts": b"\xff\xf1", "-f s16le": b"\0\0"}
+    start = next((v for k, v in starts.items() if k in script), None)
+    if start:  # the sound in another format
+        sys.stdout.buffer.write(start + data[44:])
+    elif data.startswith(b"RIFF"):
+        sys.stdout.buffer.write(data)
+    else:  # a second of silence
+        sys.stdout.buffer.write(b"RIFF" + (32036).to_bytes(4, "little") + b"WAVEfmt " + bytes(24) + b"data" + (32000).to_bytes(4, "little") + bytes(32000))
+
+
 def cmd_images(args):
     opts, words = parse(args, {"format", "filter", "sort"}, {"all", "quiet", "no-trunc", "digests", "noheading", "history"}, {"a": "all", "q": "quiet", "f": "filter", "n": "noheading"})
     rows = [image_json(i) for i in images().values() if not words or any(w in (i["Repo"], i["Tag"]) for w in words)]
@@ -772,7 +796,7 @@ def main():
             return cmd_inspect(rest, cmd)
         cmd = {"container": {"ls": "ps", "list": "ps"}, "image": {"ls": "images", "list": "images", "rm": "rmi"}}[cmd].get(sub, sub)
     commands = {
-        "version": cmd_version, "pull": cmd_pull, "images": cmd_images, "rmi": cmd_rmi, "run": cmd_run, "inspect": cmd_inspect, "ps": cmd_ps, "logs": cmd_logs, "search": cmd_search,
+        "version": cmd_version, "pull": cmd_pull, "images": cmd_images, "rmi": cmd_rmi, "run": cmd_run, "exec": cmd_exec, "inspect": cmd_inspect, "ps": cmd_ps, "logs": cmd_logs, "search": cmd_search,
         "stop": lambda a: several(a, "stop", lambda c, o, t: stop(c, t)), "rm": lambda a: several(a, "rm", lambda c, o, t: remove(c, on(o, "force"), t)),
         "start": lambda a: several(a, "start", do_start), "restart": lambda a: several(a, "restart", do_restart),
         "kill": lambda a: several(a, "kill", lambda c, o, t: signal_pid(c["State"]["Pid"], getattr(signal, "SIG" + o.get("signal", ["KILL"])[-1].removeprefix("SIG")))),

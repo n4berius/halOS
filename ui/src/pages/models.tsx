@@ -9,6 +9,7 @@ import { Get } from './find'
 import { ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links } from './huggingface'
 import { FromShare } from './shares'
+import { audioUse } from './sounds'
 import { WhenFields, seconds } from './updates'
 import { Bar, Btn, Chip, Dialog, Form, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
 
@@ -154,7 +155,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <span class="mr-size">{bytes(m.size)}</span>
           <div class="r nw mr-do">
             {m.kind === 'npu' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/engines/halogen/hardware">Set up</a>)
-              : m.makes ? <a class="b" href="#/chat/sounds">Make {m.makes === 'Music' ? 'music' : 'sounds'}</a>
+              : m.makes ? <a class="b" href="#/chat/sounds">{audioUse(m.makes)[1]}</a>
                 : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
           </div>
         </div>
@@ -196,7 +197,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
             <div class="mr-what"><b>{m.name}</b><span class="tagline"><Chip>{m.makes}</Chip></span></div>
             <span class="mr-size">{bytes(m.download)}</span>
             <div class="r mr-do">
-              <a class="b" href={'#/chat/' + (m.kind === 'images' ? 'pictures' : 'sounds')}>Make {m.kind === 'images' ? 'pictures' : 'sounds'}</a>
+              <a class="b" href={'#/chat/' + (m.kind === 'images' ? 'pictures' : audioUse(m.makes)[0])}>{m.kind === 'images' ? 'Make pictures' : audioUse(m.makes)[1]}</a>
               <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.download)}. You can download it again later.`, ok: 'Delete', danger: true, run: async () => { await del(`/${m.kind}/${m.id}`); say(m.name + ' deleted'); await refresh(); (m.kind === 'images' ? pictures : audio).reload() } })}>Delete</button>
             </div>
           </div>
@@ -226,7 +227,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
         </div>
       </>}
       {group === 'engine' || !many ? order.map(([id, name]) => section(name, runs.filter((m) => m.engine === id), besideShown.filter((m) => m.engine === id), id === 'images' || id === 'audio' ? 'These run beside your chat model.' : undefined))
-        : <>{section('Chat models', runs.filter((m) => !m.makes))}{section('Pictures, music and sound effects', runs.filter((m) => m.makes), besideShown, 'These run beside your chat model, or take its place.')}</>}
+        : <>{section('Chat models', runs.filter((m) => !m.makes))}{section('Pictures, sound and speech', runs.filter((m) => m.makes), besideShown, 'These run beside your chat model, or take its place.')}</>}
       {npu.length > 0 && <section class="pn c tight">
         <div class="r"><h2>NPU helpers</h2><span class="mut sm grow">{running} in use, {npu.length} installed, {bytes(total(npu))}</span>
           {!some && <button type="button" class="b" aria-expanded={helpers} onClick={() => setHelpers(!helpers)}>{helpers ? 'Hide' : 'Show'}</button>}</div>

@@ -8,7 +8,7 @@ export interface Facts {
   family: string // the same model, whoever made it. Empty: halOS knows none
   maker: string
   engine: string // id, empty when no engine here runs it
-  kinds: string[] // "Chat", "Reads images", "Long context", "Pictures", "Music", "Sound effects"
+  kinds: string[] // "Chat", "Reads images", "Long context", "Pictures", "Music", "Sound effects", "Read aloud", "Transcription"
   params?: number | null
   active?: number | null
   bytes: number | null // the download, or what it takes on the drive
@@ -20,7 +20,7 @@ export interface Facts {
 export interface Filter { q: string; kind: string; params: string; size: string; maker: string; removed: '' | 'hide' | 'only'; fits: boolean }
 export const NOTHING: Filter = { q: '', kind: '', params: '', size: '', maker: '', removed: '', fits: true }
 
-const KINDS = ['Chat', 'Reads images', 'Long context', 'Pictures', 'Music', 'Sound effects', 'NPU helper']
+const KINDS = ['Chat', 'Reads images', 'Long context', 'Pictures', 'Music', 'Sound effects', 'Read aloud', 'Transcription', 'NPU helper']
 const PARAMS = ['Under 10B', '10B to 40B', '40B to 100B', 'Over 100B', 'Not stated']
 const SIZES = ['Under 20 GB', '20 to 60 GB', 'Over 60 GB', 'Not stated']
 const paramsOf = (p?: number | null) => PARAMS[!p ? 4 : p < 10 ? 0 : p <= 40 ? 1 : p <= 100 ? 2 : 3]

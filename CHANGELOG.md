@@ -15,6 +15,7 @@
 - Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
 - Choose a model on an engine's page opens the list for that engine.
 - Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
+- Speech, under Chat: have text read aloud, or a recording written down, beside your chat model. It uses audio.cpp with Supertonic 3, Parakeet TDT or Qwen3-ASR, and apps can ask through OpenAI's audio addresses (/v1/audio/speech and /v1/audio/transcriptions). Not yet tried on real hardware.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 - Adapters (LoRA) for Halogen and llama.cpp models. Open a model under My models to add one from Hugging Face, a shared folder or a USB drive, switch it on, and ask for it from an app as model:adapter. Halogen takes them for Qwen3.8-27B only, and not yet tried on real hardware.
