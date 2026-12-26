@@ -16,4 +16,4 @@ The Dashboard shows a few of them under **Engine**, and **Reporting**, then **En
 - **Longest request** is the most tokens one request used. If it is far below your longest conversation setting, you could lower that setting and save memory.
 - **Saved conversations** are earlier chats the engine keeps ready. If many are removed to make room, give them more memory or turn on keeping them on the drive, where the engine can.
 - **Storage** shows the room on your drives and their health.
-- **Self-test**, under **System**, tries chat, power readings, drives, sleep and sound with one button, and says what works.
+- **Self-test**, under **System**, tries chat, power readings, drives, sleep and sound with one button, and says what works. It can also start your other engines one after another with a model you have, and make a picture. Chat and apps wait while it does. Where an engine fails, the result shows what it said, with keys, names and addresses taken out.

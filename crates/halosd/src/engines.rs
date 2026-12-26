@@ -145,7 +145,7 @@ pub fn container_log(app: &App, name: &str, lines: usize) -> String {
 
 /// The last lines the engine wrote itself, without what podman says about its container: the events
 /// for it and its volumes, and the names and ids its commands print.
-fn own_words(log: &str, name: &str, lines: usize) -> String {
+pub(crate) fn own_words(log: &str, name: &str, lines: usize) -> String {
     let hex = |w: &str| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit());
     let podman = |l: &str| {
         let mut words = l.split_whitespace();
@@ -332,7 +332,7 @@ fn image_version(app: &App, e: &Engine) -> String {
 
 // ---- Starting and stopping -------------------------------------------------------------------------
 
-fn stop_container(app: &App) -> Result<()> {
+pub(crate) fn stop_container(app: &App) -> Result<()> {
     if app.env.dev() {
         run(podman(app).args(["rm", "-f", "-t", "10", unit::NAME])).map(|_| ())
     } else {
@@ -1183,6 +1183,19 @@ pub async fn set_config(
     .await
 }
 
+/// The settings that make a model fit this machine, where the usual ones don't.
+pub(crate) fn fit(app: &App, e: &Engine, m: &Model, c: &mut Choice) {
+    let est = estimate_here(app, e, Some(m), c);
+    if m.format == Format::Native
+        && let Some(fix) = est["fix"].as_object()
+    {
+        c.settings = fix
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect();
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Use {
     model: String,
@@ -1198,22 +1211,15 @@ pub async fn use_model(
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
         must_be_able(&app, &e, m)?;
+        let npu_models = saved(&app, &id)?.npu_models;
         let mut c = Choice {
             model: Some(m.id.clone()),
-            npu_models: saved(&app, &id)?.npu_models,
+            npu_models,
             ..Default::default()
         };
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        let est = estimate_here(&app, &e, Some(m), &c);
-        if m.format == Format::Native
-            && let Some(fix) = est["fix"].as_object()
-        {
-            c.settings = fix
-                .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                .collect();
-        }
+        fit(&app, &e, m, &mut c);
         app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
         launch(&app, &id)?;
         Ok(Json(json!({})))

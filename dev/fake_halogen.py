@@ -203,7 +203,21 @@ def loom(c):
     c.pool = c.ctx * 2
 
 
+def llama_server(c, ck):
+    """The stand-in for llama.cpp's server: it wants a GGUF file, and nothing of the rest."""
+    if not isfile(ck):
+        die(1, f"llama_model_load: error loading model: failed to open {ck}")
+    with open(host(ck), "rb") as f:
+        if f.read(4) != b"GGUF":
+            die(1, "gguf_init_from_file: invalid magic characters", f"llama_model_load: error loading model from {ck}")
+    c.ck, c.header, c.geom = ck, "gguf", "flash_next"
+    c.model = ENV.get("LLAMA_ARG_ALIAS") or os.path.basename(ck)
+    c.slots, c.pool, c.used_gib = 4, c.ctx, 8
+
+
 def native(c):
+    if ENV.get("LLAMA_ARG_MODEL"):
+        return llama_server(c, ENV["LLAMA_ARG_MODEL"])
     ck = c.ck
     if not isfile(ck):
         lines = [f"halogen: no checkpoint at {ck}", "  mount it:  -v /path/to/models:/models:ro",
@@ -1089,7 +1103,7 @@ def main():
             say("Memory access fault by GPU node-1 (Agent handle: 0x55d0c8). Reason: Page not present or supervisor privilege.", f"halogen: a component exited (rc={how or 1}); shutting down", err=True)
             os._exit(int(how or 1))
         threading.Thread(target=die_later, daemon=True).start()
-    addrs = [(a.rpartition(":")[0].strip("[]"), int(a.rpartition(":")[2])) for a in ENV.get("FAKE_LISTEN", "127.0.0.1:%d" % number("HALOGEN_API_PORT", 8731)).split(",") if a]
+    addrs = [(a.rpartition(":")[0].strip("[]"), int(a.rpartition(":")[2])) for a in ENV.get("FAKE_LISTEN", "127.0.0.1:%d" % number("LLAMA_ARG_PORT", number("HALOGEN_API_PORT", 8731))).split(",") if a]
     seconds = float(ENV.get("FAKE_LOAD_S") or 6)
     refuse = ENV.get("FAKE_LOAD_REFUSE") == "1"
     if refuse:

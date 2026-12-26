@@ -9,6 +9,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -18,15 +19,15 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use halos::config::Choice;
-use halos::engine::{Engine, MUSIC, Model};
-use halos::{iommu, power, system};
+use halos::engine::{Engine, Format, MUSIC, Model};
+use halos::{audio, iommu, power, system, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::runtime::Handle;
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
 use crate::auth::Admin;
-use crate::{Shared, engines, health, idle, machine, models, own, speed};
+use crate::{Shared, engines, health, idle, images, logs, machine, models, own, speed};
 
 /// Enough words for the power reading to follow.
 const WRITE_TOKENS: u32 = 300;
@@ -51,6 +52,9 @@ struct Check {
     title: String,
     result: Outcome,
     text: String,
+    /// What the engine wrote when it failed, without keys, names and addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    log: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -68,10 +72,14 @@ struct Report {
 /// What the engine did before the test.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Before {
+    /// The engine whose choice may change.
     engine: String,
-    /// It ran, started or slept.
-    active: bool,
+    /// The one that ran, started or slept, and the one that was set to run before a stop.
+    active: Option<String>,
+    last: Option<String>,
     asleep: bool,
+    /// The active one was up, or coming up, and not failed or stopped.
+    ran: bool,
     choice: Option<Choice>,
 }
 
@@ -109,13 +117,28 @@ pub fn runs(app: &App) -> bool {
 /// The engine that halOS runs or would run: there is one place for a model.
 fn the_engine(app: &App) -> Option<std::sync::Arc<Engine>> {
     let conf = app.config().ok()?;
-    let id = conf.active.or_else(|| {
+    let id = conf.current().map(str::to_owned).or_else(|| {
         app.engines()
             .iter()
             .find(|e| conf.engines.get(&e.id).is_some_and(|c| c.model.is_some()))
             .map(|e| e.id.clone())
     })?;
     app.engine(&id).ok()
+}
+
+/// A share's folder is named by a person.
+fn named_by_a_person(m: &Model) -> bool {
+    m.repo.starts_with("_share/")
+}
+
+/// The model to try an engine with: a small one that writes and is on this machine. One in the
+/// engine's own format comes before a package, which tests more than the engine.
+fn small_model<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
+    e.models
+        .iter()
+        .filter(|m| !m.makes_audio() && !e.is_npu_model(&m.id) && !named_by_a_person(m))
+        .filter(|m| models::installed(app, e, m) && crate::accept::check(app, m).is_ok())
+        .min_by_key(|m| (m.format != Format::Native, m.download_gib))
 }
 
 fn chosen<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
@@ -131,19 +154,27 @@ fn before(app: &App, e: &Engine) -> Result<Before> {
     let conf = app.config()?;
     Ok(Before {
         engine: e.id.clone(),
-        active: conf.active.as_deref() == Some(e.id.as_str()),
+        active: conf.active.clone(),
+        last: conf.last.clone(),
         asleep: idle::asleep(app),
+        ran: conf.active.as_deref().is_some_and(|id| {
+            app.engine(id)
+                .is_ok_and(|e| matches!(state(app, &e), "running" | "starting" | "asleep"))
+        }),
         choice: conf.engines.get(&e.id).cloned(),
     })
 }
 
+/// The longest a start is waited for, so that a hanging one doesn't block chat for good.
+const LONGEST_START: u64 = 20 * 60;
+
 /// Waits for a start to end. An error says nothing of why: that is in the engine's log.
 fn ready(app: &App, e: &Engine) -> Result<()> {
-    let end = Instant::now() + Duration::from_secs(e.health.timeout_s + 120);
+    let end = Instant::now() + Duration::from_secs(LONGEST_START.min(e.health.timeout_s + 120));
     while Instant::now() < end {
         match state(app, e) {
             "running" => return Ok(()),
-            "failed" => bail!("it didn't start. Engines, then Log, says why"),
+            "failed" => bail!("it didn't start"),
             "stopped" | "not_set_up" => bail!("somebody stopped it during the test"),
             _ => std::thread::sleep(Duration::from_millis(300)),
         }
@@ -167,7 +198,7 @@ fn post(app: &App, path: &str, body: &Value) -> Result<ureq::http::Response<ureq
         .map_err(|_| anyhow!("the engine didn't answer"))?;
     ensure!(
         answer.status().is_success(),
-        "the engine refused the request (error {}). Engines, then Log, says why",
+        "the engine refused the request (error {})",
         answer.status().as_u16()
     );
     Ok(answer)
@@ -177,6 +208,68 @@ fn model_name(app: &App) -> String {
     let e = engines::running(app).map(|r| r.0);
     e.map(|e| engines::summary(app, &e).model_name)
         .unwrap_or_default()
+}
+
+// ---- Why something failed ----------------------------------------------------------------------
+
+/// The lines of a log that are likely to say why: the last ones that speak of trouble, and the one
+/// halOS itself would show.
+fn telling(log: &str) -> Vec<String> {
+    let trouble = |l: &&str| {
+        let l = l.to_lowercase();
+        logs::TROUBLE.iter().any(|w| l.contains(w))
+    };
+    let mut lines: Vec<&str> = log.lines().filter(trouble).collect();
+    lines.drain(..lines.len().saturating_sub(4));
+    let reason = engines::reason(log);
+    if let Some(r) = reason.as_deref()
+        && !lines.iter().any(|l| l.starts_with(r))
+    {
+        lines.push(r);
+    }
+    lines
+        .iter()
+        .map(|l| l.chars().take(300).collect())
+        .collect()
+}
+
+/// What a container wrote since `since`, and what the system's security refused it.
+fn cause(app: &App, container: &str, since: u64) -> Vec<String> {
+    let journal = |what: &[&str]| {
+        let out = Command::new("journalctl")
+            .args([
+                "--no-pager",
+                "--quiet",
+                "-o",
+                "cat",
+                &format!("--since=@{since}"),
+            ])
+            .args(what)
+            .stdin(Stdio::null())
+            .output();
+        out.map_or(String::new(), |o| {
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        })
+    };
+    let (mut lines, denied) = if app.env.dev() {
+        (telling(&engines::container_log(app, container, 200)), None)
+    } else {
+        let own = format!("_SYSTEMD_USER_UNIT={container}.service");
+        let log = engines::own_words(&journal(&["-n", "600", &own]), container, 200);
+        let refused = journal(&["--grep=avc: +denied"]);
+        (telling(&log), refused.lines().last().map(str::to_owned))
+    };
+    lines.extend(denied.map(|l| l.chars().take(300).collect()));
+    let own: Vec<String> = app
+        .engines()
+        .iter()
+        .flat_map(|e| e.models.iter().filter(|m| named_by_a_person(m)))
+        .flat_map(|m| [m.id.clone(), m.name.clone(), m.repo.clone()])
+        .collect();
+    logs::scrub(app, &lines.join("\n"), &own)
+        .lines()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The maker, model and board, as far as the firmware says something of its own.
@@ -350,26 +443,33 @@ fn put_back(app: &Shared, note: &Note) -> Result<bool> {
     let Note { before, set } = note;
     let id = before.engine.as_str();
     let conf = app.config()?;
-    let active = conf.active.as_deref() == Some(id);
-    if let Some(set) = set {
-        if conf.engines.get(id) != Some(set) {
-            return Ok(false);
-        }
+    if let Some(set) = set
+        && conf.engines.get(id) != Some(set)
+    {
+        return Ok(false);
+    }
+    // After a start that failed, the old one may still count as the one that runs.
+    let ours = conf.active.as_deref() == Some(id) || conf.active == before.active;
+    if !ours || (before.active.is_some() && conf.active.is_none()) {
+        return Ok(false);
+    }
+    if set.is_some() {
         app.change_config(|c| match &before.choice {
             Some(choice) => c.engines.insert(id.into(), choice.clone()),
             None => c.engines.remove(id),
         })?;
     }
-    if !before.active {
-        if active && set.is_some() {
+    match &before.active {
+        Some(was) => {
+            if set.is_some() || (idle::asleep(app) && !before.asleep) {
+                engines::launch(app, was).map_err(|e| anyhow!(e.1))?;
+            }
+        }
+        None if set.is_some() => {
             engines::stop_now(app, id).map_err(|e| anyhow!(e.1))?;
+            app.change_config(|c| c.last = before.last.clone())?;
         }
-    } else if active {
-        if set.is_some() || (idle::asleep(app) && !before.asleep) {
-            engines::launch(app, id).map_err(|e| anyhow!(e.1))?;
-        }
-    } else {
-        return Ok(false);
+        None => {}
     }
     Ok(true)
 }
@@ -407,7 +507,23 @@ impl Run<'_> {
             title: title.into(),
             result,
             text: text.into(),
+            log: Vec::new(),
         });
+        self.keep();
+    }
+
+    /// The check that was added last failed: what `container` wrote since then may say why.
+    fn explain(&mut self, container: &str, since: u64) {
+        let log = cause(self.app, container, since);
+        if let Some(c) = self.report.checks.last_mut()
+            && c.result == Outcome::Problem
+        {
+            c.log = log;
+            self.keep();
+        }
+    }
+
+    fn keep(&self) {
         if let Err(e) = save(report_file(self.app), &self.report) {
             eprintln!("halosd: self-test: {e:#}");
         }
@@ -524,6 +640,7 @@ impl Run<'_> {
                 "The model that is chosen makes audio. Choose one that writes, then test again.",
             ),
             Some((e, "running" | "asleep")) => {
+                let since = now();
                 let woke = if state(app, e) == "asleep" {
                     self.step("Waking the model");
                     self.handle
@@ -535,13 +652,19 @@ impl Run<'_> {
                 self.step("Asking the model for a story");
                 let (answer, most) = watched(app, || woke.and_then(|()| ask(app, WRITE_TOKENS)));
                 load = most;
-                self.done("Chat", answer);
+                if !self.done("Chat", answer) {
+                    self.explain(unit::NAME, since);
+                }
             }
-            Some((e, "failed")) => self.add(
-                "Chat",
-                Outcome::Problem,
-                format!("{} isn't running. Engines, then Log, says why.", e.name),
-            ),
+            Some((e, "failed")) => {
+                self.add(
+                    "Chat",
+                    Outcome::Problem,
+                    format!("{} isn't running. Engines, then Log, says why.", e.name),
+                );
+                // What it wrote may be from before the test.
+                self.explain(unit::NAME, now().saturating_sub(24 * 3600));
+            }
             Some((_, "starting" | "installing")) => self.skip(
                 "Chat",
                 "The model is still starting. Test again when it is ready.",
@@ -625,8 +748,11 @@ impl Run<'_> {
         if in_use(app) {
             return self.skip(title, "Somebody was using the model, so it stayed awake.");
         }
+        let since = now();
         let done = self.nap(e);
-        self.done(title, done);
+        if !self.done(title, done) {
+            self.explain(unit::NAME, since);
+        }
     }
 
     fn nap(&mut self, e: &Engine) -> Result<String> {
@@ -673,8 +799,11 @@ impl Run<'_> {
         // The sound maker runs beside the chat model, so nothing has to make way.
         if let Some(m) = crate::audio::to_try(app) {
             self.step("Making a sound");
+            let since = now();
             let done = self.beside(&m);
-            self.done(title, done);
+            if !self.done(title, done) {
+                self.explain(audio::CONTAINER, since);
+            }
             return;
         }
         let Some(e) = e else {
@@ -689,8 +818,11 @@ impl Run<'_> {
         let running = state(app, e) == "running";
         if running && let Some(m) = chosen(app, e).filter(|m| m.makes_audio()) {
             self.step("Making a sound");
+            let since = now();
             let done = make_sound(app, m);
-            self.done(title, done);
+            if !self.done(title, done) {
+                self.explain(unit::NAME, since);
+            }
             return;
         }
         let Some(m) = sound_model(app, e) else {
@@ -711,8 +843,11 @@ impl Run<'_> {
         if !engines::has_image(app, e) {
             return self.skip(title, "The engine itself isn't downloaded yet.");
         }
+        let since = now();
         let done = self.swapped(e, m);
-        self.done(title, done);
+        if !self.done(title, done) {
+            self.explain(unit::NAME, since);
+        }
     }
 
     fn beside(&self, m: &Model) -> Result<String> {
@@ -732,23 +867,134 @@ impl Run<'_> {
     /// Runs the audio model in the place of the user's, for one sound.
     fn swapped(&mut self, e: &Engine, m: &Model) -> Result<String> {
         let app = self.app;
-        let before = before(app, e)?;
         let set = Choice {
             model: Some(m.id.clone()),
-            npu_models: before.choice.clone().unwrap_or_default().npu_models,
+            npu_models: before(app, e)?.choice.unwrap_or_default().npu_models,
             ..Default::default()
         };
+        self.swap(
+            e,
+            set,
+            &format!("Starting {}. Chat waits meanwhile", m.name),
+        )?;
+        self.step("Making a sound");
+        make_sound(app, m)
+    }
+
+    /// Starts `e` with `set` in the place of what runs, and waits for it. `restore` undoes it.
+    fn swap(&mut self, e: &Engine, set: Choice, step: &str) -> Result<()> {
+        let app = self.app;
         let note = Note {
-            before,
+            before: before(app, e)?,
             set: Some(set.clone()),
         };
         save(note_file(app), &note)?;
-        self.step(&format!("Starting {}. Chat waits meanwhile", m.name));
+        self.step(step);
         app.change_config(|c| c.engines.insert(e.id.clone(), set))?;
         engines::launch(app, &e.id).map_err(|e| anyhow!(e.1))?;
-        ready(app, e)?;
-        self.step("Making a sound");
-        make_sound(app, m)
+        ready(app, e)
+    }
+
+    /// Starts every other engine that has a model here and gets one answer from it. The one that
+    /// is in use was asked already, under Chat.
+    fn engines(&mut self, current: Option<&Engine>, wanted: bool) {
+        let app = self.app;
+        let asked = current.and_then(|e| {
+            let works = self
+                .report
+                .checks
+                .iter()
+                .find(|c| c.title == "Chat")?
+                .result;
+            (works == Outcome::Works).then(|| e.id.clone())
+        });
+        let all = app.engines();
+        for (at, e) in all.iter().enumerate() {
+            let title = format!("Engine: {} {}", e.name, e.version);
+            if asked.as_deref() == Some(e.id.as_str()) {
+                self.add(&title, Outcome::Works, "It is the one you use. See Chat.");
+                continue;
+            }
+            let Some(m) = small_model(app, e) else {
+                self.skip(&title, "Not tried: no model for it is downloaded.");
+                continue;
+            };
+            if !engines::has_image(app, e) {
+                self.skip(&title, "Not tried: the engine itself isn't downloaded yet.");
+                continue;
+            }
+            if !wanted {
+                self.skip(&title, "You left it out.");
+                continue;
+            }
+            if matches!(state(app, e), "starting" | "installing") || in_use(app) {
+                self.skip(&title, "Not tried: the model was in use.");
+                continue;
+            }
+            // Somebody may have changed things while the one before was tried.
+            if load::<Note>(note_file(app)).is_some() {
+                break;
+            }
+            let since = now();
+            let step = format!("Trying {} ({} of {})", e.name, at + 1, all.len());
+            let done = self.answer_from(e, m, &step);
+            if !self.done(&title, done) {
+                self.explain(unit::NAME, since);
+            }
+            // Before the next one, and before anything else that changes something.
+            self.restore();
+        }
+    }
+
+    fn answer_from(&mut self, e: &Engine, m: &Model, step: &str) -> Result<String> {
+        let app = self.app;
+        let mut set = Choice {
+            model: Some(m.id.clone()),
+            ..Default::default()
+        };
+        engines::fit(app, e, m, &mut set);
+        self.swap(e, set, step)
+            .with_context(|| format!("with {}", m.name))?;
+        let answer =
+            ask(app, 64).with_context(|| format!("it started with {}, but then", m.name))?;
+        Ok(format!("With {} and the usual settings: {answer}", m.name))
+    }
+
+    fn pictures(&mut self, wanted: bool) {
+        let title = "Pictures";
+        let app = self.app;
+        let Some(m) = images::to_try(app) else {
+            return self.skip(title, "Not tried: no model for pictures is downloaded.");
+        };
+        if !wanted {
+            return self.skip(title, "You left it out.");
+        }
+        if !engines::has_image(app, &halos::images::engine()) {
+            return self.skip(title, "Not tried: the picture maker isn't downloaded yet.");
+        }
+        self.step("Making a picture");
+        let held = images::holds_one(app);
+        let since = now();
+        let began = Instant::now();
+        let done = self
+            .handle
+            .block_on(images::sample(app, &m))
+            .map_err(|why| anyhow!(logs::scrub(app, &why, &[])))
+            .map(|()| {
+                let took = began.elapsed().as_secs();
+                format!("{} made a picture in {took} seconds.", m.name)
+            });
+        // Too little memory beside the chat model says nothing of the picture maker.
+        if let Err(e) = &done
+            && e.to_string().starts_with(images::NO_ROOM)
+        {
+            self.skip(title, &format!("Not tried. {e}"));
+        } else if !self.done(title, done) {
+            self.explain(halos::images::CONTAINER, since);
+        }
+        if !held {
+            images::release(app);
+        }
     }
 
     /// Puts the engine back and says whether that worked.
@@ -763,13 +1009,18 @@ impl Run<'_> {
             if !put_back(app, &note)? {
                 return Ok(None);
             }
-            if note.before.active {
-                let e = app.engine(&note.before.engine)?;
+            // One that had failed before is started again, and may fail again.
+            if let Some(id) = &note.before.active
+                && note.before.ran
+            {
+                let e = app.engine(id)?;
                 ready(app, &e)?;
             }
             anyhow::Ok(Some(()))
         })();
         match done {
+            // Once is enough, however many engines were tried.
+            Ok(Some(())) if self.report.checks.iter().any(|c| c.title == title) => {}
             Ok(Some(())) => self.add(
                 title,
                 Outcome::Works,
@@ -792,7 +1043,7 @@ impl Run<'_> {
     }
 }
 
-fn run(app: &Shared, handle: Handle, sleep: bool, sound: bool) {
+fn run(app: &Shared, handle: Handle, sleep: bool, sound: bool, others: bool) {
     let e = the_engine(app);
     let slept = idle::asleep(app);
     let mut r = Run {
@@ -824,7 +1075,10 @@ fn run(app: &Shared, handle: Handle, sleep: bool, sound: bool) {
         if load::<Note>(note_file(app)).is_some() {
             r.restore();
         }
+        r.engines(e.as_deref(), others);
         r.sound(e.as_deref(), sound);
+        r.restore();
+        r.pictures(others);
         r.drives();
         r.halos_itself();
     }));
@@ -843,6 +1097,8 @@ fn run(app: &Shared, handle: Handle, sleep: bool, sound: bool) {
     {
         idle::put_to_sleep(app, e, 0);
     }
+    // What the test did to the engine belongs at the end.
+    r.report.checks.sort_by_key(|c| c.title == "Back as before");
     r.report.finished = true;
     if let Err(e) = save(report_file(app), &r.report) {
         eprintln!("halosd: self-test: {e:#}");
@@ -857,6 +1113,14 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         let running = e
             .as_deref()
             .is_some_and(|e| matches!(state(&app, e), "running" | "asleep"));
+        let others: Vec<String> = app
+            .engines()
+            .iter()
+            .filter(|x| !(running && e.as_ref().is_some_and(|e| e.id == x.id)))
+            .filter(|x| small_model(&app, x).is_some() && engines::has_image(&app, x))
+            .map(|x| x.name.clone())
+            .collect();
+        let pictures = images::to_try(&app).is_some();
         // The sound check has to swap models, and there is one to swap in.
         let beside = crate::audio::to_try(&app).is_some();
         let swap = e.as_deref().filter(|_| !beside).and_then(|e| {
@@ -869,6 +1133,8 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             "step": *lock(&app.selftest.step),
             "report": load::<Report>(report_file(&app)),
             "can_sleep": running,
+            "other_engines": others,
+            "pictures": pictures,
             "swap_for_sound": swap,
         })))
     })
@@ -881,6 +1147,9 @@ pub struct Start {
     sleep: bool,
     /// Swap in a model that makes audio.
     sound: bool,
+    /// Start the other engines one after another, and make a picture.
+    #[serde(default)]
+    engines: bool,
 }
 
 pub async fn start(
@@ -905,7 +1174,7 @@ pub async fn start(
         }
         let _ = fs::remove_file(report_file(&app));
         std::thread::spawn(move || {
-            run(&app, handle, b.sleep, b.sound);
+            run(&app, handle, b.sleep, b.sound, b.engines);
             *lock(&app.selftest.step) = None;
         });
         Ok(Json(json!({})))
@@ -935,6 +1204,15 @@ mod tests {
         let some = of(["Default string", "Mini", ""]);
         assert_eq!(some.as_deref(), Some("Mini"));
         assert_eq!(of(["", "System Product Name", "Default string"]), None);
+    }
+
+    #[test]
+    fn the_lines_that_say_why_are_picked() {
+        let log = "starting\nloading weights\nerror: no device\n  at open()\nMemory in use\n";
+        assert_eq!(telling(log), ["error: no device", "Memory in use"]);
+        let many = "error 1\nerror 2\nerror 3\nerror 4\nerror 5\n";
+        assert_eq!(telling(many), ["error 2", "error 3", "error 4", "error 5"]);
+        assert!(telling("").is_empty());
     }
 
     #[test]
