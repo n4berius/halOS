@@ -81,6 +81,41 @@ pub struct Engine {
     /// makers' files can then be downloaded for it.
     #[serde(default)]
     pub gguf: Option<Gguf>,
+    /// Set for an engine that takes LoRA adapters.
+    #[serde(default)]
+    pub adapters: Option<Adapters>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AdapterFormat {
+    /// A folder as PEFT writes it, which most adapters on Hugging Face are.
+    Peft,
+    /// One GGUF file.
+    Gguf,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct Adapters {
+    pub format: AdapterFormat,
+    /// How many can be on for a model at once.
+    pub most: usize,
+    /// Only models whose file carries a name that begins like this take them. Empty: any model.
+    #[serde(default)]
+    pub checkpoint: String,
+    /// What an adapter has to say it was trained on. Empty: its tensors are compared instead.
+    #[serde(default)]
+    pub base: Vec<String>,
+    /// The flag that names the files, for an engine that takes them on its command line, and the
+    /// ones that go with it.
+    #[serde(default)]
+    pub flag: Option<String>,
+    #[serde(default)]
+    pub with: Vec<String>,
+    /// Variables the engine can't start with beside adapters, as NAME or NAME=value.
+    #[serde(default)]
+    pub not_with: Vec<String>,
 }
 
 /// The variables that take a GGUF model.

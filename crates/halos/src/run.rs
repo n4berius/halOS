@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
-use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, firmware, live, model, power, unit, vault};
+use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
+use crate::{adapters, config, firmware, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -115,6 +115,9 @@ pub fn start(id: &str) -> Result<()> {
         config::save(&conf)?;
     }
     let env = unit::variables(&e, m, &choice, &conf.api_key, system::memory_gib())?;
+    let all = adapters::load(Path::new(SECURE))?;
+    let on = adapters::on_for(&all, &e, m);
+    unit::check_adapters(&e, &env, &on)?;
 
     install(&e)?;
     stop_running()?;
@@ -133,7 +136,17 @@ pub fn start(id: &str) -> Result<()> {
     for dir in [RUN, &format!("{RUN}/engine")] {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o711))?;
     }
-    let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy())?;
+    if let Some(m) = m {
+        let models = Path::new(MODELS);
+        let folder = model::folder_in(models, &e, m);
+        adapters::place(models, &folder, &e, &on)?;
+        if folder.join("adapters").is_dir() {
+            run(Command::new("chown")
+                .args(["-R", "-h", &format!("{ENGINE_ID}:{ENGINE_ID}")])
+                .arg(folder.join("adapters")))?;
+        }
+    }
+    let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(
         &Path::new(QUADLETS).join(format!("{}.container", unit::NAME)),
         quadlet.as_bytes(),

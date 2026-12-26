@@ -15,7 +15,7 @@ use axum::http::StatusCode;
 use halos::config::Choice;
 use halos::engine::{Engine, Format, Kind, Model};
 use halos::system::{self, as_engine_user, random_hex, run};
-use halos::{model, run as engine_run, unit};
+use halos::{adapters, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -189,6 +189,23 @@ fn why(app: &App, e: &Engine) -> String {
 }
 
 /// What the engine answers to apps that ask for its models.
+/// What the engine says about itself.
+pub fn health_of(e: &Engine) -> Option<Value> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .proxy(None)
+        .build()
+        .into();
+    let text = agent
+        .get(format!("http://127.0.0.1:{}{}", e.port, e.health.path))
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 pub fn models_list(app: &App, e: &Engine) -> Option<Value> {
     let key = app.config().ok()?.api_key;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -521,10 +538,18 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
         );
     }
     let env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    let all = adapters::load(&app.env.secure)?;
+    let on = adapters::on_for(&all, e, m);
+    unit::check_adapters(e, &env, &on)?;
+    if let Some(m) = m {
+        let folder = model::folder_in(&app.env.models, e, m);
+        adapters::place(&app.env.models, &folder, e, &on)?;
+    }
     model::prepare_cache(&app.env.models, &e.id, unit::keeps_cache(e, &choice))?;
     let file = app.env.secure.join("engine.env");
     system::write_file(&file, unit::env_file(&env).as_bytes(), 0o600)?;
-    let args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
+    let mut args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
+    args.extend(unit::command(e, m, &env, &on)?);
     run(podman(app).args(args))?;
     let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
     while std::time::Instant::now() < end {
@@ -584,7 +609,6 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
     }
     a.extend(env.split('\n').map(String::from));
     a.push(e.image.clone());
-    a.extend(e.command.clone());
     a
 }
 

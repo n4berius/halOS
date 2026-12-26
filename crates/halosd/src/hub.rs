@@ -378,6 +378,33 @@ impl Hub {
         Ok(hits)
     }
 
+    /// The adapters made on a model, the most downloaded first.
+    pub fn adapters_of(&self, base: &str, gguf: bool, q: &str) -> Result<Vec<Value>> {
+        let mut url = format!(
+            "{}/api/models?filter={}&sort=downloads&direction=-1&limit=50",
+            self.base,
+            enc(&format!("base_model:adapter:{base}"))
+        );
+        if gguf {
+            url += "&filter=gguf";
+        }
+        if !q.is_empty() {
+            url += &format!("&search={}", enc(q));
+        }
+        let (found, _) = self.json(&url, "that page")?;
+        let hits = found.as_array().into_iter().flatten().filter_map(|m| {
+            let repo = m["id"].as_str()?;
+            Some(json!({
+                "repo": repo,
+                "downloads": m["downloads"].as_u64().unwrap_or(0),
+                "updated": m["lastModified"].as_str().unwrap_or_default(),
+                "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
+                "gated": m["gated"] != false && !m["gated"].is_null(),
+            }))
+        });
+        Ok(hits.collect())
+    }
+
     /// What of this repository an engine can run.
     pub fn variants(&self, e: &Engine, t: &Tree) -> Result<Vec<Variant>> {
         if e.gguf.is_some() {

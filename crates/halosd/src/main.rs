@@ -1,6 +1,7 @@
 //! The service behind the halOS web UI: its pages, their API, and the model API for apps.
 
 mod accept;
+mod adapters;
 mod app;
 mod asks;
 mod audio;
@@ -223,6 +224,17 @@ fn routes(app: Shared) -> Router {
         .route("/self-test", get(selftest::get).post(selftest::start))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
+        .route("/adapters", get(adapters::get).post(adapters::add))
+        .route("/adapters/search", get(adapters::search))
+        .route("/adapters/repo", get(adapters::repo))
+        .route(
+            "/adapters/{id}",
+            put(adapters::set).delete(adapters::remove),
+        )
+        .route(
+            "/shares/{id}/adapters",
+            get(adapters::on_a_share).post(adapters::copy),
+        )
         .route("/models", get(models::get))
         .route("/models/accept", post(accept::accept))
         .route("/models/terms", get(models::terms))
