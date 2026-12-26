@@ -160,6 +160,7 @@ if [ "$stage" = restarted ]; then
   ok "after a restart the kept bond is there, and the change nobody kept is gone" "web /api/network | jq -e '.changing == false and (.bonds[0] | .connected and .mode == \"speed\" and (.ports | length == 2))'"
   ok "the display's menu resets the network" "printf '1\\nr\\n\\n' | halos menu | grep 'network is reset' && sleep 15 && web /api/network | jq -e '.bonds == [] and all(.ports[]; .connected and .automatic)'"
 fi
+ok "accounts can be looked up before services start" "[ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -gt 0 ] && [ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -le \"\$(systemctl show -P ActiveEnterTimestampMonotonic sysinit.target)\" ]"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
 if [ "$failed" = 1 ]; then

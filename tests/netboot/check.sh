@@ -267,6 +267,10 @@ done
 ok "the engine is running with the user's setting" "curl -sf http://127.0.0.1:8080/ | grep -x 'Name: two'" ;;
 esac
 ok "the web UI answers" "curl -sf http://127.0.0.1/ | grep -i '<html'"
+# Versions before 0.1.7 don't have this. The tests of an update and of the public files start such ones too.
+if [ -e /usr/lib/systemd/system/authselect-apply-changes.service.d/50-halos.conf ]; then
+  ok "accounts can be looked up before services start" "[ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -gt 0 ] && [ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -le \"\$(systemctl show -P ActiveEnterTimestampMonotonic sysinit.target)\" ]"
+fi
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 if [ "$failed" = 1 ]; then
   echo "--- users"
