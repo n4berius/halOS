@@ -153,6 +153,27 @@ pub fn beside(file: &std::path::Path) -> std::path::PathBuf {
     name.into()
 }
 
+/// What is at an address of the feed. Its host answers now and then that it is busy, or the line
+/// drops. That passes in a moment, and is no reason to say that nothing could be looked up, so
+/// halOS asks up to three times. A file that isn't there is an answer, and isn't asked for again.
+fn read(agent: &ureq::Agent, url: &str) -> Result<String, ureq::Error> {
+    let once = || {
+        agent
+            .get(url)
+            .call()
+            .and_then(|mut r| r.body_mut().read_to_string())
+    };
+    let mut got = once();
+    for wait in [1, 3] {
+        match got {
+            Ok(_) | Err(ureq::Error::StatusCode(..500)) => break,
+            Err(_) => std::thread::sleep(std::time::Duration::from_secs(wait)),
+        }
+        got = once();
+    }
+    got
+}
+
 /// Asks for newer versions of everything. One at a time: the page's button and the look that
 /// halOS takes by itself would otherwise ask bootc at the same moment.
 pub fn look(app: &Shared) -> Result<()> {
@@ -162,12 +183,7 @@ pub fn look(app: &Shared) -> Result<()> {
     let agent = halos::model::agent();
     let mut failed = None;
     let keys = keys();
-    let read = |url: String| {
-        agent
-            .get(url)
-            .call()
-            .and_then(|mut r| r.body_mut().read_to_string())
-    };
+    let read = |url: String| read(&agent, &url);
     for e in app.engines() {
         // Which older ones can be chosen. Without the list, that is none.
         if let Ok(list) = read(format!("{feed}/versions/{}.list", e.id)) {
@@ -178,15 +194,13 @@ pub fn look(app: &Shared) -> Result<()> {
         match text {
             Ok(t) => {
                 let new = Engine::parse(&t).ok();
-                let mut found = lock(&app.updates.found);
-                found.remove(&e.id);
-                drop(found);
                 // The file can be there before its approval, so this is no error for the user.
                 let checked = || -> Result<String> {
                     let a = read(format!("{address}.sig"))?;
                     approved(&keys, &t, &a).map(|()| a)
                 };
                 if !new.is_some_and(|n| n.id == e.id && newer(&n.version, &e.version)) {
+                    lock(&app.updates.found).remove(&e.id);
                     if let Some(file) = lacks_approval(app, &e.id, &t)
                         && let Ok(a) = checked()
                         && let Err(err) = write_file(&beside(&file), a.as_bytes(), 0o644)
@@ -203,7 +217,12 @@ pub fn look(app: &Shared) -> Result<()> {
                         };
                         lock(&app.updates.found).insert(e.id.clone(), offer);
                     }
-                    Err(err) => eprintln!("halosd: a newer {} isn't offered: {err:#}", e.id),
+                    // What an earlier look found stays until here, so that an install that
+                    // somebody starts during this look still finds it.
+                    Err(err) => {
+                        lock(&app.updates.found).remove(&e.id);
+                        eprintln!("halosd: a newer {} isn't offered: {err:#}", e.id);
+                    }
                 }
             }
             // An engine the user added has no newer file there.
@@ -254,11 +273,7 @@ fn fetch_version(id: &str, version: &str) -> Result<Offer> {
     let address = format!("{feed}/versions/{id}/{version}.json");
     let agent = halos::model::agent();
     let read = |url: &str| {
-        agent
-            .get(url)
-            .call()
-            .and_then(|mut r| r.body_mut().read_to_string())
-            .context("halOS couldn't get that version. Check the internet connection")
+        read(&agent, url).context("halOS couldn't get that version. Check the internet connection")
     };
     let text = read(&address)?;
     let approval = read(&format!("{address}.sig"))?;
