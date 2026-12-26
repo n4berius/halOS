@@ -704,6 +704,24 @@ pub fn put_to_sleep(app: &App, agree: impl FnOnce() -> bool) {
     app.engine.round.fetch_add(1, Ordering::SeqCst);
 }
 
+/// For the sign-in page: whether a model is ready, loading, asleep or off, and its name.
+pub fn at_a_glance(app: &App) -> (&'static str, Option<String>) {
+    let now = app.config().ok().and_then(|c| {
+        let e = app.engine(c.current()?).ok()?;
+        Some(summary(app, &e))
+    });
+    let state = match now.as_ref().map(|s| s.state) {
+        Some("running") => "ready",
+        Some("starting") => "loading",
+        Some("asleep") => "asleep",
+        _ => "off",
+    };
+    let name = now
+        .filter(|_| state != "off")
+        .and_then(|s| s.model?.get("name")?.as_str().map(str::to_owned));
+    (state, name)
+}
+
 pub fn summary(app: &App, e: &Engine) -> Summary {
     let conf = app.config().unwrap_or_default();
     let choice = conf.engines.get(&e.id);

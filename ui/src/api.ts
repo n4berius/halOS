@@ -21,6 +21,17 @@ export interface Session {
   works_for: string | null // this machine is a worker of that one
   machines: boolean // adding machines is turned on
 }
+// The machine at work, for the sign-in page. No sign-in needed.
+// GET /api/glance -> Glance     GET, PUT /api/glance/show {show} (admin)
+export type Glance = { shown: false } | {
+  shown: true
+  state: 'ready' | 'loading' | 'asleep' | 'off'
+  model: string | null
+  tps: number | null // null: the engine doesn't say
+  running: number | null
+  waiting: number | null
+}
+export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 // Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
 // GET /api/pool -> Pool     PUT /api/pool {on} -> Pool
 // POST /api/pool/join -> Pool (with a code)     DELETE /api/pool/join -> Pool

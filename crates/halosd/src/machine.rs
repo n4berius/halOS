@@ -34,10 +34,10 @@ pub struct Metrics {
     disk_read: Option<f64>,
     net_rx: Option<f64>,
     net_tx: Option<f64>,
-    decode_tps: Option<f64>,
+    pub(crate) decode_tps: Option<f64>,
     prefill_tps: Option<f64>,
-    requests: Option<f64>,
-    queued: Option<f64>,
+    pub(crate) requests: Option<f64>,
+    pub(crate) queued: Option<f64>,
     pool_used: Option<f64>,
     cache_hit: Option<f64>,
     // Kept rows are read by place: new readings go at the end.
@@ -414,7 +414,7 @@ impl Machine {
         s.longest = s.longest.max(tokens);
     }
 
-    fn now(&self) -> Option<Metrics> {
+    pub(crate) fn now(&self) -> Option<Metrics> {
         lock(&self.history).seconds.back().map(|p| p.0.clone())
     }
 }

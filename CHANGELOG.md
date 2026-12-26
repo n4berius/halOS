@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.9
+
+- A new sign-in page. The form is at the left. Beside it are the machine's name, the running model, and a core of light that looks different for every model and moves while it answers, with tokens per second and the requests in progress and waiting.
+- Only visitors on your own network see more than the machine's name. System, Sign-in changes that.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
