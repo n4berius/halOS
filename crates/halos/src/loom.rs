@@ -21,6 +21,15 @@ pub struct Preset {
     /// What it loads: its service, its version of the weights and its set of programs. Presets
     /// that agree here run from the same files.
     pub loads: [String; 3],
+    /// Whether the folder has the weights it names.
+    pub there: bool,
+}
+
+/// The card is the package maker's, and the name goes into the engine's file of variables, one to
+/// a line.
+fn plain(name: &str) -> bool {
+    let fits = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
+    !name.is_empty() && name.len() <= 64 && name.chars().all(fits)
 }
 
 /// The presets of the package in this folder. None: its card can't be read.
@@ -30,14 +39,26 @@ pub fn presets(folder: &Path) -> Option<Vec<Preset>> {
     Some(
         all.into_iter()
             .flatten()
+            .filter(|(name, _)| plain(name))
             .map(|(name, p)| {
                 let run = &p["execution"];
+                let [service, variant] =
+                    ["service", "variant"].map(|k| p[k].as_str().unwrap_or_default());
+                let weights = card["variants"][variant]["services"][service]["parameters"]
+                    .as_object()
+                    .map(|groups| groups.values());
+                let there = weights.is_some_and(|groups| {
+                    let mut files =
+                        groups.flat_map(|g| g["files"].as_array().into_iter().flatten());
+                    files.all(|f| f["path"].as_str().is_some_and(|p| folder.join(p).is_file()))
+                });
                 Preset {
                     name: name.clone(),
                     context: run["context_capacity"].as_u64(),
                     requests: run["max_sessions"].as_u64().or(run["rows"].as_u64()),
                     loads: ["service", "variant", "programs"]
                         .map(|k| p[k].as_str().unwrap_or_default().to_owned()),
+                    there,
                 }
             })
             .collect(),
@@ -134,6 +155,7 @@ mod tests {
                 context: None,
                 requests: None,
                 loads: Default::default(),
+                there: false,
             })
             .collect()
     }
@@ -187,6 +209,25 @@ mod tests {
         // What the engine file starts it with gives way to what was chosen.
         let start = [("HALOGEN_LOOM_PRESET", "chat")];
         assert_eq!(named(&chosen, &start).as_deref(), Some("chat-16gb"));
+        // Another version of the weights is offered once it is in the folder, and a name that would
+        // add a line to the engine's variables never is.
+        let card = r#"{"presets":{"chat":{"service":"c","variant":"a"},"big":{"service":"c","variant":"b"},"x\nHALOGEN_API_KEY=":{}},
+            "variants":{"a":{"services":{"c":{"parameters":{}}}},"b":{"services":{"c":{"parameters":{"model":{"files":[{"path":"w"}]}}}}}}}"#;
+        fs::write(folder.join("model.json"), card).unwrap();
+        let there = |name: &str| {
+            presets(&folder)
+                .unwrap()
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.there)
+        };
+        assert_eq!(
+            (there("big"), presets(&folder).unwrap().len()),
+            (Some(false), 2)
+        );
+        fs::write(folder.join("w"), "").unwrap();
+        assert_eq!(there("big"), Some(true));
+        fs::remove_file(folder.join("w")).unwrap();
         fs::write(folder.join("model.json"), "{}").unwrap();
         assert_eq!(named(&plain, &start), None);
         fs::remove_file(folder.join("model.json")).unwrap();

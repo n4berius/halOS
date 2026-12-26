@@ -1190,7 +1190,7 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
 }
 
 /// The preset of a Loom package is a choice between the ones its card holds, said in plain words.
-/// Only those that run from the same files as the recommended one: a download may have no others.
+/// Only those whose files are here: a download from the catalog has the recommended one's alone.
 /// The entries are short, to fit a phone, and the line above them says what the recommended one does.
 fn offer_presets(setting: &mut Value, presets: &[loom::Preset], usual: Option<&str>) {
     let Some(pick) = loom::pick(presets, &[usual]) else {
@@ -1202,7 +1202,7 @@ fn offer_presets(setting: &mut Value, presets: &[loom::Preset], usual: Option<&s
     let tokens = |n: u64| format!("{} tokens", with_commas(&n.to_string()));
     let choices: Vec<Value> = presets
         .iter()
-        .filter(|p| p.loads == main.loads)
+        .filter(|p| p.loads == main.loads || p.there)
         .map(|p| {
             let label = match p.context {
                 _ if p.name == pick => format!("{} (recommended)", p.name),
