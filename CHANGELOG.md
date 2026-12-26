@@ -2,6 +2,7 @@
 
 ## 0.1.7
 
+- Tessera keeps the code it builds for your GPU, so it builds it on the first start only instead of on every start. The page says so while the first start runs. Update Tessera on the Engines page to get this.
 - A model that fails to start no longer blocks the next one. Before, switching back could be refused for up to 15 minutes.
 - When a start fails, the page offers to go back to the model that last worked. When llama.cpp can't run a kind of model, it says so in plain words.
 - After a restart of the machine, if the chosen model doesn't load, the one that last worked starts instead.
