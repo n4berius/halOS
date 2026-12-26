@@ -3,6 +3,7 @@
 mod accept;
 mod adapters;
 mod app;
+mod artifacts;
 mod asks;
 mod audio;
 mod audio_time;
@@ -146,6 +147,14 @@ fn routes(app: Shared) -> Router {
                 .delete(chats::remove)
                 .layer(DefaultBodyLimit::max(chats::LARGEST)),
         )
+        .route(
+            "/artifacts",
+            get(artifacts::list)
+                .post(artifacts::add_document)
+                .layer(DefaultBodyLimit::max(4 << 20)),
+        )
+        .route("/artifacts/{id}", delete(artifacts::remove))
+        .route("/artifacts/{id}/file", get(artifacts::file))
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))

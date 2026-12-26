@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
@@ -45,7 +45,8 @@ function faults() {
   const out = []
   const wide = document.documentElement.scrollWidth - innerWidth
   if (wide > 1) out.push(`the page is ${wide} px wider than the phone`)
-  const root = document.querySelector('dialog[open]') ?? document.body
+  // An artifact that is open lies over the whole page.
+  const root = document.querySelector('dialog[open]') ?? document.querySelector('.viewer') ?? document.body
   const say = (el) => {
     const t = (el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')
     return `<${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? ' class="' + el.className + '"' : ''}> “${t.slice(0, 60)}”`
@@ -235,6 +236,7 @@ async function main() {
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/pool', { on: true })
+    await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.
     await visit(page, base, 'chat')
     await page.getByLabel('Your message').fill('What is in huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2?')
@@ -242,6 +244,15 @@ async function main() {
     await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await page.locator('.use summary').click()
     await atEveryWidth('a chat with an answer', (where) => look(page, where))
+    // Files that wait to be sent, with long names, and then sent.
+    const name = 'Quarterly_report_of_the_whole_group_final_version_2_reviewed_and_signed.txt'
+    await page.getByLabel('Files to attach').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Two lemons') })
+    await page.getByRole('button', { name: 'Remove ' + name }).waitFor()
+    await atEveryWidth('a chat with a file that waits', (where) => look(page, where))
+    await page.getByLabel('Your message').fill('What is on the list?')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.locator('.msg.bot').nth(1).getByText(/tokens per second/).waitFor({ timeout: 60000 })
+    await atEveryWidth('a chat with a file that was sent', (where) => look(page, where))
 
     const seen = []
     for (const to of PAGES) {
@@ -252,6 +263,12 @@ async function main() {
       await atEveryWidth(to + ' opened', (where) => look(page, where))
       if (!to.startsWith('help')) await dialogs(page, base, to, to, seen, atEveryWidth)
     }
+
+    console.log('An artifact that is open')
+    await visit(page, base, 'chat/artifacts')
+    await page.locator('.tile').first().click()
+    await page.locator('.viewer .md, .viewer .shown p').first().waitFor()
+    await atEveryWidth('chat/artifacts, one open', (where) => look(page, where))
 
     console.log('A search for models, the menu and what the buttons at the top open')
     await visit(page, base, 'models/get')

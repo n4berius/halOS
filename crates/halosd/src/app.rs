@@ -167,6 +167,7 @@ pub struct App {
     /// Held while a drive is added.
     pub drives: Mutex<()>,
     pub chats: chats::Chats,
+    pub artifacts: crate::artifacts::Artifacts,
     pub autosave: autosave::Autosave,
     pub idle: idle::Idle,
     pub line: crate::line::Line,
@@ -211,6 +212,7 @@ impl App {
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            artifacts: Default::default(),
             line: Default::default(),
             autosave: Default::default(),
             idle: Default::default(),

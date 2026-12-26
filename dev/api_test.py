@@ -179,7 +179,8 @@ ROUTES = {
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images
+    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
+    GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file
     """,
     "admin": """
     DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -1084,6 +1085,34 @@ class Test:
         for bad in ({"prompt": "<sd_cpp_extra_args>{}</sd_cpp_extra_args>"}, {"size": "9000x9000"}, {"n": 9}):
             check(a.raw("POST", "/v1/images/generations", {**ask, **bad}).status == 400, f"refused: {bad}")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        step("Artifacts: what was made on the page is kept, each person's own, and admins get everybody's")
+        mine = lambda c, q="": c.api("GET", "/artifacts" + q)["items"]
+        count = len(mine(a))
+        check(count >= 4 and {"picture", "sound"} <= {x["kind"] for x in mine(a)}, f"kept: {mine(a)}")
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "painter", "kind": "user"})["secret"]}
+        r = Client(self.base).raw("POST", "/v1/images/generations", {**ask, "model": turbo}, bearer)
+        check(r.status == 200 and len(mine(a)) == count, f"an app's picture isn't kept: {r.status}")
+        a.api("POST", "/users", {"name": "robin", "password": "robins long password", "role": "user"})
+        robin = Client(self.base)
+        robin.api("POST", "/login", {"name": "robin", "password": "robins long password"})
+        check(mine(robin) == [], f"somebody else's: {mine(robin)}")
+        robin.api("GET", "/artifacts?all=true", expect=403)
+        theirs = mine(a)[0]["id"]
+        check(robin.raw("GET", f"/api/artifacts/{theirs}/file").status == 404, "somebody else's file")
+        robin.api("DELETE", f"/artifacts/{theirs}", expect=404)
+        check(Client(self.base).raw("GET", f"/api/artifacts/{theirs}/file").status == 401, "nobody signed in")
+        check(Client(self.base).raw("GET", f"/api/artifacts/{theirs}/file", headers=bearer).status == 401, "a key is no sign-in")
+        note = robin.api("POST", "/artifacts", {"text": "# A plan\nwater the plants"})
+        check(note["title"] == "A plan" and note["owner"] == "robin", f"a document: {note}")
+        check(robin.raw("GET", f"/api/artifacts/{note['id']}/file").read().endswith(b"water the plants"), "their own file")
+        r = robin.raw("GET", f"/api/artifacts/{note['id']}/file", headers={"Range": "bytes=2-5"})
+        check(r.status == 206 and r.read() == b"A pl", f"a part of a file: {r.status}")
+        check(a.raw("GET", f"/api/artifacts/{note['id']}/file").status == 200, "an admin gets everybody's")
+        check(len(mine(a, "?all=true")) == count + 1 and len(mine(a)) == count, "everybody's, for an admin")
+        a.api("DELETE", f"/artifacts/{theirs}")
+        check(len(mine(a)) == count - 1, "deleted")
+        a.api("DELETE", "/users/robin")
+        check(len(mine(a, "?all=true")) == count - 1, "a removed user leaves nothing behind")
         for m in (klein, turbo):
             a.api("DELETE", f"/images/{m}")
         check(all(m["state"] == "available" for m in drawn().values()), f"deleted: {drawn()}")
