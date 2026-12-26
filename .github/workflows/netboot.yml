@@ -65,8 +65,9 @@ jobs:
           ref: ${{ steps.release.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack netboot/usb tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
+      # Behind the next steps: there is room for them without it.
       - name: Free disk space
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+        run: sudo sh -c 'nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc > /dev/null 2>&1 &'
       - name: Install the test tools
         timeout-minutes: 10
         env:

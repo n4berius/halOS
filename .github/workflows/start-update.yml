@@ -1,0 +1,42 @@
+name: Start Update
+# Starts the Update test after an Image run on main or a release branch, if that run has something
+# newer than the last release. Right after a release it often hasn't: nothing could tell the two apart,
+# and a test that did nothing must not look like one that passed. It runs nothing of the repository.
+on:
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [main, "claude/release-*"]
+
+permissions: {}
+
+jobs:
+  start:
+    # After an Image run of this repository's own branches only. A run for a pull request from a fork
+    # can have a branch named main too.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      !startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the Update workflow
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - run: |
+          version="$(gh api "repos/$GH_REPO/contents/Cargo.toml?ref=$COMMIT" -H 'Accept: application/vnd.github.raw' \
+            | sed -n 's/^version = "\(.*\)"/\1/p')"
+          last="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          if [ "v$version" = "$last" ]; then
+            echo "::notice::No Update test: $version is released already, so there is nothing newer to try."
+          else
+            gh api -X POST "repos/$GH_REPO/actions/workflows/update.yml/dispatches" \
+              -f ref=main -f "inputs[run]=$RUN" -f "inputs[commit]=$COMMIT"
+            echo "Started the Update test for $version, the build of run $RUN." >> "$GITHUB_STEP_SUMMARY"
+          fi
