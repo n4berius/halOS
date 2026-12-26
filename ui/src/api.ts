@@ -165,6 +165,7 @@ export interface EngineSummary {
   model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: { by?: string; at: number } | null; makes: Makes | null } | null // by is for admins
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
+  images_off: boolean // it doesn't, and the engine has a setting that turns reading them on
   context: number | null // the most tokens one conversation can hold; null while nothing runs
   since: number | null // running or asleep
   load_seconds: number | null // how long this model's last start took

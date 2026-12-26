@@ -363,8 +363,32 @@ async function main() {
       await button(page, 'New chat').click()
     })
 
+    // Makes real files in the browser: a PDF with text, one that is only a picture, and a short video.
+    const madePdf = async (html) => {
+      const other = await page.context().browser().newPage()
+      await other.setContent(html)
+      const buffer = await other.pdf()
+      await other.close()
+      return buffer
+    }
+    const attach = (name, mimeType, buffer) => page.getByLabel('Files to attach').setInputFiles({ name, mimeType, buffer })
+    /** What the page sends to the engine with the next message. */
+    const sends = async (text) => {
+      const request = page.waitForRequest((r) => r.url().endsWith('/v1/chat/completions'))
+      await chat(text)
+      return (await request).postDataJSON().messages.filter((m) => m.role === 'user').at(-1).content
+    }
+
+    await step('Attach a PDF with text, which needs no model that reads pictures', async () => {
+      await attach('report.pdf', 'application/pdf', await madePdf('<p>The secret word is pelican, on page one.</p><p style="break-before: page">The second page speaks of herons.</p>'))
+      await visible(button(page, 'Remove report.pdf'))
+      await visible(page.getByText('2 pages', { exact: true }))
+      const sent = await sends('What is the secret word?')
+      check(typeof sent === 'string' && /Page 1 of "report.pdf"[\s\S]*pelican[\s\S]*Page 2[\s\S]*herons[\s\S]*secret word\?$/.test(sent), 'The text of the PDF was not sent: ' + JSON.stringify(sent))
+    })
+
     await step('Send a picture', async () => {
-      await button(page, 'Picture').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(dialog(page).getByText(/more memory/))
       await at.dialogOk(page, 'Open the settings').click()
       const row = at.setting(page, 'HALOGEN_VISION_TOWER')
@@ -373,10 +397,67 @@ async function main() {
       await visible(at.engineState(page, /^(Installing|Starting)$/))
       await visible(at.engineState(page, 'Running'), 90)
       await at.nav(page, 'Chat').click()
-      await page.getByLabel('Pictures').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await button(page, 'New chat').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(button(page, 'Remove picture 1'))
       await chat('What is this?')
       await visible(page.getByRole('img', { name: 'Picture 1' }))
+    })
+
+    await step('Attach a scanned page, a video and a text file', async () => {
+      await button(page, 'New chat').click()
+      const picture = (await page.screenshot()).toString('base64')
+      await attach('scan.pdf', 'application/pdf', await madePdf(`<img style="width: 100%" src="data:image/png;base64,${picture}">`))
+      await visible(page.getByText('1 page, read as a picture'))
+      let sent = await sends('What does the scan say?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 1, 'The scan was not sent as a picture')
+
+      await button(page, 'New chat').click()
+      const video = await page.evaluate(async () => {
+        const c = document.createElement('canvas')
+        c.width = 320; c.height = 240
+        const g = c.getContext('2d'), recorder = new MediaRecorder(c.captureStream(20), { mimeType: 'video/webm' }), bits = []
+        recorder.ondataavailable = (e) => bits.push(e.data)
+        const done = new Promise((r) => { recorder.onstop = r })
+        recorder.start()
+        const began = performance.now()
+        while (performance.now() - began < 3000) {
+          g.fillStyle = performance.now() - began < 1500 ? '#c00' : '#00c'
+          g.fillRect(0, 0, 320, 240)
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        recorder.stop()
+        await done
+        const all = new Uint8Array(await new Blob(bits).arrayBuffer())
+        let s = ''
+        for (const b of all) s += String.fromCharCode(b)
+        return btoa(s)
+      })
+      await attach('clip.webm', 'video/webm', Buffer.from(video, 'base64'))
+      await visible(page.getByText(/^0:0[23] long, seen as 4 still pictures, without sound$/))
+      sent = await sends('What happens?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 4 && /still pictures/.test(sent[0].text), 'The video was not sent as still pictures')
+      // The first is red, the last is blue: the pictures are from the moments they say.
+      const colour = (url) => page.evaluate(async (u) => {
+        const img = new Image()
+        img.src = u
+        await img.decode()
+        const c = document.createElement('canvas'), g = c.getContext('2d')
+        g.drawImage(img, 0, 0, 1, 1)
+        return [...g.getImageData(0, 0, 1, 1).data]
+      }, url)
+      const frames = sent.filter((p) => p.type === 'image_url').map((p) => p.image_url.url)
+      const [first, last] = [await colour(frames[0]), await colour(frames[3])]
+      check(first[0] > 150 && first[2] < 80 && last[2] > 150 && last[0] < 80, `Wrong moments of the video: ${first} and ${last}`)
+
+      await button(page, 'New chat').click()
+      await attach('notes.md', '', Buffer.from('# Shopping\n\nTwo lemons'))
+      await visible(page.getByText('Text file', { exact: true }))
+      check(/Two lemons/.test(await sends('What is on the list?')), 'The text file was not sent')
+      await attach('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('PK'))
+      await visible(page.getByText(/It takes pictures, PDFs, videos and text files/))
+      await page.getByRole('alert').getByRole('button', { name: 'Close' }).click()
+      await button(page, 'New chat').click()
     })
 
     let value

@@ -1,5 +1,12 @@
 # What's new
 
+## 0.1.7
+
+- Attach a PDF to a chat and ask about it. halOS takes its text out in your browser, so any model can read it. Scanned pages are sent as pictures to a model that reads pictures.
+- Attach a video to a chat. A model that reads pictures gets up to 24 still pictures from it, without the sound.
+- Text files can be attached too. The Picture button in Chat is now Attach.
+- When the running model can't read what you attach, Chat says so and names installed models that can.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
