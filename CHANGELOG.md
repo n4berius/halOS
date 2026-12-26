@@ -2,13 +2,12 @@
 
 ## 0.1.7
 
-- Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
-- Speech, under Chat: have text read aloud, or a recording written down, beside your chat model. It uses audio.cpp with Supertonic 3, Parakeet TDT or Qwen3-ASR, and apps can ask through OpenAI's audio addresses (/v1/audio/speech and /v1/audio/transcriptions). Not yet tried on real hardware.
 - Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
 - Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
 - Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
 - Choose a model on an engine's page opens the list for that engine.
 - Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
+- Speech, under Chat: have text read aloud, or a recording written down, beside your chat model. It uses audio.cpp with Supertonic 3, Parakeet TDT or Qwen3-ASR, and apps can ask through OpenAI's audio addresses (/v1/audio/speech and /v1/audio/transcriptions). Not yet tried on real hardware.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 - Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
