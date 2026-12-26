@@ -8,6 +8,7 @@
 - Choose a model on an engine's page opens the list for that engine.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 - Download models from Pirate Face or OpenFace as well as Hugging Face, chosen at the bottom of Get models. They hand out torrents. halOS takes only open-licence models that are still public, keeps a file only if it is exactly the expected one, and stops sharing once it is here. Not yet tried with other torrent users.
 - For those two sites you can add your VPN provider's WireGuard file. Only these downloads use the VPN, and they stop if it drops. Not yet tried with a real VPN.
 
