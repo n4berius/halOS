@@ -1,0 +1,5 @@
+; ROCm maps /dev/kfd to create its GPU queues. Fedora lets containers open, read and write it, but
+; not map it, so an engine stops with "Memory critical error ... Memory in use" or
+; "PERMISSION_DENIED; user_queue_create". An engine with host_ipc runs without an SELinux label and
+; so doesn't need this.
+(allow container_domain hsa_device_t (chr_file (map)))
