@@ -9,20 +9,27 @@ use tokio::net::TcpListener;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Visitor {
-    /// In the local network, or this machine itself. Behind a proxy it is the proxy that counts.
+    /// In the local network, or this machine itself. Behind a listed proxy this and `from` are about
+    /// its visitor, see proxy.rs. Behind any other that says so, nobody is near.
     pub near: bool,
     /// Its address. One home shares the first half of an IPv6 address, so that half stands for it.
     pub from: IpAddr,
+    /// The whole address, as it is.
+    pub address: IpAddr,
     /// The address of this machine that was asked.
     pub at: Option<IpAddr>,
 }
 
 impl Visitor {
     pub fn new(from: SocketAddr, to: io::Result<SocketAddr>) -> Visitor {
-        let at = to.ok().map(|a| a.ip());
+        Visitor::of(from.ip(), to.ok().map(|a| a.ip()))
+    }
+
+    pub fn of(from: IpAddr, at: Option<IpAddr>) -> Visitor {
         Visitor {
-            near: is_near(from.ip(), at),
-            from: network(from.ip()),
+            near: is_near(from, at),
+            from: network(from),
+            address: from.to_canonical(),
             at,
         }
     }

@@ -116,6 +116,9 @@ jobs:
       - name: A lead and its worker
         timeout-minutes: 10
         run: python3 dev/pool_test.py
+      - name: Behind a reverse proxy
+        timeout-minutes: 10
+        run: python3 dev/proxy_test.py
       - name: Certificates
         timeout-minutes: 10
         run: python3 dev/https_test.py

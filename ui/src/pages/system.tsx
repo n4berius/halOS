@@ -6,6 +6,7 @@ import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
+import { ProxyPanel } from './proxy'
 import { LogsPanel } from './logs'
 import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
@@ -37,7 +38,7 @@ export function SystemPage({ sub }: { sub: string[] }) {
         {tab === 'updates' && <UpdatesPanel />}
         {tab === 'test' && <SelfTestPanel />}
         {tab === 'logs' && <LogsPanel />}
-        {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
+        {tab === 'network' && <><NetworkPanel /><HttpsPanel /><ProxyPanel /></>}
         {tab === 'signin' && <>
           <SignInPanel />
           <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
