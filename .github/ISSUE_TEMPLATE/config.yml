@@ -1,0 +1,4 @@
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/n4berius/halOS/security/advisories/new
+    about: Privately, so that nobody can use it before there is a fix.

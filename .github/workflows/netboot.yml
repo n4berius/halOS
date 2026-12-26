@@ -39,7 +39,12 @@ env:
 
 jobs:
   netboot:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # After an Image run of this repository's own main only. A run for a pull request from a fork can
+    # have a branch named main too.
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      !startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
