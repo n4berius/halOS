@@ -191,7 +191,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
-    engines: [summary()], audio: [], sound_engine: { name: 'audio.cpp', about: 'Makes music and sound effects, beside the model that chats.', version: '0.9.9', state: 'no_model', issues_url: 'https://github.com/0xShug0/audio.cpp/issues' }, now: w.engine.state === 'running' ? { ...metric(now(), false), requests: 1, queued: 0, pool_used: 38 } : null,
+    engines: [summary()], audio: [], sound_engine: { name: 'audio.cpp', about: 'Makes music and sound effects, beside the model that chats.', version: '0.9.9', state: 'no_model', issues_url: 'https://github.com/0xShug0/audio.cpp/issues' }, images: [], picture_engine: { name: 'stable-diffusion.cpp', about: 'Makes and changes pictures, beside the model that chats.', version: 'eaff304', state: 'no_model', issues_url: 'https://github.com/leejet/stable-diffusion.cpp/issues' }, now: w.engine.state === 'running' ? { ...metric(now(), false), requests: 1, queued: 0, pool_used: 38 } : null,
     engine_now: admin && w.engine.state === 'running' ? { offers: ['decode_tps', 'prefill_tps', 'requests', 'queued', 'pool_used', 'cache_hit', 'draft_hit', 'first_token_s', 'longest_tokens'], slots: 4, waiting_for_memory: 0, saved: { entries: 9, bytes: 1.05e9, dropped: 0, disk_bytes: 12e9, disk_budget: 64 * GB } } : null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0',
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
     alerts: admin && w.scene !== 'first' && w.scene !== 'empty' ? [{ id: 'npu', level: 'warning', title: 'One download did not finish', text: 'Turn speech into text stopped halfway. Try it again under Downloads.', link: '/models/downloads' }, { id: 'new', level: 'info', title: 'Halogen 0.25.0 is out', text: 'See what’s new and choose when to restart.', link: '/system' }, ...w.asks.map((ask) => ({ id: 'more-' + ask, level: 'info', ask, title: ask.split(':')[1] + ' asks for more', text: '87% of the limit is used. A yes starts it again from nothing, for this time only.', link: '/credentials/users' }))].filter((a) => !w.dismissed.includes(a.id)) : [],
@@ -262,7 +262,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
       '2026-12-25T14:50:22+0000 halos halosd[812]: a request used the key [hidden]',
     ]
     return {
-      sources: [['halos', 'halOS'], ['engine', 'Engine'], ['audio', 'Music and sounds'], ['system', 'System'], ['kernel', 'Kernel'], ['updates', 'Updates']].map(([id, name]) => ({ id, name })),
+      sources: [['halos', 'halOS'], ['engine', 'Engine'], ['audio', 'Music and sounds'], ['images', 'Pictures'], ['system', 'System'], ['kernel', 'Kernel'], ['updates', 'Updates']].map(([id, name]) => ({ id, name })),
       text: (debug ? lines : lines.filter((l) => l.includes('didn'))).join('\n') + '\n',
     }
   }

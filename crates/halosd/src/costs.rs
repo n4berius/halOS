@@ -538,10 +538,11 @@ pub async fn get(
         let mut models = Vec::new();
         let mut most: Option<(u64, Named)> = None;
         let audio = halos::audio::engine();
+        let images = halos::images::engine();
         for (m, u) in &spent.models {
             known.add(*u);
-            // A sound is counted as a request with no tokens, so it has no price.
-            if u.requests == 0 || audio.model(&m.id).is_ok() {
+            // A sound or a picture is counted as a request with no tokens, so it has no price.
+            if u.requests == 0 || audio.model(&m.id).is_ok() || images.model(&m.id).is_ok() {
                 continue;
             }
             let n = u.tokens();

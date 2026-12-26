@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use halos::{audio, unit};
+use halos::{audio, images, unit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,10 +22,11 @@ use crate::engines;
 const HIDDEN: &str = "[hidden]";
 
 /// (id, name) in the order the page shows them.
-const SOURCES: [(&str, &str); 6] = [
+const SOURCES: [(&str, &str); 7] = [
     ("halos", "halOS"),
     ("engine", "Engine"),
     ("audio", "Music and sounds"),
+    ("images", "Pictures"),
     ("system", "System"),
     ("kernel", "Kernel"),
     ("updates", "Updates"),
@@ -97,6 +98,7 @@ fn read(app: &App, source: &str, debug: bool, lines: usize) -> String {
         "halos" => journal(far, &["-u", "halosd.service", "-u", "halos-*.service"]),
         "engine" => container(app, unit::NAME, far),
         "audio" => container(app, audio::CONTAINER, far),
+        "images" => container(app, images::CONTAINER, far),
         "system" if debug => journal(lines, &["-b"]),
         "system" => journal(lines, &["-b", "-p", "warning"]),
         "kernel" if debug => journal(lines, &["-k", "-b"]),

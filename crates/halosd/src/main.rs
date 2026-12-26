@@ -24,6 +24,7 @@ mod health;
 mod https;
 mod hub;
 mod idle;
+mod images;
 mod iommu;
 mod jobs;
 mod limits;
@@ -187,6 +188,9 @@ fn routes(app: Shared) -> Router {
         .route("/audio/progress", get(audio::progress))
         .route("/audio/{id}/download", post(audio::download))
         .route("/audio/{id}", delete(audio::remove))
+        .route("/images", get(images::get))
+        .route("/images/{id}/download", post(images::download))
+        .route("/images/{id}", delete(images::remove))
         .route("/pool", get(pool::get).put(pool::set))
         .route(
             "/pool/join",

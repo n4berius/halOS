@@ -1,0 +1,179 @@
+// Pictures: describe one, or give one and say what to change. stable-diffusion.cpp makes them beside
+// the model that chats, so chat goes on meanwhile.
+import { useEffect, useReducer, useState } from 'preact/hooks'
+import { del, post, type PictureModel, type PictureModels } from '../api'
+import { bytes, duration } from '../format'
+import { ask, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
+import { Btn, Chip, Wait } from '../ui'
+
+interface Made { id: number; title: string; url: string; file: string }
+// Kept outside the page, so that a picture goes on being made while you look at another one.
+const made = {
+  owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
+  prompt: '', from: '', size: '1024x1024', n: 1, pick: '',
+  redraw: () => {},
+}
+function forget() {
+  made.busy?.abort.abort()
+  Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '' })
+}
+
+/** The longest side of a picture that is sent to be changed. */
+const SIDE = 1536
+
+/** A picture file as a PNG no larger than the server takes, or nothing when the browser can't open it. */
+async function asSource(file: File) {
+  const from = await createImageBitmap(file)
+  const by = Math.min(1, SIDE / Math.max(from.width, from.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(from.width * by)); c.height = Math.max(1, Math.round(from.height * by))
+  c.getContext('2d')!.drawImage(from, 0, 0, c.width, c.height)
+  return c.toDataURL('image/png')
+}
+
+/** The file in a data: address. The page may not fetch one, so it is read by hand. */
+function fileIn(url: string) {
+  const [head, data] = url.split(',')
+  return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] })
+}
+
+async function make(model: string) {
+  const prompt = made.prompt.trim()
+  if (!prompt || made.busy) return
+  const abort = new AbortController()
+  const mine = (made.busy = { since: Date.now(), abort })
+  made.error = ''
+  made.redraw()
+  try {
+    // x-halos-patient: the answer begins at once, however long the picture takes.
+    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1' }
+    let url = '/v1/images/generations'
+    let body: BodyInit
+    if (made.from) {
+      url = '/v1/images/edits'
+      const form = new FormData()
+      form.set('model', model); form.set('prompt', prompt); form.set('n', String(made.n))
+      form.append('image[]', fileIn(made.from), 'picture.png')
+      body = form
+    } else {
+      headers['content-type'] = 'application/json'
+      body = JSON.stringify({ model, prompt, n: made.n, size: made.size })
+    }
+    const r = await fetch(url, { method: 'POST', signal: abort.signal, headers, body })
+    if (r.status === 401) signedOut()
+    const answer = await r.json().catch(() => ({}))
+    const data: { b64_json: string }[] = r.ok && Array.isArray(answer.data) ? answer.data : []
+    if (!data.length) {
+      const { error } = answer
+      throw new Error((typeof error === 'string' ? error : error?.message) || 'No picture came back (' + r.status + ').')
+    }
+    if (made.busy !== mine) return
+    const name = prompt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'picture'
+    made.pictures = [...data.map((x) => {
+      const id = ++made.count
+      return { id, title: prompt, url: 'data:image/png;base64,' + x.b64_json, file: name + '-' + id + '.png' }
+    }), ...made.pictures]
+  } catch (x) {
+    if (made.busy !== mine) return
+    if (!abort.signal.aborted) made.error = x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
+  }
+  made.busy = null
+  made.redraw()
+}
+
+/** For an admin: the models that make pictures, to download or to delete. */
+function Choose() {
+  const { overview } = useStore()
+  const jobs = overview?.jobs.filter((j) => j.kind === 'model').map((j) => j.id + j.state).join()
+  const { data, error, reload } = useGet<PictureModels>('/images', jobs + '|' + overview?.images.length)
+  if (!data) return <Wait error={error} retry={reload} />
+  const get = async (m: PictureModel) => { await post('/images/' + m.id + '/download'); await refresh(); reload() }
+  return (
+    <section class="pn c">
+      <h2>Models that make pictures</h2>
+      <div class="rows">{data.models.map((m) => (
+        <div key={m.id} class="c">
+          <div class="r">
+            <div class="r grow"><b>{m.name}</b>{m.changes && <Chip>Changes pictures</Chip>}</div>
+            {m.state === 'installed' ? <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.download)}. You can download it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/images/' + m.id); await refresh(); reload() } })}>Delete</button>
+              : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
+                : <Btn busy="Starting" label={'Download ' + m.name} run={() => get(m)}>Download {bytes(m.download)}</Btn>}
+          </div>
+          <p class="mut sm">{m.about} While it makes something it takes about {bytes(m.memory)} of memory.</p>
+        </div>
+      ))}</div>
+      <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after the last picture.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`} Not yet tried on real hardware.</p>
+    </section>
+  )
+}
+
+function Seconds({ now }: { now: number }) {
+  const [, tick] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => { const t = setInterval(() => tick(undefined as never), 1000); return () => clearInterval(t) }, [])
+  return <>{duration(Math.max(1, Math.round((Date.now() - now) / 1000)))}</>
+}
+
+export function Pictures() {
+  const { overview, session } = useStore()
+  // Someone else signed in on this tab: they must not see the last person's pictures.
+  if (session?.user && made.owner !== session.user.name) { forget(); made.owner = session.user.name }
+  const [, tick] = useReducer((n: number) => n + 1, 0)
+  const [zoom, setZoom] = useState(0)
+  useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
+  if (!overview) return <Wait />
+  const models = overview.images
+  const m = models.find((x) => x.id === made.pick) ?? models[0]
+  const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
+  if (made.from && !m?.changes) made.from = ''
+  const source = async (file?: File) => {
+    if (!file) return
+    try { set('from', await asSource(file)) } catch { say('halOS can’t open ' + file.name + '. Try a JPEG or PNG picture.', true) }
+  }
+  return (
+    <>
+      {!m && <p class="mut lead">Describe a picture, and a model on this machine makes it. It runs beside your chat model.</p>}
+      {m && <section class="pn c">
+        <div class="r"><h2 class="grow">{made.from ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
+        <p class="mut sm">This is new and not yet tried on real hardware.</p>
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m.id) }}>
+          {models.length > 1 && <label class="f">Model<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
+            {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select></label>}
+          {made.from && <div class="r"><img class="source" src={made.from} alt="The picture to change" /><button type="button" class="b" onClick={() => set('from', '')}>Make a new one instead</button></div>}
+          <label class="f">{made.from ? 'What should change?' : 'What should it show?'}
+            <textarea class="in" rows={3} maxLength={2000} required placeholder={made.from ? 'Make the bicycle blue' : 'A red bicycle leaning on a yellow wall'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
+          {!made.from && m.changes && <label class="f">Or change a picture of yours<input class="in" type="file" accept="image/*" onChange={(ev) => { source(ev.currentTarget.files?.[0]); ev.currentTarget.value = '' }} /></label>}
+          <div class="r">
+            {!made.from && <label class="f grow">Shape<select class="in" value={made.size} onChange={(ev) => set('size', ev.currentTarget.value)}>
+              <option value="1024x1024">Square</option><option value="1344x768">Wide</option><option value="768x1344">Tall</option>
+            </select></label>}
+            <label class="f grow">How many<select class="in" value={made.n} onChange={(ev) => set('n', Number(ev.currentTarget.value))}>
+              {[1, 2, 4].map((n) => <option key={n} value={n}>{n}</option>)}
+            </select></label>
+          </div>
+          {made.busy ? <div class="r" role="status">
+            <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.</span>
+            <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop waiting</button>
+          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{made.from ? 'Change it' : 'Make picture'}</button></div>}
+          {made.error && <p class="err" role="alert">{made.error}</p>}
+        </form>
+      </section>}
+      {made.pictures.length > 0 && <section class="pn c">
+        <h2>Your pictures</h2>
+        <div class="gallery">{made.pictures.map((p) => (
+          <figure key={p.id} class={'c' + (zoom === p.id ? ' big' : '')}>
+            <button type="button" class="view" aria-pressed={zoom === p.id} title={zoom === p.id ? 'Smaller' : 'Larger'} onClick={() => setZoom(zoom === p.id ? 0 : p.id)}><img src={p.url} alt={p.title} /></button>
+            <figcaption class="clip sm">{p.title}</figcaption>
+            <div class="r">
+              <a class="b p" href={p.url} download={p.file}>Save</a>
+              {m?.changes && <button type="button" class="b" onClick={() => { made.from = p.url; set('prompt', ''); scrollTo({ top: 0 }) }}>Change</button>}
+              <button type="button" class="b d" aria-label={'Remove ' + p.title} onClick={() => { set('pictures', made.pictures.filter((x) => x !== p)); say('Removed') }}>Remove</button>
+            </div>
+          </figure>
+        ))}</div>
+        <p class="mut sm">These stay only while this page is open in your browser. Save the ones you want to keep.</p>
+      </section>}
+      {isAdmin() && <Choose />}
+    </>
+  )
+}
