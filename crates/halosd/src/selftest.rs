@@ -190,10 +190,8 @@ fn ready(app: &App, e: &Engine) -> Result<()> {
 
 fn post(app: &App, path: &str, body: &Value) -> Result<ureq::http::Response<ureq::Body>> {
     let (e, key) = engines::running(app).context("no model is running")?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(900)))
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(900))
         .http_status_as_error(false)
-        .proxy(None)
         .build()
         .into();
     let answer = agent

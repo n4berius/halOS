@@ -612,9 +612,7 @@ fn described(e: &BTreeMap<&str, f64>, slots: Option<usize>) -> Value {
 
 fn ask_engine(app: &App) -> Option<String> {
     let (e, key) = engines::running(app)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(3)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(std::time::Duration::from_secs(3))
         .build()
         .into();
     agent

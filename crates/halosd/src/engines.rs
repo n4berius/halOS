@@ -226,9 +226,7 @@ fn why(app: &App, e: &Engine) -> String {
 /// What the engine answers to apps that ask for its models.
 /// What the engine says about itself.
 pub fn health_of(e: &Engine) -> Option<Value> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(5))
         .build()
         .into();
     let text = agent
@@ -243,9 +241,7 @@ pub fn health_of(e: &Engine) -> Option<Value> {
 
 pub fn models_list(app: &App, e: &Engine) -> Option<Value> {
     let key = app.config().ok()?.api_key;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(5))
         .build()
         .into();
     let text = agent

@@ -175,15 +175,21 @@ pub fn start(id: &str) -> Result<()> {
     wait_until_healthy(&e)
 }
 
+/// How halOS asks an engine or an add-on something. Their network has no way out, so what they
+/// answer is the answer: halOS goes to no other address they name.
+pub fn to_container(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .proxy(None)
+        .max_redirects(0)
+}
+
 pub fn healthy(e: &Engine) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .into();
+    let agent: ureq::Agent = to_container(Duration::from_secs(5)).build().into();
     agent
         .get(format!("http://127.0.0.1:{}{}", e.port, e.health.path))
         .call()
-        .is_ok()
+        .is_ok_and(|answer| answer.status().is_success())
 }
 
 pub fn is_running() -> bool {
@@ -433,5 +439,28 @@ mod tests {
         assert!(at_top_speed("0: 1000Mhz\n1: 2000Mhz *\n"));
         assert!(!at_top_speed("0: 1000Mhz *\n1: 2000Mhz *\n"));
         assert_eq!(top_speed(""), None);
+    }
+
+    #[test]
+    fn a_container_is_asked_at_its_own_address_only() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let engine = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = format!("http://{}/", other.local_addr().unwrap());
+        let at = format!("http://{}/health", engine.local_addr().unwrap());
+        let answers = std::thread::spawn(move || {
+            let (mut c, _) = engine.accept().unwrap();
+            let _ = c.read(&mut [0; 1024]);
+            let answer =
+                "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\nLocation: ";
+            write!(c, "{answer}{to}\r\n\r\n").unwrap();
+        });
+        let agent: ureq::Agent = to_container(Duration::from_secs(5)).build().into();
+        let answer = agent.get(&at).call().unwrap();
+        assert_eq!(answer.status().as_u16(), 302);
+        assert!(other.accept().is_err(), "nothing went to the other address");
+        answers.join().unwrap();
     }
 }

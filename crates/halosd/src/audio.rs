@@ -376,9 +376,7 @@ fn not_started(app: &App, e: &Engine) -> anyhow::Error {
 
 /// What audio.cpp says at this address, or nothing when it isn't there.
 fn ask(e: &Engine, path: &str, post: bool) -> Option<Value> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .timeout_global(Some(Duration::from_secs(20)))
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(20))
         .build()
         .into();
     let url = format!("http://127.0.0.1:{}{path}", e.port);

@@ -224,10 +224,8 @@ fn run(app: &App) -> Result<()> {
     let (e, key) = engines::running(app).context("no model is running. Start one first")?;
     let summary = engines::summary(app, &e);
     let engine = Engine {
-        agent: ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(600)))
+        agent: halos::run::to_container(Duration::from_secs(600))
             .http_status_as_error(false)
-            .proxy(None)
             .build()
             .into(),
         port: e.port,

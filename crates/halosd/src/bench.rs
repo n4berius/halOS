@@ -450,10 +450,8 @@ fn ask(
         ),
         None => None,
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(3600)))
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(3600))
         .http_status_as_error(false)
-        .proxy(None)
         .build()
         .into();
     let mut answer = agent
