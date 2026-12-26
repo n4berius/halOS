@@ -32,7 +32,7 @@ const PAGES = [
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
-  'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/speed', 'reporting/prometheus',
+  'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]

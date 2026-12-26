@@ -16,6 +16,7 @@ import { NetworkPanel } from './pages/network'
 import { PhonePanel } from './pages/phone'
 import { WebhookPanel } from './pages/webhook'
 import { SignInPanel } from './pages/signin'
+import { GlancePanel } from './pages/core'
 import { SshPanel } from './pages/ssh'
 import { PowerPanel, UpdatesPanel } from './pages/updates'
 import { About, PowerOff, Recovery } from './pages/system'
@@ -66,7 +67,7 @@ export const SECTIONS: Section[] = [
   { id: 'https', group: 'Network', name: 'HTTPS', words: 'certificate lets encrypt tls domain', body: () => <HttpsPanel /> },
   { id: 'ssh', group: 'Network', name: 'SSH', words: 'terminal keys remote', body: () => <SshPanel /> },
   { id: 'machines', group: 'Network', name: 'Other machines', words: 'cluster worker lead join link', body: () => <PoolPanel /> },
-  { id: 'signin', group: 'Security', name: 'Sign-in', words: 'passkey totp code page', body: () => <SignInPanel /> },
+  { id: 'signin', group: 'Security', name: 'Sign-in', words: 'passkey totp code sign-in page show machine', body: () => <><SignInPanel /><GlancePanel /></> },
   { id: 'password', group: 'Security', name: 'Your password', words: 'change password passkey account', body: () => <section class="pn c"><h2>Change your password</h2><Account /></section> },
   { id: 'backup', group: 'Security', name: 'Backup and recovery', words: 'recovery key restore settings file smb nfs', body: BackupSection },
   { id: 'alerts', group: 'Alerts', name: 'Where alerts go', words: 'phone ntfy email mail webhook notifications', body: () => <><PhonePanel /><MailPanel /><WebhookPanel /></> },

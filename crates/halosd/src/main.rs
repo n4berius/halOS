@@ -10,6 +10,7 @@ mod audio_time;
 mod auth;
 mod autosave;
 mod backup;
+mod bench;
 mod chats;
 mod convert;
 mod copies;
@@ -23,6 +24,7 @@ mod facts;
 mod family;
 mod gateway;
 mod gguf;
+mod glance;
 mod health;
 mod https;
 mod hub;
@@ -112,6 +114,8 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/glance", get(glance::get))
+        .route("/glance/show", get(glance::setting).put(glance::set))
         .route("/setup", post(auth::setup))
         .route("/tour/done", post(auth::tour_done))
         .route("/login", post(auth::login))
@@ -231,6 +235,9 @@ fn routes(app: Shared) -> Router {
         .route("/logs/report", get(logs::report))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route("/bench", get(bench::get).post(bench::start))
+        .route("/bench/{id}", delete(bench::remove))
+        .route("/bench/{id}/{action}", post(bench::act))
         .route(
             "/speed",
             get(speed::get).post(speed::start).delete(speed::clear),

@@ -39,7 +39,12 @@ env:
 
 jobs:
   netboot:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # After an Image run of this repository's own main only. A run for a pull request from a fork can
+    # have a branch named main too.
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      !startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -60,8 +65,9 @@ jobs:
           ref: ${{ steps.release.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack netboot/usb tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
+      # Behind the next steps: there is room for them without it.
       - name: Free disk space
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+        run: sudo sh -c 'nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc > /dev/null 2>&1 &'
       - name: Install the test tools
         timeout-minutes: 10
         env:
