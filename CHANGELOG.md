@@ -5,6 +5,10 @@
 - A new sign-in page. The form is at the left. Beside it are the machine's name, the running model, and a core of light that looks different for every model, is larger for a larger one, and moves while it answers, with tokens per second and the requests in progress and waiting.
 - Only visitors on your own network see more than the machine's name. System, Sign-in changes that.
 
+## 0.1.8
+
+- A GGUF model that your llama.cpp can't load yet is marked as such: before you download it, on a share or USB drive, and under My models. The mark goes away once an engine version that knows the model is installed.
+
 ## 0.1.7
 
 - Tessera keeps the code it builds for your GPU, so it builds it on the first start only instead of on every start. The page says so while the first start runs. Update Tessera on the Engines page to get this.
