@@ -187,7 +187,7 @@ ROUTES = {
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
-    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
@@ -755,6 +755,75 @@ class Test:
         a.api("POST", "/engines/halogen/start")
         self.running()
 
+    def switching(self):
+        a, nobody = self.admin, Client(self.base)
+        step("A request loads the model it names, once an admin turns that on")
+        first = self.engine()["model"]["id"]
+        fits = [m for m in a.api("GET", "/models")["recommended"] if m["engine"] == "halogen" and m["format"] == "native" and m["estimate"]["verdict"] != "too_big" and m["id"] != first]
+        other = min(fits, key=lambda m: m["download"])["id"]
+        self.finish(a.api("POST", "/models/download", {"catalog": other})["job"])
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "switcher", "kind": "user"})["secret"]}
+        ask = lambda model, **more: {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}], **more}
+        send_ = lambda body, path="/v1/chat/completions": nobody.raw("POST", path, body, bearer, timeout=120)
+        loaded = lambda: (lambda e: (e["model"]["id"], e["state"]))(self.engine())
+        listed = lambda: [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        r = send_(ask(other))
+        check(loaded() == (first, "running"), f"switching is off, but {loaded()} after {r.status}")
+        check(listed() == [self.name], f"the list while it is off: {listed()}")
+        off = a.api("GET", "/switching")
+        check(off["on"] is False and len(off["models"]) == 2, f"switching at first: {off}")
+        put = lambda **more: a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}, **more})
+        put()
+        check(other in listed() and listed()[0] == self.name, f"the list: {listed()}")
+        check(json.loads(nobody.raw("GET", "/v1/models/" + other, headers=bearer).read())["id"] == other, "one model of the list")
+        t = time.time()
+        r = send_(ask(other, stream=True))
+        line = r.readline()
+        check(r.status == 200 and line.startswith(b":") and time.time() - t < 3, f"a stream must say at once that it is alive: {line}")
+        rest = r.read().decode()
+        check("data: {" in rest and rest.rstrip().endswith("data: [DONE]"), f"the answer after switching: {rest[-400:]}")
+        check(loaded() == (other, "running"), f"after the switch: {loaded()}")
+        second = self.engine()["model_name"]
+        step("It goes back for a request that isn't streamed, by the name the engine used")
+        r = send_(ask(self.name))
+        answer = json.loads(r.read())
+        check(r.status == 200 and answer["choices"] and loaded() == (first, "running"), f"back again: {r.status} {answer} {loaded()}")
+        step("A name halOS doesn't know is answered by the loaded model")
+        r = send_(ask("some-other-name"))
+        check(r.status == 200 and loaded() == (first, "running"), f"unknown name: {r.status} {r.read()} {loaded()}")
+        step("Requests for two models all get an answer, each from its own")
+        time.sleep(2)
+        got = {}
+        def one(i, model):
+            r = send_(ask(model))
+            got[i] = r.status, json.loads(r.read()).get("model"), model
+        all_ = [threading.Thread(target=one, args=(i, m)) for i, m in enumerate([second, self.name, second, self.name])]
+        for x in all_:
+            x.start()
+            time.sleep(0.1)
+        [x.join(120) for x in all_]
+        check(len(got) == 4 and all(s == 200 and m == w for s, m, w in got.values()), f"each its own: {got}")
+        step("An admin says which models can be loaded, and who may")
+        self.running()
+        now_ = self.engine()["model"]["id"]
+        gone = other if now_ == first else first
+        key_ = gone
+        put(off={key_: True})
+        check(gone not in listed(), f"a model that is off is listed: {listed()}")
+        r = send_(ask(gone))
+        check(r.status == 403 and "admin" in json.loads(r.read())["error"]["message"], f"a model that is off: {r.status}")
+        put(off={key_: False}, admins_only=True)
+        a.api("POST", "/users", {"name": "swapper", "password": PASSWORD, "role": "user"})
+        user = Client(self.base)
+        user.api("POST", "/login", {"name": "swapper", "password": PASSWORD})
+        r = user.raw("POST", "/v1/chat/completions", ask(gone))
+        check(r.status == 403, f"a user who may not switch: {r.status} {r.read()}")
+        check(loaded() == (now_, "running"), f"nothing changed: {loaded()}")
+        a.api("DELETE", "/users/swapper")
+        put(on=False)
+        a.api("POST", "/engines/halogen/use", {"model": first})
+        self.running()
+
     def stop(self):
         a = self.admin
         step("Stop and start the engine, sign out")
@@ -1011,6 +1080,28 @@ class Test:
             here = mine()
             check(len(here) == 1 and here[0]["in_use"] and here[0]["engines"][0] == engine, f"on {engine}: {here}")
         a.api("DELETE", "/models/" + port, expect=409)
+        # The catalog package was added to Halogen. The ones Halogen borrows still need their preset.
+        step("A package of the Loom engine starts on Halogen with a preset named, also one the user picks")
+        small = "loom-qwen3-0.6b"
+        self.finish(a.api("POST", "/models/download", {"catalog": small})["job"])
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": small})
+        self.running(after=t)
+        page = lambda: a.api("GET", "/engines/halogen")
+        offered = next(s for s in page()["settings"] if s["key"] == "HALOGEN_LOOM_PRESET")
+        labels = [c["label"] for c in offered["choices"]]
+        check(offered["kind"] == "choice" and offered["default"] == "chat" and [c["value"] for c in offered["choices"]] == ["chat", "chat-16gb", "chat-r9700"], f"presets: {offered}")
+        check(labels == ["chat (recommended)", "chat-16gb: other hardware", "chat-r9700: other hardware"], f"labels: {labels}")
+        check("conversations up to 131,072 tokens, 8 requests at once" in offered["help"], f"in plain words: {offered['help']}")
+        for chosen, context in (("chat-16gb", 40960), ("", 131072)):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", {**page()["config"], "values": {"HALOGEN_LOOM_PRESET": chosen}})
+            self.running(after=t)
+            got, values = self.engine()["context"], page()["config"]["values"]
+            check(got == context and values.get("HALOGEN_LOOM_PRESET", "") == chosen, f"with {chosen or 'the recommended one'}: {got} {values}")
+        a.api("POST", "/engines/halogen/use", {"model": port})
+        self.running()
+        a.api("DELETE", "/models/" + small)
         a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
         self.running()
         a.api("DELETE", "/models/" + port)
@@ -1509,7 +1600,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.switching, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

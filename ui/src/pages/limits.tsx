@@ -59,7 +59,7 @@ export function LimitFields({ form, set, help }: { form: LimitForm; set: (f: Lim
       <label class="f">Count<select class="in" value={form.unit} onChange={(e) => set({ ...form, unit: e.currentTarget.value as Unit, most: '', five: '' })}><option value="tokens">Tokens</option><option value="credits">Credits in US dollars</option></select>
         {form.unit === 'credits' ? data && <Credits model={data.model} /> : <span class="mut sm">Input and output together. A chat counts from its start again with every message.</span>}</label>
       <label class="f">Starts again<select class="in" value={form.every} onChange={(e) => set({ ...form, every: e.currentTarget.value as Limit['every'] })}>{EVERY.map(([v, name]) => <option key={v} value={v}>{name}</option>)}</select>
-        {form.every === 'week' && plans && <span class="mut sm">On {DAYS[plans.day]} at midnight, {(plans.zone ?? (isAdmin() ? HERE : 'UTC')).replaceAll('_', ' ')} time.{isAdmin() && ' The day is under Credentials, Limits.'}</span>}</label>
+        {form.every === 'week' && plans && <span class="mut sm">On {DAYS[plans.day]} at midnight, {(plans.zone ?? (isAdmin() ? HERE : 'UTC')).replaceAll('_', ' ')} time.{isAdmin() && ' The day is under Users and keys, Limits.'}</span>}</label>
       <Amount label={'Most ' + form.unit} unit={form.unit} value={form.most} set={(most) => set({ ...form, most })} required help={form.unit === 'tokens' && n >= 1 ? `${tokens(n)} tokens, about ${tokens(Math.round(n * 0.75))} words.` : undefined} />
       <Amount label={'Most ' + form.unit + ' in 5 hours (optional)'} unit={form.unit} value={form.five} set={(five) => set({ ...form, five })} max={form.most} help="So that nobody uses it all at once. The 5 hours begin with the first request." />
     </>}

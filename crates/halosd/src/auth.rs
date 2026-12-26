@@ -118,6 +118,10 @@ pub struct Web {
     pub glance: crate::glance::Show,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
+    /// Whether requests load the model they name.
+    pub switching: crate::switch::Settings,
+    /// By "engine/model": what a model that ran here is called, and its settings.
+    pub known_models: BTreeMap<String, crate::switch::Known>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

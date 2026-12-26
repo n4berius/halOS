@@ -234,7 +234,7 @@ fn relying_party(app: &App) -> Answer<(String, Webauthn)> {
     let Some((site, address)) = place(app) else {
         return refuse(
             StatusCode::CONFLICT,
-            "Passkeys need HTTPS. An admin can set it up on the System page.",
+            "Passkeys need HTTPS. An admin can set it up in Settings, under HTTPS.",
         );
     };
     let origin = Url::parse(&address).map_err(anyhow::Error::from)?;

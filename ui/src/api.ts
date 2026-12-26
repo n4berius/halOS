@@ -564,7 +564,7 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // GET /api/adapters/search?model=&q= -> {base, found: AdapterHit[]}   GET /api/adapters/repo?model=&repo= -> AdapterRepo
 // GET /api/shares/{id}/adapters -> {found: AdapterFound[]}   POST /api/shares/{id}/adapters {model, path} -> {id}
 export interface Adapter { id: string; name: string; repo: string; size: number; on: Record<string, number> /* model id -> strength */; fits: string[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null; problem: string | null }
-export interface Adapters { adapters: Adapter[]; models: { id: string; engine: string; strength: boolean }[]; getting: { id: string; name: string; total: number; done: number; failed: string | null }[] }
+export interface Adapters { adapters: Adapter[]; models: { id: string; engine: string; strength?: boolean; why?: string }[]; getting: { id: string; name: string; total: number; done: number; failed: string | null }[] }
 export interface AdapterHit { repo: string; downloads: number; refusals_removed: boolean }
 export interface AdapterOffer { path: string; size: number; why: string | null }
 export interface AdapterRepo { found: AdapterOffer[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null }
@@ -862,6 +862,16 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return data as T
 }
 export const get = <T>(p: string) => api<T>('GET', p)
+// GET /api/switching (admin) -> Switching. PUT {on, admins_only, keep, off: {key: true}} -> {}
+export interface Switching {
+  on: boolean // a request to /v1 loads the model it names
+  admins_only: boolean
+  keep: number // minutes a model stays while others use it, at most
+  models: { key: string; name: string; call: string; engine: string; allowed: boolean; why_not: 'accept' | 'engine' | 'too_big' | null }[]
+  waiting: number
+  loading: string | null
+}
+
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = (p: string) => api('DELETE', p)

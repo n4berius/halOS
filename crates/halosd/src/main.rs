@@ -58,6 +58,7 @@ mod sources;
 mod speech;
 mod speed;
 mod ssh;
+mod switch;
 mod torrent;
 mod tries;
 mod updates;
@@ -226,6 +227,7 @@ fn routes(app: Shared) -> Router {
         )
         .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
+        .route("/switching", get(switch::get).put(switch::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))

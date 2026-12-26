@@ -42,7 +42,7 @@ pub struct Nap {
     pub model_name: String,
     pub context: Option<u64>,
     /// The engine's own answer to /v1/models.
-    models: Value,
+    pub models: Value,
     pub since: u64,
 }
 
@@ -399,30 +399,27 @@ async fn error_text(r: Response) -> String {
     said.unwrap_or_else(|| format!("The engine refused this ({}).", status.as_u16()))
 }
 
-/// A streamed answer that begins at once and says that it is alive until the model is awake.
-/// Lines that start with a colon are comments, which every reader of such a stream skips.
+/// A streamed answer that begins at once and says that it is alive until the model is there.
+/// Lines that start with a colon are comments, which every reader of such a stream skips. `note`
+/// is what they say, and `then` makes the answer.
 pub fn stream(
-    app: Shared,
     anthropic: bool,
+    note: &'static str,
     then: impl Future<Output = Answer<Response>> + Send + 'static,
 ) -> Response {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, axum::Error>>(16);
     tokio::spawn(async move {
-        let alive = || Ok(Bytes::from_static(b": waking the model\n\n"));
-        let mut waking = std::pin::pin!(wake(&app));
-        let woke = loop {
-            // It fails once the client has left. The engine wakes up all the same.
+        let alive = || Ok(Bytes::from(format!(": {note}\n\n")));
+        let mut then = std::pin::pin!(then);
+        let answer = loop {
+            // It fails once the client has left. An engine that wakes goes on all the same.
             if tx.send(alive()).await.is_err() {
                 return;
             }
             tokio::select! {
-                r = &mut waking => break r,
+                r = &mut then => break r,
                 () = tokio::time::sleep(SIGN_OF_LIFE) => {}
             }
-        };
-        let answer = match woke {
-            Ok(()) => then.await,
-            Err(e) => Err(e),
         };
         let text = match answer {
             Ok(r) if r.status().is_success() => {

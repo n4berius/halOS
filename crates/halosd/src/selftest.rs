@@ -376,35 +376,66 @@ fn in_use(app: &App) -> bool {
 
 // ---- Sound -------------------------------------------------------------------------------------
 
-/// Whether a WAV file holds more than silence.
-fn audible(wav: &[u8]) -> Result<()> {
+/// How long a WAV file plays and how loud its loudest point is, 1 being full volume.
+struct Level {
+    seconds: f64,
+    peak: f64,
+}
+
+fn level(wav: &[u8]) -> Result<Level> {
     ensure!(
         wav.len() > 44 && &wav[..4] == b"RIFF" && &wav[8..12] == b"WAVE",
         "the engine didn't send a sound file"
     );
     let mut at = 12;
-    let mut sixteen = false;
+    let (mut bytes_a_second, mut sixteen) = (0u32, false);
     while at + 8 <= wav.len() {
         let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into()?) as usize;
         let rest = &wav[at + 8..];
         let part = &rest[..size.min(rest.len())];
         match &wav[at..at + 4] {
-            b"fmt " => sixteen = part.len() >= 16 && part[14..16] == [16, 0],
+            b"fmt " if part.len() >= 16 => {
+                bytes_a_second = u32::from_le_bytes(part[8..12].try_into()?);
+                sixteen = part[14..16] == [16, 0];
+            }
             b"data" => {
-                let loud = if sixteen {
-                    part.chunks_exact(2)
-                        .any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 100)
+                let peak = if sixteen {
+                    let loudest = part
+                        .chunks_exact(2)
+                        .map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs())
+                        .max();
+                    f64::from(loudest.unwrap_or(0)) / 32768.0
                 } else {
-                    part.iter().any(|b| *b != 0)
+                    // Another kind of sample: only tell nothing from something.
+                    f64::from(u8::from(part.iter().any(|b| *b != 0)))
                 };
-                ensure!(loud, "the sound file holds only silence");
-                return Ok(());
+                return Ok(Level {
+                    seconds: part.len() as f64 / f64::from(bytes_a_second.max(1)),
+                    peak,
+                });
             }
             _ => {}
         }
         at += 8 + size + size % 2;
     }
     bail!("the sound file holds no sound")
+}
+
+/// Whether a WAV file holds more than silence. Says what was measured either way, so that a report
+/// tells a silent file from a wrong measurement.
+fn audible(wav: &[u8]) -> Result<String> {
+    let l = level(wav)?;
+    let measured = format!(
+        "It plays {:.1} seconds, and its loudest point is {:.1}% of full volume.",
+        l.seconds,
+        l.peak * 100.0
+    );
+    // 100 of the 32768 steps of a 16-bit sample.
+    ensure!(
+        l.peak * 32768.0 > 100.0,
+        "the sound file holds only silence. {measured}"
+    );
+    Ok(measured)
 }
 
 fn make_sound(app: &App, m: &Model) -> Result<String> {
@@ -422,10 +453,10 @@ fn make_sound(app: &App, m: &Model) -> Result<String> {
         .with_config()
         .limit(256 << 20)
         .read_to_vec()?;
-    audible(&wav)?;
+    let measured = audible(&wav)?;
     let took = began.elapsed().as_secs();
     Ok(format!(
-        "{} made a sound in {took} seconds. Listen to one under Music & sounds to judge how it sounds.",
+        "{} made a sound in {took} seconds. {measured} Listen to one under Music & sounds to judge how it sounds.",
         m.name
     ))
 }
@@ -870,10 +901,10 @@ impl Run<'_> {
             .handle
             .block_on(crate::audio::sample(self.app, m))
             .map_err(|why| anyhow!(why))?;
-        audible(&wav)?;
+        let measured = audible(&wav)?;
         let took = began.elapsed().as_secs();
         Ok(format!(
-            "{} made a sound in {took} seconds, beside the chat model. Listen to one under Music & sounds to judge how it sounds.",
+            "{} made a sound in {took} seconds, beside the chat model. {measured} Listen to one under Music & sounds to judge how it sounds.",
             m.name
         ))
     }
@@ -1235,8 +1266,13 @@ mod tests {
 
     #[test]
     fn silence_is_no_sound() {
-        assert!(audible(&wav(&[0, 3000, -3000])).is_ok());
-        assert!(audible(&wav(&[0, 1, -1])).is_err());
+        let said = audible(&wav(&[0, 3000, -3000])).unwrap();
+        assert!(said.contains("loudest point is 9.2%"), "{said}");
+        let quiet = audible(&wav(&[0, 1, -1])).unwrap_err().to_string();
+        assert!(
+            quiet.contains("only silence. It plays 0.0 seconds"),
+            "{quiet}"
+        );
         assert!(audible(&wav(&[])).is_err());
         assert!(audible(b"{\"error\":\"no\"}").is_err());
     }

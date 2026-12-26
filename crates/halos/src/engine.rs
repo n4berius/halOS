@@ -818,17 +818,29 @@ impl Engine {
     fn loom_variables(&self) -> Option<(String, Option<String>)> {
         let is_preset = |v: &str| v.ends_with("LOOM_PRESET");
         let own = self.models.iter().filter(|m| !m.borrowed);
-        // An engine that only runs packages names both in its own models.
-        for m in own.clone().filter(|m| m.format == Format::Loom) {
-            if let Some((folder, _)) = m.env.iter().find(|(_, v)| *v == "{dir}") {
-                let preset = m.env.keys().find(|k| is_preset(k));
-                return Some((folder.clone(), preset.cloned()));
-            }
+        let packages = own.clone().filter(|m| m.format == Format::Loom);
+        // An engine that only runs packages names both in its own models. One with a format of its
+        // own has a setting for the preset, and a package the user added to it names none.
+        let setting = self.settings.iter().find(|s| is_preset(&s.env));
+        let preset = setting.map(|s| s.env.clone()).or_else(|| {
+            let mut named = packages.clone().flat_map(|m| m.env.keys());
+            named.find(|k| is_preset(k)).cloned()
+        });
+        let folder = packages
+            .clone()
+            .find_map(|m| m.env.iter().find(|(_, v)| *v == "{dir}"));
+        if let Some((folder, _)) = folder {
+            return Some((folder.clone(), preset));
         }
-        // One with a format of its own takes a package where it takes a checkpoint.
-        let preset = self.settings.iter().find(|s| is_preset(&s.env))?;
+        // It takes a package where it takes a checkpoint.
+        setting?;
         let folder = own.clone().find_map(|m| self.checkpoint(m))?.0;
-        Some((folder, Some(preset.env.clone())))
+        Some((folder, preset))
+    }
+
+    /// The variable that names the preset of a Loom package, for an engine that runs them.
+    pub fn loom_preset_variable(&self) -> Option<String> {
+        self.loom_variables()?.1
     }
 
     pub fn model(&self, id: &str) -> Result<&Model> {
@@ -970,7 +982,9 @@ impl Setting {
 pub const CACHE: &str = "/cache";
 
 /// Every engine in these folders. A broken file is reported and skipped, so it can't take the
-/// others down. The first file with an id wins.
+/// others down. The first file with an id wins: added files come before those halOS ships, so that a
+/// newer engine doesn't wait for a new halOS. Of the same version and container it is the other way
+/// round. The added file then is one that stayed behind, and the shipped one may know more.
 pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
     let mut engines: Vec<Engine> = Vec::new();
     for dir in dirs {
@@ -987,14 +1001,15 @@ pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
                 .map_err(Into::into)
                 .and_then(|t| Engine::parse(&t));
             match parsed {
-                Ok(e) if engines.iter().any(|x| x.id == e.id) => {
-                    eprintln!(
+                Ok(e) => match engines.iter_mut().find(|x| x.id == e.id) {
+                    Some(kept) if kept.version == e.version && kept.image == e.image => *kept = e,
+                    Some(_) => eprintln!(
                         "halos: {}: engine {} is already there",
                         path.display(),
                         e.id
-                    )
-                }
-                Ok(e) => engines.push(e),
+                    ),
+                    None => engines.push(e),
+                },
                 Err(err) => eprintln!("halos: {}: {err:#}", path.display()),
             }
         }
@@ -1048,6 +1063,34 @@ pub mod tests {
         assert_eq!(
             mine.env.get("LOOM_MODEL").map(String::as_str),
             Some("{dir}")
+        );
+    }
+
+    /// A package from the catalog names only its folder, and its preset is a starting setting. Once
+    /// one was added, halOS gave the borrowed packages no preset at all, and Loom refuses to choose.
+    #[test]
+    fn a_package_the_user_added_takes_no_preset_from_the_others() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
+        let mut all = load_all(&[PathBuf::from(dir)]);
+        let i = all.iter().position(|e| e.id == "halogen").unwrap();
+        let halogen = all.remove(i);
+        let mut catalog = all
+            .iter()
+            .find(|e| e.id == "loom")
+            .unwrap()
+            .model("loom-nemochonk-95b")
+            .unwrap()
+            .clone();
+        catalog.id = "loom-from-the-catalog".into();
+        catalog.env = BTreeMap::from([("HALOGEN_CHECKPOINT".into(), "{dir}".into())]);
+        all.push(halogen.with_models(vec![catalog]));
+        share_loom(&mut all);
+        let halogen = all.iter().find(|e| e.id == "halogen").unwrap();
+        let port = halogen.model("loom-qwen3-0.6b").unwrap();
+        assert!(port.borrowed);
+        assert_eq!(
+            port.env.get("HALOGEN_LOOM_PRESET").map(String::as_str),
+            Some("chat")
         );
     }
 
@@ -1175,5 +1218,29 @@ pub mod tests {
         let m = e.model("qwen3.8-27b").unwrap();
         assert_eq!(m.defaults_for(61)["HALOGEN_CTX"], "65536");
         assert!(m.defaults_for(125).is_empty());
+    }
+
+    #[test]
+    fn the_shipped_file_wins_over_an_older_one_of_the_same_version() {
+        let text = include_str!("../../../engines/halogen.json");
+        let mut old: serde_json::Value = serde_json::from_str(text).unwrap();
+        old.as_object_mut().unwrap().remove("adapters");
+        let top = std::env::temp_dir().join(format!("halos-engines-{}", std::process::id()));
+        let paths = [top.join("added"), top.join("shipped")];
+        for p in &paths {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(paths[1].join("halogen.json"), text).unwrap();
+        fs::write(paths[0].join("halogen.json"), old.to_string()).unwrap();
+        let all = load_all(&paths);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].adapters.is_some());
+
+        // Another version is what the user chose, and stays.
+        old["version"] = "0.24.1".into();
+        fs::write(paths[0].join("halogen.json"), old.to_string()).unwrap();
+        let all = load_all(&paths);
+        assert!(all[0].version == "0.24.1" && all[0].adapters.is_none());
+        fs::remove_dir_all(top).unwrap();
     }
 }
