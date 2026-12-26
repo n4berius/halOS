@@ -122,6 +122,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
                 "refusals_removed": m.refusals_removed(), "makes": m.makes(), "terms": null,
                 "best": false, "estimate": estimate_here(app, &e, Some(m), &plain), "state": state,
+                "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             }));
         }
     }
@@ -151,6 +152,7 @@ fn list(app: &Shared) -> Answer<Value> {
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
             "refusals_removed": m.refusals_removed(), "makes": m.makes(),
             "terms": unaccepted(app, &m.repo)?,
+            "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             "estimate": estimate_here(app, &e, Some(m), &Choice::default()), "state": state,
         }));
     }
@@ -177,6 +179,7 @@ fn list(app: &Shared) -> Answer<Value> {
     once(app, &conf, &mut recommended, false)?;
     once(app, &conf, &mut here, true)?;
     crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
+    crate::facts::tag(recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
 }
 
@@ -301,7 +304,23 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
         let mut found = found.map_err(bad)?;
         crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
         Ok(Json(json!({ "results": found })))
+    })
+    .await
+}
+
+pub async fn popular(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let engines = app.engines();
+        let families = Families::new(&app, &engines);
+        let found = hub(&app).popular(&engines, &families, app.memory_gib());
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
+        Ok(Json(json!({ "models": found })))
     })
     .await
 }
@@ -320,6 +339,8 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
             crate::costs::tag(&app, &mut models);
+            crate::facts::tag(&mut models);
+            crate::facts::about(&engines, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))

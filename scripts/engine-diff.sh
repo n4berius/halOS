@@ -23,16 +23,21 @@ approved() {
 
 for f in "$@"; do
   echo
-  if ! at="$(approved "$f")"; then
+  # An older version that is offered for the first time is compared with the engine's newest.
+  base="$f"
+  if [[ "$f" == engines/versions/* ]] && ! approved "$f" > /dev/null; then
+    base="engines/$(basename "$(dirname "$f")").json"
+  fi
+  if ! at="$(approved "$base")"; then
     echo "**$f**: there is no approved version to compare it with. Read the whole file."
     continue
   fi
-  lines="$(diff -u --label "approved ($f at ${at::7})" --label "to approve ($f)" "$old/$f" "$f" || true)"
+  lines="$(diff -u --label "approved ($base at ${at::7})" --label "to approve ($f)" "$old/$base" "$f" || true)"
   if [ -z "$lines" ]; then
     echo "**$f** is the same as the version approved in ${at::7}."
     continue
   fi
-  echo "**$f**: every change since the version approved in ${at::7}"
+  echo "**$f**: every change since $base as approved in ${at::7}"
   echo
   # A fence longer than any in the file, so that nothing in it can end the block and add words of its own.
   fence='```'

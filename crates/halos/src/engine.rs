@@ -998,6 +998,31 @@ pub mod tests {
     }
 
     #[test]
+    fn every_older_version_is_where_its_file_says() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engines/versions");
+        let mut seen = 0;
+        for engine in fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|d| d.path().is_dir())
+        {
+            for file in fs::read_dir(engine.path())
+                .unwrap()
+                .flatten()
+                .map(|f| f.path())
+            {
+                if file.extension().is_some_and(|e| e == "json") {
+                    let e = Engine::parse(&fs::read_to_string(&file).unwrap()).unwrap();
+                    assert_eq!(engine.file_name(), e.id.as_str(), "{}", file.display());
+                    assert_eq!(file.file_stem().unwrap(), e.version.as_str());
+                    seen += 1;
+                }
+            }
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
     fn every_engine_file_is_right() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
         // Each has its approval beside it, which is no engine file.
