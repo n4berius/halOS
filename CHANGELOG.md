@@ -2,12 +2,18 @@
 
 ## 0.1.7
 
+- Attach a PDF to a chat and ask about it. halOS takes its text out in your browser, so any model can read it. Scanned pages are sent as pictures to a model that reads pictures.
+- Attach a video to a chat. A model that reads pictures gets up to 24 still pictures from it, without the sound.
+- Text files can be attached too. The Picture button in Chat is now Attach.
+- When the running model can't read what you attach, Chat says so and names installed models that can.
 - Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
 - Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
 - Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
 - Choose a model on an engine's page opens the list for that engine.
+- Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 - Two more picture models. ERNIE-Image Turbo makes pictures with words in them, such as signs and posters. Qwen-Image-Edit 2511 changes pictures, including the words in them, and is much slower than FLUX.2 klein. Not yet tried on real hardware.
 - The Pictures page takes a width and height of your own for new pictures.
 

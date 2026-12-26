@@ -3,20 +3,21 @@
 import { useEffect, useReducer, useState } from 'preact/hooks'
 import { del, post, type PictureModel, type PictureModels } from '../api'
 import { bytes, duration } from '../format'
-import { ask, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
+import { deleteKept, keptOf, newRef } from '../kept'
+import { ask, explain, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
 import { LONGEST, SHORTEST, STEP, sizeProblem } from '../size'
 import { Btn, Chip, Wait } from '../ui'
 
-interface Made { id: number; title: string; url: string; file: string }
+interface Made { id: number; title: string; url: string; file: string; kept?: string /* its id in Artifacts */ }
 // Kept outside the page, so that a picture goes on being made while you look at another one.
 const made = {
   owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
-  prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, pick: '',
+  prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, pick: '', unkept: '',
   redraw: () => {},
 }
 function forget() {
   made.busy?.abort.abort()
-  Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '' })
+  Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '', unkept: '' })
 }
 
 /** The longest side of a picture that is sent to be changed. */
@@ -44,10 +45,12 @@ async function make(model: string) {
   const abort = new AbortController()
   const mine = (made.busy = { since: Date.now(), abort })
   made.error = ''
+  made.unkept = ''
   made.redraw()
   try {
     // x-halos-patient: the answer begins at once, however long the picture takes.
-    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1' }
+    const ref = newRef()
+    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref }
     let url = '/v1/images/generations'
     let body: BodyInit
     if (made.from) {
@@ -68,11 +71,13 @@ async function make(model: string) {
       const { error } = answer
       throw new Error((typeof error === 'string' ? error : error?.message) || 'No picture came back (' + r.status + ').')
     }
+    const { ids, why } = await keptOf(ref, data.length)
     if (made.busy !== mine) return
+    made.unkept = why
     const name = prompt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'picture'
-    made.pictures = [...data.map((x) => {
+    made.pictures = [...data.map((x, i) => {
       const id = ++made.count
-      return { id, title: prompt, url: 'data:image/png;base64,' + x.b64_json, file: name + '-' + id + '.png' }
+      return { id, title: prompt, url: 'data:image/png;base64,' + x.b64_json, file: name + '-' + id + '.png', kept: ids.length === data.length ? ids[i] : undefined }
     }), ...made.pictures]
   } catch (x) {
     if (made.busy !== mine) return
@@ -169,7 +174,8 @@ export function Pictures() {
         </form>
       </section>}
       {made.pictures.length > 0 && <section class="pn c">
-        <h2>Your pictures</h2>
+        <h2>Just made</h2>
+        {made.unkept && <p class="err" role="alert">{made.unkept}</p>}
         <div class="gallery">{made.pictures.map((p) => (
           <figure key={p.id} class={'c' + (zoom === p.id ? ' big' : '')}>
             <button type="button" class="view" aria-pressed={zoom === p.id} title={zoom === p.id ? 'Smaller' : 'Larger'} onClick={() => setZoom(zoom === p.id ? 0 : p.id)}><img src={p.url} alt={p.title} /></button>
@@ -177,11 +183,13 @@ export function Pictures() {
             <div class="r">
               <a class="b p" href={p.url} download={p.file}>Save</a>
               {m?.changes && <button type="button" class="b" onClick={() => { made.from = p.url; set('prompt', ''); scrollTo({ top: 0 }) }}>Change</button>}
-              <button type="button" class="b d" aria-label={'Remove ' + p.title} onClick={() => { set('pictures', made.pictures.filter((x) => x !== p)); say('Removed') }}>Remove</button>
+              <button type="button" class="b d" aria-label={'Delete ' + p.title} onClick={async () => {
+                try { if (p.kept) await deleteKept(p.kept); set('pictures', made.pictures.filter((x) => x !== p)) } catch (x) { say(explain(x), true) }
+              }}>Delete</button>
             </div>
           </figure>
         ))}</div>
-        <p class="mut sm">These stay only while this page is open in your browser. Save the ones you want to keep.</p>
+        <p class="mut sm">What you make is kept under <a href="#/chat/artifacts">Artifacts</a>.{!isAdmin() && ' The admins of this machine can see it.'}</p>
       </section>}
       {isAdmin() && <Choose />}
     </>
