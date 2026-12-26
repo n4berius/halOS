@@ -11,7 +11,7 @@
   "port": 8736,
   "health": {
     "path": "/health",
-    "timeout_s": 900
+    "timeout_s": 1800
   },
   "devices": [
     "/dev/kfd",
@@ -43,7 +43,8 @@
     "ARG_KV": "--kv-dtype"
   },
   "env": {
-    "TESSERA_BACKEND": "rocm"
+    "TESSERA_BACKEND": "rocm",
+    "TESSERA_KERNEL_CACHE": "/cache"
   },
   "model_required": true,
   "memory": {

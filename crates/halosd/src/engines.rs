@@ -432,7 +432,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     if op.cancelled.load(Ordering::Relaxed) {
         bail!("cancelled");
     }
-    say("starting", loading(load_seconds(app, id)));
+    say("starting", starting(app, &e));
     stop_container(app)?;
     {
         let mut live = lock(&app.engine.live);
@@ -683,6 +683,16 @@ fn loading(took: Option<u64>) -> String {
     }
 }
 
+fn starting(app: &App, e: &Engine) -> String {
+    let took = load_seconds(app, &e.id);
+    if took.is_none() && unit::keeps_built_code(e) {
+        return "Loading the model. The first start also builds code for your GPU, which can take \
+                many minutes. Later starts reuse it."
+            .into();
+    }
+    loading(took)
+}
+
 /// Stops the container and keeps the engine active, if `agree` still wants it once no start or stop
 /// can come in between.
 pub fn put_to_sleep(app: &App, agree: impl FnOnce() -> bool) {
@@ -733,11 +743,11 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
     } else {
         match live.seen {
             Seen::Running => ("running", String::new()),
-            Seen::Loading => ("starting", loading(load_seconds(app, &e.id))),
+            Seen::Loading => ("starting", starting(app, e)),
             Seen::Ended => ("failed", live.why.clone()),
             Seen::Nothing if nap.is_some() => ("asleep", String::new()),
             // Woken, and the start has not begun. Without this it looks stopped for a moment.
-            Seen::Nothing if idle::waking(app) => ("starting", loading(load_seconds(app, &e.id))),
+            Seen::Nothing if idle::waking(app) => ("starting", starting(app, e)),
             Seen::Nothing => ("stopped", String::new()),
         }
     };

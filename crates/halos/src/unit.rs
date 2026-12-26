@@ -117,13 +117,20 @@ pub fn start_values(engine: &Engine, model: Option<&Model>, values: &mut BTreeMa
     }
 }
 
-/// Whether the user turned on something that keeps files over a restart, by a switch or by name.
+/// Whether the engine compiles code for the GPU when it starts and keeps the result, as its engine
+/// file says.
+pub fn keeps_built_code(engine: &Engine) -> bool {
+    engine.env.values().any(|v| v == CACHE)
+}
+
+/// Whether something keeps files over a restart: the engine file, or what the user turned on, by a
+/// switch or by name.
 pub fn keeps_cache(engine: &Engine, choice: &Choice) -> bool {
     let by_switch = choice.settings.iter().any(|(k, v)| {
         let s = engine.setting(k);
         s.is_ok_and(|s| s.env_value(v).as_deref() == Some(CACHE))
     });
-    by_switch || choice.extra.values().any(|v| v == CACHE)
+    keeps_built_code(engine) || by_switch || choice.extra.values().any(|v| v == CACHE)
 }
 
 /// Podman takes each line as it stands, quotes included.
@@ -322,6 +329,8 @@ mod tests {
             "--manifest bit309",
             "--max-model-len 32768",
             "--kv-dtype fp8",
+            // Without this folder, it compiles all its GPU code again at every start.
+            "Volume=/var/lib/halos/models/.cache/tessera:/cache:rw,z",
         ] {
             assert!(u.contains(want), "{want}:\n{u}");
         }

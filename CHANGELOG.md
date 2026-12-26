@@ -2,6 +2,7 @@
 
 ## 0.1.7
 
+- Tessera keeps the code it builds for your GPU, so it builds it on the first start only instead of on every start. The page says so while the first start runs. Update Tessera on the Engines page to get this.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 
