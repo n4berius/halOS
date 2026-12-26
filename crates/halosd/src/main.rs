@@ -1,6 +1,7 @@
 //! The service behind the halOS web UI: its pages, their API, and the model API for apps.
 
 mod accept;
+mod adapters;
 mod app;
 mod artifacts;
 mod asks;
@@ -50,14 +51,17 @@ mod sends;
 mod setups;
 mod shares;
 mod sounds;
+mod sources;
 mod speech;
 mod speed;
 mod ssh;
+mod torrent;
 mod tries;
 mod updates;
 mod usage;
 mod usb;
 mod visitor;
+mod vpn;
 mod webhook;
 
 use std::net::SocketAddr;
@@ -234,7 +238,19 @@ fn routes(app: Shared) -> Router {
         .route("/self-test", get(selftest::get).post(selftest::start))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
+        .route("/adapters", get(adapters::get).post(adapters::add))
+        .route("/adapters/search", get(adapters::search))
+        .route("/adapters/repo", get(adapters::repo))
+        .route(
+            "/adapters/{id}",
+            put(adapters::set).delete(adapters::remove),
+        )
+        .route(
+            "/shares/{id}/adapters",
+            get(adapters::on_a_share).post(adapters::copy),
+        )
         .route("/models", get(models::get))
+        .route("/models/from", get(sources::get).put(sources::change))
         .route("/models/accept", post(accept::accept))
         .route("/models/terms", get(models::terms))
         .route("/models/search", get(models::search))
@@ -259,6 +275,7 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/estimate", post(engines::estimate_route))
         .route("/engines/{id}/config", put(engines::set_config))
         .route("/engines/{id}/use", post(engines::use_model))
+        .route("/engines/{id}/go-back", post(engines::go_back))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
         .route("/engines/{id}/{action}", post(engines::act))

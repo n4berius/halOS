@@ -12,6 +12,7 @@ import { FilterBar, GroupBy, NOTHING, Params, Size, matches, narrowed, short, ty
 import { Links, WantToken } from './huggingface'
 import { Repo, modelJobs, sameRepo, twins, wanted, Tags } from './models'
 import { Terms, audioUse } from './sounds'
+import { Sources } from './sources'
 
 type Item = Facts & { key: string; repo: string; rank: number; downloads: number } & (
   { from: 'catalog'; m: CatalogModel } | { from: 'beside'; kind: 'images' | 'audio'; m: PictureModel | AudioModel; program: number } | { from: 'hit'; h: SearchHit })
@@ -133,6 +134,7 @@ export function Get({ data, engine }: { data: Models; engine: string }) {
       </div>}
       {terms && <Terms model={terms.model} then={terms.then} close={() => setTerms(null)} />}
       <WantToken />
+      <Sources />
       <p class="mut sm">Speeds, memory and sizes marked “about” are estimates. halOS hasn’t tested what community makers publish. “Refusals removed” means the maker changed the model so that it no longer turns requests down, including harmful ones. A price per million tokens is what a model’s use is counted as. You don’t pay it.</p>
     </>
   )

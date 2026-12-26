@@ -92,7 +92,7 @@ export interface Overview {
   engines: EngineSummary[]
   audio: { id: string; name: string; makes: Makes }[] // audio.cpp's models that are ready
   sound_engine: SoundEngine
-  images: { id: string; name: string; changes: boolean }[] // the models ready to make pictures
+  images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
@@ -142,7 +142,8 @@ export interface PictureModel {
   id: string // also what apps send as "model" to /v1/images/generations
   name: string
   about: string
-  changes: boolean // it can also change a picture it is given
+  new_pictures: boolean // it makes pictures from a description alone
+  changes: boolean // it can change a picture it is given
   download: number
   memory: number // about what it takes while it makes something
   state: 'available' | 'downloading' | 'installed'
@@ -161,6 +162,7 @@ export interface EngineSummary {
   state: EngineState
   active: boolean // set to run; only one engine is at a time
   message: string // progress or the reason it failed, in plain words; may be empty
+  go_back: { model: string; engine: string } | null // admins, after a failed start: what ran last (POST /engines/{id}/go-back)
   // accepted: an admin has read the warning about removed refusals and takes responsibility
   model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: { by?: string; at: number } | null; makes: Makes | null } | null // by is for admins
   model_name: string // the id apps send as "model"
@@ -531,6 +533,18 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // POST /api/shares/{id}/send/check {models: id[]} -> {size, free}: may halOS write there, is there room
 // POST /api/shares/{id}/send {model: id} -> {job}
 // POST /api/shares/{id}/copy {path, name} -> {job}, or 428 as for a download
+
+// LoRA adapters
+// GET /api/adapters -> Adapters   POST /api/adapters {model, repo, path} -> {id}, or 428 as for a download
+// PUT /api/adapters/{id} {model, on, strength?} -> {restarted}   DELETE /api/adapters/{id}, which also stops a download
+// GET /api/adapters/search?model=&q= -> {base, found: AdapterHit[]}   GET /api/adapters/repo?model=&repo= -> AdapterRepo
+// GET /api/shares/{id}/adapters -> {found: AdapterFound[]}   POST /api/shares/{id}/adapters {model, path} -> {id}
+export interface Adapter { id: string; name: string; repo: string; size: number; on: Record<string, number> /* model id -> strength */; fits: string[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null; problem: string | null }
+export interface Adapters { adapters: Adapter[]; models: { id: string; engine: string; strength: boolean }[]; getting: { id: string; name: string; total: number; done: number; failed: string | null }[] }
+export interface AdapterHit { repo: string; downloads: number; refusals_removed: boolean }
+export interface AdapterOffer { path: string; size: number; why: string | null }
+export interface AdapterRepo { found: AdapterOffer[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null }
+export interface AdapterFound { path: string; format: 'peft' | 'gguf'; size: number }
 
 // POST /api/models/accept {repo} -> {}   the warning about removed refusals. Until then a download, "use" and "start" of such a model answer 428
 // POST /api/models/download {catalog: id} or {source, repo, files?: string[]} -> {job}

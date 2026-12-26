@@ -511,6 +511,18 @@ async fn all_models(app: Shared) -> Answer<serde_json::Value> {
     .await
 }
 
+async fn with_adapters(
+    app: Shared,
+    e: Arc<halos::engine::Engine>,
+    on: Vec<(String, f64)>,
+) -> Answer<Option<serde_json::Value>> {
+    blocking(move || {
+        let list = engines::models_list(&app, &e);
+        Ok(list.map(|l| crate::adapters::listed(l, &on)))
+    })
+    .await
+}
+
 /// Answered by this machine's engine, which may have to wake first.
 async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     if !idle::must_wait(&app) {
@@ -575,6 +587,27 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
+    // llama.cpp doesn't know an adapter by name: halOS says which one, in the request.
+    let on = crate::adapters::told_per_request(&app, &e);
+    let mut body = body;
+    if let Some(on) = &on {
+        if parts.method == Method::GET
+            && to.path() == "/v1/models"
+            && let Some(list) = with_adapters(app.clone(), e.clone(), on.clone()).await?
+        {
+            return Ok(Json(list).into_response());
+        }
+        if parts.method == Method::POST && is_json(&parts.headers) {
+            let Ok(read) = axum::body::to_bytes(body, route::LARGEST).await else {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
+            };
+            let chat = matches!(to.path(), "/v1/chat/completions" | "/v1/completions");
+            body = match crate::adapters::rewrite(&read, on, chat).map_err(crate::app::bad)? {
+                Some(new) => Body::from(new),
+                None => Body::from(read),
+            };
+        }
+    }
     let model = answering(&app, to.path());
     let counts = parts.method == Method::POST;
     let near = near(&app, who.as_ref(), &parts.method);
@@ -601,6 +634,10 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         _ => None,
     };
     let mut headers = passed_on(&parts.headers);
+    if on.is_some() {
+        // It may no longer be as long as the caller said.
+        headers.remove(header::CONTENT_LENGTH);
+    }
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);

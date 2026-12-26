@@ -5,15 +5,25 @@ halOS makes pictures from a description, and changes pictures you give it. A sep
 ## Set it up
 
 1. Open **Chat**, then **Pictures**. Only admins can download.
-2. Download **FLUX.2 klein 4B**, **Z-Image Turbo**, or both. Both may be used freely (Apache 2.0). The first download also brings stable-diffusion.cpp.
+2. Download the models you want. All may be used freely (Apache 2.0). The first download also brings stable-diffusion.cpp.
+
+| Model | Good for | Memory while it works |
+| --- | --- | --- |
+| **FLUX.2 klein 4B** | Quick new pictures, and changes | about 12 GB |
+| **Z-Image Turbo** | Photo-like new pictures | about 15 GB |
+| **ERNIE-Image Turbo** | New pictures with words in them, such as signs and posters | about 16 GB |
+| **Qwen-Image-Edit 2511** | Changes only, including words in a picture. Much slower | about 22 GB |
+
 3. Describe what you want and press **Make picture**.
 
-To change a picture, pick one of yours under **Or change a picture of yours**, or press **Change** under one that halOS made. Say what should be different. Only FLUX.2 klein 4B can do this.
+**Shape** offers square, wide and tall. **Custom size** takes your own width and height: 256 to 2048 a side, in steps of 16, and together at most as many dots as 1536x1024. These limits are the same for every model. A changed picture keeps the shape of yours.
+
+To change a picture, pick one of yours under **Or change a picture of yours**, or press **Change** under one that halOS made. Say what should be different. FLUX.2 klein 4B and Qwen-Image-Edit 2511 can do this.
 
 ## Good to know
 
 - This is new. halOS hasn't tried it on real hardware yet.
-- While it makes something, FLUX.2 klein takes about 12 GB of memory and Z-Image Turbo about 15 GB. The memory comes back five minutes after the last picture. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
+- The memory a model takes comes back five minutes after the last picture. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
 - One request is made at a time. Others wait.
 - **Stop waiting** takes the page's request back, but a picture that has started is still made.
 - Pictures you make on this page are kept under **Chat**, then **Artifacts**. Admins can see them. Pictures an app makes with an API key are not kept.
@@ -44,7 +54,7 @@ The answer holds each picture in `data[].b64_json`. Use your machine's own addre
 
 | Field | What it is |
 | --- | --- |
-| `model` | `flux2-klein-4b-gpu` or `z-image-turbo` |
+| `model` | `flux2-klein-4b-gpu`, `z-image-turbo`, `ernie-image-turbo` or `qwen-image-edit-2511` (changes only) |
 | `prompt` | The description, at most 4000 letters |
 | `size` | `WIDTHxHEIGHT`. Each side is a multiple of 16 from 256 to 2048, at most 1536x1024 dots in all. A new picture is 1024x1024 if you leave it out, and a changed one keeps the shape of yours |
 | `n` | How many, 1 to 4 |
