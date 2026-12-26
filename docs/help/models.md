@@ -10,7 +10,11 @@ A model is the file that writes the answers. Larger ones are usually better and 
 - **Tight**: it runs, with little room left.
 - **Too big**: it doesn't run on this machine as set up.
 
-**Find models** searches Hugging Face, a large public collection of models. You can also paste the address of a model's page. Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
+**Find models** searches Hugging Face, a large public collection of models. You can also paste the address of a model's page.
+
+Before you search, **Popular, by engine** shows choices without knowing a name. For Halogen they come from community makers, which halOS hasn't tested. For llama.cpp they are the most downloaded chat models of its own team that should fit your machine. The other engines, **Pictures** and **Music & sounds** show the models halOS knows for them.
+
+ Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
 
 A model marked **Refusals removed** was changed so that it no longer turns requests down. It can write harmful, illegal or false things. halOS asks an admin to accept that before the model is used. After that, a red warning sign before the model's name takes the place of the banner. Point at it, or tap it, to see when it was accepted.
 

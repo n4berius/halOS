@@ -729,6 +729,25 @@ async function main() {
       await visible(page.getByRole('heading', { name: 'From community makers' }))
     })
 
+    if (!MOCK) await step('Popular models by engine, and an engine’s own models', async () => {
+      await page.goto(base + '/#/models/find')
+      await page.getByRole('button', { name: 'llama.cpp', exact: true }).click()
+      await visible(page.getByRole('button', { name: 'See versions of ggml-org/gpt-oss-120b-GGUF' }))
+      for (const out of ['Huge-900B', 'embeddinggemma-300M', 'Qwen4-35B-A3B']) check(await page.getByRole('button', { name: 'See versions of ggml-org/' + out + '-GGUF' }).count() === 0, out + ' is offered as popular')
+      await shot('popular-llama')
+      await page.getByRole('button', { name: 'Pictures', exact: true }).click()
+      await visible(button(page, 'Download Z-Image Turbo'))
+      await shot('popular-pictures')
+      await page.getByRole('button', { name: 'Tessera', exact: true }).click()
+      await visible(button(page, 'Download Qwen3 0.6B'))
+      await page.goto(base + '/#/models/recommended/llama')
+      await visible(page.getByRole('heading', { name: 'Models for llama.cpp' }))
+      check(await page.getByText('Runs on Halogen Flash Server').count() === 0, 'Another engine’s models show')
+      await shot('engine-models')
+      await page.getByRole('link', { name: 'Show all models' }).click()
+      await visible(page.getByText('Runs on Halogen Flash Server').first())
+    })
+
     if (!MOCK) await step('Every page says so when an update restarts the machine', async () => {
       await page.route('**/api/overview', async (r) => {
         const answer = await r.fetch()

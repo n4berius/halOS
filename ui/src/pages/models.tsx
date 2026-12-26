@@ -1,5 +1,5 @@
 import { useId, useState } from 'preact/hooks'
-import { api, del, get, post, type CatalogModel, type InstalledModel, type Job, type Models, type Overview, type RepoInfo, type SearchHit } from '../api'
+import { api, del, get, post, type AudioModels, type CatalogModel, type InstalledModel, type Job, type Models, type PictureModels, type Overview, type RepoInfo, type SearchHit } from '../api'
 import { use } from '../engine'
 import { bytes, gib, num, plain, web } from '../format'
 import { ModelPrice } from '../money'
@@ -45,8 +45,8 @@ export function ModelsPage({ sub }: { sub: string[] }) {
     <>
       <Tabs base="/models" now={tab} label="Model sections" items={[['recommended', 'Recommended'], ['installed', 'Installed'], ['find', 'Find models'], ['share', 'SMB/NFS/USB'], ['downloads', <>Downloads{busy > 0 && <Chip kind="in2">{busy}</Chip>}</>]]} />
       {tab === 'downloads' ? <Downloads models={data} /> : tab === 'share' ? <FromShare data={data} reload={reload} /> : !data ? <Wait error={error} retry={reload} />
-        : tab === 'find' ? <Find free={data.disk.room} here={data.installed} />
-        : tab === 'recommended' ? <Recommended data={data} /> : <Installed data={data} reload={reload} />}
+        : tab === 'find' ? <Find free={data.disk.room} here={data.installed} data={data} group={sub[1]} />
+        : tab === 'recommended' ? <Recommended data={data} only={sub[1]} /> : <Installed data={data} reload={reload} />}
     </>
   )
 }
@@ -61,14 +61,28 @@ const OTHER = 'Other models'
 
 const installedOf = (m: CatalogModel, all: InstalledModel[]) => all.find((i) => i.id === m.id) ?? all.find((i) => i.repo === m.repo && i.kind === 'main')
 
-function Recommended({ data }: { data: Models }) {
+function Recommended({ data, only }: { data: Models; only?: string }) {
   const { overview } = useStore()
   const now = theEngine(overview)
   const [terms, setTerms] = useState<CatalogModel | null>(null)
+  // Somebody who came here from an engine sees what that engine runs.
+  const engine = overview?.engines.find((e) => e.id === only)
+  const list = engine ? data.recommended.filter((m) => m.engine === engine.id) : data.recommended
+  // Also what was added from a search or a share, which isn't among the recommendations.
+  const others = engine ? data.installed.filter((m) => m.engine === engine.id && m.kind === 'main' && !m.makes && !list.some((c) => installedOf(c, data.installed) === m)) : []
   return (
     <>
+      {engine && <section class="pn">
+        <div class="r"><h2 class="grow">Models for {engine.name}</h2><a class="b" href={'#/models/find/' + engine.id}>Popular models for it</a><a class="b" href="#/models/recommended">Show all models</a></div>
+      </section>}
+      {others.length > 0 && <section class="pn c"><h2>Already on this machine</h2><div class="rows">{others.map((m) => (
+        <div key={m.id} class="r">
+          <span class="named grow">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>
+          {m.in_use ? <Chip kind="ok">In use</Chip> : <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
+        </div>
+      ))}</div></section>}
       <p class="mut lead">Picked for the memory in this machine, best match first. Nothing downloads until you choose it.</p>
-      <div class="cols" data-tour="models">{data.recommended.map((m) => {
+      <div class="cols" data-tour="models">{list.map((m) => {
         const here = installedOf(m, data.installed)
         const room = m.download < data.disk.room
         const fits = m.estimate.verdict !== 'too_big'
@@ -95,7 +109,7 @@ function Recommended({ data }: { data: Models }) {
           </section>
         )
       })}</div>
-      {!data.recommended.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
+      {!list.length && <section class="pn"><p class="mut">halOS has no recommendation for this machine yet. You can look for a model yourself under Find models.</p></section>}
       {terms && <Terms model={terms} close={() => setTerms(null)} />}
       <WantToken />
       <p class="mut sm">Speeds and memory are estimates. The bar shows how each model would fill this machine's memory. A price per million tokens is what a model’s use is counted as. You don’t pay it.</p>
@@ -321,7 +335,7 @@ function Downloads({ models }: { models: Models | null }) {
 const asRepo = (q: string) => q.trim().replace(/^https?:\/\/(www\.)?huggingface\.co\//, '').split(/[?#]/)[0].match(/^([\w.-]+\/[\w.-]+)(\/(tree|blob|resolve)\/.*)?\/?$/)?.[1] ?? null
 
 interface Finding { free: number; here: InstalledModel[] }
-function Find({ free, here }: Finding) {
+function Find({ free, here, data, group }: Finding & { data: Models; group?: string }) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<SearchHit[] | null>(null)
   const [searching, setSearching] = useState(false)
@@ -351,7 +365,7 @@ function Find({ free, here }: Finding) {
       {error && <p class="err" role="alert"><Links text={error} /></p>}
       {direct && <section class="pn c"><h2 class="mono" style={{ fontSize: '16px' }}>{direct}</h2><Repo key={direct} repo={direct} free={free} here={here} /></section>}
       {hits && (hits.length ? <Hits hits={hits} free={free} here={here} /> : <section class="pn"><p class="mut">Nothing found. Try a shorter name.</p></section>)}
-      {!hits && !direct && <Makers free={free} here={here} />}
+      {!hits && !direct && <Popular free={free} here={here} data={data} group={group} />}
       <WantToken />
     </>
   )
@@ -436,11 +450,107 @@ function HitRows({ hits, free, here }: { hits: SearchHit[] } & Finding) {
   )
 }
 
+/** Good choices without knowing a name, for each engine and for what runs beside them. */
+function Popular({ free, here, data, group }: Finding & { data: Models; group?: string }) {
+  const { overview } = useStore()
+  const engines = [...(overview?.engines ?? [])].sort((a, b) => Number(!!a.experimental) - Number(!!b.experimental))
+  const groups: [string, string][] = [...engines.map((e): [string, string] => [e.id, e.name]), ['pictures', 'Pictures'], ['sounds', 'Music & sounds']]
+  const now = groups.some(([id]) => id === group) ? group! : 'halogen'
+  const engine = engines.find((e) => e.id === now)
+  return (
+    <>
+      <div class="c">
+        <h2>Popular, by engine</h2>
+        <div class="r" role="group" aria-label="Popular models for">{groups.map(([id, name]) => <button key={id} type="button" class="pill" aria-pressed={now === id} onClick={() => go('/models/find/' + id)}>{name}</button>)}</div>
+      </div>
+      {now === 'halogen' ? <Makers free={free} here={here} />
+        : now === 'llama' ? <Llama free={free} here={here} />
+        : now === 'pictures' ? <Beside kind="images" />
+        : now === 'sounds' ? <Beside kind="audio" />
+        : engine && <Only engine={engine} data={data} />}
+    </>
+  )
+}
+
+function Llama({ free, here }: Finding) {
+  const { data, error } = useGet<{ models: SearchHit[] }>('/models/popular')
+  if (error) return <p class="mut"><Links text={error} /></p>
+  if (!data) return <p class="mut r" role="status"><span class="spin" />Asking Hugging Face</p>
+  const hits = data.models.filter((h) => !here.some((m) => sameRepo(m.repo, h.repo)))
+  return (
+    <>
+      <p class="mut lead">The most downloaded chat models from ggml-org, the team behind llama.cpp, that should fit this machine. Those under <a href="#/models/recommended">Recommended</a> aren’t repeated.</p>
+      <section class="pn c">{hits.length ? <div class="rows"><HitRows hits={hits} free={free} here={here} /></div> : <p class="mut">Nothing more to show. Search above for any other model.</p>}</section>
+    </>
+  )
+}
+
+interface Offer { id: string; name: string; about: string; download: number; downloading: boolean; disabled?: boolean; tags: string[]; price?: CatalogModel['price']; get: () => Promise<void> }
+
+/** The models of something that runs only its own. What is here already is left out. */
+function Offers({ lead, offers, all }: { lead: string; offers: Offer[]; all: string }) {
+  return (
+    <>
+      <p class="mut lead">{lead}</p>
+      <section class="pn c">{!offers.length ? <p class="mut">{all} <a href="#/models/installed">Installed</a></p> : <div class="rows">{offers.map((m) => (
+        <div key={m.id} class="c">
+          <div class="r">
+            <div class="r grow"><b>{m.name}</b><Tags tags={m.tags} /></div>
+            {m.downloading ? <a class="b" href="#/models/downloads">See the download</a>
+              : <Btn busy="Starting" disabled={m.disabled} label={'Download ' + m.name} run={m.get}>Download {bytes(m.download)}</Btn>}
+          </div>
+          <p class="mut sm">{m.about}</p>
+          {m.price && <p class="mut sm"><ModelPrice price={m.price} /></p>}
+        </div>
+      ))}</div>}</section>
+    </>
+  )
+}
+
+/** An engine that runs a fixed set of models, such as Tessera. */
+function Only({ engine, data }: { engine: { id: string; name: string; experimental?: boolean }; data: Models }) {
+  const [terms, setTerms] = useState<CatalogModel | null>(null)
+  const offers = data.recommended.filter((m) => m.engine === engine.id && (m.state === 'available' || m.state === 'downloading')).map((m): Offer => ({
+    id: m.id, name: m.name, about: m.text, download: m.download, downloading: m.state === 'downloading', tags: m.tags, price: m.price,
+    disabled: m.download >= data.disk.room || m.estimate.verdict === 'too_big',
+    get: async () => { if (m.terms) setTerms(m); else await wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id }) },
+  }))
+  return (
+    <>
+      <Offers offers={offers} all={`You have every model that halOS offers for ${engine.name}.`} lead={`${engine.name} runs the models halOS knows for it.${engine.experimental ? ' It is experimental.' : ''}`} />
+      {terms && <Terms model={terms} close={() => setTerms(null)} />}
+    </>
+  )
+}
+
+/** Pictures and audio are made beside the chat model, each by its own program. */
+function Beside({ kind }: { kind: 'images' | 'audio' }) {
+  const { overview } = useStore()
+  const jobs = modelJobs(overview).map((j) => j.id + j.state).join()
+  const { data, error, reload } = useGet<PictureModels | AudioModels>('/' + kind, jobs)
+  const [terms, setTerms] = useState<{ id: string; name: string; terms: string | null; download: number } | null>(null)
+  if (!data) return <Wait error={error} retry={reload} />
+  const start = async (id: string) => { await post(`/${kind}/${id}/download`); await refresh(); go('/models/downloads') }
+  const offers = data.models.filter((m) => m.state !== 'installed').map((m): Offer => ({
+    id: m.id, name: m.name, about: m.about, download: m.download, downloading: m.state === 'downloading',
+    tags: 'makes' in m ? [m.makes] : m.changes ? ['Pictures', 'Changes pictures'] : ['Pictures'],
+    get: async () => { if ('terms' in m && m.terms) setTerms(m); else await start(m.id) },
+  }))
+  const lead = (kind === 'images' ? 'These make pictures under Chat, beside your chat model. stable-diffusion.cpp runs them.' : 'These make music and sound effects under Chat, beside your chat model. audio.cpp runs them.')
+    + (data.engine_download > 0 ? ` The first download also brings that program, ${bytes(data.engine_download)}.` : '')
+  return (
+    <>
+      <Offers offers={offers} lead={lead} all="You have all of these already." />
+      {terms && <Terms model={terms} close={() => setTerms(null)} then={() => start(terms.id)} />}
+    </>
+  )
+}
+
 function Makers({ free, here }: Finding) {
   const { data, error } = useGet<{ makers: { maker: string; models: SearchHit[] }[] }>('/models/makers')
   if (error) return <p class="mut"><Links text={error} /></p>
   const makers = data?.makers.filter((m) => m.models.length) ?? []
-  if (!makers.length) return null
+  if (!makers.length) return data ? <section class="pn"><p class="mut">The models halOS picked for Halogen are under <a href="#/models/recommended">Recommended</a>. Search above for any other.</p></section> : null
   const hits = makers.flatMap((m) => m.models).sort((a, b) => b.downloads - a.downloads)
   return (
     <>

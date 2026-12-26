@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.7
+
+- Models, Find models shows popular models for each engine, and for pictures and music, so you can choose one without knowing its name.
+- Choose a model on an engine's page opens the models for that engine, with a button to show all again.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

@@ -244,6 +244,18 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
     .await
 }
 
+pub async fn popular(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let engines = app.engines();
+        let families = Families::new(&app, &engines);
+        let found = hub(&app).popular(&engines, &families, app.memory_gib());
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        Ok(Json(json!({ "models": found })))
+    })
+    .await
+}
+
 /// Makers of models for Halogen that halOS points to.
 const MAKERS: [&str; 2] = ["johnlockejrr", "Quat3rnion"];
 
