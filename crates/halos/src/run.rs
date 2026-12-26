@@ -140,12 +140,17 @@ pub fn start(id: &str) -> Result<()> {
         0o644,
     )?;
     run(as_engine_user("systemctl").args(["--user", "daemon-reload"]))?;
-    run(as_engine_user("systemctl").args(["--user", "start", &service()])).with_context(|| {
-        format!(
-            "{} didn't start. See why with: sudo halos engine logs",
+    // All engines share this unit, and systemd counts its starts: a model that failed three times would
+    // block the next one. This start was asked for, so count from zero. A unit systemd doesn't
+    // know yet has nothing to forget, and says so.
+    let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
+    if let Err(why) = run(as_engine_user("systemctl").args(["--user", "start", &service()])) {
+        eprintln!("halos: {why:#}");
+        bail!(
+            "{} didn't start. Its log says why: see the web page, or run: sudo halos engine logs",
             e.name
-        )
-    })?;
+        );
+    }
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e)

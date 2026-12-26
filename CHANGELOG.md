@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.7
+
+- A model that fails to start no longer blocks the next one. Before, switching back could be refused for up to 15 minutes.
+- When a start fails, the page offers to go back to the model that last worked. When llama.cpp can't run a kind of model, it says so in plain words.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

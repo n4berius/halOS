@@ -111,6 +111,8 @@ pub struct Web {
     pub tour: Option<Tour>,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
+    /// What the engine last ran with, to go back to when another start fails.
+    pub last_worked: Option<crate::engines::Worked>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
