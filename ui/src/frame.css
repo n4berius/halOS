@@ -125,7 +125,7 @@ dialog.palette { width: min(560px, calc(100% - 32px)); max-width: none; margin-t
   .nav { width: 100%; padding: 6px 10px; overflow-y: auto; border-right: 0; border-bottom: 1px solid var(--ln); }
   .nav .menu { display: inline-flex; color: var(--ink); border-color: var(--ctl); }
   .links { display: none; } .links.open { display: flex; }
-  .scroller { overflow: visible; }
+  .scroller { overflow: visible; flex: none; } .links, .machine { flex: none; }
   .head { padding: 8px 12px; position: static; flex-wrap: wrap; }
   .head h1 { flex: 1; }
   .head .tools { width: auto; margin-left: auto; } .head .tools > .b { flex: none; }
