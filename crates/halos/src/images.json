@@ -106,6 +106,106 @@
           }
         }
       ]
+    },
+    {
+      "id": "ernie-image-turbo",
+      "name": "ERNIE-Image Turbo",
+      "about": "Pictures with words in them, such as signs and posters, in eight steps.",
+      "min_memory_gib": 32,
+      "download_gib": 12,
+      "repo": "unsloth/ERNIE-Image-Turbo-GGUF",
+      "revision": "a38270280633a5d318a9f51c18ef95eefb07c423",
+      "env": {
+        "SD_DIFFUSION_MODEL": "{dir}/ernie-image-turbo-Q8_0.gguf",
+        "SD_VAE": "{dir}/flux2-vae.safetensors",
+        "SD_LLM": "{dir}/Ministral-3-3B-Instruct-2512-Q8_0.gguf",
+        "SD_CFG_SCALE": "1.0",
+        "SD_STEPS": "8"
+      },
+      "tags": [
+        "Pictures"
+      ],
+      "files": [
+        {
+          "path": "ernie-image-turbo-Q8_0.gguf",
+          "sha256": "c90af9c9a2cf6f7d0404c3fb17e84391c59b240362284f702168f8d71cfeba5d"
+        },
+        {
+          "path": "flux2-vae.safetensors",
+          "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5",
+          "from": {
+            "repo": "Comfy-Org/ERNIE-Image",
+            "revision": "50509a88bc4fb9e89583a98605f4c81dc221eb8c",
+            "path": "vae/flux2-vae.safetensors"
+          }
+        },
+        {
+          "path": "Ministral-3-3B-Instruct-2512-Q8_0.gguf",
+          "sha256": "920163471715241a9d99367d507e2ad94d1ebc34d0d169d25e5d97a49ec72556",
+          "from": {
+            "repo": "unsloth/Ministral-3-3B-Instruct-2512-GGUF",
+            "revision": "7564922f37fa5bbb62b87f09a55c12f1f91d7a6a",
+            "path": "Ministral-3-3B-Instruct-2512-Q8_0.gguf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen-image-edit-2511",
+      "name": "Qwen-Image-Edit 2511",
+      "about": "Only changes a picture you give it, including words in it. Much slower than FLUX.2 klein.",
+      "min_memory_gib": 48,
+      "download_gib": 17,
+      "repo": "unsloth/Qwen-Image-Edit-2511-GGUF",
+      "revision": "52838251db242ddd8e8d0118de36c71006d7c397",
+      "env": {
+        "SD_DIFFUSION_MODEL": "{dir}/qwen-image-edit-2511-Q4_K_M.gguf",
+        "SD_VAE": "{dir}/qwen_image_vae.safetensors",
+        "SD_LLM": "{dir}/Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf",
+        "SD_LLM_VISION": "{dir}/Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+        "SD_CFG_SCALE": "2.5",
+        "SD_FLOW_SHIFT": "3",
+        "SD_MODEL_ARGS": "qwen_image_zero_cond_t=true",
+        "SD_SAMPLING_METHOD": "euler",
+        "SD_STEPS": "20",
+        "SD_MMAP": ""
+      },
+      "tags": [
+        "Changes pictures"
+      ],
+      "files": [
+        {
+          "path": "qwen-image-edit-2511-Q4_K_M.gguf",
+          "sha256": "07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8"
+        },
+        {
+          "path": "qwen_image_vae.safetensors",
+          "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f",
+          "from": {
+            "repo": "Comfy-Org/Qwen-Image",
+            "revision": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+            "path": "split_files/vae/qwen_image_vae.safetensors"
+          }
+        },
+        {
+          "path": "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf",
+          "sha256": "0f00a930ba3108b6861ddadf74d8ebbd82e257c63eba728e62c3e8970f5eed94",
+          "from": {
+            "repo": "mradermacher/Qwen2.5-VL-7B-Instruct-GGUF",
+            "revision": "cfa2baa09946b211c107e6e104948987a64dd2c1",
+            "path": "Qwen2.5-VL-7B-Instruct.Q4_K_M.gguf"
+          }
+        },
+        {
+          "path": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf",
+          "sha256": "2185ca0adf339f96845318c7b666f5d242f86bbace5657a89cb834785d0cea57",
+          "from": {
+            "repo": "mradermacher/Qwen2.5-VL-7B-Instruct-GGUF",
+            "revision": "cfa2baa09946b211c107e6e104948987a64dd2c1",
+            "path": "Qwen2.5-VL-7B-Instruct.mmproj-Q8_0.gguf"
+          }
+        }
+      ]
     }
   ]
 }

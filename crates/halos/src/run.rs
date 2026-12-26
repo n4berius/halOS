@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
-use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::{config, firmware, live, model, power, unit, vault};
+use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
+use crate::{adapters, config, firmware, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -115,6 +115,9 @@ pub fn start(id: &str) -> Result<()> {
         config::save(&conf)?;
     }
     let env = unit::variables(&e, m, &choice, &conf.api_key, system::memory_gib())?;
+    let all = adapters::load(Path::new(SECURE))?;
+    let on = adapters::on_for(&all, &e, m);
+    unit::check_adapters(&e, &env, &on)?;
 
     install(&e)?;
     stop_running()?;
@@ -133,19 +136,34 @@ pub fn start(id: &str) -> Result<()> {
     for dir in [RUN, &format!("{RUN}/engine")] {
         fs::set_permissions(dir, fs::Permissions::from_mode(0o711))?;
     }
-    let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy())?;
+    if let Some(m) = m {
+        let models = Path::new(MODELS);
+        let folder = model::folder_in(models, &e, m);
+        adapters::place(models, &folder, &e, &on)?;
+        if folder.join("adapters").is_dir() {
+            run(Command::new("chown")
+                .args(["-R", "-h", &format!("{ENGINE_ID}:{ENGINE_ID}")])
+                .arg(folder.join("adapters")))?;
+        }
+    }
+    let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(
         &Path::new(QUADLETS).join(format!("{}.container", unit::NAME)),
         quadlet.as_bytes(),
         0o644,
     )?;
     run(as_engine_user("systemctl").args(["--user", "daemon-reload"]))?;
-    run(as_engine_user("systemctl").args(["--user", "start", &service()])).with_context(|| {
-        format!(
-            "{} didn't start. See why with: sudo halos engine logs",
+    // All engines share this unit, and systemd counts its starts: a model that failed three times would
+    // block the next one. This start was asked for, so count from zero. A unit systemd doesn't
+    // know yet has nothing to forget, and says so.
+    let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
+    if let Err(why) = run(as_engine_user("systemctl").args(["--user", "start", &service()])) {
+        eprintln!("halos: {why:#}");
+        bail!(
+            "{} didn't start. Its log says why: see the web page, or run: sudo halos engine logs",
             e.name
-        )
-    })?;
+        );
+    }
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e)
@@ -372,14 +390,29 @@ pub fn restart() -> Result<()> {
 }
 
 /// Later at every start: starts the engine the user had running.
+/// If it can't, the one that last worked starts instead: else the machine would come up with a model
+/// that doesn't load at every start.
 pub fn autostart() -> Result<()> {
-    match config::load()?.active {
-        Some(id) => start(&id),
-        None => {
-            println!("No engine is set to start");
-            Ok(())
-        }
+    let conf = config::load()?;
+    let Some(id) = conf.active else {
+        println!("No engine is set to start");
+        return Ok(());
+    };
+    let tried = conf.engines.get(&id);
+    let Err(why) = start(&id) else {
+        return Ok(());
+    };
+    // Slow is not failed: one that still loads is left alone.
+    if is_running() {
+        return Err(why);
     }
+    let mut conf = config::load()?;
+    let Some(back) = conf.go_back(&id, tried) else {
+        return Err(why);
+    };
+    config::save(&conf)?;
+    eprintln!("{why:#}. Starting what last worked instead.");
+    start(&back)
 }
 
 #[cfg(test)]

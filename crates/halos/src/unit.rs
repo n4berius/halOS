@@ -7,6 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 
+use crate::adapters::{self, Adapter};
 use crate::config::Choice;
 use crate::engine::{CACHE, Engine, Format, Model, is_plain_word};
 use crate::model::cache_dir;
@@ -138,12 +139,51 @@ pub fn env_file(env: &BTreeMap<String, String>) -> String {
     env.iter().map(|(k, v)| format!("{k}={v}\n")).collect()
 }
 
+/// What comes after the image's name. Empty: the image's own command.
+pub fn command(
+    engine: &Engine,
+    model: Option<&Model>,
+    env: &BTreeMap<String, String>,
+    adapters: &[&Adapter],
+) -> Result<Vec<String>> {
+    let mut command = engine.command.clone();
+    for (name, flag) in &engine.arguments {
+        if let Some(v) = env.get(name) {
+            // The user's own text could end up here, and systemd reads some signs as its own.
+            ensure!(
+                is_plain_word(v),
+                "{name} can't have spaces, quotes, $, % or \\"
+            );
+            command.extend([flag.clone(), v.clone()]);
+        }
+    }
+    command.extend(adapters::arguments(engine, model, adapters));
+    Ok(command)
+}
+
+/// Says what has to change where the engine wouldn't start with the adapters that are on.
+pub fn check_adapters(
+    engine: &Engine,
+    env: &BTreeMap<String, String>,
+    adapters: &[&Adapter],
+) -> Result<()> {
+    let spec = engine.adapters.as_ref().filter(|_| !adapters.is_empty());
+    if let Some(rule) = spec.and_then(|s| adapters::in_the_way(s, env)) {
+        anyhow::bail!(
+            "{} can't use adapters while {rule} is set. Change that setting, or turn the adapters off",
+            engine.name
+        );
+    }
+    Ok(())
+}
+
 pub fn quadlet(
     engine: &Engine,
     model: Option<&Model>,
     choice: &Choice,
     env: &BTreeMap<String, String>,
     env_path: &str,
+    adapters: &[&Adapter],
 ) -> Result<String> {
     let mut u = String::new();
     // Only this machine reaches the engine. The web service checks who asks and passes it on.
@@ -200,17 +240,7 @@ pub fn quadlet(
         let dir = cache_dir(Path::new(MODELS), &engine.id);
         writeln!(u, "Volume={}:{CACHE}:rw,z", dir.display())?;
     }
-    let mut command = engine.command.clone();
-    for (name, flag) in &engine.arguments {
-        if let Some(v) = env.get(name) {
-            // The user's own text could end up here, and systemd reads some signs as its own.
-            ensure!(
-                is_plain_word(v),
-                "{name} can't have spaces, quotes, $, % or \\"
-            );
-            command.extend([flag.clone(), v.clone()]);
-        }
-    }
+    let command = command(engine, model, env, adapters)?;
     if !command.is_empty() {
         writeln!(u, "Exec={}", command.join(" "))?;
     }
@@ -321,7 +351,7 @@ mod tests {
         let m = e.model("gemma-4-e4b-tessera").unwrap();
         let mut c = choice(&m.id, &[("ARG_KV", "on")]);
         let env = variables(&e, Some(m), &c, "k", 128).unwrap();
-        let u = quadlet(&e, Some(m), &c, &env, "/e").unwrap();
+        let u = quadlet(&e, Some(m), &c, &env, "/e", &[]).unwrap();
         for want in [
             "Exec=serve --host 0.0.0.0 --port 8736 ",
             "--model /models/gemma-4-e4b-tessera",
@@ -339,12 +369,12 @@ mod tests {
         c.settings.clear();
         let mut env = variables(&e, Some(m), &c, "k", 128).unwrap();
         assert!(
-            !quadlet(&e, Some(m), &c, &env, "/e")
+            !quadlet(&e, Some(m), &c, &env, "/e", &[])
                 .unwrap()
                 .contains("--kv-dtype")
         );
         env.insert("ARG_NAME".into(), "two words".into());
-        assert!(quadlet(&e, Some(m), &c, &env, "/e").is_err());
+        assert!(quadlet(&e, Some(m), &c, &env, "/e", &[]).is_err());
     }
 
     #[test]
@@ -356,6 +386,7 @@ mod tests {
             &Choice::default(),
             &Default::default(),
             "/run/halos/engine/env",
+            &[],
         )
         .unwrap();
         for want in [
@@ -378,7 +409,7 @@ mod tests {
         let line = "Volume=/var/lib/halos/models/.cache/halogen:/cache:rw,z\n";
         let mut c = choice("qwen3.8-27b", &[]);
         let m = chosen_model(&e, &c).unwrap();
-        let unit = |c: &Choice| quadlet(&e, m, c, &Default::default(), "/e").unwrap();
+        let unit = |c: &Choice| quadlet(&e, m, c, &Default::default(), "/e", &[]).unwrap();
         assert!(!unit(&c).contains("/cache"));
         assert!(
             !variables(&e, m, &c, "k", 128)
@@ -456,7 +487,7 @@ mod tests {
         let mut c = choice("qwen3.8-27b", &[]);
         let m = chosen_model(&e, &c).unwrap();
         assert!(
-            !quadlet(&e, m, &c, &Default::default(), "/e")
+            !quadlet(&e, m, &c, &Default::default(), "/e", &[])
                 .unwrap()
                 .contains("accel")
         );
@@ -466,7 +497,7 @@ mod tests {
                 .contains_key("HALOGEN_NPU_MODELS")
         );
         c.npu_models = e.npu.as_ref().unwrap().suggested.clone();
-        let u = quadlet(&e, m, &c, &Default::default(), "/e").unwrap();
+        let u = quadlet(&e, m, &c, &Default::default(), "/e", &[]).unwrap();
         assert!(u.contains("AddDevice=/dev/accel/accel0\n"));
         assert!(u.contains("Volume=/var/lib/halos/models/npu:/models/npu:ro,z\n"));
         let env = variables(&e, m, &c, "k", 128).unwrap();
