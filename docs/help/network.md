@@ -35,6 +35,10 @@ You need a name from a domain you own, or a free one from DuckDNS. At your DNS p
 
 Passkeys need HTTPS.
 
+## Behind a reverse proxy
+
+If Caddy, nginx, Traefik or another proxy stands in front of halOS, see [reverse proxies](proxy.md).
+
 ## Don't put it on the internet
 
 halOS is made for your own network. Don't open it to the internet unless you know what you are doing.
