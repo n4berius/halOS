@@ -107,12 +107,12 @@ pub struct Adapters {
     /// What an adapter has to say it was trained on. Empty: its tensors are compared instead.
     #[serde(default)]
     pub base: Vec<String>,
-    /// The flag that names the files, for an engine that takes them on its command line, and the
-    /// ones that go with it.
+    /// The flag that names the files, for an engine that takes them on its command line.
     #[serde(default)]
     pub flag: Option<String>,
+    /// Written after each file there, so that a request which names no adapter gets none.
     #[serde(default)]
-    pub with: Vec<String>,
+    pub off: String,
     /// Variables the engine can't start with beside adapters, as NAME or NAME=value.
     #[serde(default)]
     pub not_with: Vec<String>,

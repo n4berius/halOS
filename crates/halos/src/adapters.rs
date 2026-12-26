@@ -152,11 +152,14 @@ pub fn arguments(engine: &Engine, model: Option<&Model>, on: &[&Adapter]) -> Vec
     };
     let paths: Vec<String> = on
         .iter()
-        .map(|a| format!("/models/{}/{BESIDE}/{}/{GGUF_FILE}", model.id, a.id))
+        .map(|a| {
+            format!(
+                "/models/{}/{BESIDE}/{}/{GGUF_FILE}{}",
+                model.id, a.id, spec.off
+            )
+        })
         .collect();
-    let mut all = spec.with.clone();
-    all.extend([flag.clone(), paths.join(",")]);
-    all
+    vec![flag.clone(), paths.join(",")]
 }
 
 /// A setting that the engine refuses to start with beside adapters, if one is chosen.
@@ -468,7 +471,7 @@ mod tests {
             base: vec!["Qwen/Qwen3.8-27B".into()],
             checkpoint: "qwen3.8-27b".into(),
             flag: None,
-            with: vec![],
+            off: String::new(),
             not_with: vec!["HALOGEN_CONC_MODE=1".into(), "HALOGEN_HT_INT".into()],
         }
     }
