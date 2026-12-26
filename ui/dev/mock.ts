@@ -318,8 +318,13 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     if (m[1] === 'PUT') w.chats.unshift({ id: m[2], updated: now(), ...b })
     return {}
   }
-  if (r === 'GET /speed') return { step: null, error: '', results: [['performance', false, 1968, 74], ['balanced', false, 1720, 71], ['balanced', true, 1702, 70]].map(([power, npu, read_tps, write_tps], i) => ({ at: now() - 900 * (i + 1), engine: 'Halogen', version: '0.24.1', model: 'Qwen3.8-Flash-Next', npu, power, iommu: true, read_tps, read_tokens: 8012, write_tps, write_tokens: 400 })) }
+  if (r === 'GET /speed') return { step: null, error: '', results: [['performance', false, 1968, 74], ['balanced', false, 1720, 71], ['balanced', true, 1702, 70]].map(([power, npu, read_tps, write_tps], i) => ({ at: now() - 900 * (i + 1), engine: 'Halogen', version: '0.24.1', model: 'Qwen3.8-Flash-Next', npu, power, iommu: true, read_tps, read_tokens: 8012, write_tps, write_tokens: 400, lengths: [[702, 0.8], [3400, 0.95], [16100, 0.9]].map(([n, f]) => [n, Number(read_tps) * f]), together: [[2, 1.7], [4, 2.8], [8, 3.9]].map(([n, f]) => [n, Number(write_tps) * f]) })) }
   if (r === 'POST /speed' || r === 'DELETE /speed') return {}
+  if (r === 'GET /bench') {
+    const tests = [['mmlu-pro', 'Knowledge', 'MMLU-Pro', 12032, 100, 3750], ['gpqa', 'Science reasoning', 'GPQA Diamond', 198, 50, 7500], ['aime', 'Maths', 'AIME 2026', 30, 30, 9000], ['ifeval', 'Following instructions', 'IFEval', 541, 100, 2500], ['code', 'Coding', 'BigCodeBench', 1140, 100, 3750], ['bfcl', 'Using tools', 'BFCL', 1240, 100, 1250]] as const
+    const run = (id: string, model: string, engine: string, rights: number[]) => ({ id, at: now() - 86400, engine, version: '0.24.2', model, full: false, state: 'done', note: '', parts: tests.map(([test, , , , count], i) => ({ test, count, done: count, right: rights[i] })) })
+    return { ready: true, measured: true, step: null, tests: tests.map(([id, area, name, total, quick, s]) => ({ id, area, name, total, quick, quick_s: s, full_s: Math.round((s * total) / quick) })), runs: [run('a1', 'Qwen3.8-Flash-Next', 'Halogen', [71, 29, 19, 88, 52, 86]), run('a2', 'gpt-oss 20B', 'llama.cpp', [64, 23, 12, 84, 41, 79])] }
+  }
   if (r === 'GET /metrics') {
     if (w.scene === 'first' || w.scene === 'empty') return { from: now() - 720, end: now(), step: 60, points: [], tops: [], average: metric(0, true), highest: metric(0, true), now: null }
     const range = q.get('range')!, zone = Number(q.get('zone') ?? 0)

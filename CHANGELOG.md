@@ -3,6 +3,8 @@
 ## 0.1.9
 
 - Switch models on request, under Engines: an app names another model on this machine and halOS loads it, on the engine it needs. The request waits meanwhile. It is off until you turn it on, and you choose which models can be loaded and who may cause it. Not yet tried on real hardware.
+- Benchmarks, a new page. Quality runs well-known tests (MMLU-Pro, GPQA Diamond, AIME 2026, IFEval, BigCodeBench, BFCL) on the running model, as a quick sample or in full, so you can compare models on your own machine. Not yet tried on real hardware.
+- The speed test moved from Reporting to Benchmarks, Speed. It now also measures texts of other lengths and several requests at once.
 
 ## 0.1.8
 

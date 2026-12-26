@@ -539,7 +539,8 @@ fn step(app: &Shared, ticket: &Ticket) -> Answer<Option<Using>> {
             "The engine was stopped. Start one in halOS.",
         );
     };
-    let busy = machine::busy(app) || speed::runs(app) || selftest::runs(app);
+    let busy =
+        machine::busy(app) || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app);
     let mut n = lock(&app.switch.now);
     let Some(me) = n.waiting.iter().position(|w| w.id == ticket.id) else {
         return Ok(None);

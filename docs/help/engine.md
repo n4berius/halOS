@@ -40,7 +40,7 @@ Loading takes from seconds to minutes. The request waits for it, and a streamed 
 
 Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
 
-A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS goes back to the one before. A model is loaded with the settings it last ran with. A stopped engine stays stopped, and small models on the NPU go away while another engine runs.
+A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS goes back to the one before. A model is loaded with the settings it last ran with. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
 
 ## Sleep when idle
 
