@@ -982,7 +982,9 @@ impl Setting {
 pub const CACHE: &str = "/cache";
 
 /// Every engine in these folders. A broken file is reported and skipped, so it can't take the
-/// others down. The first file with an id wins.
+/// others down. The first file with an id wins: added files come before those halOS ships, so that a
+/// newer engine doesn't wait for a new halOS. Of the same version and container it is the other way
+/// round. The added file then is one that stayed behind, and the shipped one may know more.
 pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
     let mut engines: Vec<Engine> = Vec::new();
     for dir in dirs {
@@ -999,14 +1001,15 @@ pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
                 .map_err(Into::into)
                 .and_then(|t| Engine::parse(&t));
             match parsed {
-                Ok(e) if engines.iter().any(|x| x.id == e.id) => {
-                    eprintln!(
+                Ok(e) => match engines.iter_mut().find(|x| x.id == e.id) {
+                    Some(kept) if kept.version == e.version && kept.image == e.image => *kept = e,
+                    Some(_) => eprintln!(
                         "halos: {}: engine {} is already there",
                         path.display(),
                         e.id
-                    )
-                }
-                Ok(e) => engines.push(e),
+                    ),
+                    None => engines.push(e),
+                },
                 Err(err) => eprintln!("halos: {}: {err:#}", path.display()),
             }
         }
@@ -1215,5 +1218,29 @@ pub mod tests {
         let m = e.model("qwen3.8-27b").unwrap();
         assert_eq!(m.defaults_for(61)["HALOGEN_CTX"], "65536");
         assert!(m.defaults_for(125).is_empty());
+    }
+
+    #[test]
+    fn the_shipped_file_wins_over_an_older_one_of_the_same_version() {
+        let text = include_str!("../../../engines/halogen.json");
+        let mut old: serde_json::Value = serde_json::from_str(text).unwrap();
+        old.as_object_mut().unwrap().remove("adapters");
+        let top = std::env::temp_dir().join(format!("halos-engines-{}", std::process::id()));
+        let paths = [top.join("added"), top.join("shipped")];
+        for p in &paths {
+            fs::create_dir_all(p).unwrap();
+        }
+        fs::write(paths[1].join("halogen.json"), text).unwrap();
+        fs::write(paths[0].join("halogen.json"), old.to_string()).unwrap();
+        let all = load_all(&paths);
+        assert_eq!(all.len(), 1);
+        assert!(all[0].adapters.is_some());
+
+        // Another version is what the user chose, and stays.
+        old["version"] = "0.24.1".into();
+        fs::write(paths[0].join("halogen.json"), old.to_string()).unwrap();
+        let all = load_all(&paths);
+        assert!(all[0].version == "0.24.1" && all[0].adapters.is_none());
+        fs::remove_dir_all(top).unwrap();
     }
 }

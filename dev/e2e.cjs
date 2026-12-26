@@ -656,6 +656,9 @@ async function main() {
       await button(page, 'Delete Qwen3.8-27B-pirate-talk-lora').click()
       await at.dialogOk(page, 'Delete').click()
       await use.waitFor({ state: 'detached' })
+      // A model that can't take one says why.
+      await button(page, /^Details of .*Flash-Next/i).first().click()
+      await visible(page.getByText('takes adapters for Qwen3.8-27B only'))
     })
 
     await step('Create an API key', async () => {

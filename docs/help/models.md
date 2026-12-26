@@ -51,7 +51,7 @@ With four or more models, you can search and filter them as under **Get models**
 
 ## Adapters
 
-An adapter (LoRA) is a small add-on that changes how a model answers. Open a model under **My models** to see its adapters. Only models whose engine takes adapters have that part.
+An adapter (LoRA) is a small add-on that changes how a model answers. Open a model under **My models** to see its adapters. A Halogen or llama.cpp model that can't take one says why. Halogen takes them for Qwen3.8-27B only.
 
 **Add an adapter** searches Hugging Face for adapters made for that model, takes the address of one, or copies one from a shared folder or a USB drive. halOS checks that it fits before it downloads or copies it. Many adapters on Hugging Face don't fit, and halOS says why.
 
