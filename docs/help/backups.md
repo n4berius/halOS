@@ -1,6 +1,6 @@
 # Backups and the recovery key
 
-Both are under **System**, **Backup and recovery**.
+Both are under **Settings**, **Backup and recovery**.
 
 ## Recovery key
 

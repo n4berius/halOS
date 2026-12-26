@@ -34,6 +34,7 @@ const PAGES = [
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
+  'settings/appearance', 'settings/power', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]
 const USER_PAGES = ['chat', 'connect', 'access', 'help']
@@ -55,7 +56,7 @@ function faults() {
   const unseen = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).clipPath === 'inset(50%)') return true; return false }
   const hidden = (el) => unseen(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.fall, [hidden], details:not([open]) > :not(summary)')
   // Things that lie over the page on purpose.
-  const above = (el) => el.closest('.pop, .toasts, .tip, .lost, .stick, .arrows.picked')
+  const above = (el) => el.closest('.pop, .clist, .toasts, .tip, .lost, .stick, .arrows.picked')
   // The nearest ancestor that cuts off or scrolls what sticks out of it, sideways.
   const holder = (from) => {
     for (let p = from; p && p !== document.body; p = p.parentElement) {
@@ -88,8 +89,8 @@ function faults() {
   }
   for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
     const a = texts[i], b = texts[j]
-    // The menu bar stays at the top while the page scrolls under it.
-    if (!a.el.closest('.nav') !== !b.el.closest('.nav')) continue
+    // The menu bar and the header stay at the top while the page scrolls under them.
+    if (a.el.closest('.nav, .head') !== b.el.closest('.nav, .head') && (a.el.closest('.nav, .head') || b.el.closest('.nav, .head'))) continue
     const hit = a.rects.some((r) => b.rects.some((s) => Math.min(r.right, s.right) - Math.max(r.left, s.left) > 2 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 0.4 * Math.min(r.height, s.height)))
     if (hit) out.push('on top of each other: ' + say(a.el) + ' and ' + say(b.el))
   }
@@ -244,8 +245,10 @@ async function main() {
     await page.getByLabel('Your message').fill('What is in huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2?')
     await page.getByRole('button', { name: 'Send' }).click()
     await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
-    await page.locator('.use summary').click()
     await atEveryWidth('a chat with an answer', (where) => look(page, where))
+    await page.getByRole('button', { name: 'Context and speed' }).click()
+    await atEveryWidth('a chat, how full the context is', (where) => look(page, where))
+    await page.keyboard.press('Escape')
     // Files that wait to be sent, with long names, and then sent.
     const name = 'Quarterly_report_of_the_whole_group_final_version_2_reviewed_and_signed.txt'
     await page.getByLabel('Files to attach').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Two lemons') })
@@ -312,7 +315,11 @@ async function main() {
     await visit(page, base, 'dashboard')
     await page.getByRole('button', { name: 'Menu' }).click()
     await atEveryWidth('the menu', (where) => look(page, where))
-    for (const name of ['Jobs', 'Alerts', 'Account']) {
+    await visit(page, base, 'dashboard')
+    await page.getByRole('button', { name: 'Menu' }).click()
+    await page.getByRole('button', { name: 'Account', exact: true }).click()
+    await atEveryWidth('the menu at the foot of the sidebar', (where) => look(page, where))
+    for (const name of ['Jobs', 'Alerts']) {
       await visit(page, base, 'dashboard')
       await page.locator('.head').getByRole('button', { name: new RegExp('^' + name) }).click()
       await atEveryWidth(name + ' at the top', (where) => look(page, where))

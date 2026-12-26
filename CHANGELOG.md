@@ -1,5 +1,14 @@
 # What's new
 
+## 0.2.0
+
+- A new layout for the web page. The menu on the left has Chat and Server, and the server's pages are grouped. Chats you had, Artifacts, Pictures, Music & sounds and Speech are under Chat.
+- System is now Settings, a window with a search box. Logs and Self-test are pages of their own. Old links still open the right place.
+- Press Ctrl and K to find a page or a setting.
+- Chat has one message box with the model in it, and shows how full the context is under it.
+- Dashboard is now called Overview, and Credentials is now called Users and keys.
+- Not yet tried on real hardware.
+
 ## 0.1.9
 
 - Switch models on request, under Engines: an app names another model on this machine and halOS loads it, on the engine it needs. The request waits meanwhile. It is off until you turn it on, and you choose which models can be loaded and who may cause it. Not yet tried on real hardware.

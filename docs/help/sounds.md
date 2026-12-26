@@ -19,7 +19,7 @@ halOS makes songs and sound effects from a description. A separate program, audi
 
 ## Use it from an app or a script
 
-Send a request to `/v1/audio/speech` with an **API key**, which you make under **Connect an app** or **Credentials**. The answer is the sound itself, a WAV file.
+Send a request to `/v1/audio/speech` with an **API key**, which you make under **Connect an app** or **Users and keys**. The answer is the sound itself, a WAV file.
 
 A song:
 

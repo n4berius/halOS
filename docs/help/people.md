@@ -1,6 +1,6 @@
 # People and limits
 
-Open **Credentials**.
+Open **Users and keys**.
 
 ## Users
 

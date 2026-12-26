@@ -31,7 +31,7 @@ To change a picture, pick one of yours under **Or change a picture of yours**, o
 
 ## Use it from an app or a script
 
-Send requests with an **API key**, which you make under **Connect an app** or **Credentials**. They work like OpenAI's images API.
+Send requests with an **API key**, which you make under **Connect an app** or **Users and keys**. They work like OpenAI's images API.
 
 A new picture:
 

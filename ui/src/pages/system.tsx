@@ -1,64 +1,10 @@
 import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration, web } from '../format'
-import { ask, isAdmin, refresh, set, useGet, useStore } from '../store'
-import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
-import { Account } from './account'
-import { AutoBackupPanel, BackupPanel } from './backup'
-import { HttpsPanel } from './https'
-import { ProxyPanel } from './proxy'
-import { LogsPanel } from './logs'
-import { PoolPanel } from './machines'
-import { MailPanel } from './mail'
-import { NetworkPanel } from './network'
-import { PhonePanel } from './phone'
-import { WebhookPanel } from './webhook'
-import { SignInPanel } from './signin'
-import { SshPanel } from './ssh'
-import { GlancePanel } from './core'
-import { SelfTestPanel } from './selftest'
-import { PowerPanel, UpdatesPanel } from './updates'
+import { ask, refresh, set, useGet } from '../store'
+import { Btn, Chip, Copy, Dialog, Field } from '../ui'
 
-const TABS: [string, string][] = [['general', 'General'], ['updates', 'Updates'], ['network', 'Network'], ['signin', 'Sign-in'], ['alerts', 'Alerts'], ['backup', 'Backup and recovery'], ['test', 'Self-test'], ['logs', 'Logs']]
-
-export function SystemPage({ sub }: { sub: string[] }) {
-  const { session } = useStore()
-  const { data: s, error, reload } = useGet<System>('/system', '', 60000)
-  const tab = TABS.some(([id]) => id === sub[0]) ? sub[0] : 'general'
-  const name = s?.hostname ?? 'halos'
-  return (
-    <>
-      <Tabs base="/system" now={tab} label="System sections" items={TABS} />
-      <div class="flow">
-        {tab === 'general' && <>
-          {s ? <About s={s} /> : <Wait error={error} retry={reload} />}
-          <PowerPanel />
-          <PoolPanel />
-          <PowerOff />
-        </>}
-        {tab === 'updates' && <UpdatesPanel />}
-        {tab === 'test' && <SelfTestPanel />}
-        {tab === 'logs' && <LogsPanel />}
-        {tab === 'network' && <><NetworkPanel /><HttpsPanel /><ProxyPanel /></>}
-        {tab === 'signin' && <>
-          <SignInPanel />
-          <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
-          <SshPanel />
-          {isAdmin() && <GlancePanel />}
-        </>}
-        {tab === 'alerts' && <><PhonePanel /><MailPanel /><WebhookPanel /></>}
-        {tab === 'backup' && <>
-          <Recovery name={name} />
-          <BackupPanel name={name} />
-          <AutoBackupPanel />
-          <section class="pn c"><h2>If you lose access</h2><p class="mut lead">Plug in a screen and keyboard. The menu on the machine can fix the network, set a new halos_admin password, remove its passkeys and restart it.</p></section>
-        </>}
-      </div>
-    </>
-  )
-}
-
-function About({ s }: { s: System }) {
+export function About({ s }: { s: System }) {
   return (
     <>
       <section class="pn c">
@@ -87,7 +33,7 @@ function About({ s }: { s: System }) {
   )
 }
 
-function PowerOff() {
+export function PowerOff() {
   const power = (action: 'restart' | 'shutdown') => async () => {
     await post('/system/power', { action })
     set({ power: action })
@@ -104,7 +50,7 @@ function PowerOff() {
   )
 }
 
-function Recovery({ name }: { name: string }) {
+export function Recovery({ name }: { name: string }) {
   const { data, reload } = useGet<{ made: boolean | null }>('/recovery-key')
   const [key, setKey] = useState('')
   const [again, setAgain] = useState(false)

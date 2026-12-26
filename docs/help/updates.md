@@ -1,6 +1,6 @@
 # Updates
 
-Open **System**, **Updates**. Nothing installs by itself unless you say so.
+Open **Settings**, **Updates**. Nothing installs by itself unless you say so.
 
 ## New versions
 
