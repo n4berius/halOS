@@ -25,7 +25,7 @@ const MOCK = process.env.E2E_MOCK === '1'
 
 // ---- Every selector, in one place. p is the page. -------------------------------------------------
 const button = (p, name) => p.getByRole('button', { name, exact: typeof name === 'string' })
-const dialog = (p) => p.getByRole('dialog')
+const dialog = (p) => p.locator('dialog[open]:not(.settings)') // the settings window holds other dialogs
 const at = {
   // First run and sign-in
   welcome: (p) => p.getByRole('heading', { name: 'Welcome to halOS' }),
@@ -38,10 +38,12 @@ const at = {
   account: (p) => button(p, 'Account'),
   signOut: (p) => button(p, 'Sign out'),
   // Frame
-  nav: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }),
-  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).locator('a[href^="#/"]'), // the pages, without the link to GitHub
+  nav: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: typeof name === 'string' }),
+  navAll: (p) => p.getByRole('navigation', { name: 'Main' }).locator('.scroller a.item'), // the pages of the side that is open
   title: (p, name) => p.getByRole('heading', { level: 1, name, exact: true }),
   tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
+  section: (p, name) => p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }), // under Chat, in the sidebar
+  setting_: (p, name) => p.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name, exact: true }),
   // Models: a card is a section with the model's name as its heading
   card: (p, name) => p.locator('section').filter({ has: p.getByRole('heading', { level: 2, name, exact: true }) }),
   // A row of the list under Get models.
@@ -65,6 +67,7 @@ const at = {
   // Chat
   message: (p) => p.getByLabel('Your message'),
   send: (p) => button(p, 'Send'),
+  newChat: (p) => p.locator('[aria-label="New chat"]:visible, a.item.new:visible'),
   replies: (p) => p.locator('.msg.bot'),
   reply: (p) => p.locator('.msg.bot').last(),
   replyDone: (p) => p.locator('.msg.bot').last().getByText(/tokens per second/),
@@ -78,6 +81,13 @@ const at = {
   row: (p, name) => p.getByRole('row').filter({ has: p.getByRole('rowheader', { name, exact: true }) }),
   revoke: (row) => row.getByRole('button', { name: /^Revoke/ }),
   addUser: (p) => button(p, 'Add a user'),
+}
+
+// The sidebar shows Chat's pages or the server's, so change over first where the page is on the other side.
+async function menu(p, name) {
+  const link = at.nav(p, name)
+  if (!await link.count()) await at.nav(p, /^(Server|Account)$/).click()
+  await link.click()
 }
 
 // ---- Small helpers ----
@@ -169,14 +179,14 @@ async function main() {
       await at.password(page).fill(PASSWORD)
       await at.passwordAgain(page).fill(PASSWORD)
       await at.finishSetup(page).click()
-      await visible(at.title(page, 'Dashboard'))
+      await visible(at.title(page, 'Overview'))
       // The tour starts now. dev/tour_test.cjs goes through it.
       await button(page, 'Skip the tour').click()
     })
 
     await step('Download a recommended model and see progress', async () => {
       await speed(5000000)
-      await at.nav(page, 'Models').click()
+      await menu(page, 'Models')
       await visible(at.title(page, 'Models'))
       const row = model ? at.row(page, model) : at.bestRow(page)
       await visible(row)
@@ -231,21 +241,24 @@ async function main() {
     })
 
     await step('Music & sounds is a section of Chat, and its old address still opens it', async () => {
-      check(await at.nav(page, 'Music & sounds').count() === 0, 'Music & sounds is still in the menu')
-      await at.tab(page, 'Music & sounds').click()
+      await at.nav(page, 'Server').click()
+      await visible(at.nav(page, 'Models'))
+      check(await at.section(page, 'Music & sounds').count() === 0, 'Music & sounds is still in the server menu')
+      await at.nav(page, 'Chat').click()
+      await at.section(page, 'Music & sounds').click()
       await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
-      await at.tab(page, 'Chat').click()
+      await at.nav(page, 'Chat').click()
       await visible(at.message(page))
       await page.evaluate(() => { location.hash = '#/sounds' })
       await visible(page.getByRole('heading', { name: /^(Models that make audio|Not possible yet)$/ }))
-      check(await at.tab(page, 'Music & sounds').getAttribute('aria-current') === 'page', 'The section is not marked as open')
+      check(await at.section(page, 'Music & sounds').getAttribute('aria-current') === 'page', 'The section is not marked as open')
       await at.nav(page, 'Chat').click()
       await visible(at.replies(page).first()) // the conversation is still there
     })
 
     await step('Download the models that make audio, and make a sound beside the chat model', async () => {
       await at.nav(page, 'Chat').click()
-      await at.tab(page, 'Music & sounds').click()
+      await at.section(page, 'Music & sounds').click()
       await page.getByRole('button', { name: 'Download ACE Music V1 Flash' }).click()
       await page.getByRole('checkbox', { name: /accept them/ }).check()
       await page.getByRole('button', { name: /Accept and download/ }).click()
@@ -261,29 +274,40 @@ async function main() {
       await visible(page.getByRole('link', { name: 'Save' }), 60)
       await shot('sounds')
       // The chat model is still the one that answers.
-      await at.tab(page, 'Chat').click()
+      await at.nav(page, 'Chat').click()
       check(await at.message(page).isEnabled(), 'Chat stopped working')
-      await at.tab(page, 'Music & sounds').click()
+      await at.section(page, 'Music & sounds').click()
       for (const name of ['ACE Music V1 Flash', 'MOSS SoundEffect v2.0']) {
         await page.getByRole('button', { name: 'Delete ' + name }).click()
         await at.dialogOk(page, 'Delete').click()
         await visible(page.getByRole('button', { name: 'Download ' + name }))
       }
-      await at.tab(page, 'Chat').click()
+      await at.nav(page, 'Chat').click()
     })
 
     // What the chat says about its tokens: context, speed, in, out.
-    const counts = async () => {
-      const text = await page.locator('.use summary').innerText()
-      const [, context, , read, wrote] = text.match(/Context (under 1|\d+)%\s+([\d.,]+) tokens\/s\s+([\d.,]+K?) in\s+([\d.,]+K?) out/) ?? []
-      check(context && read !== '0' && wrote !== '0', 'The numbers of the chat are missing: ' + text)
-      return text
+    // They open from the ring under the message box.
+    const inUse = async (read) => {
+      await button(page, 'Context and speed').click()
+      await visible(page.locator('.use dl'))
+      const got = await read(page.locator('.use dl'))
+      await until('the numbers to close', 5, async () => {
+        await page.keyboard.press('Escape') // the listener is added just after they open
+        return await page.locator('.use').count() === 0
+      })
+      return got
     }
-    const number = async (name) => Number((await page.locator('.use dl > div').filter({ hasText: name }).locator('dd').innerText()).split(' ')[0].replaceAll(',', ''))
+    const stat = async (dl, name) => Number((await dl.locator(':scope > div').filter({ hasText: name }).locator('dd').innerText()).split(' ')[0].replaceAll(',', ''))
+    const number = (name) => inUse((dl) => stat(dl, name))
+    const counts = () => inUse(async (dl) => {
+      const text = await dl.innerText()
+      check(await stat(dl, 'Tokens in') && await stat(dl, 'Tokens out'), 'The numbers of the chat are missing: ' + text)
+      return text
+    })
 
     if (!MOCK) await step('Download a picture model, make a picture beside the chat model, and change it', async () => {
       await at.nav(page, 'Chat').click()
-      await at.tab(page, 'Pictures').click()
+      await at.section(page, 'Pictures').click()
       await page.getByRole('button', { name: 'Download FLUX.2 klein 4B' }).click()
       const prompt = page.getByLabel('What should it show?')
       await prompt.waitFor({ timeout: 90000 })
@@ -323,7 +347,7 @@ async function main() {
       await page.getByRole('button', { name: 'Delete Qwen-Image-Edit 2511' }).click()
       await at.dialogOk(page, 'Delete').click()
       await visible(page.getByRole('button', { name: 'Download Qwen-Image-Edit 2511' }))
-      await at.tab(page, 'Chat').click()
+      await at.nav(page, 'Chat').click()
       await visible(at.replies(page).first())
     })
 
@@ -331,23 +355,19 @@ async function main() {
       await page.reload()
       await visible(at.message(page))
       check(await at.replies(page).count() === 0, 'A reload starts a new chat')
-      await button(page, 'Past chats').click()
-      await button(page, 'Open Hello there').click()
+      await at.section(page, 'Hello there').click()
       await visible(at.reply(page))
       await counts()
-      await page.locator('.use summary').click()
       const [read, wrote] = [await number('Tokens in'), await number('Tokens out')]
       await chat('And again')
       await counts()
       check(await number('Tokens in') > read && await number('Tokens out') > wrote, 'The numbers must grow with the chat')
       check(await number('Context used') < await number('Tokens in') + await number('Tokens out'), 'The context holds each message once')
-      await button(page, 'Past chats').click()
-      await visible(button(page, 'Open Hello there').first())
-      check(await button(page, 'Open Hello there').count() === 1, 'The chat that went on is there once')
+      await visible(at.section(page, 'Hello there').first())
+      check(await at.section(page, 'Hello there').count() === 1, 'The chat that went on is there once')
       await button(page, 'Delete Hello there').click()
       await at.dialogOk(page, 'Delete').click()
-      await visible(page.getByText('None yet.'))
-      await button(page, 'Back to chat').click()
+      await visible(page.getByText('Your chats show here.'))
     })
 
     if (!MOCK) await step('A reply that breaks off is ended at the engine too, and a chat that can\'t be saved says why', async () => {
@@ -385,7 +405,7 @@ async function main() {
         return box.bottom <= innerHeight && root.scrollHeight <= innerHeight && root.scrollWidth <= innerWidth && list.clientHeight > 100 && list.scrollHeight - list.scrollTop - list.clientHeight < 5
       }))
       await page.setViewportSize(size)
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
     })
 
     // Makes real files in the browser: a PDF with text, one that is only a picture, and a short video.
@@ -422,7 +442,7 @@ async function main() {
       await visible(at.engineState(page, /^(Installing|Starting)$/))
       await visible(at.engineState(page, 'Running'), 90)
       await at.nav(page, 'Chat').click()
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
       await attach('a.png', 'image/png', await page.screenshot())
       await visible(button(page, 'Remove picture 1'))
       await chat('What is this?')
@@ -430,14 +450,14 @@ async function main() {
     })
 
     await step('Attach a scanned page, a video and a text file', async () => {
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
       const picture = (await page.screenshot()).toString('base64')
       await attach('scan.pdf', 'application/pdf', await madePdf(`<img style="width: 100%" src="data:image/png;base64,${picture}">`))
       await visible(page.getByText('1 page, read as a picture'))
       let sent = await sends('What does the scan say?')
       check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 1, 'The scan was not sent as a picture')
 
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
       const video = await page.evaluate(async () => {
         const c = document.createElement('canvas')
         c.width = 320; c.height = 240
@@ -475,19 +495,19 @@ async function main() {
       const [first, last] = [await colour(frames[0]), await colour(frames[3])]
       check(first[0] > 150 && first[2] < 80 && last[2] > 150 && last[0] < 80, `Wrong moments of the video: ${first} and ${last}`)
 
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
       await attach('notes.md', '', Buffer.from('# Shopping\n\nTwo lemons'))
       await visible(page.getByText('Text file', { exact: true }))
       check(/Two lemons/.test(await sends('What is on the list?')), 'The text file was not sent')
       await attach('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('PK'))
       await visible(page.getByText(/It takes pictures, PDFs, videos and text files/))
       await page.getByRole('alert').getByRole('button', { name: 'Close' }).click()
-      await button(page, 'New chat').click()
+      await at.newChat(page).click()
     })
 
     let value
     await step('Change a setting and apply it', async () => {
-      await at.nav(page, 'Engines').click()
+      await menu(page, 'Engines')
       await at.engineLink(page).click()
       const row = at.setting(page, SETTING)
       await visible(row)
@@ -659,7 +679,7 @@ async function main() {
     })
 
     await step('Create an API key', async () => {
-      await at.nav(page, 'Credentials').click()
+      await menu(page, 'Users and keys')
       await at.tab(page, 'API keys').click()
       await at.createKey(page).click()
       await at.dialogName(page).fill('test app')
@@ -704,7 +724,7 @@ async function main() {
       })
     }
     await step('Connect an app: make a key, and find it in the settings', async () => {
-      await at.nav(page, 'Connect an app').click()
+      await menu(page, 'Connect an app')
       await at.tab(page, 'Claude Code').click()
       const settings = page.locator('main pre')
       check((await settings.innerText()).includes('YOUR_KEY'), 'The settings must say where the key goes')
@@ -973,12 +993,13 @@ async function main() {
       await other.clock.setFixedTime(new Date(2027, 0, 1, 12))
       await other.goto(base + '/#/dashboard')
       await visible(other.getByText('Happy New Year'))
-      await button(other, 'Account').click()
+      await other.goto(base + '/#/settings/appearance')
       await other.getByRole('switch', { name: 'Seasonal touches' }).click()
       await other.getByText('Happy New Year').waitFor({ state: 'detached' })
       check(await other.locator('.fall').count() === 0, 'Something still falls')
       await other.getByRole('switch', { name: 'Seasonal touches' }).click()
       await visible(other.getByText('Happy New Year'))
+      await other.goto(base + '/#/dashboard')
       await other.clock.setFixedTime(new Date(2027, 6, 1, 12))
       await other.reload()
       await visible(button(other, 'Account'))
@@ -999,12 +1020,13 @@ async function main() {
       await at.name(page).fill(USER.name)
       await at.password(page).fill(USER.password)
       await at.signIn(page).click()
+      await at.nav(page, 'Account').click()
       await visible(at.nav(page, 'My access'))
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
-      check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
+      check(pages.join() === 'Connect an app,My access,Help', 'A user should see only Connect an app, My access and Help beside Chat, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
-      const sections = (await page.locator('nav.tabs a').allInnerTexts()).join()
-      check(sections === 'Chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
+      const sections = (await at.navAll(page).and(page.locator(':not(.past)')).allInnerTexts()).map((x) => x.trim()).join()
+      check(sections === 'New chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
       if (!MOCK) {
         const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
         await mark.click()
@@ -1030,7 +1052,7 @@ async function main() {
       await at.send(page).click()
       await visible(at.reply(page).getByText('And then'))
       // On another page, where the chat isn't on screen, so only signing out can end it.
-      await at.nav(page, 'My access').click()
+      await menu(page, 'My access')
       await at.account(page).click()
       await at.signOut(page).click()
       await visible(at.signIn(page)) // not the title: My access has a heading with these words too
@@ -1039,7 +1061,7 @@ async function main() {
       await at.name(page).fill('halos_admin')
       await at.password(page).fill(PASSWORD)
       await at.signIn(page).click()
-      await visible(at.title(page, 'Dashboard'))
+      await visible(at.title(page, 'Overview'))
       // The end of the reply is when the page would save the chat, now for the one who is signed in.
       const saved = []
       const see = (r) => { if (r.method() === 'PUT' && r.url().includes('/api/chats/')) saved.push(r.url()) }
@@ -1060,13 +1082,13 @@ async function main() {
         await at.name(page).fill('halos_admin')
         await at.password(page).fill(PASSWORD)
         await at.signIn(page).click()
-        await at.nav(page, 'System').click()
+        await page.goto(new URL('/#/settings', page.url()).href)
       }
       await step('Email that can\'t be sent is refused with a reason', async () => {
         await at.account(page).click()
         await at.signOut(page).click()
         await system()
-        await at.tab(page, 'Alerts').click()
+        await at.setting_(page, 'Where alerts go').click()
         await panel('Alerts by email').getByRole('button', { name: 'Set up' }).click()
         await dialog(page).getByLabel('Your mail service').selectOption('gmail')
         await visible(dialog(page).getByLabel('App password'))
@@ -1080,7 +1102,7 @@ async function main() {
         await dialog(page).getByRole('button', { name: 'Cancel' }).click()
       })
       await step('Change the name of the machine, after reading what changes', async () => {
-        await at.tab(page, 'Network').click()
+        await at.setting_(page, 'Network and address').click()
         await button(panel('Network'), 'Change name').click()
         await dialog(page).getByLabel('Name', { exact: true }).fill('attic')
         await visible(dialog(page).getByText('attic.local', { exact: true }))
@@ -1089,7 +1111,7 @@ async function main() {
         await visible(panel('Network').getByText(/This machine is called/).filter({ hasText: 'attic' }))
       })
       await step('Change the address: the page moves there by itself', async () => {
-        await at.tab(page, 'Network').click()
+        await at.setting_(page, 'Network and address').click()
         await panel('Network').getByRole('button', { name: 'Change enp1s0' }).click()
         await dialog(page).getByLabel('How this machine gets its address').selectOption('fixed')
         await dialog(page).getByLabel('Address', { exact: true }).fill('127.0.0.2/8')
@@ -1097,7 +1119,7 @@ async function main() {
         await page.waitForURL(/^http:\/\/127\.0\.0\.2:\d+\/#\/system\/network$/)
         await visible(at.signInTitle(page))
         await system()
-        await at.tab(page, 'Network').click()
+        await at.setting_(page, 'Network and address').click()
         await visible(panel('Network').getByText(/127\.0\.0\.2\/8, fixed/))
       })
       await step('Combine two ports, go back, combine them again and keep them', async () => {
@@ -1145,7 +1167,7 @@ async function main() {
         await visible(page.getByRole('heading', { name: 'halOS is installed' }))
         await visible(page.getByText(/Take the USB drive out/))
         await visible(button(page, 'Restart'))
-        await at.nav(page, 'Models').click()
+        await menu(page, 'Models')
         await visible(at.title(page, 'Models'))
         await page.reload()
         await visible(at.title(page, 'Models'))
@@ -1154,19 +1176,19 @@ async function main() {
       own = await startAll({ HALOS_FAKE_LIVE: '1' })
       await step('Try halOS without a password, then choose one', async () => {
         await page.goto(own.base)
-        await visible(at.title(page, 'Dashboard'))
+        await visible(at.title(page, 'Overview'))
         await visible(page.getByText(/everybody on your network can use/))
         await shot('try')
         const other = await (await browser.newContext()).newPage()
         await other.goto(own.base)
-        await visible(at.title(other, 'Dashboard'))
+        await visible(at.title(other, 'Overview'))
         await button(page, 'Choose a password').click()
         await shot('try-password')
         await dialog(page).getByLabel('New password', { exact: true }).fill(PASSWORD)
         await dialog(page).getByLabel('New password again').fill(PASSWORD)
         await at.dialogOk(page, 'Save password').click()
         await page.getByText(/everybody on your network can use/).waitFor({ state: 'detached' })
-        await visible(at.title(page, 'Dashboard'))
+        await visible(at.title(page, 'Overview'))
         await visible(at.signInTitle(other))
       })
     }

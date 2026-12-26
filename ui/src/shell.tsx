@@ -2,12 +2,12 @@
 import type { ComponentChildren, ComponentType } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, type Overview, type SavedChat, type System } from './api'
-import { useGet, useStore, isAdmin, signedOut, theEngine } from './store'
+import { ask, useGet, useStore, isAdmin, signedOut, theEngine } from './store'
 import { useTheme } from './theme'
 import { useSeasonal } from './seasonal'
-import { Toggle, Wait, Btn, Dialog } from './ui'
+import { Toggle, Toasts, Wait, Btn, Dialog } from './ui'
 import { Account } from './pages/account'
-import { openChat, newChat } from './pages/chat'
+import { deleteChat, deleteChats, openChat, newChat } from './pages/chat'
 import { AutoBackupPanel, BackupPanel } from './pages/backup'
 import { HttpsPanel } from './pages/https'
 import { PoolPanel } from './pages/machines'
@@ -97,6 +97,8 @@ export function Settings({ id, close }: { id: string; close: () => void }) {
         </nav>
         <div class="scontent"><a class="back" href="#/settings">‹ All settings</a><Body key={show.id} /></div>
       </div>
+      {/* The window lies over the page, so messages are said inside it too. */}
+      <Toasts />
     </dialog>
   )
 }
@@ -138,10 +140,14 @@ export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void })
   return (
     <>
       <a class="item new" href="#/chat" onClick={() => { newChat(); picked() }}><I d={ICON.plus} />New chat</a>
-      {SIDE.filter((x) => isAdmin() || x[3](overview)).map(([id, name, icon]) => <a key={id} class={'item' + (sub[0] === id ? ' on' : '')} href={'#/chat/' + id} onClick={picked}><I d={icon} />{name}</a>)}
+      {SIDE.filter((x) => isAdmin() || x[3](overview)).map(([id, name, icon]) => <a key={id} class={'item' + (sub[0] === id ? ' on' : '')} aria-current={sub[0] === id ? 'page' : undefined} href={'#/chat/' + id} onClick={picked}><I d={icon} />{name}</a>)}
       <h3>Recent</h3>
       {(data?.length ?? 0) > 5 && <input class="in" type="search" placeholder="Search chats" aria-label="Search chats" value={q} onInput={(e) => setQ(e.currentTarget.value)} />}
-      {(data ?? []).filter((c) => c.title.toLowerCase().includes(q.toLowerCase())).map((c) => <a key={c.id} class="item past" href="#/chat" title={c.title} onClick={() => { openChat(c).then(reload); picked() }}><span>{c.title}</span></a>)}
+      {(data ?? []).filter((c) => c.title.toLowerCase().includes(q.toLowerCase())).map((c) => <div key={c.id} class="pastrow">
+        <a class="item past" href="#/chat" title={c.title} onClick={() => { openChat(c).then(reload); picked() }}><span>{c.title}</span></a>
+        <button type="button" class="ib" aria-label={'Delete ' + c.title} title="Delete this chat" onClick={() => ask({ title: 'Delete this chat?', text: c.title, ok: 'Delete', danger: true, run: async () => { await deleteChat(c.id); reload() } })}>✕</button>
+      </div>)}
+      {!!data?.length && <button type="button" class="item mut" onClick={() => ask({ title: 'Delete all your chats?', text: 'They can’t be brought back.', ok: 'Delete all', danger: true, run: async () => { await deleteChats(data.map((c) => c.id)); reload() } })}>Delete all chats</button>}
       {data && !data.length && <p class="mut sm none">Your chats show here.</p>}
     </>
   )

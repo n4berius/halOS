@@ -375,6 +375,16 @@ function Use({ most }: { most: number | null }) {
 }
 
 export const newChat = () => { clear(); talk.redraw() }
+export async function deleteChat(id: string) {
+  deleted.add(id)
+  await api('DELETE', '/chats/' + id)
+  if (talk.id === id) newChat()
+}
+export async function deleteChats(ids: string[]) {
+  ids.forEach((id) => deleted.add(id))
+  await api('DELETE', '/chats')
+  newChat()
+}
 export async function openChat(c: SavedChat) {
   const { messages } = await get<{ messages: Message[] }>('/chats/' + c.id)
   clear()
