@@ -16,6 +16,7 @@
 - Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- Adapters (LoRA) for Halogen and llama.cpp models. Open a model under My models to add one from Hugging Face, a shared folder or a USB drive, switch it on, and ask for it from an app as model:adapter. Halogen takes them for Qwen3.8-27B only, and not yet tried on real hardware.
 - Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 
 ## 0.1.6

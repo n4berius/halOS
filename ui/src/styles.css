@@ -188,6 +188,8 @@ input[type="file"].in { padding: 8px; }
 .mr-size { text-align: right; font-variant-numeric: tabular-nums; }
 .mr-do { justify-content: flex-end; }
 .mr-more { display: flex; flex-direction: column; gap: 10px; padding: 0 10px 12px 44px; }
+.adapters { display: flex; flex-direction: column; gap: 10px; } .adapters h4 { margin: 0; } .adapter { border-top: 1px solid var(--ln); padding: 10px 0; display: flex; flex-direction: column; gap: 8px; }
+.adapter .grow { min-width: 0; overflow-wrap: anywhere; }
 .facts { display: flex; flex-direction: column; gap: 2px; margin: 0; }
 .facts > div { display: flex; flex-wrap: wrap; gap: 0 12px; } .facts dt { color: var(--mut); min-width: 150px; } .facts dd { margin: 0; overflow-wrap: anywhere; }
 .facet { gap: 8px; } .facet > span { min-width: 56px; }

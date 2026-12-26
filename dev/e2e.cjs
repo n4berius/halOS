@@ -613,6 +613,28 @@ async function main() {
       await visible(button(page, 'Update Qwen3-4B-loom'))
     })
 
+    if (own) await step('An adapter for a model: find it, get it, turn it on and delete it', async () => {
+      await page.goto(base + '/#/models/get')
+      await page.getByRole('searchbox').fill('peonist-ai/halogen-qwen3.8-27b-ht4')
+      await button(page, 'Search').click()
+      await button(page, /^Download/).click()
+      await visible(at.finished(at.card(page, /3\.8-27b/i)), 120)
+      await page.goto(base + '/#/models/installed')
+      await button(page, /^Details of .*3\.8.27B/i).click()
+      await button(page, /^Add an adapter/).click()
+      const repo = 'halos-test/Qwen3.8-27B-pirate-talk-lora'
+      await button(dialog(page), 'Look at ' + repo).click()
+      await button(dialog(page), 'Download ' + repo).click()
+      const use = page.getByRole('switch', { name: 'Use Qwen3.8-27B-pirate-talk-lora' })
+      await visible(use)
+      await use.click()
+      await visible(page.getByText('1 adapter on'))
+      await shot('adapters')
+      await button(page, 'Delete Qwen3.8-27B-pirate-talk-lora').click()
+      await at.dialogOk(page, 'Delete').click()
+      await use.waitFor({ state: 'detached' })
+    })
+
     await step('Create an API key', async () => {
       await at.nav(page, 'Credentials').click()
       await at.tab(page, 'API keys').click()
