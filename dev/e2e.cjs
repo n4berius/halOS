@@ -291,15 +291,38 @@ async function main() {
       await page.getByRole('button', { name: 'Make picture' }).click()
       const pictures = page.locator('.gallery img')
       await until('the picture', 60, async () => await pictures.count() === 1)
-      await page.getByRole('button', { name: 'Change', exact: true }).click()
+      // A size of your own: refused while it doesn't fit, made once it does.
+      await page.getByLabel('Shape').selectOption('custom')
+      await page.getByLabel('Width').fill('1000')
+      check(await page.getByRole('button', { name: 'Make picture' }).isDisabled(), 'a width that does not fit can be sent')
+      await page.getByLabel('Width').fill('832')
+      await page.getByLabel('Height').fill('1216')
+      await page.getByRole('button', { name: 'Make picture' }).click()
+      await until('the picture of that size', 60, async () => await pictures.count() === 2)
+      check(await pictures.first().evaluate((i) => i.naturalWidth + 'x' + i.naturalHeight) === '832x1216', 'the size asked for')
+      await page.getByRole('button', { name: 'Change', exact: true }).first().click()
       await page.getByLabel('What should change?').fill('Make it blue')
       await page.getByRole('button', { name: 'Change it' }).click()
-      await until('the changed picture', 60, async () => await pictures.count() === 2)
+      await until('the changed picture', 60, async () => await pictures.count() === 3)
       check(await page.locator('p.err[role=alert]').count() === 0, 'an error is shown')
       // Deleted again: a user would see the section while the model is here.
       await page.getByRole('button', { name: 'Delete FLUX.2 klein 4B' }).click()
       await at.dialogOk(page, 'Delete').click()
       await visible(page.getByRole('button', { name: 'Download FLUX.2 klein 4B' }))
+      // One that only changes pictures asks for the picture first.
+      await page.getByRole('button', { name: 'Download Qwen-Image-Edit 2511' }).click()
+      const source = page.getByLabel('The picture to change')
+      await source.waitFor({ timeout: 90000 })
+      await page.getByLabel('What should change?').fill('Make it green')
+      const change = page.getByRole('button', { name: 'Change it' })
+      check(await change.isDisabled(), 'it can be sent without a picture')
+      const had = await pictures.count()
+      await source.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await change.click()
+      await until('the picture changed by it', 60, async () => await pictures.count() === had + 1)
+      await page.getByRole('button', { name: 'Delete Qwen-Image-Edit 2511' }).click()
+      await at.dialogOk(page, 'Delete').click()
+      await visible(page.getByRole('button', { name: 'Download Qwen-Image-Edit 2511' }))
       await at.tab(page, 'Chat').click()
       await visible(at.replies(page).first())
     })
@@ -365,8 +388,32 @@ async function main() {
       await button(page, 'New chat').click()
     })
 
+    // Makes real files in the browser: a PDF with text, one that is only a picture, and a short video.
+    const madePdf = async (html) => {
+      const other = await page.context().browser().newPage()
+      await other.setContent(html)
+      const buffer = await other.pdf()
+      await other.close()
+      return buffer
+    }
+    const attach = (name, mimeType, buffer) => page.getByLabel('Files to attach').setInputFiles({ name, mimeType, buffer })
+    /** What the page sends to the engine with the next message. */
+    const sends = async (text) => {
+      const request = page.waitForRequest((r) => r.url().endsWith('/v1/chat/completions'))
+      await chat(text)
+      return (await request).postDataJSON().messages.filter((m) => m.role === 'user').at(-1).content
+    }
+
+    await step('Attach a PDF with text, which needs no model that reads pictures', async () => {
+      await attach('report.pdf', 'application/pdf', await madePdf('<p>The secret word is pelican, on page one.</p><p style="break-before: page">The second page speaks of herons.</p>'))
+      await visible(button(page, 'Remove report.pdf'))
+      await visible(page.getByText('2 pages', { exact: true }))
+      const sent = await sends('What is the secret word?')
+      check(typeof sent === 'string' && /Page 1 of "report.pdf"[\s\S]*pelican[\s\S]*Page 2[\s\S]*herons[\s\S]*secret word\?$/.test(sent), 'The text of the PDF was not sent: ' + JSON.stringify(sent))
+    })
+
     await step('Send a picture', async () => {
-      await button(page, 'Picture').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(dialog(page).getByText(/more memory/))
       await at.dialogOk(page, 'Open the settings').click()
       const row = at.setting(page, 'HALOGEN_VISION_TOWER')
@@ -375,10 +422,67 @@ async function main() {
       await visible(at.engineState(page, /^(Installing|Starting)$/))
       await visible(at.engineState(page, 'Running'), 90)
       await at.nav(page, 'Chat').click()
-      await page.getByLabel('Pictures').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await button(page, 'New chat').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(button(page, 'Remove picture 1'))
       await chat('What is this?')
       await visible(page.getByRole('img', { name: 'Picture 1' }))
+    })
+
+    await step('Attach a scanned page, a video and a text file', async () => {
+      await button(page, 'New chat').click()
+      const picture = (await page.screenshot()).toString('base64')
+      await attach('scan.pdf', 'application/pdf', await madePdf(`<img style="width: 100%" src="data:image/png;base64,${picture}">`))
+      await visible(page.getByText('1 page, read as a picture'))
+      let sent = await sends('What does the scan say?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 1, 'The scan was not sent as a picture')
+
+      await button(page, 'New chat').click()
+      const video = await page.evaluate(async () => {
+        const c = document.createElement('canvas')
+        c.width = 320; c.height = 240
+        const g = c.getContext('2d'), recorder = new MediaRecorder(c.captureStream(20), { mimeType: 'video/webm' }), bits = []
+        recorder.ondataavailable = (e) => bits.push(e.data)
+        const done = new Promise((r) => { recorder.onstop = r })
+        recorder.start()
+        const began = performance.now()
+        while (performance.now() - began < 3000) {
+          g.fillStyle = performance.now() - began < 1500 ? '#c00' : '#00c'
+          g.fillRect(0, 0, 320, 240)
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        recorder.stop()
+        await done
+        const all = new Uint8Array(await new Blob(bits).arrayBuffer())
+        let s = ''
+        for (const b of all) s += String.fromCharCode(b)
+        return btoa(s)
+      })
+      await attach('clip.webm', 'video/webm', Buffer.from(video, 'base64'))
+      await visible(page.getByText(/^0:0[23] long, seen as 4 still pictures, without sound$/))
+      sent = await sends('What happens?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 4 && /still pictures/.test(sent[0].text), 'The video was not sent as still pictures')
+      // The first is red, the last is blue: the pictures are from the moments they say.
+      const colour = (url) => page.evaluate(async (u) => {
+        const img = new Image()
+        img.src = u
+        await img.decode()
+        const c = document.createElement('canvas'), g = c.getContext('2d')
+        g.drawImage(img, 0, 0, 1, 1)
+        return [...g.getImageData(0, 0, 1, 1).data]
+      }, url)
+      const frames = sent.filter((p) => p.type === 'image_url').map((p) => p.image_url.url)
+      const [first, last] = [await colour(frames[0]), await colour(frames[3])]
+      check(first[0] > 150 && first[2] < 80 && last[2] > 150 && last[0] < 80, `Wrong moments of the video: ${first} and ${last}`)
+
+      await button(page, 'New chat').click()
+      await attach('notes.md', '', Buffer.from('# Shopping\n\nTwo lemons'))
+      await visible(page.getByText('Text file', { exact: true }))
+      check(/Two lemons/.test(await sends('What is on the list?')), 'The text file was not sent')
+      await attach('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('PK'))
+      await visible(page.getByText(/It takes pictures, PDFs, videos and text files/))
+      await page.getByRole('alert').getByRole('button', { name: 'Close' }).click()
+      await button(page, 'New chat').click()
     })
 
     let value
@@ -530,6 +634,28 @@ async function main() {
       await button(page, 'Go back to the earlier Qwen3-4B-loom').click()
       await at.dialogOk(page, 'Go back').click()
       await visible(button(page, 'Update Qwen3-4B-loom'))
+    })
+
+    if (own) await step('An adapter for a model: find it, get it, turn it on and delete it', async () => {
+      await page.goto(base + '/#/models/get')
+      await page.getByRole('searchbox').fill('peonist-ai/halogen-qwen3.8-27b-ht4')
+      await button(page, 'Search').click()
+      await button(page, /^Download/).click()
+      await visible(at.finished(at.card(page, /3\.8-27b/i)), 120)
+      await page.goto(base + '/#/models/installed')
+      await button(page, /^Details of .*3\.8.27B/i).click()
+      await button(page, /^Add an adapter/).click()
+      const repo = 'halos-test/Qwen3.8-27B-pirate-talk-lora'
+      await button(dialog(page), 'Look at ' + repo).click()
+      await button(dialog(page), 'Download ' + repo).click()
+      const use = page.getByRole('switch', { name: 'Use Qwen3.8-27B-pirate-talk-lora' })
+      await visible(use)
+      await use.click()
+      await visible(page.getByText('1 adapter on'))
+      await shot('adapters')
+      await button(page, 'Delete Qwen3.8-27B-pirate-talk-lora').click()
+      await at.dialogOk(page, 'Delete').click()
+      await use.waitFor({ state: 'detached' })
     })
 
     await step('Create an API key', async () => {
@@ -877,7 +1003,8 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
-      check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
+      const sections = (await page.locator('nav.tabs a').allInnerTexts()).join()
+      check(sections === 'Chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
       if (!MOCK) {
         const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
         await mark.click()

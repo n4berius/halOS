@@ -39,10 +39,17 @@ pub fn arguments(engine: &Engine, model: &Model) -> Vec<String> {
     .to_vec();
     let dir = format!("/models/{}", model.id);
     // An engine file holds variables, so `SD_CFG_SCALE` there is the server's `--cfg-scale` here.
+    // An empty one is a switch without a value.
     for (name, value) in &model.env {
         let flag = name.trim_start_matches("SD_").to_lowercase();
-        all.push(format!("--{}", flag.replace('_', "-")));
-        all.push(value.replace("{dir}", &dir));
+        // The one flag the server spells with an underscore.
+        all.push(match flag.as_str() {
+            "llm_vision" => format!("--{flag}"),
+            _ => format!("--{}", flag.replace('_', "-")),
+        });
+        if !value.is_empty() {
+            all.push(value.replace("{dir}", &dir));
+        }
     }
     all
 }
@@ -83,6 +90,9 @@ mod tests {
         assert!(u.contains("z-image-turbo:ro,z") && !u.contains("flux2"));
         assert!(u.contains("--disable-image-metadata"));
         assert!(u.contains("--diffusion-model /models/z-image-turbo/z_image_turbo-Q8_0.gguf"));
+        let edits = quadlet(&e, e.model("qwen-image-edit-2511").unwrap()).unwrap();
+        assert!(edits.contains("--llm_vision /models/qwen-image-edit-2511/"));
+        assert!(edits.contains("--mmap --model-args qwen_image_zero_cond_t=true"));
         // Every file a model names to the server is one that is downloaded.
         for m in &e.models {
             for value in m.env.values().filter_map(|v| v.strip_prefix("{dir}/")) {

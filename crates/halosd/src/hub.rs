@@ -397,6 +397,49 @@ impl Hub {
         Ok(hits)
     }
 
+    /// The adapters made on a model, the most downloaded first. Those in GGUF are often tagged as
+    /// copies of another adapter, not as made on the model, so they are looked for by its name too.
+    pub fn adapters_of(&self, base: &str, gguf: bool, q: &str) -> Result<Vec<Value>> {
+        let made_on = format!("filter={}", enc(&format!("base_model:adapter:{base}")));
+        let queries = if gguf {
+            let name = base.rsplit('/').next().unwrap_or(base);
+            let named = enc(format!("{name} {q}").trim());
+            vec![
+                format!("{made_on}&filter=gguf&search={}", enc(q)),
+                format!("filter=lora&filter=gguf&search={named}"),
+            ]
+        } else {
+            vec![format!("{made_on}&search={}", enc(q))]
+        };
+        let mut hits: Vec<Value> = Vec::new();
+        for query in queries {
+            let url = format!(
+                "{}/api/models?{query}&sort=downloads&direction=-1&limit=50",
+                self.base
+            );
+            let (found, _) = self.json(&url, "that page")?;
+            for m in found.as_array().into_iter().flatten() {
+                let Some(repo) = m["id"].as_str() else {
+                    continue;
+                };
+                let tags = m["tags"].as_array().into_iter().flatten();
+                // Halogen reads PEFT's folders, not GGUF files.
+                let other = !gguf && tags.into_iter().any(|t| t == "gguf");
+                if other || hits.iter().any(|h| h["repo"] == repo) {
+                    continue;
+                }
+                hits.push(json!({
+                    "repo": repo,
+                    "downloads": m["downloads"].as_u64().unwrap_or(0),
+                    "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
+                    "gated": m["gated"] != false && !m["gated"].is_null(),
+                }));
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h["downloads"].as_u64()));
+        Ok(hits)
+    }
+
     /// What of this repository an engine can run.
     pub fn variants(&self, e: &Engine, t: &Tree) -> Result<Vec<Variant>> {
         if e.gguf.is_some() {
@@ -553,6 +596,7 @@ impl Hub {
             tags.push(REFUSALS_REMOVED.into());
         }
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name: format!("{short} · {}", quant(&v.name, short)),
             about: format!("From {} on Hugging Face.", t.repo),
@@ -710,6 +754,7 @@ impl Hub {
         };
         let removed = t.refusals_removed || refusals_removed(&v.name);
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name,
             about: format!("From {} on Hugging Face.", t.repo),

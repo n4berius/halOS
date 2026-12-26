@@ -217,6 +217,19 @@ def sound_repos():
         yield Repo(origin["repository"], files, 40, ["license:other"], origin["revision"])
 
 
+def adapter_repo():
+    """A LoRA adapter for Qwen3.8-27B, as PEFT writes one: its layout is real, its weights are zeros."""
+    config = {"peft_type": "LORA", "bias": "none", "r": 4, "lora_alpha": 4, "base_model_name_or_path": "Qwen/Qwen3.8-27B"}
+    key = "base_model.model.model.language_model.layers.0.self_attn.q_proj.lora_"
+    header = json.dumps({key + side + ".weight": {"dtype": "F32", "shape": shape, "data_offsets": at}
+                         for side, shape, at in (("A", [4, 8], [0, 128]), ("B", [8, 4], [128, 256]))})
+    # 512 bytes of header, whose length is then plain text too.
+    weights = (512).to_bytes(8, "little").decode() + header.ljust(512) + "\0" * 256
+    return Repo("halos-test/Qwen3.8-27B-pirate-talk-lora",
+                {"adapter_config.json": Text(json.dumps(config)), "adapter_model.safetensors": Text(weights, lfs=True)},
+                40, ["peft", "lora", "base_model:adapter:Qwen/Qwen3.8-27B"])
+
+
 def build():
     q3, q4 = tokenizer("qwen3"), tokenizer("qwen4")
     qtags = ["halogen", "text-generation", "conversational", "en"]
@@ -229,6 +242,7 @@ def build():
         "qwen4-35b-a3b-dflash2-ht5-mixed.hgn": hgn("qwen4-35b-a3b-drafter-dflash2-ht5", 3),
         "qwen4-35b-a3b-vision.hgn": hgn("qwen4-35b-a3b-vision", 5), **q4}
     repos = [
+        adapter_repo(),
         Repo(flash, {
             "README.md": readme(flash, "apache-2.0", "Qwen/Qwen3.8-Flash-Next", "Qwen3.8-Flash-Next for halogen-flash-server."),
             "qwen38-flash-next-v2.hgn": hgn("qwen3.8-flash-next-v2", 60), "qwen38-flash-next-ht43.hgn": hgn("qwen3.8-flash-next-ht43", 52),
@@ -315,7 +329,14 @@ def build():
     repos.extend(sound_repos())
     # The ready-made files audio.cpp runs.
     repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
-    repos.append(Repo("audio-cpp/audio.cpp-gguf", {"MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB)}, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    repos.append(Repo("audio-cpp/audio.cpp-gguf", {
+        "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB),
+        "Supertonic-3-GGUF/supertonic-3-q8_0.gguf": Big("supertonic-gguf", 2 * MB),
+        "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf": Big("parakeet-gguf", 3 * MB),
+        "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf": Big("qwen-asr-gguf", 4 * MB),
+    }, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    # The maker of the voices: only its terms are read from here.
+    repos.append(Repo("Supertone/supertonic-3", {"LICENSE": Text("BigScience Open RAIL-M License\n\nThis is a made-up stand-in for the maker's terms.\n" * 12)}, 40, ["license:openrail"], "3cadd1ee6394adea1bd021217a0e650ede09a323"))
     repos.extend(picture_repos())
     return {r.id: r for r in repos}
 

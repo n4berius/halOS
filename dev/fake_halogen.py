@@ -134,7 +134,8 @@ def prepare():
     c.keys = [k.strip() for k in re.split(r"[,\n]", keys) if k.strip()]
     if ENV.get("HALOGEN_AGENT_GUARD", "off") not in ("", "off", "watch", "hold"):
         die(1, f"halogen: HALOGEN_AGENT_GUARD={ENV['HALOGEN_AGENT_GUARD']} is not a mode: use off, watch or hold")
-    ck = c.ck = ENV.get("HALOGEN_CHECKPOINT") or default_checkpoint()
+    # LOOM_MODEL is what the Loom engine is told its package by.
+    ck = c.ck = ENV.get("HALOGEN_CHECKPOINT") or ENV.get("LOOM_MODEL") or default_checkpoint()
     c.loom = isdir(ck) and isfile(ck.rstrip("/") + "/model.json")
     c.ctx = number("HALOGEN_CTX", 262144)
     c.vision = False
@@ -1089,7 +1090,7 @@ def main():
             say("Memory access fault by GPU node-1 (Agent handle: 0x55d0c8). Reason: Page not present or supervisor privilege.", f"halogen: a component exited (rc={how or 1}); shutting down", err=True)
             os._exit(int(how or 1))
         threading.Thread(target=die_later, daemon=True).start()
-    addrs = [(a.rpartition(":")[0].strip("[]"), int(a.rpartition(":")[2])) for a in ENV.get("FAKE_LISTEN", "127.0.0.1:%d" % number("HALOGEN_API_PORT", 8731)).split(",") if a]
+    addrs = [(a.rpartition(":")[0].strip("[]"), int(a.rpartition(":")[2])) for a in ENV.get("FAKE_LISTEN", "127.0.0.1:%d" % number("HALOGEN_API_PORT", number("LOOM_PORT", 8731))).split(",") if a]
     seconds = float(ENV.get("FAKE_LOAD_S") or 6)
     refuse = ENV.get("FAKE_LOAD_REFUSE") == "1"
     if refuse:
@@ -1103,7 +1104,7 @@ def main():
     if not refuse:
         load(c, seconds)
     st.ready.set()
-    say(f"serve_api: {c.model} on port {number('HALOGEN_API_PORT', 8731)}, context {c.ctx}, {c.slots} slot(s)" + (", API key required" if c.keys else ""))
+    say(f"serve_api: {c.model} on port {number("HALOGEN_API_PORT", number("LOOM_PORT", 8731))}, context {c.ctx}, {c.slots} slot(s)" + (", API key required" if c.keys else ""))
     threading.Event().wait()
 
 

@@ -12,6 +12,7 @@ export const start = async (e: EngineSummary) => {
   if (!removed) return run()
   ask({ title: 'Start ' + e.model!.name + '?', text: '', ok: 'Accept and start', removed, run })
 }
+const goBack = async (e: EngineSummary) => { await post(`/engines/${e.id}/go-back`); await refresh() }
 export const restart = (e: EngineSummary) => ask({
   title: 'Restart ' + e.name + '?', text: 'Replies being written now stop. The model takes a few minutes to load again.', ok: 'Restart', removed: unread(e.model),
   run: async () => { await post(`/engines/${e.id}/restart`); await refresh() },
@@ -67,6 +68,16 @@ export function Progress({ e }: { e: EngineSummary }) {
       </div>
     )
   }
-  if (e.state === 'failed') return <div class="note er" role="alert"><b>{e.name} did not start.</b> {e.message}</div>
+  if (e.state === 'failed') {
+    return (
+      <div class="note er" role="alert">
+        <b>{e.name} did not start.</b> {e.message}
+        {e.go_back && <>
+          <p class="sm" style={{ overflowWrap: 'anywhere' }}>{e.go_back.model} on {e.go_back.engine} ran last.</p>
+          <p><Btn busy="Starting" run={() => goBack(e)}>Go back to it</Btn></p>
+        </>}
+      </div>
+    )
+  }
   return null
 }

@@ -163,7 +163,7 @@ function fetchModel(b: { catalog?: string; repo?: string; files?: string[] }) {
 }
 const summary = () => {
   const m = w.installed.find((x) => x.id === w.config.model)
-  return { id: 'halogen', name: 'Halogen', experimental: false, issues_url: 'https://github.com/peonist-ai/halogen-flash-server/issues', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true }
+  return { id: 'halogen', name: 'Halogen', experimental: false, issues_url: 'https://github.com/peonist-ai/halogen-flash-server/issues', audio: true, description: 'Built for Strix Halo. Runs large models fast on the GPU and small helpers on the NPU.', ...w.engine, at: undefined, model: m ? { id: m.id, name: m.name, repo: m.repo, refusals_removed: m.refusals_removed, accepted: m.accepted } : null, context: ['running', 'asleep'].includes(w.engine.state) ? 262144 : null, load_seconds: m ? 145 : null, model_name: m ? 'halogen-' + m.id : '', images: true, images_off: false }
 }
 function metric(t: number, empty: boolean): Metrics {
   const s = (a: number, b: number, k: number) => Math.max(0, a + b * (Math.sin(t / (97 * k)) * 0.6 + Math.sin(t / (31 * k)) * 0.4))
@@ -355,6 +355,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   // Sample prices, by name.
   const quoted = (name: string) => /npu|embed|rerank|whisper/i.test(name) ? null : /35B/i.test(name) ? { input: 0.02, output: 0.15, like: 'qwen/qwen4-35b-a3b', how: 'same' as const } : /Flash/i.test(name) ? { input: 0.15, output: 0.47, like: 'qwen/qwen3.8-flash', how: 'name' as const } : { input: 0.12, output: 0.5, like: 'openai/gpt-oss-120b', how: 'size' as const }
+  if (r === 'GET /adapters') return { adapters: [], models: [], getting: [] }
   if (r === 'GET /models') return {
     disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)), price: i.kind === 'npu' ? null : quoted(i.name) })),
     recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, price: quoted(c.name), engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, family: family(c.repo + c.name), estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
