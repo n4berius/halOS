@@ -7,7 +7,7 @@ on:
     - cron: "41 1,7,13,19 * * *"
   push:
     branches: [main]
-    paths: ["engines/*.json", ".github/workflows/engines.yml", "scripts/engine-news.py"]
+    paths: ["engines/*.json", "engines/versions/*/*.json", ".github/workflows/engines.yml", "scripts/engine-news.py"]
   workflow_dispatch:
 
 permissions: {}
@@ -40,7 +40,8 @@ jobs:
         run: scripts/engine-news.py /tmp/notes.md
       - id: look
         run: |
-          mapfile -t files < <(signing/approval.py engine-missing engines/*.json)
+          # Older versions wait in engines/versions, so that one click can approve a batch.
+          mapfile -t files < <(signing/approval.py engine-missing engines/*.json engines/versions/*/*.json)
           [ "${#files[@]}" -gt 0 ] || { echo "Every engine file has its approval."; exit; }
           request="$(signing/approval.py request engine "${files[@]}")"
           name="engines-$(sha256sum <<< "$request" | cut -c 1-16)"
@@ -74,7 +75,9 @@ jobs:
         if: steps.look.outputs.files
         with:
           name: ${{ steps.look.outputs.name }}
-          path: engines/*.json
+          path: |
+            engines/*.json
+            engines/versions/*/*.json
           if-no-files-found: error
           retention-days: 35
 
@@ -121,7 +124,7 @@ jobs:
           FILES: ${{ needs.prepare.outputs.files }}
           APPROVAL: ${{ needs.approve.outputs.approval }}
         run: |
-          # The names have no spaces: they are those of engines/*.json.
+          # The names have no spaces: they are those of engines/*.json and engines/versions/*/*.json.
           for f in $FILES; do
             cp "approved/${f#engines/}" "$f"
             signing/approval.py engine "$f" "$APPROVAL"
@@ -129,12 +132,20 @@ jobs:
             # Every approved version stays, so that people can choose an older one.
             id="$(jq -er .id "$f")"
             version="$(jq -er .version "$f")"
-            [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "$f: $version isn't a version."; exit 1; }
+            [[ "$id" =~ ^[a-z0-9-]+$ && "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "$f: $id $version isn't an engine and a version."; exit 1; }
+            # An older version's file names itself: under another name it would take over another's copy.
+            if [[ "$f" == engines/versions/* && "$f" != "engines/versions/$id/$version.json" ]]; then
+              echo "$f: it says it is $id $version, so it belongs in engines/versions/$id/$version.json."; exit 1
+            fi
             mkdir -p "engines/versions/$id"
-            cp "$f" "engines/versions/$id/$version.json"
-            cp "$f.sig" "engines/versions/$id/$version.json.sig"
+            if [ "$f" != "engines/versions/$id/$version.json" ]; then
+              cp "$f" "engines/versions/$id/$version.json"
+              cp "$f.sig" "engines/versions/$id/$version.json.sig"
+            fi
+            # Machines offer what the list names: the newest version and the four before it.
             touch "engines/versions/$id.list"
-            grep -qxF "$version" "engines/versions/$id.list" || echo "$version" >> "engines/versions/$id.list"
+            { cat "engines/versions/$id.list"; echo "$version"; } | sort -uVr | head -n 5 > "engines/versions/$id.new"
+            mv "engines/versions/$id.new" "engines/versions/$id.list"
             git add "engines/versions/$id" "engines/versions/$id.list"
           done
           git config user.name "github-actions[bot]"

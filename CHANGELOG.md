@@ -6,6 +6,8 @@
 - Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
 - Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
 - Choose a model on an engine's page opens the list for that engine.
+- A GitHub icon at the foot of the menu opens halOS's code.
+- On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 - Download models from Pirate Face or OpenFace as well as Hugging Face, chosen at the bottom of Get models. They hand out torrents. halOS takes only open-licence models that are still public, keeps a file only if it is exactly the expected one, and stops sharing once it is here. Not yet tried with other torrent users.
 - For those two sites you can add your VPN provider's WireGuard file. Only these downloads use the VPN, and they stop if it drops. Not yet tried with a real VPN.
 
