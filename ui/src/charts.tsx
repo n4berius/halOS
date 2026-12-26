@@ -1,7 +1,7 @@
 // Charts drawn by hand: wide bars for what was usual in each stretch of time, with a line for the highest.
 // Only the line is SVG. The rest is HTML, so that nothing stretches.
 import { useRef, useState } from 'preact/hooks'
-import type { History, Metrics } from './api'
+import type { EngineNow, History, Metrics } from './api'
 import { bytes, num } from './format'
 
 export type Range = 'live' | '5m' | '30m' | '1h' | '24h' | '7d' | '30d'
@@ -15,6 +15,7 @@ export const historyOf = (range: Range) => '/metrics?range=' + range + '&zone=' 
 type Field = Exclude<keyof Metrics, 't'>
 export interface ChartDef {
   title: string
+  help?: string // one line under the title, for those who don't know the word
   series: { field: Field; name: string; color?: string }[]
   show: (n: number) => string
   tick?: (n: number) => string
@@ -27,14 +28,25 @@ export interface ChartDef {
 const pct = (n: number) => num(n) + '%'
 const speed = (n: number) => num(n, n < 10 ? 1 : 0) + ' tokens/s'
 const rate = (n: number) => bytes(n) + '/s'
+export const seconds = (n: number) => num(n, n < 10 ? 1 : 0) + ' s'
+const compact = (n: number) => n >= 1e6 ? num(n / 1e6, 1) + 'M' : n >= 1000 ? num(n / 1000) + 'k' : num(n)
+/** The engine charts worth showing: what the engine that runs now can fill, and what has readings
+ *  from before. With no engine running nobody knows, so those that not every engine has stay out. */
+export function engineCharts(now: EngineNow | null | undefined, data: History): ChartDef[] {
+  const some: Field[] = ['draft_hit']
+  return CHARTS.engine.filter(({ series: [{ field }] }) => data.highest[field] !== null || (now ? now.offers.includes(field) : !some.includes(field)))
+}
 export const CHARTS: Record<'engine' | 'system', ChartDef[]> = {
   engine: [
-    { title: 'Writing speed', series: [{ field: 'decode_tps', name: 'Writing speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
-    { title: 'Prompt reading speed', series: [{ field: 'prefill_tps', name: 'Prompt reading speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
-    { title: 'Replies being written', series: [{ field: 'requests', name: 'Replies' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
-    { title: 'Waiting for a free slot', series: [{ field: 'queued', name: 'Waiting' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
-    { title: 'Conversation memory in use', series: [{ field: 'pool_used', name: 'In use' }], show: pct, max: 100, off: 'Engine off', kind: 'level' },
-    { title: 'Prompt text reused', series: [{ field: 'cache_hit', name: 'Reused' }], show: pct, max: 100, off: 'Idle' },
+    { title: 'Writing speed', help: 'How fast replies are written. A token is about three quarters of a word.', series: [{ field: 'decode_tps', name: 'Writing speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
+    { title: 'Prompt reading speed', help: 'How fast the model reads what it is sent.', series: [{ field: 'prefill_tps', name: 'Prompt reading speed' }], show: speed, tick: (n) => num(n), none: 'Idle', off: 'Engine off', kind: 'worked' },
+    { title: 'Wait for the first word', help: 'From the engine getting a request to the start of its reply. Long chats and large files make it longer.', series: [{ field: 'first_token_s', name: 'Wait' }], show: seconds, off: 'No replies' },
+    { title: 'Replies being written', help: 'How many requests the engine works on at the same time.', series: [{ field: 'requests', name: 'Replies' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
+    { title: 'Waiting for a free slot', help: 'Requests in line. If this is often above zero, the machine has more to do than it can at once.', series: [{ field: 'queued', name: 'Waiting' }], show: (n) => num(n, 1), off: 'Engine off', kind: 'count' },
+    { title: 'Conversation memory in use', help: 'Also called the KV cache. If it stays near 100%, give conversations more memory in the engine\'s settings.', series: [{ field: 'pool_used', name: 'In use' }], show: pct, max: 100, off: 'Engine off', kind: 'level' },
+    { title: 'Prompt text reused', help: 'Text the model still remembered and did not have to read again. More is faster.', series: [{ field: 'cache_hit', name: 'Reused' }], show: pct, max: 100, off: 'Idle' },
+    { title: 'Guesses that were right', help: 'Some models guess the next words to write faster. This is how many guesses held.', series: [{ field: 'draft_hit', name: 'Right' }], show: pct, max: 100, off: 'Idle' },
+    { title: 'Longest request', help: 'The most tokens one request used, prompt and reply. Compare it with "Longest conversation" in the engine\'s settings.', series: [{ field: 'longest_tokens', name: 'Tokens' }], show: (n) => num(n), tick: compact, off: 'No requests', kind: 'count' },
   ],
   system: [
     { title: 'GPU busy', series: [{ field: 'gpu_busy', name: 'GPU' }], show: pct, max: 100 },
@@ -83,6 +95,7 @@ export interface Plot {
   most?: string // what `top` is, such as "Highest 90 W"
   head?: preact.ComponentChildren // beside the title
   note?: string // under the title, where the colors need no words
+  help?: string // what the chart is about
   start?: string // the left end of the scale, if not a time
   fade?: boolean
 }
@@ -120,6 +133,7 @@ export function Bars(p: Plot) {
   return (
     <section class="pn chart">
       <div class="r nw"><h3 class="fill">{p.title}</h3>{p.head}</div>
+      {p.help && <p class="mut sm help">{p.help}</p>}
       <div class="r sm keys">
         {series.length > 1 || tops ? series.map((s, k) => <span key={s.name}><span class="key" style={{ background: color(k) }} />{tops ? p.usual ?? s.name : s.name}</span>) : <span>{p.note || '\u00a0'}</span>}
         {tops && <span><span class="lkey" style={{ background: 'var(--s2)' }} />{p.most ?? 'Highest'}</span>}
@@ -168,11 +182,13 @@ export function Chart({ def, data, fade }: { def: ChartDef; data: History | null
   const usual = value(data?.average, f), most = value(data?.highest, f), now = series.map((s) => value(data?.now, s.field))
   const idle = (v: number | null) => v === null ? def.off ?? 'No reading' : v === 0 && def.none ? def.none : show(v)
   const tops = one && kind !== 'count' && kind !== 'level'
+  // The longest of anything is its highest, and counts of replies start the scale at 2.
+  const most_tokens = f === 'longest_tokens'
   const known = one && usual !== null && most !== null
   const mean = known ? (kind === 'worked' ? 'Average while busy ' : 'Average ') + show(usual) : 'Average', peak = known ? 'Highest ' + show(most) : 'Highest'
-  const note = !known ? '' : kind === 'count' ? (most ? 'At most ' + show(most) + ' at once' : 'None in this time') : kind === 'level' ? mean + ', highest ' + show(most) : most ? '' : 'Idle in this time'
+  const note = !known ? '' : kind === 'count' ? (most ? (most_tokens ? 'The longest was ' + show(most) + ' tokens' : 'At most ' + show(most) + ' at once') : 'None in this time') : kind === 'level' ? mean + ', highest ' + show(most) : most ? '' : 'Idle in this time'
   return (
-    <Bars title={def.title} series={series} show={show} tick={def.tick} max={kind === 'count' ? Math.max(2, Math.ceil((most ?? 0) / 2) * 2) : def.max} none={def.none} off={def.off} gap="halOS was off" binary={f === 'memory_used'} line={kind === 'level' || kind === 'count' || !one} usual={mean} most={peak} note={note} fade={fade}
+    <Bars title={def.title} help={def.help} series={series} show={show} tick={def.tick} max={kind === 'count' && !most_tokens ? Math.max(2, Math.ceil((most ?? 0) / 2) * 2) : def.max} none={def.none} off={def.off} gap="halOS was off" binary={f === 'memory_used'} line={kind === 'level' || kind === 'count' || !one} usual={mean} most={peak} note={note} fade={fade}
       from={data?.from ?? 0} end={data?.end ?? 1} step={data?.step ?? 1}
       slots={(data?.points ?? []).map((m, i) => ({ t: m.t, v: series.map((s) => m[s.field]), ...(tops && { top: value(data!.tops[i], f) }) }))}
       head={!data?.points.length ? '' : one ? <b class="now">{idle(now[0])}</b> : <span class="r sm" style={{ gap: '4px 16px', justifyContent: 'flex-end' }}>{series.map((s, i) => <span key={s.name}>{s.name} <b>{idle(now[i])}</b></span>)}</span>} />

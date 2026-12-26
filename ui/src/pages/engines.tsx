@@ -37,6 +37,7 @@ export function Engines() {
   const [pick, setPick] = useState<Update | null>(null)
   if (!overview) return <Wait />
   const sound = overview.sound_engine
+  const pictures = overview.picture_engine
   const [state, kind] = SOUND[sound.state]
   const models = overview.audio.map((m) => m.name).join(', ')
   return (
@@ -72,6 +73,19 @@ export function Engines() {
           </div>
           <a class={'b' + (sound.state === 'no_model' ? ' p' : '')} href={sound.state === 'downloading' ? '#/models/downloads' : '#/chat/sounds'}>
             {sound.state === 'no_model' ? 'Choose a model' : sound.state === 'downloading' ? 'See the download' : 'Make music or sounds'}
+          </a>
+        </div>
+      </section>
+      <div class="sh"><h2>Pictures</h2><p class="mut">Runs beside your chat model and never takes its place.</p></div>
+      <section class="pn c">
+        <div class="r">
+          <div class="grow">
+            <div class="r"><h3>{pictures.name}</h3><Chip kind={SOUND[pictures.state][1]}>{pictures.state === 'busy' ? 'Making a picture' : SOUND[pictures.state][0]}</Chip></div>
+            <p class="mut" style={{ marginTop: '4px' }}>Pictures from a description, and changes to a picture of yours. It starts by itself when one is asked for. New versions come with halOS updates.</p>
+            <p class="mut sm" style={{ marginTop: '6px' }}>{overview.images.length ? (overview.images.length > 1 ? 'Models: ' : 'Model: ') + overview.images.map((m) => m.name).join(', ') + '. ' : ''}Version {pictures.version}<Issues name={pictures.name} url={pictures.issues_url} /></p>
+          </div>
+          <a class={'b' + (pictures.state === 'no_model' ? ' p' : '')} href={pictures.state === 'downloading' ? '#/models/downloads' : '#/chat/pictures'}>
+            {pictures.state === 'no_model' ? 'Choose a model' : pictures.state === 'downloading' ? 'See the download' : 'Make pictures'}
           </a>
         </div>
       </section>

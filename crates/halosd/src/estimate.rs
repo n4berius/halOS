@@ -193,6 +193,14 @@ fn fix(
     None
 }
 
+/// "fits", "tight" or "too_big" on a machine with this much memory, as the estimate says it.
+pub fn verdict(e: &Engine, m: &Model, choice: &Choice, memory: u64) -> String {
+    estimate(e, Some(m), choice, memory)["verdict"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// 125 GiB that the system sees is a machine with 128 GB.
 pub fn installed_gib(usable: u64) -> u64 {
     [16, 32, 48, 64, 96, 128, 192, 256]

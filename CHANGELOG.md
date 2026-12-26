@@ -1,5 +1,14 @@
 # What's new
 
+## 0.1.6
+
+- Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
+- An engine's Settings tab offers ready-made setups for the model, such as many requests at once or one very long conversation. Each says where it comes from and whether it fits your machine. You can share your own settings, and paste somebody else's.
+- More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
+- The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
+- On a phone, the model families under Find models are readable again, and headings, model names and notes beside buttons no longer shrink into a narrow column.
+- Tessera and native Loom can use the GPU. halOS's security rules (SELinux) stopped an engine in a container from mapping the GPU's compute device, so they ended with "Memory critical error ... Memory in use" or "PERMISSION_DENIED" while loading a model. Halogen and llama.cpp were not affected.
+
 ## 0.1.5
 
 - Models, "On this machine", is now called Installed. Each model folds to one line with tags for its engine and what it can do, and opens for its details, update and delete.

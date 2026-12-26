@@ -5,11 +5,13 @@ import type { Overview } from '../api'
 import { isAdmin, useStore } from '../store'
 import { Tabs } from '../ui'
 import { Chat } from './chat'
+import { Pictures } from './pictures'
 import { Sounds } from './sounds'
 
 /** `works`: a model for it is here. Only an admin can download one, so others see a section only then. */
 interface Side { id: string; name: string; page: ComponentType; works: (o: Overview | null) => boolean }
 const SIDES: Side[] = [
+  { id: 'pictures', name: 'Pictures', page: Pictures, works: (o) => !!o?.images.length },
   { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!o?.audio.length },
 ]
 

@@ -145,7 +145,7 @@ async function main() {
     await page.locator('.toc a').first().waitFor()
     await noCard()
     check(await button('Take the tour').count() === 0, 'The tour is for halos_admin only')
-    check(await page.locator('.toc a').count() === 4, 'A user sees four articles')
+    check(await page.locator('.toc a').count() === 5, 'A user sees five articles')
 
     console.log('A halOS from before the tour only offers it, once')
     await page.close()

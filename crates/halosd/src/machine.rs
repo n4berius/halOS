@@ -40,10 +40,14 @@ pub struct Metrics {
     queued: Option<f64>,
     pool_used: Option<f64>,
     cache_hit: Option<f64>,
+    // Kept rows are read by place: new readings go at the end.
+    first_token_s: Option<f64>,
+    draft_hit: Option<f64>,
+    longest_tokens: Option<f64>,
 }
 
 impl Metrics {
-    fn fields(&mut self) -> [&mut Option<f64>; 15] {
+    fn fields(&mut self) -> [&mut Option<f64>; 18] {
         [
             &mut self.gpu_busy,
             &mut self.npu_busy,
@@ -60,6 +64,9 @@ impl Metrics {
             &mut self.queued,
             &mut self.pool_used,
             &mut self.cache_hit,
+            &mut self.first_token_s,
+            &mut self.draft_hit,
+            &mut self.longest_tokens,
         ]
     }
 
@@ -76,7 +83,7 @@ impl Metrics {
                     mean(&worked)
                 }
             }
-            COUNTS_FROM..COUNTS_TO => v.iter().copied().fold(0.0, f64::max),
+            COUNTS_FROM..COUNTS_TO | LONGEST => v.iter().copied().fold(0.0, f64::max),
             _ => mean(v),
         })
     }
@@ -106,6 +113,7 @@ impl Metrics {
 const SPEEDS_FROM: usize = 9;
 const COUNTS_FROM: usize = 11;
 const COUNTS_TO: usize = 13;
+const LONGEST: usize = 17;
 
 /// What was usual in a stretch of time and the highest in it. For one reading both are the same.
 type Pair = (Metrics, Metrics);
@@ -261,14 +269,14 @@ fn to_row(mut m: Metrics) -> Row {
     (m.t, m.fields().map(|v| v.map(short)).into())
 }
 
-/// None: from a halOS that kept other values.
+/// A row from an earlier halOS has fewer values. None: from a later one, with values unknown here.
 fn from_row((t, values): Row) -> Option<Metrics> {
     let mut m = Metrics {
         t,
         ..Default::default()
     };
     let fields = m.fields();
-    if fields.len() != values.len() {
+    if fields.len() < values.len() || values.len() < 15 {
         return None;
     }
     for (to, v) in fields.into_iter().zip(values) {
@@ -370,6 +378,16 @@ struct Counters {
     disk: f64,
     net: (f64, f64),
     prompt: (f64, f64),
+    draft: (f64, f64),
+}
+
+/// What halOS itself saw of requests since the last reading, for what no engine tells alike.
+#[derive(Default)]
+struct Seen {
+    first: (f64, u32),
+    /// Since halOS started, for Prometheus.
+    first_ever: (f64, u64),
+    longest: u64,
 }
 
 #[derive(Default)]
@@ -379,9 +397,23 @@ pub struct Machine {
     /// The engine's own metrics as it gave them. It counts some since the last time it was asked,
     /// so halOS asks and everybody else reads this.
     engine_text: Mutex<String>,
+    seen: Mutex<Seen>,
 }
 
 impl Machine {
+    /// A reply began this many seconds after the engine got the request.
+    pub fn first_token(&self, seconds: f64) {
+        let mut s = lock(&self.seen);
+        s.first = (s.first.0 + seconds, s.first.1 + 1);
+        s.first_ever = (s.first_ever.0 + seconds, s.first_ever.1 + 1);
+    }
+
+    /// The tokens one request used, prompt and reply together.
+    pub fn used(&self, tokens: u64) {
+        let mut s = lock(&self.seen);
+        s.longest = s.longest.max(tokens);
+    }
+
     fn now(&self) -> Option<Metrics> {
         lock(&self.history).seconds.back().map(|p| p.0.clone())
     }
@@ -487,6 +519,97 @@ fn parse(text: &str) -> BTreeMap<&str, f64> {
         .collect()
 }
 
+/// The first of these that the engine gives. Engines name the same thing differently.
+fn first(engine: &BTreeMap<&str, f64>, names: &[&str]) -> Option<f64> {
+    names.iter().find_map(|n| engine.get(n).copied())
+}
+
+// Halogen and llama.cpp, then Tessera and Loom.
+const REQUESTS: &[&str] = &[
+    "llamacpp:requests_processing",
+    "tessera:requests_running",
+    "loom_serve_model_active_requests",
+];
+const QUEUED: &[&str] = &[
+    "llamacpp:requests_deferred",
+    "tessera:requests_waiting",
+    "loom_serve_model_queued_requests",
+];
+const REUSED: &[&str] = &[
+    "halogen:prompt_tokens_cached_total",
+    "llamacpp:prompt_tokens_cached_total",
+    "tessera:prompt_tokens_cached_total",
+];
+const DRAFTED: &[&str] = &[
+    "halogen:draft_tokens_total",
+    "llamacpp:spec_decode_num_draft_tokens_total",
+    "tessera:spec_draft_tokens_total",
+];
+const ACCEPTED: &[&str] = &[
+    "halogen:draft_tokens_accepted_total",
+    "llamacpp:spec_decode_num_accepted_tokens_total",
+    "tessera:spec_accepted_tokens_total",
+];
+
+/// How full the memory for conversations is, in percent.
+fn pool_used(engine: &BTreeMap<&str, f64>) -> Option<f64> {
+    if let Some(r) = first(engine, &["llamacpp:kv_cache_usage_ratio"]) {
+        return Some(r * 100.0);
+    }
+    let size = first(engine, &["vllm:kv_cache_size_tokens"]).filter(|s| *s > 0.0)?;
+    Some(first(engine, &["vllm:kv_active_tokens"])? / size * 100.0)
+}
+
+/// What the engine that runs now tells, and what halOS knows of it. A value it doesn't give is
+/// left out. Numbers only: nothing of what anyone wrote.
+pub(crate) fn engine_now(app: &App) -> Value {
+    if engines::running(app).is_none() {
+        return Value::Null;
+    }
+    let text = lock(&app.machine.engine_text).clone();
+    described(&parse(&text), engines::slots(app))
+}
+
+fn described(e: &BTreeMap<&str, f64>, slots: Option<usize>) -> Value {
+    // What the charts of this engine can show. halOS measures the last two itself.
+    let has = [
+        (
+            "decode_tps",
+            first(e, &["llamacpp:predicted_tokens_seconds"]).is_some(),
+        ),
+        (
+            "prefill_tps",
+            first(e, &["llamacpp:prompt_tokens_seconds"]).is_some(),
+        ),
+        ("requests", first(e, REQUESTS).is_some()),
+        ("queued", first(e, QUEUED).is_some()),
+        ("pool_used", pool_used(e).is_some()),
+        ("cache_hit", first(e, REUSED).is_some()),
+        // An engine counts no guesses both where it can't guess and where it hasn't yet.
+        ("draft_hit", first(e, DRAFTED).is_some_and(|n| n > 0.0)),
+        ("first_token_s", true),
+        ("longest_tokens", true),
+    ];
+    let offers: Vec<_> = has.iter().filter(|h| h.1).map(|h| h.0).collect();
+    let get = |n| e.get(n).copied();
+    let saved = get("halogen:cache_entries").map(|entries| {
+        let disk = get("halogen:cache_disk_enabled").is_some_and(|v| v > 0.0);
+        json!({
+            "entries": entries,
+            "bytes": get("halogen:cache_bytes"),
+            "dropped": get("halogen:cache_evicted_total"),
+            "disk_bytes": get("halogen:cache_disk_bytes").filter(|_| disk),
+            "disk_budget": get("halogen:cache_disk_budget_bytes").filter(|b| disk && *b > 0.0),
+        })
+    });
+    json!({
+        "offers": offers,
+        "slots": slots,
+        "waiting_for_memory": get("halogen:kv_pool_waiting_for_room"),
+        "saved": saved,
+    })
+}
+
 fn ask_engine(app: &App) -> Option<String> {
     let (e, key) = engines::running(app)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -524,23 +647,27 @@ pub fn sample(app: &App) {
     let rate = |now: f64, then: f64| s.filter(|s| *s > 0.0).map(|s| (now - then).max(0.0) / s);
     let (cpu, disk, net) = (cpu(), disk_read(), net());
     let get = |k: &str| engine.get(k).copied();
-    // Halogen counts the reused part in the total, llama.cpp beside it.
-    // Tessera gives totals only.
-    let read_total = get("llamacpp:prompt_tokens_total")
-        .or_else(|| get("tessera:prompt_tokens_total"))
-        .unwrap_or(0.0);
-    let prompt = match get("halogen:prompt_tokens_cached_total") {
-        Some(cached) => (cached, read_total),
-        None => {
-            let cached = get("llamacpp:prompt_tokens_cached_total").unwrap_or(0.0);
-            (cached, read_total + cached)
-        }
+    // Halogen counts the reused part in the total, llama.cpp beside it. Tessera gives totals only.
+    let read_total = first(
+        &engine,
+        &[
+            "llamacpp:prompt_tokens_total",
+            "tessera:prompt_tokens_total",
+        ],
+    )
+    .unwrap_or(0.0);
+    let reused = first(&engine, REUSED).unwrap_or(0.0);
+    let prompt = if engine.contains_key("llamacpp:prompt_tokens_cached_total") {
+        (reused, read_total + reused)
+    } else {
+        (reused, read_total)
     };
-    // Loom counts by model, and one runs.
-    let processing =
-        get("llamacpp:requests_processing").or_else(|| get("loom_serve_model_active_requests"));
-    let waiting =
-        get("llamacpp:requests_deferred").or_else(|| get("loom_serve_model_queued_requests"));
+    let draft = (
+        first(&engine, ACCEPTED).unwrap_or(0.0),
+        first(&engine, DRAFTED).unwrap_or(0.0),
+    );
+    let processing = first(&engine, REQUESTS);
+    let waiting = first(&engine, QUEUED);
     let working = processing.is_some_and(|n| n > 0.0);
     let watts = watts(app, working);
     // After a longer gap nobody knows what it used meanwhile.
@@ -548,6 +675,17 @@ pub fn sample(app: &App) {
         crate::usage::burn(app, w, s, working);
     }
     let (cached, asked) = (prompt.0 - before.prompt.0, prompt.1 - before.prompt.1);
+    // Nothing to compare with at the first reading of an engine that already counted.
+    let (right, guessed) = (draft.0 - before.draft.0, draft.1 - before.draft.1);
+    let (first_token, longest) = {
+        let mut s = lock(&m.seen);
+        let (sum, n) = std::mem::take(&mut s.first);
+        let longest = std::mem::take(&mut s.longest);
+        (
+            (n > 0).then(|| sum / f64::from(n)),
+            (longest > 0).then_some(longest as f64),
+        )
+    };
     let now_ = Metrics {
         t: now(),
         gpu_busy: gpu_busy(),
@@ -565,8 +703,12 @@ pub fn sample(app: &App) {
         requests: processing,
         // Those that halOS holds back wait for the same.
         queued: waiting.map(|n| n + app.line.waiting() as f64),
-        pool_used: get("llamacpp:kv_cache_usage_ratio").map(|r| r * 100.0),
+        pool_used: pool_used(&engine),
         cache_hit: (asked > 0.0 && cached >= 0.0).then(|| (cached / asked * 100.0).min(100.0)),
+        first_token_s: first_token,
+        draft_hit: (s.is_some() && guessed > 0.0 && right >= 0.0)
+            .then(|| (right / guessed * 100.0).min(100.0)),
+        longest_tokens: longest,
     };
     *before = Counters {
         at: Some(at),
@@ -574,6 +716,7 @@ pub fn sample(app: &App) {
         disk,
         net,
         prompt,
+        draft,
     };
     drop(before);
     *lock(&m.engine_text) = text;
@@ -870,10 +1013,13 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "engines": engines,
             "audio": crate::audio::ready(&app),
             "sound_engine": crate::audio::program(&app),
+            "images": crate::images::ready(&app),
+            "picture_engine": crate::images::program(&app),
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "now": now,
             "own": if admin { crate::own::parts(&app) } else { vec![] },
+            "engine_now": if admin { engine_now(&app) } else { Value::Null },
             "restarting": halos::update::restarting(),
             "version": halos::version(),
         })))
@@ -1033,6 +1179,10 @@ pub async fn prometheus(State(app): State<Shared>, headers: HeaderMap) -> Answer
         "1 while an engine sleeps until the next request.",
         Some(f64::from(u8::from(crate::idle::asleep(&app)))),
     );
+    let (sum, count) = lock(&app.machine.seen).first_ever;
+    out += &format!(
+        "# HELP halos_time_to_first_token_seconds From the engine getting a request to the first word of a streamed reply.\n# TYPE halos_time_to_first_token_seconds summary\nhalos_time_to_first_token_seconds_sum {sum}\nhalos_time_to_first_token_seconds_count {count}\n"
+    );
     out += &lock(&app.machine.engine_text);
     Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], out).into_response())
 }
@@ -1046,6 +1196,33 @@ mod tests {
         let v = parse("# HELP a b\nllamacpp:x 1.5\nhalogen:info{version=\"1 2\"} 1\nbad\n");
         assert_eq!((v["llamacpp:x"], v["halogen:info"]), (1.5, 1.0));
         assert_eq!(v.len(), 2);
+    }
+
+    #[test]
+    fn an_engine_offers_only_what_it_tells() {
+        let offers = |text| described(&parse(text), Some(4))["offers"].to_string();
+        let llama =
+            "llamacpp:requests_processing 0\nllamacpp:spec_decode_num_draft_tokens_total 0\n";
+        assert_eq!(
+            offers(llama),
+            r#"["requests","first_token_s","longest_tokens"]"#
+        );
+        let halogen = "halogen:draft_tokens_total 8\nllamacpp:kv_cache_usage_ratio 0.5\nhalogen:cache_entries 2\n";
+        assert_eq!(
+            offers(halogen),
+            r#"["pool_used","draft_hit","first_token_s","longest_tokens"]"#
+        );
+        let now = described(&parse(halogen), None);
+        assert_eq!(now["saved"]["entries"], 2.0);
+        assert!(now["saved"]["disk_bytes"].is_null());
+        assert!(described(&parse(llama), None)["saved"].is_null());
+    }
+
+    #[test]
+    fn readings_kept_by_an_earlier_halos_are_read() {
+        let m = from_row((5, vec![Some(1.0); 15])).unwrap();
+        assert_eq!((m.cache_hit, m.first_token_s), (Some(1.0), None));
+        assert!(from_row((5, vec![Some(1.0); 19])).is_none());
     }
 
     #[test]

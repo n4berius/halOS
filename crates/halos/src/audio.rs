@@ -4,17 +4,16 @@
 //!
 //! It runs once somebody asks for a sound, and gives its models' memory back after a while.
 
-use std::fmt::Write;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::json;
 
+use crate::addon;
 use crate::engine::{Engine, MUSIC, Model};
-use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, as_engine_user, run};
-use crate::unit::NETWORK;
+use crate::system::{self, ENGINE_ID, RUN};
 
 /// What downloads and the like call it, where an engine's id goes.
 pub const ID: &str = "audio";
@@ -68,61 +67,21 @@ pub fn arguments(settings: &str) -> [&str; 4] {
 /// account nor root: it couldn't read the settings. Container root is the engine account, as for the
 /// chat engines, and has no rights beyond it.
 fn quadlet(engine: &Engine, here: &[&Model], settings_file: &str) -> Result<String> {
-    let mut u = String::new();
-    write!(
-        u,
-        "# Written by halos each time it starts. Changes here are lost.\n\
-         [Unit]\n\
-         Description=halOS music and sound effects\n\
-         StartLimitIntervalSec=900\n\
-         StartLimitBurst=3\n\
-         \n\
-         [Container]\n\
-         Image={image}\n\
-         Pull=never\n\
-         ContainerName={CONTAINER}\n\
-         PublishPort=127.0.0.1:{port}:{port}\n\
-         Network={NETWORK}\n\
-         User=0\n\
-         Group=0\n\
-         DropCapability=all\n\
-         NoNewPrivileges=true\n\
-         ReadOnly=true\n\
-         ReadOnlyTmpfs=false\n\
-         Tmpfs=/run\n\
-         Volume={settings_file}:{SETTINGS}:ro,z\n\
-         PodmanArgs=--group-add=keep-groups\n\
-         StopTimeout=20\n",
-        image = engine.image,
-        port = engine.port,
-    )?;
-    for w in &engine.writable {
-        writeln!(u, "Volume={w}")?;
-    }
-    for d in &engine.devices {
-        writeln!(u, "AddDevice={d}")?;
-    }
-    for m in here {
-        writeln!(u, "Volume={MODELS}/{id}:/models/{id}:ro,z", id = m.id)?;
-    }
-    writeln!(u, "Exec={}", arguments(SETTINGS).join(" "))?;
-    u += "\n[Service]\nRestart=on-failure\nRestartSec=10\nTimeoutStartSec=300\nTimeoutStopSec=40\n";
-    Ok(u)
-}
-
-fn service() -> String {
-    format!("{CONTAINER}.service")
+    let own = format!("Volume={settings_file}:{SETTINGS}:ro,z\n");
+    let args = arguments(SETTINGS).map(String::from);
+    addon::quadlet(
+        engine,
+        CONTAINER,
+        "music and sound effects",
+        here,
+        &own,
+        &args,
+    )
 }
 
 /// Starts it with these models, on an installed system.
 pub fn start(engine: &Engine, here: &[&Model]) -> Result<()> {
-    for d in &engine.devices {
-        anyhow::ensure!(
-            Path::new(d).exists(),
-            "this machine has no {d}, which {} needs",
-            engine.name
-        );
-    }
+    addon::check_devices(engine)?;
     stop()?;
     let dir = Path::new(RUN).join("audio");
     let file = dir.join("server.json");
@@ -133,38 +92,19 @@ pub fn start(engine: &Engine, here: &[&Model]) -> Result<()> {
     for d in [Path::new(RUN), &dir] {
         fs::set_permissions(d, fs::Permissions::from_mode(0o711))?;
     }
-    let unit = quadlet(engine, here, &file.to_string_lossy())?;
-    system::write_file(
-        &Path::new(QUADLETS).join(format!("{CONTAINER}.container")),
-        unit.as_bytes(),
-        0o644,
-    )?;
-    run(as_engine_user("systemctl").args(["--user", "daemon-reload"]))?;
-    // After a few failed starts systemd refuses more until told otherwise.
-    let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
-    run(as_engine_user("systemctl").args(["--user", "start", &service()]))
-        .with_context(|| format!("{} didn't start", engine.name))?;
-    Ok(())
+    addon::start(
+        engine,
+        CONTAINER,
+        &quadlet(engine, here, &file.to_string_lossy())?,
+    )
 }
 
 pub fn is_running() -> bool {
-    let state = as_engine_user("systemctl")
-        .args(["--user", "is-active", &service()])
-        .output();
-    state.is_ok_and(|o| {
-        matches!(
-            String::from_utf8_lossy(&o.stdout).trim(),
-            "active" | "activating"
-        )
-    })
+    addon::is_running(CONTAINER)
 }
 
 pub fn stop() -> Result<()> {
-    let unit = Path::new(QUADLETS).join(format!("{CONTAINER}.container"));
-    if unit.exists() && is_running() {
-        run(as_engine_user("systemctl").args(["--user", "stop", &service()]))?;
-    }
-    Ok(())
+    addon::stop(CONTAINER)
 }
 
 #[cfg(test)]

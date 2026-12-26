@@ -71,6 +71,8 @@ h1:focus { outline: none; }
 .pn { background: var(--pn); border: 1px solid var(--ln); border-radius: var(--radius); padding: var(--pad); }
 .r { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .r.nw { flex-wrap: nowrap; }
+/* A heading or a text beside buttons moves them to the next line before it gets narrow. */
+.r:not(.nw) > :is(h2, div).fill { min-width: min(100%, 12em); }
 .r.end { justify-content: flex-end; }
 .c { display: flex; flex-direction: column; gap: var(--gap); }
 .c.tight { gap: 6px; }
@@ -83,6 +85,12 @@ fieldset.sets { margin: 0; min-width: 0; }
 .grow { flex: 1 1 280px; }
 .fill { flex: 1; }
 .sp { flex: 1 1 auto; }
+.setup { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; border: 1px solid var(--ln); border-radius: var(--radius-s); }
+.setup.used { border-color: var(--ac); background: var(--acs); }
+.setup > .r { align-self: stretch; }
+.setup h3 { margin: 0; font-size: 16px; }
+.changes { margin: 0; padding-left: 18px; }
+textarea.in { width: 100%; height: auto; resize: vertical; padding-block: 10px; }
 .rows > * { padding: 14px 0; border-top: 1px solid var(--ln); }
 .rows > :last-child { padding-bottom: 0; }
 .lead { max-width: 68ch; }
@@ -173,8 +181,8 @@ input[type="file"].in { padding: 8px; }
 .tagline { display: flex; flex-wrap: wrap; gap: 4px; }
 .tagline .ch { font-size: 13px; padding: 0 8px; }
 .tagline .ch.in2 { background: none; box-shadow: inset 0 0 0 1px var(--ctl); color: var(--mut); }
-.fold { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: var(--tap); padding: 0; border: 0; background: none; color: var(--mut); cursor: pointer; }
-.fold svg { transition: transform .15s; } .fold.open svg { transform: rotate(90deg); }
+.mr-head > .fold { display: inline-flex; justify-content: center; width: 28px; height: var(--tap); color: var(--mut); }
+.mr-head > .fold svg { transition: transform .15s; } .mr-head > .fold.open svg { transform: rotate(90deg); }
 .mr-size { text-align: right; font-variant-numeric: tabular-nums; }
 .mr-do { justify-content: flex-end; }
 .mr-more { display: flex; flex-direction: column; gap: 10px; padding: 0 10px 12px 44px; }
@@ -202,6 +210,7 @@ input[type="file"].in { padding: 8px; }
   .mr-head { grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: 'fold what size' 'fold what do'; padding: 8px 4px 8px 0; gap: 4px 8px; }
   .mr-head > .fold { grid-area: fold; } .mr-head > .mr-what { grid-area: what; } .mr-head > .mr-size { grid-area: size; align-self: end; } .mr-head > .mr-do { grid-area: do; align-self: start; }
   .mr-do .b { padding: 0 12px; }
+  .mr-do a.b { max-width: 96px; white-space: normal; text-align: center; line-height: 1.25; } /* “Make sounds” on two lines, for the name's sake */
   .mr-more { padding-left: 40px; }
 }
 .sort { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
@@ -209,6 +218,8 @@ input[type="file"].in { padding: 8px; }
 .sort span { width: 12px; font-size: 10px; }
 .tally { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px; }
 .tally > :first-child { grid-column: 1 / -1; }
+.tally.even > :first-child { grid-column: auto; }
+.chart .help { margin: -6px 0 0; }
 .tally dt { color: var(--mut); }
 .tally dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .own { margin: 4px 0; display: grid; gap: 6px; }
@@ -419,3 +430,10 @@ textarea.in { padding: 10px 12px; min-height: var(--tap); resize: vertical; }
 .terms { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .clip { overflow-wrap: anywhere; }
 audio { width: 100%; }
+.gallery { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); align-items: start; }
+.gallery figure { margin: 0; min-width: 0; }
+.gallery figure.big { grid-column: 1 / -1; }
+.gallery .view { padding: 0; border: 0; background: none; cursor: zoom-in; justify-self: start; }
+.gallery .big .view { cursor: zoom-out; }
+.gallery img { display: block; max-width: 100%; max-height: 75vh; border-radius: var(--radius-s); }
+img.source { max-width: 180px; max-height: 180px; border-radius: var(--radius-s); }

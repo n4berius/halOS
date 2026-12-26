@@ -437,10 +437,12 @@ def supervise(name, cid):
     program = "fake_halogen.py"
     if "/audio.cpp" in c["Image"]:
         api, program = 8733, "fake_audiocpp.py"
+    if "/stable-diffusion.cpp" in c["Image"]:
+        api, program = 8738, "fake_sdserver.py"
     listen = [f"{p['host_ip'] or '0.0.0.0'}:{p['host_port']}" for p in c["Ports"] if p["container_port"] == api]
     if "host" in c["Networks"]:
         listen = [f"0.0.0.0:{api}"]
-    env.update(FAKE_MOUNTS=json.dumps({m["Destination"]: m["Source"] for m in c["Mounts"]}), FAKE_LISTEN=",".join(listen), FAKE_IMAGE_TAG=c["Image"].rpartition(":")[2])
+    env.update(FAKE_ARGS=json.dumps(c["Args"]), FAKE_MOUNTS=json.dumps({m["Destination"]: m["Source"] for m in c["Mounts"]}), FAKE_LISTEN=",".join(listen), FAKE_IMAGE_TAG=c["Image"].rpartition(":")[2])
     if not c["Mounts"]:
         env["FAKE_MOUNTS"] = json.dumps({"/none": "/nonexistent"})
     count = c["RestartCount"]
