@@ -1056,14 +1056,14 @@ class Test:
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
         check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
         step("The audio extra: its terms first, then sounds beside the chat model")
-        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"]}
+        extra = lambda: {m["makes"]: m for m in a.api("GET", "/audio")["models"] if m["makes"] in ("Music", "Sound effects")}
         song, effect = extra()["Music"], extra()["Sound effects"]
         check(song["state"] == effect["state"] == "available" and not effect["terms"], f"audio: {extra()}")
         ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
         check(a.raw("POST", "/v1/audio/speech", ask).status == 404, "a model that isn't downloaded")
         # The package of the same model has the same terms, so they may be accepted already.
         if song["terms"]:
-            a.api("POST", f"/audio/{song['id']}/download", {}, expect=428)
+            a.api("POST", f"/audio/{song['id']}/download", {}, expect=409)
             a.api("POST", "/models/accept", {"repo": "terms:" + song["terms"]})
         for m in (song, effect):
             self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
@@ -1083,6 +1083,44 @@ class Test:
         for m in (song, effect):
             a.api("DELETE", f"/audio/{m['id']}")
         check(all(m["state"] == "available" for m in extra().values()), f"deleted: {extra()}")
+        step("Speech: text read aloud, and recordings written down")
+        speech = lambda: {m["id"]: m for m in a.api("GET", "/audio")["models"] if m["makes"] in ("Read aloud", "Transcription")}
+        voices, words = speech()["supertonic-3"], speech()["parakeet-tdt-0.6b-v3"]
+        check(voices["terms"] == "Supertone/supertonic-3" and not words["terms"], f"speech: {speech()}")
+        a.api("POST", f"/audio/{voices['id']}/download", {}, expect=409)
+        check("stand-in" in a.api("GET", f"/models/terms?repo={voices['terms']}")["text"], "the terms")
+        a.api("POST", "/models/accept", {"repo": "terms:" + voices["terms"]})
+        for m in (voices, words):
+            self.finish(a.api("POST", f"/audio/{m['id']}/download", {})["job"])
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", {"model": voices["id"], "input": "Dinner is ready.", "voice": "nova"})
+        check(r.status == 200 and r.headers["content-type"] == "audio/mpeg" and r.read()[:3] == b"ID3", f"mp3: {r.status}")
+        r = a.raw("POST", "/v1/audio/speech", {"model": voices["id"], "input": "Dinner is ready.", "response_format": "wav"})
+        spoken = r.read()
+        check(r.status == 200 and spoken[:4] == b"RIFF", f"wav: {r.status}")
+
+        def written(model, sound, **fields):
+            edge = "halos-test"
+            parts = [(f'name="{k}"', str(v).encode()) for k, v in {"model": model, **fields}.items()]
+            parts.append(('name="file"; filename="meeting.wav"', sound))
+            body = b"".join(f"--{edge}\r\nContent-Disposition: form-data; {n}\r\n\r\n".encode() + v + b"\r\n" for n, v in parts)
+            return a.raw("POST", "/v1/audio/transcriptions", body + f"--{edge}--\r\n".encode(), {"content-type": f"multipart/form-data; boundary={edge}"})
+
+        r = written(words["id"], spoken, language="de")
+        heard = json.loads(r.read())
+        check(r.status == 200 and words["id"] in heard["text"] and "Language: de" in heard["text"], f"written: {r.status} {heard}")
+        r = written(words["id"], spoken, response_format="text")
+        check(r.status == 200 and r.headers["content-type"].startswith("text/plain"), f"as text: {r.status}")
+        check(asked() == count + 4, "speech was not counted")
+        check(written(words["id"], b"not a sound at all").status == 400, "a file that is no sound")
+        check(written(voices["id"], spoken).status == 400, "a voice doesn't write")
+        made = [(x["kind"], x["ending"], x["title"]) for x in a.api("GET", "/artifacts")["items"]]
+        for one in (("speech", "mp3", "Dinner is ready."), ("speech", "wav", "Dinner is ready."), ("document", "md", "meeting.wav")):
+            check(one in made, f"kept: {made}")
+        r = a.raw("POST", "/v1/audio/speech", {"model": words["id"], "input": "a"})
+        check(r.status == 400, f"a writer doesn't speak: {r.status}")
+        for m in (voices, words):
+            a.api("DELETE", f"/audio/{m['id']}")
         step("Pictures beside the chat model: new ones, changed ones, and only what halOS knows")
         drawn = lambda: {m["id"]: m for m in a.api("GET", "/images")["models"]}
         klein, turbo = "flux2-klein-4b-gpu", "z-image-turbo"

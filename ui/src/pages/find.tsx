@@ -11,7 +11,7 @@ import { Btn, Chip, Fit, MemoryMap, RemovedBanner, RemovedMark } from '../ui'
 import { FilterBar, GroupBy, NOTHING, Params, Size, matches, narrowed, short, type Facts, type Filter, type Group, enginesOf, under } from './filters'
 import { Links, WantToken } from './huggingface'
 import { Repo, modelJobs, sameRepo, twins, wanted, Tags } from './models'
-import { Terms } from './sounds'
+import { Terms, audioUse } from './sounds'
 import { Sources } from './sources'
 
 type Item = Facts & { key: string; repo: string; rank: number; downloads: number } & (
@@ -286,7 +286,10 @@ function Known({ m, here, room, terms }: { m: CatalogModel; here: InstalledModel
 function Beside({ x, room, terms }: { x: Extract<Item, { from: 'beside' }>; room: boolean; terms: Rows['terms'] }) {
   const { m, kind } = x
   const start = async () => { await post(`/${kind}/${m.id}/download`); await refresh(); go('/models/downloads') }
-  if (m.state === 'installed') return <a class="b" href={'#/chat/' + (kind === 'images' ? 'pictures' : 'sounds')}>Make {kind === 'images' ? 'pictures' : 'music or sounds'}</a>
+  if (m.state === 'installed') {
+    const [page, label] = kind === 'images' ? ['pictures', 'Make pictures'] : audioUse('makes' in m ? m.makes : 'Music')
+    return <a class="b" href={'#/chat/' + page}>{label}</a>
+  }
   if (m.state === 'downloading') return <a class="b" href="#/models/downloads">See the download</a>
   return <Btn busy="Starting" disabled={!room} label={'Download ' + m.name} run={async () => { if ('terms' in m && m.terms) terms({ model: m, then: start }); else await start() }}>Download</Btn>
 }

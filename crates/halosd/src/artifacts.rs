@@ -40,6 +40,7 @@ pub enum Kind {
     Picture,
     Music,
     Sound,
+    Speech,
     Document,
 }
 
@@ -238,6 +239,7 @@ fn content_type(ending: &str) -> &'static str {
         "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
         "md" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

@@ -63,6 +63,14 @@ async function make(m: { id: string; makes: string }) {
   made.redraw()
 }
 
+/** The models of the Speech page. The others here are for Music & sounds. */
+export const SPEECH: string[] = ['Read aloud', 'Transcription']
+
+/** Where a model of audio.cpp is used, and what the button that goes there says. */
+export const audioUse = (makes: string): [string, string] => makes === 'Read aloud' ? ['speech', 'Read text aloud']
+  : makes === 'Transcription' ? ['speech', 'Write down a recording']
+  : ['sounds', makes === 'Music' ? 'Make music' : 'Make sounds']
+
 /** ACE Music's licence asks for this wherever its music is offered. */
 const Credit = () => <p class="mut sm">Music is made with <a href="https://acemusic.ai" target="_blank" rel="noreferrer">ACE Music</a>.</p>
 
@@ -87,18 +95,19 @@ export function Terms({ model, close, then }: { model: Pick<CatalogModel, 'id' |
   )
 }
 
-/** For an admin: the models that make audio, to download or to delete. */
-function Choose() {
+/** For an admin: the models that make sounds, or those for speech, to download or to delete. */
+export function Choose({ speech = false }: { speech?: boolean }) {
   const { overview } = useStore()
   const jobs = overview?.jobs.filter((j) => j.kind === 'model').map((j) => j.id + j.state).join()
   const { data, error, reload } = useGet<AudioModels>('/audio', jobs + '|' + overview?.audio.length)
   const [terms, setTerms] = useState<AudioModel | null>(null)
   if (!data) return <Wait error={error} retry={reload} />
+  const models = data.models.filter((m) => SPEECH.includes(m.makes) === speech)
   const get = async (m: AudioModel) => { await post('/audio/' + m.id + '/download'); await refresh(); reload() }
   return (
     <section class="pn c">
-      <h2>Models that make audio</h2>
-      <div class="rows">{data.models.map((m) => (
+      <h2>{speech ? 'Speech models' : 'Models that make audio'}</h2>
+      <div class="rows">{models.map((m) => (
         <div key={m.id} class="c">
           <div class="r">
             <div class="r grow"><b>{m.name}</b><Chip>{m.makes}</Chip></div>
@@ -106,11 +115,11 @@ function Choose() {
               : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                 : <Btn busy="Starting" label={'Download ' + m.name} run={async () => { if (m.terms) setTerms(m); else await get(m) }}>Download {bytes(m.download)}</Btn>}
           </div>
-          <p class="mut sm">{m.about} While it makes something it takes about {bytes(m.memory)} of memory.</p>
+          <p class="mut sm">{m.about} While it works it takes about {bytes(m.memory)} of memory.</p>
         </div>
       ))}</div>
-      <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after the last sound.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
-      {data.models.some((m) => m.makes === 'Music') && <Credit />}
+      <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after they were last used.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
+      {models.some((m) => m.makes === 'Music') && <Credit />}
       {terms && <Terms model={terms} close={() => setTerms(null)} then={() => get(terms)} />}
     </section>
   )
@@ -160,7 +169,7 @@ export function Sounds() {
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
-  const models = overview.audio
+  const models = overview.audio.filter((x) => !SPEECH.includes(x.makes))
   const m = models.find((x) => x.id === made.pick) ?? models[0]
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   const music = m?.makes === 'Music'

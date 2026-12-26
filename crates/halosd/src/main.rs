@@ -52,6 +52,7 @@ mod setups;
 mod shares;
 mod sounds;
 mod sources;
+mod speech;
 mod speed;
 mod ssh;
 mod torrent;

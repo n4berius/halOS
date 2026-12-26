@@ -325,7 +325,14 @@ def build():
     repos.extend(sound_repos())
     # The ready-made files audio.cpp runs.
     repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
-    repos.append(Repo("audio-cpp/audio.cpp-gguf", {"MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB)}, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    repos.append(Repo("audio-cpp/audio.cpp-gguf", {
+        "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB),
+        "Supertonic-3-GGUF/supertonic-3-q8_0.gguf": Big("supertonic-gguf", 2 * MB),
+        "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf": Big("parakeet-gguf", 3 * MB),
+        "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf": Big("qwen-asr-gguf", 4 * MB),
+    }, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    # The maker of the voices: only its terms are read from here.
+    repos.append(Repo("Supertone/supertonic-3", {"LICENSE": Text("BigScience Open RAIL-M License\n\nThis is a made-up stand-in for the maker's terms.\n" * 12)}, 40, ["license:openrail"], "3cadd1ee6394adea1bd021217a0e650ede09a323"))
     repos.extend(picture_repos())
     return {r.id: r for r in repos}
 

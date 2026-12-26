@@ -90,7 +90,7 @@ export interface NewTotp {
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
 export interface Overview {
   engines: EngineSummary[]
-  audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
+  audio: { id: string; name: string; makes: Makes }[] // audio.cpp's models that are ready
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
@@ -111,7 +111,7 @@ export type EngineState =
   | 'asleep' // stopped because nobody used it; the next request to /v1 starts it and waits
   | 'failed' // see message
 /** What a model makes, when that is audio and not text. */
-export type Makes = 'Music' | 'Sound effects'
+export type Makes = 'Music' | 'Sound effects' | 'Read aloud' | 'Transcription'
 // audio.cpp. Not one of `engines`: it can't take the chat model's place, and starts by itself.
 export interface SoundEngine {
   name: string
@@ -838,7 +838,7 @@ export interface SelfTestReport {
 // GET /api/artifacts/{id}/file   your own, or anybody's for an admin
 export interface Artifact {
   id: string
-  kind: 'picture' | 'music' | 'sound' | 'document'
+  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document'
   title: string
   model: string // empty for a document
   created: number

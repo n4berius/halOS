@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use crate::addon;
-use crate::engine::{Engine, MUSIC, Model};
+use crate::engine::{Engine, MUSIC, Model, SPEECH, TRANSCRIPTION};
 use crate::system::{self, ENGINE_ID, RUN};
 
 /// What downloads and the like call it, where an engine's id goes.
@@ -20,6 +20,8 @@ pub const ID: &str = "audio";
 pub const CONTAINER: &str = "halos-audio";
 /// A model that made nothing for this long leaves memory.
 const IDLE_MS: u64 = 5 * 60 * 1000;
+/// The longest recording halOS hands on, as sound it can read, with room to spare.
+const LARGEST_BODY: u64 = 512 << 20;
 /// Where the container finds its settings.
 const SETTINGS: &str = "/halos/server.json";
 
@@ -28,25 +30,43 @@ pub fn engine() -> Engine {
     Engine::parse(include_str!("audio.json")).expect("halOS's own file is right")
 }
 
+/// What audio.cpp calls the program a model needs, and the work it does.
+fn family(m: &Model) -> (&'static str, &'static str) {
+    let has = |tag: &str| m.tags.iter().any(|t| t == tag);
+    if has(MUSIC) {
+        ("ace_music", "gen")
+    } else if has(SPEECH) {
+        ("supertonic", "tts")
+    } else if !has(TRANSCRIPTION) {
+        ("moss_soundeffect", "gen")
+    } else if m.id.starts_with("parakeet") {
+        ("parakeet_tdt", "asr")
+    } else {
+        ("qwen3_asr", "asr")
+    }
+}
+
 /// audio.cpp's settings for these models. `models` is where their folders are, as the server sees it.
 pub fn settings(engine: &Engine, here: &[&Model], models: &str, host: &str) -> String {
     let models: Vec<_> = here
         .iter()
         .map(|m| {
-            let music = m.tags.iter().any(|t| t == MUSIC);
-            let family = if music {
-                "ace_music"
-            } else {
-                "moss_soundeffect"
-            };
+            let (family, task) = family(m);
             let file = m.files.first().map_or("", |f| f.path.as_str());
             let mut one = json!({
-                "id": m.id, "family": family, "task": "gen", "mode": "offline",
+                "id": m.id, "family": family, "task": task, "mode": "offline",
                 "path": format!("{models}/{}/{file}", m.id),
             });
-            if music {
+            match family {
                 // Lets go of the language model before the sound is rendered: less memory at once.
-                one["session_options"] = json!({ "ace_music.mem_saver_level": "2" });
+                "ace_music" => {
+                    one["session_options"] = json!({ "ace_music.mem_saver_level": "2" });
+                }
+                // A piece at a time. Without this, ten minutes of speech are too much for it.
+                "parakeet_tdt" => {
+                    one["session_options"] = json!({ "parakeet_tdt.offline_mode": "long_form" });
+                }
+                _ => {}
             }
             one
         })
@@ -54,6 +74,7 @@ pub fn settings(engine: &Engine, here: &[&Model], models: &str, host: &str) -> S
     let all = json!({
         "host": host, "port": engine.port, "backend": "vulkan", "lazy_load": true,
         "max_loaded_models": 1, "idle_unload_ms": IDLE_MS, "models": models,
+        "max_request_body_bytes": LARGEST_BODY,
     });
     all.to_string()
 }
@@ -69,14 +90,7 @@ pub fn arguments(settings: &str) -> [&str; 4] {
 fn quadlet(engine: &Engine, here: &[&Model], settings_file: &str) -> Result<String> {
     let own = format!("Volume={settings_file}:{SETTINGS}:ro,z\n");
     let args = arguments(SETTINGS).map(String::from);
-    addon::quadlet(
-        engine,
-        CONTAINER,
-        "music and sound effects",
-        here,
-        &own,
-        &args,
-    )
+    addon::quadlet(engine, CONTAINER, "sounds and speech", here, &own, &args)
 }
 
 /// Starts it with these models, on an installed system.
@@ -126,6 +140,18 @@ mod tests {
             "/models/moss-soundeffect-v2/MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf"
         ));
         let all: Vec<&Model> = e.models.iter().collect();
-        assert!(settings(&e, &all, "/models", "0.0.0.0").contains("mem_saver_level"));
+        let s = settings(&e, &all, "/models", "0.0.0.0");
+        assert!(s.contains("mem_saver_level") && s.contains("parakeet_tdt.offline_mode"));
+        let done: Vec<_> = e.models.iter().map(family).collect();
+        assert_eq!(
+            done,
+            [
+                ("ace_music", "gen"),
+                ("moss_soundeffect", "gen"),
+                ("supertonic", "tts"),
+                ("parakeet_tdt", "asr"),
+                ("qwen3_asr", "asr"),
+            ]
+        );
     }
 }

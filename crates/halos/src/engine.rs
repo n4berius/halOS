@@ -335,6 +335,10 @@ pub const READS_IMAGES: &str = "Reads images";
 pub const MUSIC: &str = "Music";
 pub const SOUND_EFFECTS: &str = "Sound effects";
 
+/// The tags of the models that read text aloud, and of those that write down what is said.
+pub const SPEECH: &str = "Read aloud";
+pub const TRANSCRIPTION: &str = "Transcription";
+
 /// The tags of the models that make pictures, and of those that also change a picture one gives them.
 pub const PICTURES: &str = "Pictures";
 pub const CHANGES_PICTURES: &str = "Changes pictures";
