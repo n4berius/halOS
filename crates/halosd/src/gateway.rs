@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::Shared;
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
+use crate::artifacts;
 use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
@@ -372,6 +373,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let mut req = req;
     if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
         let patient = req.headers().contains_key("x-halos-patient");
+        let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
         let Ok(body) = axum::body::to_bytes(body, audio::LARGEST).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
@@ -381,7 +383,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Ok(turn) => turn,
                 Err(f) => return Ok(too_many(&f)),
             };
-            return Ok(audio::answer(app, who, m, request, patient).await);
+            return Ok(audio::answer(app, who, m, request, patient, reference).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -406,7 +408,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Ok(turn) => turn,
                 Err(f) => return Ok(too_many(&f)),
             };
-            return Ok(speech::answer(app, who, m, asked, patient).await);
+            let reference = crate::artifacts::reference(&parts.headers);
+            return Ok(speech::answer(app, who, m, asked, patient, reference).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -416,6 +419,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let change = path == images::CHANGE && is_form(req.headers());
     if req.method() == Method::POST && (new || change) {
         let patient = req.headers().contains_key("x-halos-patient");
+        let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
         let Ok(body) = axum::body::to_bytes(body, images::LARGEST).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
@@ -432,7 +436,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Ok(turn) => turn,
                 Err(f) => return Ok(too_many(&f)),
             };
-            return Ok(images::answer(app, who, m, picture, patient).await);
+            return Ok(images::answer(app, who, m, picture, patient, reference).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }

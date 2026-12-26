@@ -19,6 +19,7 @@ use halos::{audio, system};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::artifacts::{self, Kind, New};
 use crate::audio_time::{History, Size};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
@@ -651,11 +652,68 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     produce(app, m, request, None).await.map_err(|f| f.1)
 }
 
-/// Makes the sound and counts that it was made.
-async fn counted(app: Shared, who: Caller, m: Model, request: Value) -> Answer<Bytes> {
+/// Keeps it in Artifacts. What was made is theirs even when it can't be kept, and the page says why.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn keep(
+    app: &Shared,
+    owner: String,
+    kind: Kind,
+    title: String,
+    m: &Model,
+    ending: &'static str,
+    reference: String,
+    bytes: Bytes,
+) -> Answer<()> {
+    let (app, model) = (app.clone(), m.name.clone());
+    blocking(move || {
+        let new = New {
+            kind,
+            title: &title,
+            model: &model,
+            ending,
+            r#ref: &reference,
+        };
+        let _ = artifacts::keep(&app, &owner, new, &bytes);
+        Ok(())
+    })
+    .await
+}
+
+/// Makes the sound or the speech, counts that it was made, and keeps it when somebody made it on
+/// halOS's page.
+async fn counted(
+    app: Shared,
+    who: Caller,
+    m: Model,
+    request: Value,
+    format: speech::Format,
+    reference: String,
+) -> Answer<Bytes> {
     // Only a sign-in: an app that uses somebody's key isn't their page.
     let owner = who.key.is_none().then(|| who.name.clone());
-    let sound = produce(&app, &m, request, owner).await?;
+    let title = request["input"].as_str().unwrap_or_default().to_owned();
+    let sound = produce(&app, &m, request, owner.clone()).await?;
+    let sound = speech::in_format(&app, sound, format).await?;
+    if let Some(owner) = owner {
+        let kind = if reads_aloud(&m) {
+            Kind::Speech
+        } else if is_music(&m) {
+            Kind::Music
+        } else {
+            Kind::Sound
+        };
+        keep(
+            &app,
+            owner,
+            kind,
+            title,
+            &m,
+            format.ending(),
+            reference,
+            sound.clone(),
+        )
+        .await?;
+    }
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -678,6 +736,7 @@ pub async fn answer(
     m: Model,
     request: Map<String, Value>,
     patient: bool,
+    reference: String,
 ) -> Response {
     if transcribes(&m) {
         let why = format!(
@@ -700,10 +759,7 @@ pub async fn answer(
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = {
-        let counted = counted(app.clone(), who, m, request);
-        async move { speech::in_format(&app, counted.await?, format).await }
-    };
+    let made = counted(app, who, m, request, format, reference);
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,

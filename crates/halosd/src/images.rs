@@ -14,12 +14,15 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use halos::engine::{CHANGES_PICTURES, Engine, Model};
 use halos::model::{folder_in, is_here};
 use halos::{images, system};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::artifacts::{self, Kind, New};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
 use crate::usage::{Named, Sum};
@@ -632,8 +635,24 @@ async fn produce(app: &Shared, m: &Model, picture: &Picture) -> Answer<Bytes> {
     Ok(body)
 }
 
-/// Makes the picture and counts that it was made.
-async fn counted(app: Shared, who: Caller, m: Model, picture: Picture) -> Answer<Bytes> {
+/// The pictures in an answer, as files.
+fn files_in(answer: &[u8]) -> Vec<Vec<u8>> {
+    let answer: Value = serde_json::from_slice(answer).unwrap_or_default();
+    let data = answer["data"].as_array();
+    data.into_iter()
+        .flatten()
+        .filter_map(|x| BASE64.decode(x["b64_json"].as_str()?).ok())
+        .collect()
+}
+
+/// Makes the picture, counts that it was made, and keeps it when somebody made it on halOS's page.
+async fn counted(
+    app: Shared,
+    who: Caller,
+    m: Model,
+    picture: Picture,
+    reference: String,
+) -> Answer<Bytes> {
     let made = produce(&app, &m, &picture).await?;
     let named = Named {
         id: m.id.clone(),
@@ -645,6 +664,25 @@ async fn counted(app: Shared, who: Caller, m: Model, picture: Picture) -> Answer
         ..Default::default()
     };
     app.count(&who, &named, one);
+    // An app with a key gets its pictures, and halOS keeps none of them.
+    if who.key.is_none() {
+        let (app, made, name) = (app.clone(), made.clone(), m.name.clone());
+        blocking(move || {
+            for file in files_in(&made) {
+                let new = New {
+                    kind: Kind::Picture,
+                    title: &picture.prompt,
+                    model: &name,
+                    ending: &picture.format,
+                    r#ref: &reference,
+                };
+                // It is theirs even when it can't be kept, and the page says why.
+                let _ = artifacts::keep(&app, &who.name, new, &file);
+            }
+            Ok(())
+        })
+        .await?;
+    }
     Ok(made)
 }
 
@@ -657,6 +695,7 @@ pub async fn answer(
     m: Model,
     picture: Result<Picture, String>,
     patient: bool,
+    reference: String,
 ) -> Response {
     let picture = match picture {
         Ok(p) => p,
@@ -665,7 +704,7 @@ pub async fn answer(
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = counted(app, who, m, picture);
+    let made = counted(app, who, m, picture, reference);
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,

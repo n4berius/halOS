@@ -6,7 +6,7 @@ On a wide screen, the chat also stays open beside the other pages.
 
 ## Past chats
 
-Your chats are kept encrypted on the machine. Other users don't see them. **Past chats** opens or deletes them. **New chat** starts over.
+Your chats are kept encrypted on the machine. Other users don't see them. A reply that you save with **Save to Artifacts** is a document under **Artifacts**, which admins can see. **Past chats** opens or deletes them. **New chat** starts over.
 
 ## Long chats
 

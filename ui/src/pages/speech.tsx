@@ -1,6 +1,7 @@
 // Speech: read text aloud, and write down what a recording says. audio.cpp does both beside the model
 // that chats, so chat goes on meanwhile.
 import { useEffect, useReducer, useRef } from 'preact/hooks'
+import { keptOf, newRef } from '../kept'
 import { isAdmin, say, signedOut, useStore } from '../store'
 import { Wait } from '../ui'
 import { Choose } from './sounds'
@@ -22,7 +23,7 @@ const made = {
   text: '', voice: 'F1', language: SPOKEN.includes(own) ? own : 'en', speed: 1,
   speaking: null as null | AbortController, speakError: '', clips: [] as Clip[],
   model: '', file: null as File | null, writing: null as null | AbortController, writeError: '', words: [] as Words[],
-  recorder: null as null | MediaRecorder,
+  recorder: null as null | MediaRecorder, unkept: '',
   redraw: () => {},
 }
 function forget() {
@@ -30,14 +31,14 @@ function forget() {
   made.writing?.abort()
   stopRecording(false)
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
-  Object.assign(made, { clips: [], words: [], text: '', file: null, speaking: null, writing: null, speakError: '', writeError: '' })
+  Object.assign(made, { clips: [], words: [], text: '', file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
 }
 
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 
 /** x-halos-patient: the answer begins at once, however long the work takes. */
-async function send(path: string, abort: AbortController, body: BodyInit, type?: string) {
-  const r = await fetch(path, { method: 'POST', signal: abort.signal, body, headers: { 'x-halos': '1', 'x-halos-patient': '1', ...(type && { 'content-type': type }) } })
+async function send(path: string, abort: AbortController, ref: string, body: BodyInit, type?: string) {
+  const r = await fetch(path, { method: 'POST', signal: abort.signal, body, headers: { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref, ...(type && { 'content-type': type }) } })
   if (r.status === 401) signedOut()
   return r
 }
@@ -49,15 +50,19 @@ async function speak(model: string) {
   if (!input || made.speaking) return
   const abort = (made.speaking = new AbortController())
   made.speakError = ''
+  made.unkept = ''
   made.redraw()
   try {
-    const r = await send('/v1/audio/speech', abort, JSON.stringify({ model, input, voice: made.voice, language: made.language, speed: made.speed }), 'application/json')
+    const ref = newRef()
+    const r = await send('/v1/audio/speech', abort, ref, JSON.stringify({ model, input, voice: made.voice, language: made.language, speed: made.speed }), 'application/json')
     const answer = await r.blob()
     // A reason is JSON; an MP3 begins otherwise.
     if (!r.ok || (await answer.slice(0, 1).text()) === '{') {
       throw new Error(reason(await answer.text().then(JSON.parse).catch(() => null), r.status))
     }
+    const { why } = await keptOf(ref, 1)
     if (made.speaking !== abort) return
+    made.unkept = why
     made.clips = [{ id: ++made.count, title: input, url: URL.createObjectURL(answer.slice(0, answer.size, 'audio/mpeg')), file: (slug(input) || 'speech') + '.mp3' }, ...made.clips]
   } catch (x) {
     if (made.speaking !== abort) return
@@ -72,15 +77,20 @@ async function write(model: string) {
   if (!file || made.writing) return
   const abort = (made.writing = new AbortController())
   made.writeError = ''
+  made.unkept = ''
   made.redraw()
   try {
     const form = new FormData()
     form.append('model', model)
     form.append('file', file)
-    const r = await send('/v1/audio/transcriptions', abort, form)
+    const ref = newRef()
+    const r = await send('/v1/audio/transcriptions', abort, ref, form)
     const answer = await r.json().catch(() => null)
     if (typeof answer?.text !== 'string') throw new Error(reason(answer, r.status))
+    // Nothing heard, nothing kept.
+    const { why } = answer.text ? await keptOf(ref, 1) : { why: '' }
     if (made.writing !== abort) return
+    made.unkept = why
     const title = file.name.replace(/\.[^.]*$/, '') || 'recording'
     made.words = [{ id: ++made.count, title: file.name, text: answer.text, file: (slug(title) || 'recording') + '.txt' }, ...made.words]
   } catch (x) {
@@ -230,7 +240,8 @@ export function Speech() {
           </div>
         ))}</div>
       </section>}
-      {(made.clips.length > 0 || made.words.length > 0) && <p class="mut sm">These stay only while halOS is open in this browser tab. Save the ones you want to keep.</p>}
+      {made.unkept && <p class="err" role="alert">{made.unkept}</p>}
+      {(made.clips.length > 0 || made.words.length > 0) && <p class="mut sm">These are also kept under <a href="#/chat/artifacts">Artifacts</a>.</p>}
       {isAdmin() && <Choose speech />}
     </>
   )

@@ -805,3 +805,20 @@ export interface SelfTestReport {
   checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string }[]
   finished: boolean // false: it still runs, or halOS restarted in the middle
 }
+// ---- Artifacts: what people made in halOS ----
+// GET /api/artifacts -> Artifacts (your own)   GET /api/artifacts?all=true -> everybody's (admin)
+// POST /api/artifacts {text} -> Artifact (a document)   DELETE /api/artifacts/{id} -> {}
+// GET /api/artifacts/{id}/file   your own, or anybody's for an admin
+export interface Artifact {
+  id: string
+  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document'
+  title: string
+  model: string // empty for a document
+  created: number
+  size: number
+  owner: string
+  ending: string
+  ref: string // the request that made it
+}
+export interface Artifacts { items: Artifact[]; used: number; limit: number; full: string | null /* why nothing more of yours is kept */ }
+export const artifactFile = (id: string) => '/api/artifacts/' + id + '/file'

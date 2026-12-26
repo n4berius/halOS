@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/recommended', 'models/installed', 'models/find', 'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
@@ -44,7 +44,8 @@ function faults() {
   const out = []
   const wide = document.documentElement.scrollWidth - innerWidth
   if (wide > 1) out.push(`the page is ${wide} px wider than the phone`)
-  const root = document.querySelector('dialog[open]') ?? document.body
+  // An artifact that is open lies over the whole page.
+  const root = document.querySelector('dialog[open]') ?? document.querySelector('.viewer') ?? document.body
   const say = (el) => {
     const t = (el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')
     return `<${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? ' class="' + el.className + '"' : ''}> “${t.slice(0, 60)}”`
@@ -74,8 +75,9 @@ function faults() {
     if (box) {
       const b = box.getBoundingClientRect()
       if (how === 'hidden' && getComputedStyle(box).textOverflow !== 'ellipsis' && rects.some((r) => r.right > b.right + 2 && r.left < b.right)) out.push('cut off: ' + say(el))
-      // What is scrolled out of sight can't lie on top of anything.
+      // What is scrolled out of sight can't lie on top of anything, such as the end of a title with "…".
       rects = rects.filter((r) => r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+        .map((r) => new DOMRect(Math.max(r.left, b.left), r.top, Math.min(r.right, b.right) - Math.max(r.left, b.left), r.height))
     } else if (rects.some((r) => r.right > innerWidth + 1)) out.push('past the edge: ' + say(el))
     if (!rects.length) continue
     const lines = new Set(rects.map((r) => Math.round(r.top))).size
@@ -228,6 +230,7 @@ async function main() {
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/pool', { on: true })
+    await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.
     await visit(page, base, 'chat')
     await page.getByLabel('Your message').fill('What is in huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2?')
@@ -257,6 +260,12 @@ async function main() {
       await atEveryWidth(to + ' opened', (where) => look(page, where))
       if (!to.startsWith('help')) await dialogs(page, base, to, to, seen, atEveryWidth)
     }
+
+    console.log('An artifact that is open')
+    await visit(page, base, 'chat/artifacts')
+    await page.locator('.tile').first().click()
+    await page.locator('.viewer .md, .viewer .shown p').first().waitFor()
+    await atEveryWidth('chat/artifacts, one open', (where) => look(page, where))
 
     console.log('A search for models, the menu and what the buttons at the top open')
     await visit(page, base, 'models/find')

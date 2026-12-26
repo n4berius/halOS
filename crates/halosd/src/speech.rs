@@ -14,7 +14,8 @@ use serde_json::{Map, Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::app::{Answer, App, Fail, refuse};
-use crate::audio::{PATIENCE, in_their_form, ready_for, unanswered};
+use crate::artifacts::Kind;
+use crate::audio::{PATIENCE, in_their_form, keep, ready_for, unanswered};
 use crate::auth::Caller;
 use crate::usage::{Named, Sum};
 use crate::{Shared, engines};
@@ -90,6 +91,18 @@ impl Format {
             Format::Aac => "audio/aac",
             Format::Flac => "audio/flac",
             Format::Pcm => "audio/pcm",
+        }
+    }
+
+    /// How ffmpeg writes it.
+    pub fn ending(self) -> &'static str {
+        match self {
+            Format::Mp3 => "mp3",
+            Format::Wav => "wav",
+            Format::Opus => "ogg",
+            Format::Aac => "aac",
+            Format::Flac => "flac",
+            Format::Pcm => "pcm",
         }
     }
 
@@ -234,10 +247,13 @@ pub struct Recording {
     sound: Bytes,
     language: Option<String>,
     form: As,
+    /// The file's name, for Artifacts.
+    name: String,
 }
 
 struct Field {
     name: String,
+    file: String,
     value: Bytes,
 }
 
@@ -250,6 +266,7 @@ async fn fields(content_type: &str, body: Bytes) -> Option<Vec<Field>> {
     while let Some(field) = form.next_field().await.ok()? {
         all.push(Field {
             name: field.name()?.to_owned(),
+            file: field.file_name().unwrap_or_default().to_owned(),
             value: field.bytes().await.ok()?,
         });
         if all.len() > 20 {
@@ -278,6 +295,7 @@ fn recording(fields: &[Field]) -> Result<Recording, String> {
         sound: file.value.clone(),
         language: language(text("language"))?,
         form,
+        name: file.file.clone(),
     })
 }
 
@@ -374,7 +392,13 @@ async fn written_down(app: &Shared, m: &Model, r: &Recording) -> Answer<(String,
 }
 
 /// Writes it down and counts that it was.
-async fn counted(app: Shared, who: Caller, m: Model, r: Recording) -> Answer<(String, f64)> {
+async fn counted(
+    app: Shared,
+    who: Caller,
+    m: Model,
+    r: Recording,
+    reference: String,
+) -> Answer<(String, f64)> {
     let out = written_down(&app, &m, &r).await?;
     let named = Named {
         id: m.id.clone(),
@@ -386,6 +410,26 @@ async fn counted(app: Shared, who: Caller, m: Model, r: Recording) -> Answer<(St
         ..Default::default()
     };
     app.count(&who, &named, one);
+    // Kept when somebody asked on halOS's page, not an app with a key.
+    if who.key.is_none() && !out.0.is_empty() {
+        let text = Bytes::from(out.0.clone() + "\n");
+        let title = if r.name.is_empty() {
+            "Recording".to_owned()
+        } else {
+            r.name.clone()
+        };
+        keep(
+            &app,
+            who.name,
+            Kind::Document,
+            title,
+            &m,
+            "md",
+            reference,
+            text,
+        )
+        .await?;
+    }
     Ok(out)
 }
 
@@ -398,6 +442,7 @@ pub async fn answer(
     m: Model,
     asked: Result<Recording, String>,
     patient: bool,
+    reference: String,
 ) -> Response {
     let r = match asked {
         Ok(r) => r,
@@ -407,7 +452,7 @@ pub async fn answer(
         }
     };
     let (form, language) = (r.form, r.language.clone());
-    let made = counted(app, who, m, r);
+    let made = counted(app, who, m, r, reference);
     let guard = [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
     let shaped = move |out: Answer<(String, f64)>| -> (StatusCode, &'static str, String) {
         let json = "application/json";

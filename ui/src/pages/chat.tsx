@@ -1,6 +1,6 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
-import { api, get, OWN, type EngineSummary, type Models, type SavedChat } from '../api'
+import { api, get, OWN, post, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use, wakeTime } from '../engine'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
@@ -362,6 +362,17 @@ function Steps({ e }: { e: EngineSummary }) {
   )
 }
 
+/** Keeps a reply as a document under Artifacts. */
+function Keep({ text }: { text: string }) {
+  const [saved, setSaved] = useState('')
+  if (saved === text) return <a class="b" href="#/chat/artifacts">Saved in Artifacts</a>
+  return <Btn run={async () => {
+    await post('/artifacts', { text })
+    setSaved(text)
+    say('Saved in Artifacts.' + (isAdmin() ? '' : ' The admins of this machine can see it there.'))
+  }}>Save to Artifacts</Btn>
+}
+
 function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; last: boolean; waking: string /* how long that takes */; again?: () => void }) {
   return (
     <div class="msg bot">
@@ -374,6 +385,7 @@ function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; la
       {m.cut && <p class="mut sm">The reply reached its length limit. Ask the model to continue.</p>}
       {!live && <div class="r">
         {m.text && <Copy text={m.text} />}
+        {m.text && !m.error && <Keep text={m.text} />}
         {last && again && <Btn run={again}>Try again</Btn>}
         {m.speed && <span class="mut sm">{num(m.speed, m.speed < 10 ? 1 : 0)} tokens per second</span>}
       </div>}
