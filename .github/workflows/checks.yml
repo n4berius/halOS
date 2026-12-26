@@ -72,12 +72,18 @@ jobs:
       - run: node ../dev/markdown_test.mjs
 
   # halOS itself, with stand-ins for the engine, podman, Hugging Face and the network. The suites use
-  # the same engine port, so they run one after the other.
+  # the same engine port, so within a group they run one after the other. Each group has a machine of
+  # its own.
   suites:
-    name: halOS on the stand-ins
+    name: halOS on the stand-ins (${{ matrix.group }})
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
+    strategy:
+      # All of them report, so that one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        group: [api, settings, browser, phone]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,46 +104,58 @@ jobs:
         working-directory: ui
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
       - name: Install a browser
+        if: matrix.group == 'browser' || matrix.group == 'phone'
         run: |
           npm install --prefix "$RUNNER_TEMP" --no-audit --no-fund playwright@1.63.0
           "$RUNNER_TEMP/node_modules/.bin/playwright" install --only-shell chromium
       # Let's Encrypt's own test server, for dev/https_test.py.
       - name: Install Pebble
+        if: matrix.group == 'settings'
         run: GOBIN="$PEBBLE_DIR" go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3 github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
       - name: The API, from the first start to a restored backup
+        if: matrix.group == 'api'
         timeout-minutes: 15
         run: python3 dev/api_test.py --more
       - name: Email, the network address and the way back to an earlier version
+        if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/settings_test.py
       - name: Models from shared folders
+        if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/shares_test.py
       - name: A lead and its worker
+        if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/pool_test.py
       - name: Certificates
+        if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/https_test.py
       - name: Passkeys and codes in a browser
+        if: matrix.group == 'browser'
         timeout-minutes: 10
         run: node dev/signin_test.cjs
       - name: The pages in a browser
+        if: matrix.group == 'browser'
         timeout-minutes: 15
         run: node dev/e2e.cjs
       - name: The tour and the help in a browser
+        if: matrix.group == 'browser'
         timeout-minutes: 5
         run: node dev/tour_test.cjs
       - name: Every page at the width of a phone
+        if: matrix.group == 'phone'
         timeout-minutes: 15
         run: node dev/phone_test.cjs
       - name: Make keys and approve a version in a browser
+        if: matrix.group == 'browser'
         timeout-minutes: 5
         run: node signing/test.cjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: browser-pictures
+          name: browser-pictures-${{ matrix.group }}
           path: /tmp/halos-e2e/*.png
           if-no-files-found: ignore
           retention-days: 7
@@ -160,3 +178,17 @@ jobs:
         if: "!cancelled()"
         working-directory: ui
         run: npm audit
+
+  # One name for all of the above, so that a rule or a person has one thing to look at.
+  passed:
+    name: All checks passed
+    if: always() && github.event_name != 'schedule'
+    needs: [rust, scripts, ui, suites, audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          [[ ! "$RESULTS" =~ (failure|cancelled|skipped) ]]

@@ -7,6 +7,7 @@
 
 ## 0.1.8
 
+- The self-test starts every engine that has a model on your machine, one after another, gets one answer from each, and makes a picture if you have a picture model. It says which work, shows what an engine said when it failed, and puts your model back. It downloads nothing.
 - A GGUF model that your llama.cpp can't load yet is marked as such: before you download it, on a share or USB drive, and under My models. The mark goes away once an engine version that knows the model is installed.
 
 ## 0.1.7
