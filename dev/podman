@@ -148,6 +148,9 @@ def norm(ref):
         ref += ":latest"
     if "/" not in ref:
         ref = "docker.io/library/" + ref
+    # Where a digest says which image it is, Podman drops the tag.
+    if digest and ":" in ref.rsplit("/", 1)[-1]:
+        ref = ref.rpartition(":")[0]
     return ref + ("@" + digest if digest else "")
 
 

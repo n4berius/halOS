@@ -3,11 +3,13 @@
 //! halOS comes with none of them: a container is downloaded when it is first used, or with Install.
 //! Uninstall removes every version of it from the system drive. Its models and settings stay, and
 //! nothing halOS does by itself downloads it again: see `Config::uninstalled`.
+//!
+//! Of one that is installed, halOS keeps the version in use and the one before. See `trim`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -37,6 +39,17 @@ pub struct Installed {
     installing: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// Why the last install failed, by id.
     failed: Mutex<HashMap<String, String>>,
+    /// Read by whoever takes another version into use, written by whoever removes old ones.
+    changing: RwLock<()>,
+}
+
+/// Held while another version of an engine is taken into use, so that `trim` doesn't remove it
+/// meanwhile.
+pub fn changing(app: &App) -> RwLockReadGuard<'_, ()> {
+    app.installed
+        .changing
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
 }
 
 /// What Podman had, and what that means for each engine asked about since.
@@ -57,6 +70,16 @@ struct Image {
     repo_digests: Option<Vec<String>>,
     #[serde(default)]
     size: u64,
+    /// When it was built, in Unix seconds.
+    #[serde(default)]
+    created: i64,
+}
+
+/// A container as `podman ps --all --format json` lists it.
+#[derive(Deserialize)]
+struct Container {
+    #[serde(rename = "ImageID", default)]
+    image_id: String,
 }
 
 impl Image {
@@ -77,6 +100,14 @@ pub struct Presence {
 
 // ---- What is on the drive ---------------------------------------------------------------------------
 
+/// The name Podman lists an image under: without a tag, where a digest says which one it is.
+fn pinned(name: &str) -> String {
+    match name.split_once('@') {
+        Some((_, digest)) => format!("{}@{digest}", repo(name)),
+        None => name.into(),
+    }
+}
+
 /// "ghcr.io/x/y" of "ghcr.io/x/y@sha256:..." or "ghcr.io/x/y:tag".
 fn repo(name: &str) -> &str {
     let name = name.split_once('@').map_or(name, |n| n.0);
@@ -92,6 +123,7 @@ fn theirs<'a>(
     repos: &BTreeSet<&str>,
     needed: &BTreeSet<String>,
 ) -> Vec<&'a Image> {
+    let needed: BTreeSet<String> = needed.iter().map(|n| pinned(n)).collect();
     images
         .iter()
         .filter(|i| i.refs().any(|r| repos.contains(repo(r))))
@@ -191,6 +223,111 @@ pub fn presence(app: &App, id: &str) -> Presence {
     };
     look.found.insert(id.into(), p);
     p
+}
+
+// ---- Old versions ---------------------------------------------------------------------------------
+
+/// The containers halOS would start now.
+fn current(app: &App, id: &str) -> Vec<String> {
+    match id {
+        halos::audio::ID | halos::images::ID | BENCH => known_as(app, id),
+        _ => app
+            .engine(id)
+            .map(|e| e.image.clone())
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Of the images of one engine or add-on, those nothing keeps. In each repository that is all but
+/// the current one, those a container uses and one from before: the one before the last update, or
+/// without that the newest other one.
+fn old_ones<'a>(
+    mine: &[&'a Image],
+    repos: &BTreeSet<&str>,
+    current: &[String],
+    before: Option<&str>,
+    used: &BTreeSet<String>,
+) -> Vec<&'a Image> {
+    let is = |i: &Image, name: &str| i.refs().any(|r| r == name);
+    let current: Vec<String> = current.iter().map(|c| pinned(c)).collect();
+    let before = before.map(pinned);
+    let before = before.as_deref();
+    let mut old = Vec::new();
+    for one in repos {
+        let of = mine.iter().filter(|i| i.refs().any(|r| repo(r) == *one));
+        let mut rest: Vec<&Image> = of
+            .clone()
+            .filter(|i| !current.iter().any(|c| is(i, c)) && !before.is_some_and(|b| is(i, b)))
+            .copied()
+            .collect();
+        rest.sort_by_key(|i| std::cmp::Reverse(i.created));
+        // Without the one before the last update, such as after a new halOS brought a newer
+        // engine, the newest of the others is taken for it.
+        let kept = of
+            .clone()
+            .any(|i| before.is_some_and(|b| is(i, b)) && !current.iter().any(|c| is(i, c)));
+        let spare = usize::from(!kept).min(rest.len());
+        old.extend(
+            rest.split_off(spare)
+                .into_iter()
+                .filter(|i| !used.contains(&i.id)),
+        );
+    }
+    old
+}
+
+/// Removes the versions of an engine or add-on that are older than the one before the one in use.
+/// Choosing one of those again downloads it.
+pub fn trim(app: &App, id: &str) -> Result<()> {
+    // Not while a version is being changed: the one it takes into use may be among the old ones.
+    let Ok(_still) = app.installed.changing.try_write() else {
+        return Ok(());
+    };
+    let images = ask_podman(app)?;
+    let known = known_as(app, id);
+    let repos: BTreeSet<&str> = known.iter().map(|r| repo(r)).collect();
+    let gone = app.config()?.uninstalled;
+    let mine = theirs(&images, &repos, &needed_by_others(app, id, &gone));
+    let current = current(app, id);
+    // Where halOS can't tell which one is in use, all stay. So too while an engine starts: a start
+    // that doesn't work may take the one before into use, and then come back to this one.
+    if mine.len() < 2 || current.is_empty() || engines::start_under_way(app) {
+        return Ok(());
+    }
+    let out = run(engines::podman(app).args(["ps", "--all", "--format", "json"]))?;
+    let held: Vec<Container> =
+        serde_json::from_str(&out).context("podman's list of containers couldn't be read")?;
+    let used = held.into_iter().map(|c| c.image_id).collect();
+    let before = updates::previous_image(app, id);
+    let old = old_ones(&mine, &repos, &current, before.as_deref(), &used);
+    if old.is_empty() {
+        return Ok(());
+    }
+    // One that won't go doesn't keep the others.
+    let mut done = Ok(());
+    for name in names(&old, &repos) {
+        if let Err(e) = run(engines::podman(app).args(["rmi", "--ignore", &name])) {
+            done = Err(e);
+        }
+    }
+    forget(app);
+    done
+}
+
+/// `trim`, for everything. For what a new halOS or an earlier version of it left behind.
+pub fn tidy(app: &Shared) {
+    // Locked, halOS can't see which versions an admin chose.
+    if !app.env.open() {
+        return;
+    }
+    let engines = app.engines();
+    let ids = engines.iter().map(|e| e.id.as_str());
+    for id in ids.chain([halos::audio::ID, halos::images::ID, BENCH]) {
+        if let Err(e) = trim(app, id) {
+            eprintln!("halosd: {id}: old versions stay: {e:#}");
+        }
+    }
 }
 
 /// Looks again next time.
@@ -588,7 +725,89 @@ mod tests {
             repo_digests: Some(names.clone()),
             names: Some(names),
             size: 1,
+            // Built in the order of their ids.
+            created: id.parse().unwrap_or(0),
         }
+    }
+
+    #[test]
+    fn the_one_in_use_and_the_one_before_stay() {
+        let v = |n: u32| format!("ghcr.io/a/llama@sha256:{n}");
+        let all: Vec<Image> = (1..=4).map(|n| image(&n.to_string(), &[&v(n)])).collect();
+        let mine: Vec<&Image> = all.iter().collect();
+        let repos = BTreeSet::from(["ghcr.io/a/llama"]);
+        let go = |current: u32, before: Option<u32>, used: &[&str]| {
+            let used = used.iter().map(|i| i.to_string()).collect();
+            let old = old_ones(
+                &mine,
+                &repos,
+                &[v(current)],
+                before.map(v).as_deref(),
+                &used,
+            );
+            let mut ids: Vec<&str> = old.iter().map(|i| i.id.as_str()).collect();
+            ids.sort();
+            ids.join(" ")
+        };
+        // The one before the last update, also when it is older than others.
+        assert_eq!(go(4, Some(3), &[]), "1 2");
+        assert_eq!(go(4, Some(1), &[]), "2 3");
+        // Without one, such as after a new halOS: the newest of the others. So too after going
+        // back, when that is the one just left.
+        assert_eq!(go(4, None, &[]), "1 2");
+        assert_eq!(go(3, None, &[]), "1 2");
+        // One that is gone already counts for nothing.
+        assert_eq!(go(4, Some(9), &[]), "1 2");
+        // The one that runs while a newer one waits for its restart stays.
+        assert_eq!(go(4, Some(3), &["1"]), "2");
+        // The new one isn't downloaded yet: the one before is all that stays.
+        assert_eq!(go(9, None, &[]), "1 2 3");
+    }
+
+    #[test]
+    fn a_tag_beside_a_digest_doesnt_hide_an_image() {
+        assert_eq!(pinned("ghcr.io/a/b:1.0@sha256:00"), "ghcr.io/a/b@sha256:00");
+        assert_eq!(
+            pinned("localhost:5000/a@sha256:00"),
+            "localhost:5000/a@sha256:00"
+        );
+        assert_eq!(pinned("ghcr.io/a/b:1.0"), "ghcr.io/a/b:1.0");
+        let all = [
+            image("1", &["ghcr.io/a/code@sha256:1"]),
+            image("2", &["ghcr.io/a/code@sha256:2"]),
+            image("3", &["ghcr.io/a/code@sha256:3"]),
+        ];
+        let mine: Vec<&Image> = all.iter().collect();
+        let repos = BTreeSet::from(["ghcr.io/a/code"]);
+        let current = ["ghcr.io/a/code:2026-07@sha256:1".to_owned()];
+        let before = Some("ghcr.io/a/code:2026-06@sha256:2");
+        let old = old_ones(&mine, &repos, &current, before, &BTreeSet::new());
+        assert_eq!(old.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["3"]);
+        let needed = BTreeSet::from(["ghcr.io/a/code:2026-07@sha256:1".to_owned()]);
+        let gone = theirs(&all, &repos, &needed);
+        assert_eq!(
+            gone.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+            ["2", "3"]
+        );
+    }
+
+    #[test]
+    fn programs_in_two_repositories_each_keep_their_own() {
+        let all = [
+            image("1", &["ghcr.io/a/bench@sha256:1"]),
+            image("2", &["ghcr.io/a/bench@sha256:2"]),
+            image("3", &["ghcr.io/a/bench@sha256:3"]),
+            image("4", &["docker.io/a/code@sha256:4"]),
+            image("5", &["docker.io/a/code@sha256:5"]),
+        ];
+        let mine: Vec<&Image> = all.iter().collect();
+        let repos = BTreeSet::from(["ghcr.io/a/bench", "docker.io/a/code"]);
+        let current = [
+            "ghcr.io/a/bench@sha256:3".to_owned(),
+            "docker.io/a/code@sha256:5".to_owned(),
+        ];
+        let old = old_ones(&mine, &repos, &current, None, &BTreeSet::new());
+        assert_eq!(old.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["1"]);
     }
 
     #[test]
@@ -637,6 +856,7 @@ mod tests {
             names: None,
             repo_digests: Some(vec!["ghcr.io/a/llama@sha256:old".into()]),
             size: 1,
+            created: 0,
         };
         let repos = BTreeSet::from(["ghcr.io/a/llama"]);
         let all = [one];
@@ -652,7 +872,10 @@ mod tests {
         let said = r#"[{"Id":"d4ff","RepoTags":null,"RepoDigests":["ghcr.io/x/y@sha256:17"],
             "Size":5868000,"Containers":0,"Names":["ghcr.io/x/y@sha256:17"],"Created":1}]"#;
         let all: Vec<Image> = serde_json::from_str(said).unwrap();
-        assert_eq!(all[0].size, 5868000);
+        assert_eq!((all[0].size, all[0].created), (5868000, 1));
+        let held = r#"[{"Id":"c1","ImageID":"d4ff","Image":"ghcr.io/x/y@sha256:17"}]"#;
+        let held: Vec<Container> = serde_json::from_str(held).unwrap();
+        assert_eq!(held[0].image_id, "d4ff");
         assert_eq!(all[0].refs().count(), 2);
     }
 }

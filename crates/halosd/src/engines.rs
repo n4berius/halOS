@@ -111,6 +111,11 @@ fn is_up(app: &App) -> Seen {
     }
 }
 
+/// Whether an engine is being started, by this service or by halOS at power-on or at a set time.
+pub fn start_under_way(app: &App) -> bool {
+    lock(&app.engine.op).is_some() || starting_elsewhere(app)
+}
+
 /// halOS's own starts: at power-on, and at the time picked for an update.
 fn starting_elsewhere(app: &App) -> bool {
     !app.env.dev()
@@ -299,6 +304,8 @@ pub fn watch(app: &App) {
     let engine = conf.active.as_deref().and_then(|id| app.engine(id).ok());
     let Some(e) = engine else {
         *lock(&app.engine.live) = Live::default();
+        // Stopped: no version runs, and the next start takes the one in use.
+        *lock(&app.engine.version) = None;
         return;
     };
     let before = lock(&app.engine.live).clone();
@@ -352,6 +359,9 @@ pub fn watch(app: &App) {
         if !same {
             *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
             remember(app, &e);
+            if runs_the_file(app, &e) {
+                crate::updates::note_ran(app, &e.id);
+            }
         }
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
@@ -407,6 +417,19 @@ pub fn down_for_good(app: &App) -> Option<String> {
     }
     let live = lock(&app.engine.live);
     (live.seen == Seen::Ended).then(|| live.why.clone())
+}
+
+/// Whether the container runs the program the engine file in use names, and not one from before.
+fn runs_the_file(app: &App, e: &Engine) -> bool {
+    let id = |what: [&str; 4], of: &str| {
+        let out = run(podman(app).args(what).arg(of)).ok()?;
+        Some(out.trim().to_owned()).filter(|id| !id.is_empty())
+    };
+    let held = id(
+        ["container", "inspect", "--format", "{{.Image}}"],
+        unit::NAME,
+    );
+    held.is_some() && held == id(["image", "inspect", "--format", "{{.Id}}"], &e.image)
 }
 
 /// Tells by the image which version runs: the newest file, or the one it came with.

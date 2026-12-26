@@ -209,6 +209,8 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     }
     for (e, text) in &files.taken {
         let approval = c.approvals.get(&e.id).map(String::as_str);
+        let _changing = crate::installed::changing(app);
+        updates::keep_before(app, &e.id, &e.version)?;
         updates::write_with_approval(&updates::added_file(app, &e.id), text, approval)?;
     }
     for e in app.engines() {

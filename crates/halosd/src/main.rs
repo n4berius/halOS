@@ -470,6 +470,8 @@ async fn main() -> Result<()> {
     // Not waited for: bringing the old network settings back can take a while.
     let start = app.clone();
     std::thread::spawn(move || network::at_start(&start));
+    // At once, and then now and then: old versions of the engines go.
+    every(&app, Duration::from_secs(3600), installed::tidy);
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
         newer::revert_failed(a);
