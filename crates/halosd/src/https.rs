@@ -456,7 +456,10 @@ fn secure_address(app: &App, req: &Request) -> Option<String> {
         .iter()
         .any(|p| path.starts_with(p));
     // A proxy in front of halOS may have taken https off already.
-    if !page || req.method() != Method::GET || req.headers().contains_key("x-forwarded-proto") {
+    let proxied = ["x-forwarded-proto", "forwarded"]
+        .iter()
+        .any(|h| req.headers().contains_key(*h));
+    if !page || req.method() != Method::GET || proxied {
         return None;
     }
     let host = req.headers().get(header::HOST)?.to_str().ok()?;
@@ -468,13 +471,19 @@ fn secure_address(app: &App, req: &Request) -> Option<String> {
 /// A browser signed in with https sends that cookie only with https. It has a name of its own, so
 /// that signing in with http still works once HTTPS is off.
 async fn secure_cookie(mut r: Response) -> Response {
+    secure_cookie_of(&mut r);
+    r
+}
+
+/// Also for who used https only up to a proxy.
+pub fn secure_cookie_of(r: &mut Response) {
     let c = r.headers().get(header::SET_COOKIE);
     if let Some(c) = c.and_then(|c| c.to_str().ok())
+        && !c.starts_with("__Host-")
         && let Ok(c) = HeaderValue::from_str(&format!("__Host-{c}; Secure"))
     {
         r.headers_mut().insert(header::SET_COOKIE, c);
     }
-    r
 }
 
 pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {

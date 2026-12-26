@@ -1,6 +1,8 @@
 name: Update
 # Installs an older version in a virtual machine, updates it to the build of an Image run, and goes
-# back. For the builds of a release, before it is published.
+# back. For the builds of a release, before it is published. "Start Update" starts it after each Image
+# run that has something newer to try.
+run-name: Update to the build of run ${{ inputs.run }}
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +12,9 @@ on:
       from:
         description: The tag of the version to start from
         default: edge
+      commit:
+        description: The commit whose tests to run. Empty takes the branch's
+        default: ""
   workflow_call:
     inputs:
       run:

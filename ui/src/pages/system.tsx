@@ -1,11 +1,12 @@
 import { useState } from 'preact/hooks'
 import { post, type System } from '../api'
 import { duration, web } from '../format'
-import { ask, refresh, set, useGet, useStore } from '../store'
+import { ask, isAdmin, refresh, set, useGet, useStore } from '../store'
 import { Btn, Chip, Copy, Dialog, Field, Tabs, Wait } from '../ui'
 import { Account } from './account'
 import { AutoBackupPanel, BackupPanel } from './backup'
 import { HttpsPanel } from './https'
+import { ProxyPanel } from './proxy'
 import { LogsPanel } from './logs'
 import { PoolPanel } from './machines'
 import { MailPanel } from './mail'
@@ -14,6 +15,7 @@ import { PhonePanel } from './phone'
 import { WebhookPanel } from './webhook'
 import { SignInPanel } from './signin'
 import { SshPanel } from './ssh'
+import { GlancePanel } from './core'
 import { SelfTestPanel } from './selftest'
 import { PowerPanel, UpdatesPanel } from './updates'
 
@@ -37,11 +39,12 @@ export function SystemPage({ sub }: { sub: string[] }) {
         {tab === 'updates' && <UpdatesPanel />}
         {tab === 'test' && <SelfTestPanel />}
         {tab === 'logs' && <LogsPanel />}
-        {tab === 'network' && <><NetworkPanel /><HttpsPanel /></>}
+        {tab === 'network' && <><NetworkPanel /><HttpsPanel /><ProxyPanel /></>}
         {tab === 'signin' && <>
           <SignInPanel />
           <section class="pn c"><h2>{session!.open ? 'Choose a password' : 'Change your password'}</h2><Account /></section>
           <SshPanel />
+          {isAdmin() && <GlancePanel />}
         </>}
         {tab === 'alerts' && <><PhonePanel /><MailPanel /><WebhookPanel /></>}
         {tab === 'backup' && <>

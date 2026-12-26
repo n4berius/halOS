@@ -32,7 +32,6 @@ function Quality() {
       <section class="pn c">
         <h2>Test a model</h2>
         <p class="mut lead">Well-known tests of how good the answers are, run on this machine with the model and settings you have now.</p>
-        {!data.ready && <p class="note">This version of halOS doesn't have the questions yet. An update will bring them.</p>}
         <div class="r ranges">
           <b class="grow">{e?.model?.name ?? 'No model is chosen'}</b>
           <div class="seg" role="group" aria-label="Size">
@@ -60,7 +59,7 @@ function Quality() {
             <b>About {took(seconds)}</b>
             <div class="mut sm">{data.measured ? 'From the last speed test of this machine. ' : 'A rough guess. Run a speed test for a better one. '}Others can keep using the model, and their requests go first. You can pause or stop, and finished answers are kept. Does not count toward anyone's token limits. The first run downloads the questions and a few GB of tools.</div>
           </div>
-          {e?.state === 'running' ? <Btn kind="p" busy="Starting" disabled={!data.ready || !!data.step || !chosen.length} run={async () => { await post('/bench', { tests: chosen.map((t) => t.id), full }); reload() }}>Start the tests</Btn> : e?.state === 'asleep' ? <Btn kind="p" busy="Waking" run={() => start(e)}>Wake the model first</Btn> : <a class="b p" href="#/engines">Start a model first</a>}
+          {e?.state === 'running' ? <Btn kind="p" busy="Starting" disabled={!!data.step || !chosen.length} run={async () => { await post('/bench', { tests: chosen.map((t) => t.id), full }); reload() }}>Start the tests</Btn> : e?.state === 'asleep' ? <Btn kind="p" busy="Waking" run={() => start(e)}>Wake the model first</Btn> : <a class="b p" href="#/engines">Start a model first</a>}
         </div>
       </section>
       {going && (

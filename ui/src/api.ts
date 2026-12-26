@@ -21,6 +21,18 @@ export interface Session {
   works_for: string | null // this machine is a worker of that one
   machines: boolean // adding machines is turned on
 }
+// The machine at work, for the sign-in page. No sign-in needed.
+// GET /api/glance -> Glance     GET, PUT /api/glance/show {show} (admin)
+export type Glance = { shown: false } | {
+  shown: true
+  state: 'ready' | 'loading' | 'asleep' | 'off'
+  model: string | null
+  size: number | null // billions of parameters, where halOS knows
+  tps: number | null // null: the engine doesn't say
+  running: number | null
+  waiting: number | null
+}
+export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 // Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
 // GET /api/pool -> Pool     PUT /api/pool {on} -> Pool
 // POST /api/pool/join -> Pool (with a code)     DELETE /api/pool/join -> Pool
@@ -321,6 +333,15 @@ export interface LiveDisk { name: string; model: string; bytes: number; has: 'no
 // ---- SSH (admin) ----
 // GET /api/ssh -> Ssh     PUT /api/ssh {on} -> {}
 export interface Ssh { on: boolean; can_change: boolean /* not until halOS is installed */ }
+
+// ---- Reverse proxy (admin) ----
+// GET /api/proxy -> Proxy     PUT /api/proxy {addresses, standard, address} -> {}
+export interface Proxy {
+  addresses: string[] // believed when they say who their visitor is
+  standard: boolean // they send Forwarded, not X-Forwarded-*
+  address: string // the https address at the proxy, for passkeys. Empty: none
+  seen: { peer: string; headers: boolean; listed: boolean; visitor: string } | null // of this request
+}
 
 // ---- HTTPS (admin) ----
 // GET    /api/https -> Https
@@ -757,7 +778,6 @@ export interface SavedChat { id: string; title: string; updated: number }
 // GET /api/bench -> Benchmarks. POST /api/bench {tests, full} starts a run.
 // POST /api/bench/{id}/pause, resume or stop. DELETE /api/bench/{id} removes a run.
 export interface Benchmarks {
-  ready: boolean // false: this halOS has no questions yet
   tests: BenchTest[]
   measured: boolean // the times come from a speed test of this machine, else from a guess
   step: string | null // what the running one does; null: none runs

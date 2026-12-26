@@ -174,7 +174,7 @@ def send(base, method, path, body, headers, length=None):
 # the test fails until it is.
 ROUTES = {
     "anyone": """
-    GET /session, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
+    GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
     """,
     "someone": """
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
@@ -183,10 +183,10 @@ ROUTES = {
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file
     """,
     "admin": """
-    DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
     DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
-    DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
+    DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
@@ -836,7 +836,14 @@ class Test:
         a.api("POST", "/logout")
         check(a.api("GET", "/session")["state"] == "signed_out", "still signed in after logout")
         a.api("GET", "/overview", expect=401)
+        step("The sign-in page shows the machine at work, to those who may see it")
+        g = wait("the model on the sign-in page", lambda: (v := Client(self.base).api("GET", "/glance"))["state"] == "ready" and v, 30)
+        check(g["shown"] and g["model"], f"glance: {g}")
+        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting"}, f"it says more than it should: {g}")
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+        a.api("PUT", "/glance/show", {"show": "nobody"})
+        check(Client(self.base).api("GET", "/glance") == {"shown": False}, "shown to nobody")
+        a.api("PUT", "/glance/show", {"show": "local"})
 
     def fair(self):
         a, nobody = self.admin, Client(self.base)

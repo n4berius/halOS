@@ -24,6 +24,7 @@ mod facts;
 mod family;
 mod gateway;
 mod gguf;
+mod glance;
 mod health;
 mod https;
 mod hub;
@@ -45,6 +46,7 @@ mod outbox;
 mod own;
 mod phone;
 mod pool;
+mod proxy;
 mod recovery;
 mod report;
 mod selftest;
@@ -114,6 +116,8 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/glance", get(glance::get))
+        .route("/glance/show", get(glance::setting).put(glance::set))
         .route("/setup", post(auth::setup))
         .route("/tour/done", post(auth::tour_done))
         .route("/login", post(auth::login))
@@ -189,6 +193,7 @@ fn routes(app: Shared) -> Router {
         .route("/network/split", post(network::split))
         .route("/network/undo", post(network::undo))
         .route("/network/keep/{code}", post(network::keep))
+        .route("/proxy", get(proxy::get).put(proxy::set))
         .route("/ssh", get(ssh::get).put(ssh::set))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
@@ -308,6 +313,8 @@ fn routes(app: Shared) -> Router {
         ))
         .fallback_service(pages)
         .layer(middleware::from_fn(safe_headers))
+        // Outside all of the above, which reads who is asking.
+        .layer(middleware::from_fn_with_state(app.clone(), proxy::through))
         .with_state(app)
 }
 

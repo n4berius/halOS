@@ -110,8 +110,12 @@ pub struct Web {
     pub auto_patches: bool,
     /// How long nobody uses the engine before it sleeps. 0: never.
     pub sleep_minutes: u64,
+    /// Reverse proxies in front of halOS.
+    pub proxy: crate::proxy::Settings,
     /// None: nobody signed in as halos_admin yet, or not since there is a tour.
     pub tour: Option<Tour>,
+    /// Who sees the machine at work on the sign-in page.
+    pub glance: crate::glance::Show,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
     /// Whether requests load the model they name.
@@ -250,6 +254,8 @@ pub struct Kept {
     plans: Plans,
     costs: crate::costs::Settings,
     sleep_minutes: u64,
+    #[serde(default)]
+    proxy: crate::proxy::Settings,
 }
 
 impl Web {
@@ -271,6 +277,7 @@ impl Web {
             plans: self.plans.clone(),
             costs: self.costs.clone(),
             sleep_minutes: self.sleep_minutes,
+            proxy: self.proxy.clone(),
         }
     }
 
@@ -291,6 +298,7 @@ impl Web {
         self.plans = k.plans;
         self.costs = k.costs;
         self.sleep_minutes = k.sleep_minutes;
+        self.proxy = k.proxy;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);
@@ -404,7 +412,7 @@ fn open_to_all(app: &App) -> bool {
 
 /// Without a password, any website could lead its own name to this machine and act as its page.
 /// It can't do that with a plain address or a name that exists only in the local network.
-fn local_name(headers: &HeaderMap) -> bool {
+pub fn local_name(headers: &HeaderMap) -> bool {
     // Missing only with HTTP/2, where the certificate has proved the name.
     let Some(host) = headers.get(header::HOST) else {
         return true;

@@ -3,6 +3,9 @@
 ## 0.1.9
 
 - Switch models on request, under Engines: an app names another model on this machine and halOS loads it, on the engine it needs. The request waits meanwhile. It is off until you turn it on, and you choose which models can be loaded and who may cause it. Not yet tried on real hardware.
+- halOS works behind a reverse proxy such as Caddy, nginx or Traefik. List your proxy under System, Network, Reverse proxy, and halOS sees who is really asking, knows when they used HTTPS, and can offer passkeys at the proxy's address. It believes those headers from no one else. Without a proxy, nothing changes. Help has the settings for the proxy.
+- A new sign-in page. The form is at the left. Beside it are the machine's name, the running model, and a core of light that looks different for every model, is larger for a larger one, and moves while it answers, with tokens per second and the requests in progress and waiting. Not yet tried with a real engine.
+- Only visitors on your own network see more than the machine's name. System, Sign-in changes that.
 - Benchmarks, a new page. Quality runs well-known tests (MMLU-Pro, GPQA Diamond, AIME 2026, IFEval, BigCodeBench, BFCL) on the running model, as a quick sample or in full, so you can compare models on your own machine. Not yet tried on real hardware.
 - The speed test moved from Reporting to Benchmarks, Speed. It now also measures texts of other lengths and several requests at once.
 
