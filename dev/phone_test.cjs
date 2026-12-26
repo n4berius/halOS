@@ -89,7 +89,7 @@ function faults() {
   for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
     const a = texts[i], b = texts[j]
     // The menu bar and the header stay at the top while the page scrolls under them.
-    if (!a.el.closest('.nav, .head') !== !b.el.closest('.nav, .head')) continue
+    if (a.el.closest('.nav, .head') !== b.el.closest('.nav, .head') && (a.el.closest('.nav, .head') || b.el.closest('.nav, .head'))) continue
     const hit = a.rects.some((r) => b.rects.some((s) => Math.min(r.right, s.right) - Math.max(r.left, s.left) > 2 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 0.4 * Math.min(r.height, s.height)))
     if (hit) out.push('on top of each other: ' + say(a.el) + ' and ' + say(b.el))
   }
