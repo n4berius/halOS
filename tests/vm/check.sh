@@ -16,6 +16,8 @@ ok "the settings can't hold programs" "findmnt -no OPTIONS /var/lib/halos/secure
 ok "the models belong to the engine account" "stat -c %U /var/lib/halos/models | grep -x halos-engine"
 ok "the display shows the menu" "systemctl is-active halos-menu"
 ok "SELinux is on" "getenforce | grep -x Enforcing"
+# The VM has no AMD GPU to try it on, and the image has no tool that reads the policy's rules.
+ok "the rule that lets engines map the GPU is installed" "semodule -l | grep -x halos-gpu"
 ok "the system follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
 ok "updates can be downloaded without starting them" "bootc upgrade --help | grep -e --download-only && bootc upgrade --help | grep -e --from-downloaded"
 ok "without an earlier version there is nothing to go back to" "bootc rollback --help > /dev/null && ! halos update back 2> /tmp/why && grep 'no earlier version' /tmp/why"

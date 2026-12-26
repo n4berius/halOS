@@ -1,0 +1,595 @@
+{
+  "id": "llama",
+  "name": "llama.cpp",
+  "about": "Runs GGUF files, which most models on Hugging Face come as, with OpenAI and Anthropic compatible APIs.",
+  "version": "1.1.1",
+  "image": "ghcr.io/ggml-org/llama.cpp@sha256:ad33cc91a3d9b43b2dcc15beeab85801dfcba30520bd4666133aad5bc0f1cea3",
+  "licence_url": "https://github.com/ggml-org/llama.cpp/blob/v1.1.1/LICENSE",
+  "docs_url": "https://github.com/ggml-org/llama.cpp/tree/v1.1.1/tools/server",
+  "notes_url": "https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1",
+  "port": 8732,
+  "health": {
+    "path": "/health",
+    "timeout_s": 900
+  },
+  "api_key_env": "LLAMA_API_KEY",
+  "devices": [
+    "/dev/dri"
+  ],
+  "writable": [
+    "/root",
+    "/tmp",
+    "/var/tmp"
+  ],
+  "env": {
+    "LLAMA_ARG_HOST": "0.0.0.0",
+    "LLAMA_ARG_PORT": "8732",
+    "LLAMA_ARG_KV_UNIFIED": "1",
+    "LLAMA_ARG_N_GPU_LAYERS": "all",
+    "LLAMA_ARG_FIT": "off",
+    "LLAMA_ARG_LOAD_MODE": "none",
+    "LLAMA_ARG_ENDPOINT_METRICS": "1",
+    "LLAMA_ARG_ENDPOINT_SLOTS": "0",
+    "LLAMA_ARG_UI": "0",
+    "LLAMA_ARG_OFFLINE": "1"
+  },
+  "model_required": true,
+  "gguf": {
+    "model": "LLAMA_ARG_MODEL",
+    "images": "LLAMA_ARG_MMPROJ",
+    "name": "LLAMA_ARG_ALIAS"
+  },
+  "settings": [
+    {
+      "env": "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
+      "group": "Conversations and memory",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together. A model can't go past what it was trained for.",
+      "type": "int",
+      "min": 2048,
+      "max": 1048576,
+      "start": "65536",
+      "presets": [
+        {
+          "value": "16384",
+          "label": "16,384 tokens"
+        },
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_CTX_SIZE",
+      "group": "Conversations and memory",
+      "label": "Memory for conversations",
+      "help": "How much text stays ready across everyone.",
+      "type": "int",
+      "min": 2048,
+      "max": 2097152,
+      "start": "131072",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_N_PARALLEL",
+      "group": "Conversations and memory",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait.",
+      "type": "int",
+      "min": 1,
+      "max": 64,
+      "start": "4",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "16",
+          "label": "16"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_CACHE_TYPE_K",
+      "group": "Conversations and memory",
+      "label": "Compact conversation memory",
+      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
+      "type": "bool",
+      "on_value": "q8_0",
+      "also": [
+        "LLAMA_ARG_CACHE_TYPE_V"
+      ],
+      "default": "off"
+    },
+    {
+      "env": "LLAMA_ARG_CACHE_RAM",
+      "group": "Speed",
+      "label": "Room to remember conversations",
+      "help": "Memory for what was read before, so that a follow-up starts sooner. In MiB.",
+      "type": "int",
+      "min": 0,
+      "max": 65536,
+      "start": "8192",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "0",
+          "label": "Off"
+        },
+        {
+          "value": "2048",
+          "label": "2 GiB"
+        },
+        {
+          "value": "8192",
+          "label": "8 GiB"
+        },
+        {
+          "value": "16384",
+          "label": "16 GiB"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_SPEC_TYPE",
+      "group": "Speed",
+      "label": "Helper that guesses ahead",
+      "help": "A small extra model guesses the next words and the main one checks them, so replies come faster. On for recommended models that have one; other models can't use it. Turn it off if many requests at once get slower.",
+      "type": "choice",
+      "choices": [
+        "draft-mtp",
+        "none"
+      ],
+      "labels": [
+        "On",
+        "Off"
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_SPEC_DRAFT_N_MAX",
+      "group": "Speed",
+      "label": "Words guessed ahead",
+      "help": "More can be faster when the guesses are mostly right.",
+      "type": "int",
+      "min": 1,
+      "max": 16,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_UBATCH",
+      "group": "Speed",
+      "label": "Prompt reading size",
+      "help": "A larger size can read long prompts faster and takes more memory.",
+      "type": "int",
+      "min": 64,
+      "max": 8192,
+      "default": "512",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "256",
+          "label": "256"
+        },
+        {
+          "value": "512",
+          "label": "512"
+        },
+        {
+          "value": "1024",
+          "label": "1024"
+        },
+        {
+          "value": "2048",
+          "label": "2048"
+        }
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_REASONING",
+      "group": "Replies",
+      "label": "Think before answering",
+      "help": "For models that can think. Automatic follows the model.",
+      "type": "choice",
+      "choices": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "labels": [
+        "Automatic",
+        "On",
+        "Off"
+      ],
+      "default": "auto"
+    },
+    {
+      "env": "LLAMA_ARG_REASONING_EFFORT",
+      "group": "Replies",
+      "label": "Thinking effort",
+      "help": "Higher is slower and more careful. Used when an app doesn't say.",
+      "type": "choice",
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "labels": [
+        "Low",
+        "Medium",
+        "High",
+        "Highest"
+      ]
+    },
+    {
+      "env": "LLAMA_ARG_TEMPERATURE",
+      "group": "Replies",
+      "label": "Temperature",
+      "help": "0 always picks the likeliest word; higher is more varied. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_TOP_P",
+      "group": "Replies",
+      "label": "Top P",
+      "help": "Limits word choice to the likeliest part. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_N_PREDICT",
+      "group": "Replies",
+      "label": "Usual reply limit",
+      "help": "The most tokens in a reply, when an app doesn't say. Empty: no limit but the conversation's length.",
+      "type": "int",
+      "min": 1,
+      "max": 262144,
+      "advanced": true
+    },
+    {
+      "env": "LLAMA_ARG_TIMEOUT",
+      "group": "Connections",
+      "label": "Longest silence on a connection",
+      "help": "Seconds halOS and the engine wait for each other before they give up.",
+      "type": "int",
+      "min": 60,
+      "max": 86400,
+      "default": "3600",
+      "advanced": true
+    }
+  ],
+  "extra_prefix": "LLAMA_ARG_",
+  "memory": {
+    "context": "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
+    "pool": "LLAMA_ARG_CTX_SIZE",
+    "slots": "LLAMA_ARG_N_PARALLEL",
+    "compact": "LLAMA_ARG_CACHE_TYPE_K"
+  },
+  "models": [
+    {
+      "id": "nemotron-3.5-super-120b-gguf",
+      "name": "Nemotron 3.5 Super 120B",
+      "about": "NVIDIA's large model, for hard questions and very long documents. It leaves little room for anything else.",
+      "min_memory_gib": 100,
+      "download_gib": 71,
+      "repo": "ggml-org/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-GGUF",
+      "revision": "03fd362d2386de0887ed9755f9ea61c8e2b41e81",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf",
+        "LLAMA_ARG_ALIAS": "nemotron-3.5-super-120b-gguf",
+        "LLAMA_ARG_MMPROJ": "{dir}/mmproj-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q8_0.gguf",
+        "LLAMA_ARG_SPEC_DRAFT_MODEL": "{dir}/mtp-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 1048576,
+          "settings": {
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "2"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 70.2,
+        "position_bytes": 8192,
+        "position_bytes_compact": 4342,
+        "work_gib": 10.0,
+        "work_small_gib": 10.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf",
+          "sha256": "fe82c76e29a4af50ea8ebe577c6736fddeac9ec403eed303b688bccc4e372c4b"
+        },
+        {
+          "path": "mmproj-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q8_0.gguf",
+          "sha256": "5687736375f1056b25441f07293ad043107fe8418ed62795da8cae1e61f0aa88"
+        },
+        {
+          "path": "mtp-NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-Q4_0.gguf",
+          "sha256": "a4d0dcda6a81636e796f1acb58bbd1fa2d56502be48debc4dea3953c95c9b0a7"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-gguf",
+      "name": "Qwen4-35B-A3B",
+      "about": "A good all-round choice: fast, and strong at code and long conversations.",
+      "min_memory_gib": 56,
+      "download_gib": 33,
+      "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+      "revision": "3491e7cd686ae33d406931faf76db98fc6cb9c06",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+        "LLAMA_ARG_ALIAS": "qwen4-35b-a3b-gguf",
+        "LLAMA_ARG_MMPROJ": "{dir}/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "LLAMA_ARG_SPEC_DRAFT_MODEL": "{dir}/mtp-Qwen4-35B-A3B-Q4_0.gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 1048576,
+          "settings": {
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "2"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 32.2,
+        "position_bytes": 20480,
+        "position_bytes_compact": 10854,
+        "work_gib": 10.0,
+        "work_small_gib": 10.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+        },
+        {
+          "path": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+          "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+        },
+        {
+          "path": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+          "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
+        },
+        {
+          "path": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "sha256": "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491"
+        },
+        {
+          "path": "mtp-Qwen4-35B-A3B-Q4_0.gguf",
+          "sha256": "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b-gguf",
+      "name": "Qwen3.8-27B",
+      "about": "Strong at code and careful answers, in less memory.",
+      "min_memory_gib": 48,
+      "download_gib": 21,
+      "repo": "ggml-org/Qwen3.8-27B-GGUF",
+      "revision": "04022f64f79dd60cc01a1916a0021683f6bf5a06",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/Qwen3.8-27B-Q4_K_M.gguf",
+        "LLAMA_ARG_ALIAS": "qwen3.8-27b-gguf",
+        "LLAMA_ARG_MMPROJ": "{dir}/mmproj-Qwen3.8-27B-Q8_0.gguf",
+        "LLAMA_ARG_SPEC_DRAFT_MODEL": "{dir}/mtp-Qwen3.8-27B-Q4_0.gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 1048576,
+          "settings": {
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "2"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 20.2,
+        "position_bytes": 65536,
+        "position_bytes_compact": 34734,
+        "work_gib": 10.0,
+        "work_small_gib": 10.0,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "Qwen3.8-27B-Q4_K_M.gguf",
+          "sha256": "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb"
+        },
+        {
+          "path": "mmproj-Qwen3.8-27B-Q8_0.gguf",
+          "sha256": "2e968a6af97ce35d8971890b257b9b7edabf20ad91450501fa53162a19ee33eb"
+        },
+        {
+          "path": "mtp-Qwen3.8-27B-Q4_0.gguf",
+          "sha256": "98a72f16e648f77e15b3dcfc7828702e2211f05b95777cb27dc85cb87e621db4"
+        }
+      ]
+    },
+    {
+      "id": "gpt-oss-20b-gguf",
+      "name": "gpt-oss 20B",
+      "about": "OpenAI's smaller open model, for chat and reasoning.",
+      "min_memory_gib": 28,
+      "download_gib": 12,
+      "repo": "ggml-org/gpt-oss-20b-GGUF",
+      "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/gpt-oss-20b-MXFP4.gguf",
+        "LLAMA_ARG_ALIAS": "gpt-oss-20b-gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 48,
+          "settings": {
+            "LLAMA_ARG_CACHE_RAM": "2048"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 11.3,
+        "position_bytes": 24576,
+        "position_bytes_compact": 13025,
+        "work_gib": 4.0,
+        "work_small_gib": 4.0,
+        "reserve_gib": 6,
+        "slots": 4
+      },
+      "reach": {
+        "native": 131072,
+        "most": 131072
+      },
+      "tags": [],
+      "files": [
+        {
+          "path": "gpt-oss-20b-MXFP4.gguf",
+          "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901"
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-e4b-gguf",
+      "name": "Gemma 4 E4B",
+      "about": "A small model for machines with little memory.",
+      "min_memory_gib": 15,
+      "download_gib": 5,
+      "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+      "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/gemma-4-E4B-it-Q4_0.gguf",
+        "LLAMA_ARG_ALIAS": "gemma-4-e4b-gguf",
+        "LLAMA_ARG_MMPROJ": "{dir}/mmproj-gemma-4-E4B-it-Q8_0.gguf",
+        "LLAMA_ARG_SPEC_DRAFT_MODEL": "{dir}/mtp-gemma-4-E4B-it-Q4_0.gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 24,
+          "settings": {
+            "LLAMA_ARG_CACHE_RAM": "1024",
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "2"
+          }
+        },
+        {
+          "max_memory_gib": 1048576,
+          "settings": {
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "2"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 4.9,
+        "position_bytes": 14336,
+        "position_bytes_compact": 7598,
+        "work_gib": 3.0,
+        "work_small_gib": 3.0,
+        "reserve_gib": 4,
+        "slots": 4
+      },
+      "reach": {
+        "native": 131072,
+        "most": 131072
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "gemma-4-E4B-it-Q4_0.gguf",
+          "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2"
+        },
+        {
+          "path": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+          "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34"
+        },
+        {
+          "path": "mtp-gemma-4-E4B-it-Q4_0.gguf",
+          "sha256": "d19a11e4fd5019967d9296f77f4d3e139c8903909f70c3a9cf009c9af4b9b88d"
+        }
+      ]
+    }
+  ]
+}

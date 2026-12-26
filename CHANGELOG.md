@@ -3,6 +3,8 @@
 ## 0.1.7
 
 - Artifacts, under Chat: the pictures, music and sound effects you make are now kept on the machine, and you can save a reply from Chat there as a document. Each person sees their own. Admins see everyone's. What apps make with an API key is not kept, and neither is anything made before this version.
+- A GitHub icon at the foot of the menu opens halOS's code.
+- On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
@@ -10,6 +12,7 @@
 - More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
 - The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
 - On a phone, the model families under Find models are readable again, and headings, model names and notes beside buttons no longer shrink into a narrow column.
+- Tessera and native Loom can use the GPU. halOS's security rules (SELinux) stopped an engine in a container from mapping the GPU's compute device, so they ended with "Memory critical error ... Memory in use" or "PERMISSION_DENIED" while loading a model. Halogen and llama.cpp were not affected.
 
 ## 0.1.5
 
