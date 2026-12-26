@@ -8,6 +8,7 @@
 - Choose a model on an engine's page opens the list for that engine.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- Adapters (LoRA) for Halogen and llama.cpp models. Open a model under My models to add one from Hugging Face, a shared folder or a USB drive, switch it on, and ask for it from an app as model:adapter. Halogen takes them for Qwen3.8-27B only, and not yet tried on real hardware.
 
 ## 0.1.6
 
