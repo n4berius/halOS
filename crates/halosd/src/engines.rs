@@ -12,10 +12,10 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use halos::config::Choice;
+use halos::config::{Choice, Worked};
 use halos::engine::{Engine, Format, Kind, Model};
 use halos::system::{self, as_engine_user, random_hex, run};
-use halos::{model, run as engine_run, unit};
+use halos::{adapters, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -177,11 +177,28 @@ pub fn reason(log: &str) -> Option<String> {
     Some(line.chars().take(300).collect())
 }
 
+/// Why the engine stopped, from the last lines of its log: in plain words where halOS knows them,
+/// else the engine's own.
+fn stopped(name: &str, log: &str) -> Option<String> {
+    // Only the last lines: older ones can be from the model tried before.
+    let end = log.lines().rev().take(8);
+    let kind = end
+        .filter_map(|l| l.split_once("unknown model architecture: '"))
+        .find_map(|(_, rest)| Some(rest.split_once('\'')?.0));
+    if let Some(kind) = kind {
+        return Some(format!(
+            "This version of {name} can't run this kind of model ({kind}). Choose another model, or \
+             try again after an engine update."
+        ));
+    }
+    Some(format!("{name} stopped. Its last words: {}", reason(log)?))
+}
+
 fn why(app: &App, e: &Engine) -> String {
     // The end can be seen before the last lines have reached the log.
     for _ in 0..8 {
-        if let Some(r) = reason(&log_text(app, 40)) {
-            return format!("{} stopped. Its last words: {r}", e.name);
+        if let Some(said) = stopped(&e.name, &log_text(app, 40)) {
+            return said;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -189,6 +206,23 @@ fn why(app: &App, e: &Engine) -> String {
 }
 
 /// What the engine answers to apps that ask for its models.
+/// What the engine says about itself.
+pub fn health_of(e: &Engine) -> Option<Value> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .proxy(None)
+        .build()
+        .into();
+    let text = agent
+        .get(format!("http://127.0.0.1:{}{}", e.port, e.health.path))
+        .call()
+        .ok()?
+        .body_mut()
+        .read_to_string()
+        .ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 pub fn models_list(app: &App, e: &Engine) -> Option<Value> {
     let key = app.config().ok()?.api_key;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -296,10 +330,49 @@ pub fn watch(app: &App) {
         *lock(&app.engine.failed) = None;
         if !same {
             *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
+            remember(app, &e);
         }
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
     }
+}
+
+/// The engine runs: keeps what it runs with.
+fn remember(app: &App, e: &Engine) {
+    let Ok(mut conf) = app.config() else { return };
+    let Some(choice) = conf.engines.remove(&e.id) else {
+        return;
+    };
+    let now = Some(Worked {
+        engine: e.id.clone(),
+        choice,
+    });
+    if conf.last_worked != now
+        && let Err(e) = app.change_config(|c| c.last_worked = now)
+    {
+        eprintln!("halosd: {e:#}");
+    }
+}
+
+/// What to offer in place of a start that failed: what ran last, unless that is what failed.
+fn go_back_to(app: &App, failed: &str) -> Option<Back> {
+    let conf = app.config().ok()?;
+    let last = conf.last_worked?;
+    if last.engine == failed && conf.engines.get(failed) == Some(&last.choice) {
+        return None;
+    }
+    let e = app.engine(&last.engine).ok()?;
+    let m = e.model(last.choice.model.as_deref()?).ok()?;
+    models::installed(app, &e, m).then(|| Back {
+        model: m.name.clone(),
+        engine: e.name.clone(),
+    })
+}
+
+#[derive(Serialize)]
+pub struct Back {
+    model: String,
+    engine: String,
 }
 
 /// Why the engine stays down, when it does and nobody is starting or stopping it right now.
@@ -447,8 +520,8 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let started = engine_run::start(id);
     if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
         let ran = app.config().is_ok_and(|c| c.active.as_deref() == Some(id));
-        if ran && let Some(r) = reason(&log_text(app, 40)) {
-            bail!("{} stopped. Its last words: {r}", e.name);
+        if ran && let Some(said) = stopped(&e.name, &log_text(app, 40)) {
+            bail!("{said}");
         }
     }
     started
@@ -521,10 +594,18 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
         );
     }
     let env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    let all = adapters::load(&app.env.secure)?;
+    let on = adapters::on_for(&all, e, m);
+    unit::check_adapters(e, &env, &on)?;
+    if let Some(m) = m {
+        let folder = model::folder_in(&app.env.models, e, m);
+        adapters::place(&app.env.models, &folder, e, &on)?;
+    }
     model::prepare_cache(&app.env.models, &e.id, unit::keeps_cache(e, &choice))?;
     let file = app.env.secure.join("engine.env");
     system::write_file(&file, unit::env_file(&env).as_bytes(), 0o600)?;
-    let args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
+    let mut args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
+    args.extend(unit::command(e, m, &env, &on)?);
     run(podman(app).args(args))?;
     let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
     while std::time::Instant::now() < end {
@@ -584,7 +665,6 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
     }
     a.extend(env.split('\n').map(String::from));
     a.push(e.image.clone());
-    a.extend(e.command.clone());
     a
 }
 
@@ -632,6 +712,8 @@ pub struct Summary {
     /// The one that is set to run. Only one is at a time.
     active: bool,
     pub message: String,
+    /// After a failed start: what ran last, to go back to.
+    pub go_back: Option<Back>,
     pub model: Option<Value>,
     pub model_name: String,
     /// Whether the model reads pictures that are sent along.
@@ -651,6 +733,7 @@ impl Summary {
     /// is for admins.
     pub fn for_everyone(mut self) -> Summary {
         if self.state == "failed" {
+            self.go_back = None;
             self.message = format!(
                 "{} isn't running. An admin can see why in halOS.",
                 self.name
@@ -759,6 +842,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         state,
         active: current,
         message,
+        go_back: (state == "failed").then(|| go_back_to(app, &e.id)).flatten(),
         model: model.map(|m| {
             let removed = m.refusals_removed();
             let accepted = crate::accept::accepted(app, &m.repo).ok().flatten().filter(|_| removed);
@@ -1224,6 +1308,24 @@ pub async fn use_model(
     .await
 }
 
+/// Starts what ran last again, with the settings it ran with.
+pub async fn go_back(State(app): State<Shared>, _: Admin, UrlPath(_id): UrlPath<String>) -> Json_ {
+    blocking(move || {
+        let Some(last) = app.config()?.last_worked else {
+            return refuse(StatusCode::NOT_FOUND, "No model has run here yet.");
+        };
+        let e = app.engine(&last.engine).map_err(bad)?;
+        must_be_here(&app, &e, &last.choice)?;
+        if let Some(m) = last.choice.model.as_deref().and_then(|m| e.model(m).ok()) {
+            crate::accept::check(&app, m)?;
+        }
+        app.change_config(|conf| conf.engines.insert(e.id.clone(), last.choice))?;
+        launch(&app, &e.id)?;
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
 pub async fn act(
     State(app): State<Shared>,
     _: Admin,
@@ -1325,6 +1427,24 @@ mod tests {
     }
 
     #[test]
+    fn says_in_plain_words_what_it_knows() {
+        let log = "0.00.141.767 E llama_model_load: error loading model: unknown model architecture: 'dory2'\n\
+                   0.00.141.788 E srv    load_model: failed to load model\n\
+                   0.00.142.894 E srv  server_run_i: exiting due to model loading error\n";
+        let said = stopped("llama.cpp", log).unwrap();
+        assert!(
+            said.contains("can't run this kind of model (dory2)"),
+            "{said}"
+        );
+        // Another engine's own lines since: that older one says nothing about it.
+        let later = format!("{log}{}", "loading\n".repeat(8));
+        assert_eq!(
+            stopped("Halogen", &later).unwrap(),
+            "Halogen stopped. Its last words: loading"
+        );
+    }
+
+    #[test]
     fn only_admins_read_why_an_engine_failed() {
         let failed = |state| Summary {
             id: "halogen".into(),
@@ -1344,6 +1464,7 @@ mod tests {
             context: None,
             since: None,
             load_seconds: None,
+            go_back: None,
         };
         let shown = failed("failed").for_everyone().message;
         assert_eq!(

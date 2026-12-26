@@ -189,11 +189,12 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
+    GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
@@ -1225,10 +1226,13 @@ class Test:
         e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
         check("Its last words" in e["message"], f"a failed engine should say why: {e['message']}")
         print("     it says: " + e["message"][:200])
-        a.api("PUT", "/engines/halogen/config", d["config"])
-        if self.engine()["state"] in ("failed", "stopped"):
-            a.api("POST", "/engines/halogen/start")
+        check(e["go_back"] and e["go_back"]["engine"] == e["name"], f"it should offer what ran last: {e['go_back']}")
+        step("Go back to what ran last")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/go-back")
         self.running(after=t)
+        check(self.engine()["go_back"] is None, "nothing to go back from")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
 
 
 def from_the_network(saved):

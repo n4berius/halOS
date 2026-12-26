@@ -24,7 +24,7 @@ const HEIGHT = 800
 const SHOTS = process.env.E2E_SHOTS
 
 // Repositories of dev/fake_hf.py whose names are as long as real ones.
-const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next']
+const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
   'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
@@ -222,6 +222,12 @@ async function main() {
     const overview = () => api('GET', '/overview')
     await until('the downloads', async () => (await overview()).jobs.every((j) => j.state !== 'running'))
     const installed = (await api('GET', '/models')).installed
+    // An adapter with a long name, on the model that takes one.
+    const takes = installed.find((m) => m.repo === 'peonist-ai/halogen-qwen3.8-27b-ht4').id
+    await api('POST', '/adapters', { model: takes, repo: 'halos-test/Qwen3.8-27B-pirate-talk-lora', path: '' })
+    await until('the adapter', async () => (await api('GET', '/adapters')).adapters.length > 0)
+    const [adapter] = (await api('GET', '/adapters')).adapters
+    await api('PUT', '/adapters/' + encodeURIComponent(adapter.id), { model: takes, on: true })
     await api('POST', '/engines/halogen/use', { model: installed.find((m) => m.kind === 'main').id })
     await until('the engine', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
     await api('POST', '/users', { ...USER, role: 'user' })

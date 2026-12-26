@@ -207,7 +207,14 @@ pub fn allowed(method: &Method, path: &str) -> bool {
                 "POST",
                 ["models", "download" | "accept"] | ["updates", "check"]
             )
-            | ("POST", ["engines", _, "use" | "start" | "stop" | "restart"])
+            | (
+                "POST",
+                [
+                    "engines",
+                    _,
+                    "use" | "start" | "stop" | "restart" | "go-back"
+                ]
+            )
             | (
                 "POST",
                 ["jobs", _, _] | ["updates", _, "install"] | ["system", "power"]

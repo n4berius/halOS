@@ -407,6 +407,8 @@
     }
   ],
   "extra_prefix": "HALOGEN_",
+  "adapters": { "format": "peft", "most": 8, "checkpoint": "qwen3.8-27b", "base": ["Qwen/Qwen3.8-27B"],
+    "not_with": ["HALOGEN_CONC_MODE=1", "HALOGEN_HT_INT", "HALOGEN_COMPOSABLE_CONTEXT=1", "HALOGEN_LORA"] },
   "memory": {
     "context": "HALOGEN_CTX",
     "pool": "HALOGEN_KV_POOL_POSITIONS",
