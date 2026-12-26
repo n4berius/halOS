@@ -92,7 +92,7 @@ export interface Overview {
   engines: EngineSummary[]
   audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
   sound_engine: SoundEngine
-  images: { id: string; name: string; makes: boolean; changes: boolean }[] // the models ready to make pictures
+  images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
@@ -142,7 +142,7 @@ export interface PictureModel {
   id: string // also what apps send as "model" to /v1/images/generations
   name: string
   about: string
-  makes: boolean // it makes new pictures from a description
+  new_pictures: boolean // it makes pictures from a description alone
   changes: boolean // it can change a picture it is given
   download: number
   memory: number // about what it takes while it makes something
@@ -471,6 +471,10 @@ export interface CatalogModel {
   best: boolean // the one to highlight
   estimate: Estimate // with the recommended settings
   state: 'available' | 'downloading' | 'installed' | 'in_use'
+  family: string // as in InstalledModel
+  context?: number | null // as in InstalledModel
+  params?: number | null // billions of parameters, where its name or Hugging Face says
+  active?: number | null // of those, the ones in use at a time, if that is another number
   makes: Makes | null
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
@@ -494,6 +498,8 @@ export interface InstalledModel {
   refusals_removed: boolean
   accepted: { by: string; at: number } | null
   context?: number | null // the longest conversation it takes, in tokens, where halOS knows it
+  params?: number | null // as in CatalogModel
+  active?: number | null
   makes: Makes | null
 }
 // POST /api/models/check -> {found}            looks for newer versions now
@@ -540,6 +546,10 @@ export interface SearchHit {
   family: string // as in InstalledModel
   gated: boolean
   refusals_removed: boolean // show this clearly wherever the model shows
+  images?: boolean // Hugging Face lists it as reading pictures
+  params?: number | null // as in CatalogModel
+  active?: number | null
+  about?: number | null // the likely size of the download in bytes, where halOS can tell
 }
 // GET /api/models/makers -> {makers: {maker, models: SearchHit[]}[]}   community makers, only what runs
 // GET /api/models/repo?source=huggingface&repo=owner/name -> RepoInfo

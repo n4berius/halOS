@@ -79,7 +79,7 @@ pub fn ready(app: &App) -> Vec<Value> {
     let e = images::engine();
     downloaded(app, &e)
         .into_iter()
-        .map(|m| json!({ "id": m.id, "name": m.name, "makes": makes(m), "changes": changes(m) }))
+        .map(|m| json!({ "id": m.id, "name": m.name, "new_pictures": makes(m), "changes": changes(m) }))
         .collect()
 }
 
@@ -117,7 +117,7 @@ pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
                 };
                 let (download, memory) = size_of(m);
                 json!({
-                    "id": m.id, "name": m.name, "about": m.about, "makes": makes(m), "changes": changes(m),
+                    "id": m.id, "name": m.name, "about": m.about, "new_pictures": makes(m), "changes": changes(m),
                     "download": download, "state": state, "memory": memory << 30,
                 })
             })
