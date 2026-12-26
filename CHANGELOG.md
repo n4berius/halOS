@@ -4,6 +4,9 @@
 
 - A model that fails to start no longer blocks the next one. Before, switching back could be refused for up to 15 minutes.
 - When a start fails, the page offers to go back to the model that last worked. When llama.cpp can't run a kind of model, it says so in plain words.
+- After a restart of the machine, if the chosen model doesn't load, the one that last worked starts instead.
+- A GitHub icon at the foot of the menu opens halOS's code.
+- On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 
 ## 0.1.6
 
