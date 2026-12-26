@@ -377,14 +377,29 @@ pub fn restart() -> Result<()> {
 }
 
 /// Later at every start: starts the engine the user had running.
+/// If it can't, the one that last worked starts instead: else the machine would come up with a model
+/// that doesn't load at every start.
 pub fn autostart() -> Result<()> {
-    match config::load()?.active {
-        Some(id) => start(&id),
-        None => {
-            println!("No engine is set to start");
-            Ok(())
-        }
+    let conf = config::load()?;
+    let Some(id) = conf.active else {
+        println!("No engine is set to start");
+        return Ok(());
+    };
+    let tried = conf.engines.get(&id);
+    let Err(why) = start(&id) else {
+        return Ok(());
+    };
+    // Slow is not failed: one that still loads is left alone.
+    if is_running() {
+        return Err(why);
     }
+    let mut conf = config::load()?;
+    let Some(back) = conf.go_back(&id, tried) else {
+        return Err(why);
+    };
+    config::save(&conf)?;
+    eprintln!("{why:#}. Starting what last worked instead.");
+    start(&back)
 }
 
 #[cfg(test)]

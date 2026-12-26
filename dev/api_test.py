@@ -1194,7 +1194,8 @@ class Test:
         step("Go back to what ran last")
         t = int(time.time())
         a.api("POST", "/engines/halogen/go-back")
-        check(self.running(after=t)["go_back"] is None, "nothing to go back from")
+        self.running(after=t)
+        check(self.engine()["go_back"] is None, "nothing to go back from")
         check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
 
 

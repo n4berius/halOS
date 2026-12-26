@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use halos::config::Choice;
+use halos::config::{Choice, Worked};
 use halos::engine::{Engine, Format, Kind, Model};
 use halos::system::{self, as_engine_user, random_hex, run};
 use halos::{model, run as engine_run, unit};
@@ -320,36 +320,28 @@ pub fn watch(app: &App) {
     }
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Worked {
-    engine: String,
-    choice: Choice,
-}
-
 /// The engine runs: keeps what it runs with.
 fn remember(app: &App, e: &Engine) {
-    let Some(choice) = app.config().ok().and_then(|mut c| c.engines.remove(&e.id)) else {
+    let Ok(mut conf) = app.config() else { return };
+    let Some(choice) = conf.engines.remove(&e.id) else {
         return;
     };
     let now = Some(Worked {
         engine: e.id.clone(),
         choice,
     });
-    if app.web(|w| w.last_worked == now).unwrap_or(true) {
-        return;
-    }
-    if let Err(f) = app.change_web(|w| {
-        w.last_worked = now;
-        Ok(())
-    }) {
-        eprintln!("halosd: {}", f.1);
+    if conf.last_worked != now
+        && let Err(e) = app.change_config(|c| c.last_worked = now)
+    {
+        eprintln!("halosd: {e:#}");
     }
 }
 
 /// What to offer in place of a start that failed: what ran last, unless that is what failed.
 fn go_back_to(app: &App, failed: &str) -> Option<Back> {
-    let last = app.web(|w| w.last_worked.clone()).ok()??;
-    if last.engine == failed && app.config().ok()?.engines.get(failed) == Some(&last.choice) {
+    let conf = app.config().ok()?;
+    let last = conf.last_worked?;
+    if last.engine == failed && conf.engines.get(failed) == Some(&last.choice) {
         return None;
     }
     let e = app.engine(&last.engine).ok()?;
@@ -1292,7 +1284,7 @@ pub async fn use_model(
 /// Starts what ran last again, with the settings it ran with.
 pub async fn go_back(State(app): State<Shared>, _: Admin, UrlPath(_id): UrlPath<String>) -> Json_ {
     blocking(move || {
-        let Some(last) = app.web(|w| w.last_worked.clone())? else {
+        let Some(last) = app.config()?.last_worked else {
             return refuse(StatusCode::NOT_FOUND, "No model has run here yet.");
         };
         let e = app.engine(&last.engine).map_err(bad)?;
