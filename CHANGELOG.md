@@ -2,6 +2,8 @@
 
 ## 0.1.9
 
+- A new sign-in page. The form is at the left. Beside it are the machine's name, the running model, and a core of light that looks different for every model, is larger for a larger one, and moves while it answers, with tokens per second and the requests in progress and waiting. Not yet tried with a real engine.
+- Only visitors on your own network see more than the machine's name. System, Sign-in changes that.
 - Benchmarks, a new page. Quality runs well-known tests (MMLU-Pro, GPQA Diamond, AIME 2026, IFEval, BigCodeBench, BFCL) on the running model, as a quick sample or in full, so you can compare models on your own machine. Not yet tried on real hardware.
 - The speed test moved from Reporting to Benchmarks, Speed. It now also measures texts of other lengths and several requests at once.
 
