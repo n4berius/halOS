@@ -21,9 +21,10 @@ on:
 
 permissions: {}
 
-# A newer patch that passed takes the place of one that still waits for its approval.
+# A newer patch that passed takes the place of one that still waits for its approval. Only this
+# repository's own Patch runs count: a fork could name a workflow of its own "Patch".
 concurrency:
-  group: release-${{ github.event.workflow_run.conclusion == 'success' && 'patch' || github.run_id }}
+  group: release-${{ github.event.workflow_run.conclusion == 'success' && !startsWith(github.event.workflow_run.event, 'pull_request') && github.event.workflow_run.head_repository.full_name == github.repository && 'patch' || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -34,7 +35,10 @@ env:
 jobs:
   prepare:
     name: Look at what is to be released
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      !startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
