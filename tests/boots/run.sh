@@ -12,8 +12,8 @@ StandardOutput=file:/dev/ttyS0
 ExecStart=/bin/bash -c 'timeout 120 systemctl is-system-running --wait >/dev/null; m() { systemctl show -P "$$1" "$$2"; }; echo; echo "REPORT failed=[$$(systemctl --failed --no-legend --plain | cut -d " " -f 1 | tr "\\n" " ")] authselect=$$(m ExecMainStartTimestampMonotonic authselect-apply-changes)-$$(m ExecMainExitTimestampMonotonic authselect-apply-changes) sysinit=$$(m ActiveEnterTimestampMonotonic sysinit.target) avahi=$$(m ExecMainStartTimestampMonotonic avahi-daemon)"; journalctl -b --no-pager -o cat | grep -iE "ordering cycle|Failed to find user|Failed to determine user|unknown user" | sort -u | head -20 | sed "s/^/NOTE /"; systemctl poweroff'
 U
 )"
-drop=""
-if [ "$gap" != 0 ]; then drop="systemd.set_credential_binary=systemd.unit-dropin.authselect-apply-changes.service:$(printf '%s\n' '[Service]' "ExecStartPre=/bin/bash -c '${force:-cmp -s /{var/lib,usr/share}/authselect/checksum ||} { mv /etc/nsswitch.conf /etc/nsswitch.off; sleep $gap; mv /etc/nsswitch.off /etc/nsswitch.conf; }'" | b64)"; fi
+drop=""; when=""; [ -n "$force" ] || when="cmp -s /{var/lib,usr/share}/authselect/checksum ||"
+if [ "$gap" != 0 ]; then drop="systemd.set_credential_binary=systemd.unit-dropin.authselect-apply-changes.service:$(printf '%s\n' '[Service]' "ExecStartPre=/bin/bash -c '$when { mv /etc/nsswitch.conf /etc/nsswitch.off; sleep $gap; mv /etc/nsswitch.off /etc/nsswitch.conf; }'" | b64)"; fi
 one() {
   timeout 160 qemu-system-x86_64 -enable-kvm -cpu host -m 4500M -smp 2 -machine q35 -device virtio-rng-pci -display none -no-reboot \
     -nic user,model=virtio-net-pci -serial "file:out/$1.log" -kernel "$files/vmlinuz" -initrd "$files/initrd.img" \
