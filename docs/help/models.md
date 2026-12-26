@@ -36,6 +36,14 @@ Select a model to open it. There you can delete it to make room on the drive, or
 
 With four or more models, you can search and filter them as under **Get models**, and choose **Largest** to see what takes the most room.
 
+## Adapters
+
+An adapter (LoRA) is a small add-on that changes how a model answers. Open a model under **My models** to see its adapters. Only models whose engine takes adapters have that part.
+
+**Add an adapter** searches Hugging Face for adapters made for that model, takes the address of one, or copies one from a shared folder or a USB drive. halOS checks that it fits before it downloads or copies it. Many adapters on Hugging Face don't fit, and halOS says why.
+
+Turn one on with its switch. An app then gets it by asking for the model's name, a colon and the adapter's name. An app that asks for the model alone gets the model as it was. Turning one on or off restarts the engine if it is running that model. With llama.cpp you can also choose how strong it is.
+
 ## Copy models to and from another computer
 
 **Copy to or from a share or USB drive**, under **My models**, shows the models on this machine beside those on a NAS or another computer on your network. Connect the shared folder once. It is **read only** until you choose **Copy models both ways** for it.
