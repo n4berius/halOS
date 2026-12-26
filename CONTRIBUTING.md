@@ -66,7 +66,7 @@ The **Engines** workflow finds new versions of Halogen and llama.cpp by itself (
 ## Releases
 
 1. Give what is new its lines in `CHANGELOG.md`, under the version in `Cargo.toml`.
-2. Run the **Update** workflow with the number of an Image run on `main` that passed. It updates the last release to that build in a virtual machine, and goes back.
+2. After each Image run on `main`, the **Update** workflow updates the last release to that build in a virtual machine, and goes back. The release needs the Update run of the same Image run that you release: its name has that run's number. You can also start it by hand.
 3. Run the **Release** workflow with the same number. It waits until halOS's maker presses **Approve** on its page. See [signing](signing/README.md). Installed machines are then offered that build. Other builds on `main` never reach them.
    It releases the image that the Image run wrote down as published. If the run's tag names another image by then, it stops.
    To release a single fix without the rest of `main`, make a branch `claude/release-<version>` from the last tag and start the **Image** workflow on it. The other steps stay the same. Then merge the branch into `main`.
