@@ -2,6 +2,12 @@
 
 Change your password under **System**, **Sign-in**. Users find it under **My access**.
 
+## What the sign-in page shows
+
+Beside the form it shows the machine's name, the running model, its speed, and how many requests are in progress or waiting. It never shows who asks, or what.
+
+At first only visitors on your own network see more than the name. An admin can change that under **System**, **Sign-in**: your network, everyone who can open the page, or nobody.
+
 ## Passkeys
 
 A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS. Add a second one on another device, so that a lost phone doesn't keep you out.

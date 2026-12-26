@@ -20,6 +20,7 @@ mod factors;
 mod family;
 mod gateway;
 mod gguf;
+mod glance;
 mod health;
 mod https;
 mod hub;
@@ -105,6 +106,8 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/glance", get(glance::get))
+        .route("/glance/show", get(glance::setting).put(glance::set))
         .route("/setup", post(auth::setup))
         .route("/tour/done", post(auth::tour_done))
         .route("/login", post(auth::login))

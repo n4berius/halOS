@@ -109,6 +109,8 @@ pub struct Web {
     pub sleep_minutes: u64,
     /// None: nobody signed in as halos_admin yet, or not since there is a tour.
     pub tour: Option<Tour>,
+    /// Who sees the machine at work on the sign-in page.
+    pub glance: crate::glance::Show,
     /// How long the last start took, by model.
     pub load_seconds: BTreeMap<String, u64>,
 }

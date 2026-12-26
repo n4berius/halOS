@@ -66,7 +66,31 @@ h1:focus { outline: none; }
 .gate { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px; background: #15171b; }
 .gate > .pn { width: 100%; max-width: 480px; padding: clamp(22px, 5vw, 40px); gap: 20px; }
 .nav .brand { --halo: #7d9bff; }
-.gate .brand { padding: 0; color: var(--ink); }
+.gate .brand, .door .brand { padding: 0; color: var(--ink); }
+/* The sign-in page (pages/gate.tsx): the form at the left, the machine at work beside it. */
+.door { display: grid; grid-template-columns: minmax(380px, 31%) 1fr; min-height: 100vh; }
+.door-form { display: flex; flex-direction: column; justify-content: center; padding: 40px clamp(20px, 4vw, 56px); background: var(--pn); border-right: 1px solid var(--ln); position: relative; z-index: 0; overflow: hidden; }
+.door-form > section { width: 100%; max-width: 400px; margin: 0 auto; gap: 18px; }
+.door-form .greet { color: var(--mut); }
+:root:not(.dark) .door-form .greet svg { filter: brightness(.65) saturate(1.6); }
+.door-fall { position: absolute; inset: 0; z-index: -1; display: flex; flex-direction: column; pointer-events: none; }
+:root:not(.dark) .door-fall { filter: brightness(.65) saturate(1.6); }
+.live { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 32px 24px; text-align: center; container-type: inline-size; position: sticky; top: 0; height: 100vh; overflow: hidden; }
+.live .host { font-size: clamp(38px, 9cqw, 104px); line-height: 1.05; font-weight: 700; letter-spacing: -.035em; max-width: 100%; overflow-wrap: anywhere; }
+.live .model { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: center; max-width: 100%; font-size: clamp(15px, 2.2cqw, 22px); color: var(--mut); }
+.live .model i { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--accent, var(--ac)); box-shadow: 0 0 10px var(--accent, var(--ac)); }
+.live .model b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.live canvas { width: min(100%, 62vh, 900px); aspect-ratio: 1; flex: none; }
+.live dl { display: flex; justify-content: center; gap: clamp(18px, 7cqw, 72px); }
+.live dl > div { display: flex; flex-direction: column-reverse; }
+.live dt { font-size: 13px; color: var(--mut); }
+.live dd { font-size: clamp(24px, 4.2cqw, 44px); line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .door { display: flex; flex-direction: column; }
+  .live { order: -1; position: static; height: auto; padding: 18px 14px; gap: 2px; }
+  .live canvas { width: min(64vw, 30vh); }
+  .door-form { justify-content: flex-start; padding: 24px 20px 32px; border-right: 0; border-top: 1px solid var(--ln); flex: 1; }
+}
 
 .pn { background: var(--pn); border: 1px solid var(--ln); border-radius: var(--radius); padding: var(--pad); }
 .r { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
