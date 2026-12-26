@@ -526,6 +526,65 @@ fn engine_back(app: &Shared, id: &str) -> Result<()> {
     restart(app, id, None)
 }
 
+/// The version before the last update, to look at.
+pub fn previous_engine(app: &App, id: &str) -> Option<Engine> {
+    let (old, _) = previous(app, id)?;
+    let added = halos::run::added_models(&app.env.secure, id);
+    Some(old.with_models(added))
+}
+
+/// Whether the version before is this one and is still on this machine.
+pub fn previous_is(app: &App, id: &str, version: &str) -> bool {
+    previous(app, id)
+        .is_some_and(|(old, _)| old.version == version && engines::has_image(app, &old))
+}
+
+/// The engine version that was taken out of use to try the one before.
+pub struct Tried {
+    /// What the added engine file and its approval were. None: the system's own file was in use.
+    added: Option<(String, Option<String>)>,
+    newer: Option<Offer>,
+}
+
+/// Takes the version before into use, so that [`keep_previous`] or [`undo_previous`] can follow.
+pub fn try_previous(app: &Shared, id: &str) -> Result<Tried> {
+    let (_, file) = previous(app, id).context("there is no earlier version on this machine")?;
+    let added_file = added_file(app, id);
+    let tried = Tried {
+        added: std::fs::read_to_string(&added_file)
+            .ok()
+            .map(|text| (text, std::fs::read_to_string(beside(&added_file)).ok())),
+        newer: file_in_use(app, id),
+    };
+    use_file(app, id, &file)?;
+    Ok(tried)
+}
+
+/// The version before works: it stays in use, as when somebody goes back to it.
+pub fn keep_previous(app: &App, id: &str, tried: Tried) {
+    let file = previous_file(app, id);
+    let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(beside(&file));
+    if let Some(newer) = tried.newer {
+        lock(&app.updates.found).insert(id.into(), newer);
+    }
+}
+
+/// The version before didn't work either: the newer one is in use again.
+pub fn undo_previous(app: &App, id: &str, tried: Tried) {
+    let file = added_file(app, id);
+    let done = match tried.added {
+        Some((text, approval)) => write_with_approval(&file, &text, approval.as_deref()),
+        None => {
+            let _ = std::fs::remove_file(beside(&file));
+            std::fs::remove_file(&file).map_err(Into::into)
+        }
+    };
+    if let Err(e) = done {
+        eprintln!("halosd: {id}: {e:#}");
+    }
+}
+
 /// The user's settings must mean something to the other version too.
 fn fits(app: &App, new: &Engine) -> Result<()> {
     let id = &new.id;

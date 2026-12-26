@@ -1,6 +1,6 @@
 // Ready-made setups: choosing one, telling which one is in use, and reading one that somebody shared.
 // A shared setup is somebody else's text, so only listed settings with checked values get through.
-import type { Setting } from './api'
+import type { Config, Setting } from './api'
 
 export type Values = Record<string, string>
 
@@ -14,6 +14,17 @@ export function withSetup(now: Values, setup: Values, reset: string[], known: Se
     else out[k] = v
   }
   return out
+}
+
+/** Whether two forms hold the same settings. A value that is the default counts as not set. */
+export function sameSettings(a: Config, b: Config, known: Setting[]): boolean {
+  const flat = (c: Config) => JSON.stringify([
+    Object.entries(c.values).filter(([k, v]) => v !== known.find((s) => s.key === k)?.default).sort(),
+    Object.entries(c.extra).sort(),
+    c.mode,
+    [...c.npu_models].sort(),
+  ])
+  return flat(a) === flat(b)
 }
 
 export const inUse = (now: Values, setup: Values, sizing: string[], known: Setting[]) =>

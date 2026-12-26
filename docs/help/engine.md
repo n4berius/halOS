@@ -16,15 +16,20 @@ Each engine has a link to its own issues on GitHub, for problems with the engine
 
 Open **Engines** and choose **Settings**.
 
-You don't need to change anything: halOS uses recommended settings for each model. The memory bar at the top follows your changes, before you apply them. **Make it fit** lowers what is too much.
+You don't need to change anything: halOS uses recommended settings for each new model. **Every model keeps its own settings.** Switch to another model and back, and it is as you left it. The memory bar at the top follows your changes, before you apply them. **Make it fit** lowers what is too much.
 
 Changes count when you choose **Restart and apply**. Answers being written then stop.
 
-## Ready-made setups
+## Setups
 
-People use the same model in different ways, so the settings page offers setups for many of them, such as many requests at once or one very long conversation. Each says where it comes from: the engine's makers, the model's maker, a user, or a suggestion by halOS that nobody has measured. It also says whether it fits your machine.
+A setup is a set of settings you can choose with one click, under **Setups** on the settings page.
 
-**Use this** only fills in the settings. Nothing happens until you choose **Restart and apply**, and you can change every value first. **Recommended** goes back to halOS's own choice.
+- **Recommended** is halOS's own choice for this model on this machine.
+- **Last working** is what the model last started and answered with. halOS keeps it by itself.
+- **Save these settings** keeps what is on the page under a name of your choice, for this model. You can keep 20 for each model, and delete them again.
+- **Ready-made** setups are for different ways of using a model, such as many requests at once or one very long conversation. Each says where it comes from: the engine's makers, the model's maker, a user, or a suggestion by halOS that nobody has measured. It also says whether it fits your machine.
+
+**Use this** only fills in the settings. Nothing happens until you choose **Restart and apply**, and you can change every value first. Adapters are turned on and off on their own page and aren't part of a saved setup.
 
 **Share yours** turns your settings into a short text to copy or to post on GitHub. **Paste a setup** reads such a text, or lines such as `HALOGEN_KV_SLOTS=8` from a model card. Only settings halOS knows are taken, never folders, names or other variables, and you see what will change first.
 
@@ -40,7 +45,7 @@ Loading takes from seconds to minutes. The request waits for it, and a streamed 
 
 Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
 
-A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS goes back to the one before. A model is loaded with the settings it last ran with. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
+A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS tries it once the way it last worked, and else goes back to the one before. A model is loaded with its own settings. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
 
 ## Sleep when idle
 
@@ -50,6 +55,15 @@ The engine can stop when nobody uses it, and give its memory back. The next mess
 
 Under **System**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.
 
-## If the engine does not start
+## If a model does not start
 
-The page says why. Most often the model needs more memory than is free. Pick a smaller model or lower the memory for conversations. **Log and container** shows what the engine reported.
+halOS tries to keep you running by itself. It does at most these two things, one time each:
+
+1. It starts the same model **the way it last worked**: the settings, adapters and models on the NPU it had then. If it failed right after an update of the model, the version before comes back. If it failed after an engine update, and no other model has run on the new version yet, the engine version before is used again.
+2. If that doesn't work either, it starts **the model that worked before**, with its own settings.
+
+The dashboard and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, and **Dismiss** puts the note away. The settings you chose are kept with the model.
+
+halOS does not switch to another model if you had stopped the engine, or if exactly what ran last fails to start again, because then something else is wrong. It never downloads anything for this. After a restart of the machine it does the same, without going back a version of the engine.
+
+If nothing can be started, the page says why. Most often the model needs more memory than is free. Pick a smaller model or lower the memory for conversations. **Log and container** shows what the engine reported.

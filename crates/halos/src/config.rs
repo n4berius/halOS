@@ -56,21 +56,6 @@ impl Config {
         self.active.as_deref().or(self.last.as_deref())
     }
 
-    /// After the start of `failed` with `tried` didn't work: sets up what last did, and names its
-    /// engine. None if that is what failed, or if something else was chosen meanwhile.
-    pub fn go_back(&mut self, failed: &str, tried: Option<&Choice>) -> Option<String> {
-        if self.active.as_deref() != Some(failed) || self.engines.get(failed) != tried {
-            return None;
-        }
-        let last = self.last_worked.clone()?;
-        if last.engine == failed && Some(&last.choice) == tried {
-            return None;
-        }
-        self.engines.insert(last.engine.clone(), last.choice);
-        self.active = Some(last.engine.clone());
-        Some(last.engine)
-    }
-
     /// Keeps it stopped, and remembers which it was.
     pub fn stop(&mut self) {
         self.last = self.active.take().or(self.last.take());
@@ -109,33 +94,6 @@ pub fn save(config: &Config) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_start_that_failed_gives_way_to_what_worked() {
-        let choice = |m: &str| Choice {
-            model: Some(m.into()),
-            ..Default::default()
-        };
-        let mut c = Config {
-            active: Some("llama".into()),
-            engines: BTreeMap::from([("llama".into(), choice("new"))]),
-            last_worked: Some(Worked {
-                engine: "halogen".into(),
-                choice: choice("good"),
-            }),
-            ..Default::default()
-        };
-        // Chosen anew while the failed one was loading.
-        assert_eq!(c.go_back("llama", Some(&choice("other"))), None);
-        assert_eq!(
-            c.go_back("llama", Some(&choice("new"))),
-            Some("halogen".into())
-        );
-        assert_eq!(c.active.as_deref(), Some("halogen"));
-        assert_eq!(c.engines["halogen"], choice("good"));
-        // What worked before failing now has nothing to give way to.
-        assert_eq!(c.go_back("halogen", Some(&choice("good"))), None);
-    }
 
     #[test]
     fn a_missing_file_is_a_fresh_start_and_a_damaged_one_is_not() {

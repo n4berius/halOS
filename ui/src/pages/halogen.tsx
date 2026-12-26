@@ -1,7 +1,7 @@
 // The engine page. Changes stay in a draft until "Restart and apply", also while you visit another page.
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type Updates } from '../api'
-import { Progress, StartStop, restart, use, wakeTime } from '../engine'
+import { Progress, StartStop, WentBack, restart, use, wakeTime } from '../engine'
 import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Tabs, Toggle, Wait, part } from '../ui'
@@ -93,6 +93,7 @@ export function Halogen({ sub }: { sub: string[] }) {
         <StartStop e={now} primary />
       </div>
       <Progress e={now} />
+      <WentBack engine={id} />
       {data.model ? (
         <section class="pn c">
           <div class="r"><h2>Memory with these settings</h2><Fit est={estimate} /><span class="sp" /><span class="mut sm">Estimate, {gib(estimate.used_gib)} of {gib(estimate.total_gib)}</span></div>
@@ -104,7 +105,7 @@ export function Halogen({ sub }: { sub: string[] }) {
       )}
       <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', npu ? 'GPU and NPU' : 'GPU'], ...(packages ? [['loom', 'Loom'] as [string, string]] : []), ['version', 'Version'], ['log', 'Log and container']]} />
 
-      {tab === 'settings' && <Setups data={data} config={config} known={visible} edit={edit} />}
+      {tab === 'settings' && <Setups data={data} config={config} known={visible} edit={edit} reload={reload} />}
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
         model={<><ModelRow detail={data} installed={models.data?.installed ?? []} /><Sleep e={data} keeps={config.values.HALOGEN_CACHE_DIR} has={data.settings.some((s) => s.key === 'HALOGEN_CACHE_DIR')} /></>} />}
       {tab === 'hardware' && <Hardware data={data} config={config} edit={edit} changed={() => { reset(); reload() }} />}
@@ -137,7 +138,7 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
   return (
     <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Model in use</h2>
       <div class="set">
-        <div><b>Main model</b><p class="mut sm">Switching starts the engine again with the recommended settings for that model. <a href={'#/models/get/' + detail.id}>Get more models</a></p></div>
+        <div><b>Main model</b><p class="mut sm">Switching starts the engine again. Each model keeps its own settings, and a new one starts with the recommended ones. <a href={'#/models/get/' + detail.id}>Get more models</a></p></div>
         <div class="named">
         {detail.model.accepted && <RemovedMark accepted={detail.model.accepted} />}
         <select ref={select} class="in" aria-label="Main model" value={detail.model.id} onChange={(e) => {

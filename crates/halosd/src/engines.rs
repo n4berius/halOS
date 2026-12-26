@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate_here};
+use crate::recall::{self, Fallback};
 use crate::{Body, Shared, idle, models};
 
 /// What the watcher last saw of the container.
@@ -57,6 +58,10 @@ pub struct Op {
     phase: Mutex<(&'static str, String)>,
     /// When the model began to load.
     began: Mutex<Option<Instant>>,
+    /// If it doesn't work, something else is tried: a crash isn't the end of this start.
+    guarded: AtomicBool,
+    /// What is tried since it didn't work: the engine, and what to tell.
+    trying: Mutex<Option<(String, String)>>,
 }
 
 #[derive(Default)]
@@ -333,8 +338,9 @@ pub fn watch(app: &App) {
     if live.seen == Seen::Running {
         *lock(&app.engine.failed) = None;
         if !same {
-            *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
-            remember(app, &e);
+            let version = image_version(app, &e);
+            *lock(&app.engine.version) = Some((e.id.clone(), version.clone()));
+            remember(app, &e, &version);
         }
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
@@ -342,7 +348,7 @@ pub fn watch(app: &App) {
 }
 
 /// The engine runs: keeps what it runs with.
-fn remember(app: &App, e: &Engine) {
+fn remember(app: &App, e: &Engine, version: &str) {
     if crate::selftest::holds_the_engine(app) {
         return;
     }
@@ -359,6 +365,7 @@ fn remember(app: &App, e: &Engine) {
     {
         eprintln!("halosd: {e:#}");
     }
+    recall::worked(app, e, version);
 }
 
 /// What to offer in place of a start that failed: what ran last, unless that is what failed.
@@ -447,6 +454,16 @@ impl Op {
     pub fn was_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
+
+    /// It didn't work, and now `engine` is tried.
+    pub fn tries(&self, engine: &str, note: String) {
+        *lock(&self.trying) = Some((engine.into(), note));
+    }
+
+    /// Whether this start is of that engine, or now tries it.
+    fn concerns(&self, engine: &str) -> bool {
+        self.engine == engine || lock(&self.trying).as_ref().is_some_and(|t| t.0 == engine)
+    }
 }
 
 /// Starts the engine, or starts it again with its newest settings. Returns at once.
@@ -456,6 +473,11 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
 
 /// The same, with the start to follow.
 pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
+    begin_with(app, id, Fallback::Full)
+}
+
+/// `fallback` says what else is tried if it doesn't work.
+pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>> {
     let e = app.engine(id).map_err(bad)?;
     let conf = app.config()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
@@ -469,8 +491,13 @@ pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
         own: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
         began: Mutex::new(None),
+        guarded: AtomicBool::new(false),
+        trying: Mutex::new(None),
     });
+    // Whether something ran, or had failed: not one that somebody stopped on purpose.
+    let up = lock(&app.engine.live).seen != Seen::Nothing || idle::asleep(app);
     let old = lock(&app.engine.op).replace(op.clone());
+    let up = up || old.is_some();
     *lock(&app.engine.failed) = None;
     idle::over(app, true);
     let app = app.clone();
@@ -484,18 +511,33 @@ pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
             let Some(_turn) = take_turn(&app, Some(&op)) else {
                 return Ok(());
             };
-            let r = start(&app, &id, &op);
+            // Worked out now, before anything is stopped or changed.
+            let plan = recall::plan(&app, &id, fallback, up).filter(recall::Plan::any);
+            op.guarded.store(plan.is_some(), Ordering::Relaxed);
+            let mut r = start(&app, &id, &op, plan.is_some());
+            // Slow is not failed: one that still loads is left alone.
+            if let (Err(why), Some(plan)) = (&r, plan)
+                && !op.cancelled.load(Ordering::Relaxed)
+                && op.own.load(Ordering::Relaxed)
+                && !still_loading(&app)
+            {
+                let why = anyhow::anyhow!("{why:#}");
+                r = recall::recover(&app, &op, plan, why);
+            }
             if op.cancelled.load(Ordering::Relaxed) {
                 if op.own.load(Ordering::Relaxed) {
                     let _ = stop_container(&app);
                 }
             } else if r.is_ok()
-                && let Some(model) = &choice.model
+                && let Some(model) = app.config().ok().and_then(|mut c| {
+                    let active = c.active.take()?;
+                    c.engines.remove(&active)?.model
+                })
                 && let Some(began) = *lock(&op.began)
             {
                 let took = began.elapsed().as_secs().max(1);
                 let _ = app.change_web(|w| {
-                    w.load_seconds.insert(model.clone(), took);
+                    w.load_seconds.insert(model, took);
                     Ok(())
                 });
             }
@@ -516,7 +558,13 @@ pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
     Ok(followed)
 }
 
-fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
+/// Whether the container is there and still at work: then a start that takes long isn't a failed one.
+pub(crate) fn still_loading(app: &App) -> bool {
+    is_up(app) == Seen::Loading
+}
+
+/// `once`: a crash ends it, because there is something else to try.
+pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
     let e = app.engine(id)?;
     // The chat model gets the memory first.
     crate::audio::release(app);
@@ -544,7 +592,7 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     if app.env.dev() {
         return start_here(app, &e, op);
     }
-    let started = engine_run::start(id);
+    let started = engine_run::start_with(id, once);
     if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
         let ran = app.config().is_ok_and(|c| c.active.as_deref() == Some(id));
         if ran && let Some(said) = stopped(&e.name, &log_text(app, 40)) {
@@ -698,7 +746,7 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
 pub fn stop_now(app: &App, id: &str) -> Answer<()> {
     let other = app.config()?.active.is_some_and(|a| a != id);
     let mut own = false;
-    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.engine == id) {
+    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.concerns(id)) {
         op.cancelled.store(true, Ordering::Relaxed);
         own = op.own.load(Ordering::Relaxed);
     }
@@ -858,14 +906,20 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         .and_then(|id| e.model(id).ok());
     let live = lock(&app.engine.live).clone();
     let nap = idle::nap(app, &e.id);
-    let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
+    let op = lock(&app.engine.op).clone().filter(|o| o.concerns(&e.id));
     let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
     let active = conf.active.as_deref() == Some(e.id.as_str());
     let current = conf.current() == Some(e.id.as_str());
     let (state, message) = if let Some(op) = op {
+        let guarded = op.guarded.load(Ordering::Relaxed);
+        let trying = lock(&op.trying).clone();
         match &*lock(&op.phase) {
+            // Something else is tried since it didn't work.
+            _ if trying.is_some() => ("starting", trying.map(|t| t.1).unwrap_or_default()),
             // It crashed, and systemd will try again.
-            ("starting", _) if op.own.load(Ordering::Relaxed) && live.seen == Seen::Ended => {
+            ("starting", _)
+                if !guarded && op.own.load(Ordering::Relaxed) && live.seen == Seen::Ended =>
+            {
                 ("failed", live.why.clone())
             }
             (state, text) => (*state, text.clone()),
@@ -1040,7 +1094,7 @@ fn to_web(e: &Engine, env: &str, v: &str) -> String {
     }
 }
 
-fn web_config(e: &Engine, c: &Choice) -> WebConfig {
+pub(crate) fn web_config(e: &Engine, c: &Choice) -> WebConfig {
     let values = c
         .settings
         .iter()
@@ -1061,7 +1115,7 @@ fn web_config(e: &Engine, c: &Choice) -> WebConfig {
 }
 
 /// Checks everything the browser sent.
-fn choice(e: &Engine, w: WebConfig) -> Result<Choice> {
+pub(crate) fn choice(e: &Engine, w: WebConfig) -> Result<Choice> {
     if let Some(m) = &w.model {
         e.model(m)?;
     }
@@ -1252,6 +1306,8 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     }));
     out["model_repo"] = json!(m.map(|m| &m.repo));
     out["memory_gib"] = json!(crate::estimate::installed_gib(memory));
+    out["recommended"] = json!(m.map(|m| recall::recommended(app, &e, m, &c)));
+    out["remembered"] = recall::remembered(app, &e, m);
     Ok(out)
 }
 
@@ -1312,6 +1368,11 @@ pub async fn set_config(
             must_be_able(&app, &e, m)?;
             crate::accept::check(&app, m)?;
         }
+        let current = saved(&app, &id)?;
+        if current.model != c.model {
+            recall::keep(&app, &id, &current);
+        }
+        recall::dismiss(&app);
         let active = app.change_config(|conf| {
             conf.engines.insert(id.clone(), c);
             conf.active.as_deref() == Some(id.as_str())
@@ -1370,15 +1431,13 @@ pub async fn use_model(
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
         must_be_able(&app, &e, m)?;
-        let npu_models = saved(&app, &id)?.npu_models;
-        let mut c = Choice {
-            model: Some(m.id.clone()),
-            npu_models,
-            ..Default::default()
-        };
+        let current = saved(&app, &id)?;
+        // The settings this model had, else the recommended ones.
+        let c = recall::picked(&app, &e, m, &current)?;
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        fit(&app, &e, m, &mut c);
+        recall::keep(&app, &id, &current);
+        recall::dismiss(&app);
         app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
         launch(&app, &id)?;
         Ok(Json(json!({})))
@@ -1397,6 +1456,8 @@ pub async fn go_back(State(app): State<Shared>, _: Admin, UrlPath(_id): UrlPath<
         if let Some(m) = last.choice.model.as_deref().and_then(|m| e.model(m).ok()) {
             crate::accept::check(&app, m)?;
         }
+        recall::keep(&app, &e.id, &saved(&app, &e.id)?);
+        recall::dismiss(&app);
         app.change_config(|conf| conf.engines.insert(e.id.clone(), last.choice))?;
         launch(&app, &e.id)?;
         Ok(Json(json!({})))
@@ -1418,7 +1479,10 @@ pub async fn act(
             crate::accept::check(&app, m)?;
         }
         match action.as_str() {
-            "start" | "restart" => launch(&app, &id)?,
+            "start" | "restart" => {
+                recall::dismiss(&app);
+                launch(&app, &id)?;
+            }
             "stop" => stop_now(&app, &id)?,
             _ => return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that action."),
         }

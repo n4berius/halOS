@@ -102,6 +102,7 @@ export interface NewTotp {
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
 export interface Overview {
   engines: EngineSummary[]
+  failed_start: FailedStart | null // admins
   audio: { id: string; name: string; makes: Makes }[] // audio.cpp's models that are ready
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
@@ -261,8 +262,30 @@ export interface Config {
   mode: string // Mode.id
   npu_models: string[] // NpuModel.id
 }
+/** A start that didn't work, and what halOS did about it, until somebody has seen it. */
+export interface FailedStart {
+  at: number
+  engine: string
+  engine_name: string
+  model: string | null
+  model_name: string
+  why: string // the engine's last words
+  outcome: 'same_model' | 'model_before' | 'nothing'
+  running: { engine: string; engine_name: string; model: string | null; model_name: string } | null
+  changes: { label: string; tried: string; worked: string }[] // against what the model last worked with
+  went_back_to: string | null // an engine version
+  config: Config | null // what was tried
+}
+/** Settings saved under a name, for one model. */
+export interface Save { id: string; name: string; config: Config; verdict: Estimate['verdict'] | null; at: number }
+export interface Remembered {
+  worked: { config: Config; engine_version: string; at: number } | null // what this model last started and answered with
+  saves: Save[]
+}
 export interface EngineDetail extends EngineSummary {
   config: Config
+  recommended: Config | null // none while no model is chosen
+  remembered: Remembered
   settings: Setting[]
   modes: Mode[]
   npu_models: NpuModel[]

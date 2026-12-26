@@ -47,6 +47,7 @@ mod own;
 mod phone;
 mod pool;
 mod proxy;
+mod recall;
 mod recovery;
 mod report;
 mod selftest;
@@ -287,6 +288,9 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/config", put(engines::set_config))
         .route("/engines/{id}/use", post(engines::use_model))
         .route("/engines/{id}/go-back", post(engines::go_back))
+        .route("/engines/{id}/saves", post(recall::save))
+        .route("/engines/{id}/saves/{save}", delete(recall::forget))
+        .route("/failed-start/dismiss", post(recall::seen))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
         .route("/engines/{id}/{action}", post(engines::act))

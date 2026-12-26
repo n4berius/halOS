@@ -195,7 +195,7 @@ ROUTES = {
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
-    POST /pool/workers, DELETE /pool/workers/{id}
+    POST /pool/workers, DELETE /pool/workers/{id}, POST /engines/{id}/saves, DELETE /engines/{id}/saves/{save}, POST /failed-start/dismiss
     """,
 }
 
@@ -1403,15 +1403,81 @@ class Test:
         gone = next(m for m in a.api("GET", "/models")["installed"] if m["repo"] == gated)
         a.api("DELETE", f"/models/{gone['id']}")
         check(gone["id"] not in [m["id"] for m in a.api("GET", "/models")["installed"]], "it is still listed")
-        step("A setting the engine refuses is reported")
+        step("A setting the engine refuses: the model starts the way it last worked")
         d = a.api("GET", "/engines/halogen")
+        mine = d["config"]["model"]
+        nonsense = {**d["config"]["extra"], "HALOGEN_AGENT_GUARD": "nonsense"}
+        bad = {**d["config"], "extra": nonsense}
+        told = lambda: a.api("GET", "/overview")["failed_start"]
         t = int(time.time())
-        bad = {**d["config"], "extra": {**d["config"]["extra"], "HALOGEN_AGENT_GUARD": "nonsense"}}
         a.api("PUT", "/engines/halogen/config", bad)
+        r = wait("the way back", lambda: self.engine()["state"] == "running" and told(), 60)
+        check(r["outcome"] == "same_model" and r["model"] == mine and "AGENT_GUARD" in r["why"], f"it should say what it did: {r}")
+        check(any(c["label"] == "HALOGEN_AGENT_GUARD" and c["tried"] == "nonsense" and c["worked"] == "Not set" for c in r["changes"]), f"and what differs: {r['changes']}")
+        check(r["config"]["extra"] == nonsense, "what was tried is kept")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
+        check(any(x["id"] == f"failed-start-{r['at']}" for x in a.api("GET", "/overview")["alerts"]), "the bell should tell")
+        a.api("POST", "/failed-start/dismiss")
+        check(told() is None, "seen is seen")
+
+        def use(model):
+            t = int(time.time())
+            a.api("POST", "/engines/halogen/use", {"model": model})
+            self.running(after=t)
+            return a.api("GET", "/engines/halogen")["config"]
+
+        def configure(config):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", config)
+            self.running(after=t)
+
+        step("Each model keeps its own settings")
+        other = "qwen4-35b-a3b"
+        theirs = use(other)
+        check(theirs["model"] == other, f"{theirs}")
+        theirs = {**theirs, "values": {**theirs["values"], "HALOGEN_CTX": "65536"}}
+        configure(theirs)
+        check(use(mine) == d["config"], "the first model's settings come back with it")
+        check(use(other) == theirs, "and the other's with that one")
+        use(mine)
+
+        step("Setups saved under a name")
+        long = {**d["config"], "values": {**d["config"]["values"], "HALOGEN_CTX": "131072"}}
+        a.api("POST", "/engines/halogen/saves", {"name": " Long talks ", "config": long})
+        a.api("POST", "/engines/halogen/saves", {"name": "Short", "config": d["config"]})
+        a.api("POST", "/engines/halogen/saves", {"name": "", "config": long}, expect=400)
+        a.api("POST", "/engines/halogen/saves", {"name": "x" * 61, "config": long}, expect=400)
+        a.api("POST", "/engines/halogen/saves", {"name": "long TALKS", "config": long})
+        got = a.api("GET", "/engines/halogen")
+        saves = got["remembered"]["saves"]
+        check([x["name"] for x in saves] == ["long TALKS", "Short"], f"one of each name: {saves}")
+        check(saves[0]["config"] == long and saves[0]["verdict"], f"{saves[0]}")
+        check(got["remembered"]["worked"]["config"] == d["config"] and got["recommended"]["model"] == mine, f"{got['remembered']}")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "saving changes nothing that runs")
+        for x in saves:
+            a.api("DELETE", f"/engines/halogen/saves/{x['id']}")
+        a.api("DELETE", f"/engines/halogen/saves/{saves[0]['id']}", expect=404)
+        check(a.api("GET", "/engines/halogen")["remembered"]["saves"] == [], "deleted")
+
+        step("A new model that doesn't start gives way to the one before")
+        never = "qwen4-35b-a3b-ht5"
+        new = {**d["config"], "model": never, "values": {}, "extra": nonsense}
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", new)
+        r = wait("the model before", lambda: self.engine()["state"] == "running" and told(), 90)
+        check(r["outcome"] == "model_before" and r["model"] == never and r["running"]["model"] == mine, f"{r}")
+        check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with its own settings")
+
+        step("With the engine stopped, a start that fails changes nothing")
+        a.api("POST", "/engines/halogen/stop")
+        a.api("PUT", "/engines/halogen/config", new)
+        a.api("POST", "/engines/halogen/start")
+        check(told() is None, "what was chosen anew leaves nothing to tell")
         e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
         check("Its last words" in e["message"], f"a failed engine should say why: {e['message']}")
         print("     it says: " + e["message"][:200])
         check(e["go_back"] and e["go_back"]["engine"] == e["name"], f"it should offer what ran last: {e['go_back']}")
+        check(told() is None, "nothing else was tried")
         step("Go back to what ran last")
         t = int(time.time())
         a.api("POST", "/engines/halogen/go-back")
@@ -1419,15 +1485,16 @@ class Test:
         check(self.engine()["go_back"] is None, "nothing to go back from")
         check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
         step("The self-test says why it failed, and that the engine works with the usual settings")
-        t = int(time.time())
-        a.api("PUT", "/engines/halogen/config", bad)
+        a.api("POST", "/engines/halogen/stop")
+        a.api("PUT", "/engines/halogen/config", new)
+        a.api("POST", "/engines/halogen/start")
         wait("the failure", lambda: self.engine()["state"] == "failed", 60)
         found = self.self_test(sleep=False, sound=False, engines=True)
         halogen = next(c for t, c in found.items() if t.startswith("Engine: Halogen "))
         check(found["Chat"]["result"] == "problem" and any("AGENT_GUARD" in l for l in found["Chat"]["log"]), f"why: {found['Chat']}")
         check(halogen["result"] == "works" and found["Back as before"]["result"] == "works", f"with the usual settings: {found}")
-        check(a.api("GET", "/engines/halogen")["config"]["extra"] == bad["extra"], "the user's settings are theirs again")
-        # It is started again as it was, and fails again.
+        check(a.api("GET", "/engines/halogen")["config"]["extra"] == nonsense, "the user's settings are theirs again")
+        # It is started again as it was, and fails again: nothing else is put in its place.
         e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
         check(e["go_back"], "what worked before the test is still what to go back to")
         t = int(time.time())

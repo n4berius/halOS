@@ -4,13 +4,14 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
+use crate::remember::{self, Report, Setup};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
-use crate::{adapters, config, firmware, live, model, power, unit, vault};
+use crate::{adapters, config, fallback, firmware, live, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -83,6 +84,11 @@ pub fn install(e: &Engine) -> Result<()> {
 }
 
 pub fn start(id: &str) -> Result<()> {
+    start_with(id, false)
+}
+
+/// `once`: give up when it crashes the first time, because there is something else to start.
+pub fn start_with(id: &str, once: bool) -> Result<()> {
     let e = find(id)?;
     let mut conf = config::load()?;
     let mut choice = conf.engines.get(id).cloned().unwrap_or_default();
@@ -169,7 +175,7 @@ pub fn start(id: &str) -> Result<()> {
     }
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
-    wait_until_healthy(&e)
+    wait_until_healthy(&e, once)
 }
 
 pub fn healthy(e: &Engine) -> bool {
@@ -196,7 +202,22 @@ pub fn is_running() -> bool {
     })
 }
 
-fn wait_until_healthy(e: &Engine) -> Result<()> {
+/// It crashed, and systemd starts it again. The count starts anew with each start that was asked for.
+fn restarted() -> bool {
+    let shown = as_engine_user("systemctl")
+        .args(["--user", "show", &service(), "-p", "SubState,NRestarts"])
+        .output();
+    shown.is_ok_and(|o| {
+        let text = String::from_utf8_lossy(&o.stdout);
+        text.lines().any(|l| {
+            l == "SubState=auto-restart"
+                || l.strip_prefix("NRestarts=")
+                    .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0))
+        })
+    })
+}
+
+fn wait_until_healthy(e: &Engine, once: bool) -> Result<()> {
     println!(
         "Starting {}. Loading a large model takes a few minutes.",
         e.name
@@ -207,7 +228,7 @@ fn wait_until_healthy(e: &Engine) -> Result<()> {
             println!("{} is running on port {}", e.name, e.port);
             return Ok(());
         }
-        if !is_running() {
+        if !is_running() || (once && restarted()) {
             bail!("{} stopped. See why with: sudo halos engine logs", e.name);
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -389,33 +410,105 @@ pub fn mount_models() -> Result<()> {
 pub fn restart() -> Result<()> {
     crate::update::cancel(crate::update::Job::Engine)?;
     let active = config::load()?.active.context("no engine is running")?;
-    start(&active)
+    start_or_fall_back(&active)
 }
 
 /// Later at every start: starts the engine the user had running.
-/// If it can't, the one that last worked starts instead: else the machine would come up with a model
-/// that doesn't load at every start.
 pub fn autostart() -> Result<()> {
     let conf = config::load()?;
     let Some(id) = conf.active else {
         println!("No engine is set to start");
         return Ok(());
     };
-    let tried = conf.engines.get(&id);
-    let Err(why) = start(&id) else {
+    start_or_fall_back(&id)
+}
+
+/// Starts the engine. If it can't, something that worked before starts instead: else the machine
+/// would come up with a model that doesn't load at every start.
+fn start_or_fall_back(id: &str) -> Result<()> {
+    let secure = Path::new(SECURE);
+    let conf = config::load()?;
+    let tried = fallback::current(&conf, &adapters::load(secure)?, id);
+    // Going back is a help, never a reason not to start.
+    let steps = find(id)
+        .and_then(|e| {
+            remember::change(secure, |r| {
+                r.sync(&conf, now());
+                fallback::plan(r, &tried, &e.version, false, startable)
+            })
+        })
+        .unwrap_or_else(|why| {
+            eprintln!("halos: {why:#}");
+            Vec::new()
+        });
+    let Err(why) = start_with(id, !steps.is_empty()) else {
         return Ok(());
     };
     // Slow is not failed: one that still loads is left alone.
-    if is_running() {
+    if steps.is_empty() || (is_running() && !restarted()) {
         return Err(why);
     }
-    let mut conf = config::load()?;
-    let Some(back) = conf.go_back(&id, tried) else {
-        return Err(why);
+    stop_running()?;
+    let mut report = Report {
+        at: now(),
+        failed: tried.clone(),
+        why: format!("{why:#}"),
+        running: None,
+        went_back_to: None,
     };
-    config::save(&conf)?;
-    eprintln!("{why:#}. Starting what last worked instead.");
-    start(&back)
+    for (n, step) in steps.iter().enumerate() {
+        eprintln!("{why:#}. Starting what worked before instead.");
+        let mut conf = config::load()?;
+        let mut all = adapters::load(secure)?;
+        let undo = fallback::apply(&mut conf, &mut all, &step.setup);
+        config::save(&conf)?;
+        adapters::save(secure, &all)?;
+        match start_with(&step.setup.engine, n + 1 < steps.len()) {
+            Ok(()) => {
+                report.running = Some(step.setup.clone());
+                break;
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                stop_running()?;
+                let mut conf = config::load()?;
+                let mut all = adapters::load(secure)?;
+                fallback::undo(&mut conf, &mut all, undo);
+                config::save(&conf)?;
+                adapters::save(secure, &all)?;
+            }
+        }
+    }
+    let ran = report.running.is_some();
+    remember::change(secure, |r| {
+        r.stash(id, &tried.choice);
+        r.report = Some(report);
+    })?;
+    if ran { Ok(()) } else { Err(why) }
+}
+
+/// Whether a setup can be started now, without downloading anything.
+fn startable(s: &Setup) -> bool {
+    let check = || -> Result<()> {
+        let e = find(&s.engine)?;
+        let m = unit::chosen_model(&e, &s.choice)?;
+        for m in m.into_iter().chain(e.npu_files_for(&s.choice.npu_models)?) {
+            ensure!(model::is_downloaded(&e, m), "not downloaded");
+        }
+        let there = unit::devices(&e, &s.choice)
+            .iter()
+            .all(|d| Path::new(d).exists());
+        ensure!(there && has_image(&e), "not installed");
+        unit::variables(&e, m, &s.choice, "", system::memory_gib())?;
+        Ok(())
+    };
+    check().is_ok()
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
 }
 
 #[cfg(test)]
