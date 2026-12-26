@@ -82,6 +82,8 @@ pub struct Env {
     /// Set: engines are run with this program directly, not through systemd.
     pub podman: Option<String>,
     pub hugging_face: String,
+    pub pirate_face: String,
+    pub open_face: String,
     pub github_api: String,
     pub github_raw: String,
     /// The list of public prices. See costs.rs.
@@ -126,6 +128,8 @@ impl Env {
             podman: var("HALOS_PODMAN"),
             hugging_face: var("HALOS_HF_ENDPOINT")
                 .unwrap_or_else(|| halos::model::HUGGING_FACE.into()),
+            pirate_face: var("HALOS_PIRATEFACE").unwrap_or("https://pirateface.co".into()),
+            open_face: var("HALOS_OPENFACE").unwrap_or("https://openface.co".into()),
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
             prices: var("HALOS_PRICES").unwrap_or(crate::costs::LIST.into()),
@@ -160,12 +164,14 @@ pub struct App {
     pub costs: crate::costs::Costs,
     pub own: crate::own::Own,
     pub jobs: jobs::Jobs,
+    pub adapters: crate::adapters::Adapters,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
     pub health: health::Health,
     /// Held while a drive is added.
     pub drives: Mutex<()>,
     pub chats: chats::Chats,
+    pub artifacts: crate::artifacts::Artifacts,
     pub autosave: autosave::Autosave,
     pub idle: idle::Idle,
     pub switch: crate::switch::Switcher,
@@ -205,11 +211,13 @@ impl App {
             usage: Default::default(),
             costs: Default::default(),
             own: Default::default(),
+            adapters: Default::default(),
             jobs: Default::default(),
             engine: Default::default(),
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            artifacts: Default::default(),
             line: Default::default(),
             autosave: Default::default(),
             idle: Default::default(),
@@ -287,14 +295,16 @@ impl App {
             return e.clone();
         }
         let fake = lock(&self.fake_files);
-        let all: Vec<Arc<Engine>> = engine::load_all(&self.env.engine_dirs)
+        let mut all: Vec<Engine> = engine::load_all(&self.env.engine_dirs)
             .into_iter()
             .map(|mut e| {
                 models::use_files_of(&mut e, &fake);
                 let added = run::added_models(&self.env.secure, &e.id);
-                Arc::new(e.with_models(added))
+                e.with_models(added)
             })
             .collect();
+        engine::share_loom(&mut all);
+        let all: Vec<Arc<Engine>> = all.into_iter().map(Arc::new).collect();
         *kept = Some((stamp, all.clone()));
         all
     }

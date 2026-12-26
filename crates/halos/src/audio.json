@@ -1,7 +1,7 @@
 {
   "id": "audio",
   "name": "audio.cpp",
-  "about": "Makes music and sound effects, beside the model that chats.",
+  "about": "Makes music, sound effects and speech, and writes down recordings, beside the model that chats.",
   "version": "0.9.9",
   "image": "ghcr.io/0xshug0/audio.cpp@sha256:eb36fc5ca6c1dff6b3ae6db36680a3db76ad916a03d27fab946ff4ee33ff9f81",
   "licence_url": "https://github.com/0xShug0/audio.cpp/blob/v0.9.9/LICENSE",
@@ -36,6 +36,45 @@
       "tags": ["Sound effects"],
       "files": [
         { "path": "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf", "sha256": "99feab80176e5fdd178aa005fa5e4079f8f6a8c45e576b8c4b48f26981ce63a1" }
+      ]
+    },
+    {
+      "id": "supertonic-3",
+      "name": "Supertonic 3",
+      "about": "Reads text aloud in 31 languages, with ten voices of its own. It copies no one's voice.",
+      "min_memory_gib": 16,
+      "download_gib": 1,
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "b0cc520b36ebcf0434a97184224a670677379895",
+      "tags": ["Read aloud"],
+      "files": [
+        { "path": "Supertonic-3-GGUF/supertonic-3-q8_0.gguf", "sha256": "9afe45ae82a5ffa0a4f0ec4d375ad280a7a2c126e8e1d0699d90514eabc7b918" }
+      ]
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "name": "Parakeet TDT 0.6B v3",
+      "about": "Writes down recordings in 25 European languages, and finds the language by itself. Quick.",
+      "min_memory_gib": 16,
+      "download_gib": 1,
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "b0cc520b36ebcf0434a97184224a670677379895",
+      "tags": ["Transcription"],
+      "files": [
+        { "path": "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf", "sha256": "50d4acd0c99b71cd16a8521c3ffc14aa95fc7363b85df8e7cb5dae0c6c5c1b06" }
+      ]
+    },
+    {
+      "id": "qwen3-asr-1.7b",
+      "name": "Qwen3-ASR 1.7B",
+      "about": "Writes down recordings in 30 languages, also Chinese, Japanese, Korean and Arabic. Slower than Parakeet.",
+      "min_memory_gib": 16,
+      "download_gib": 3,
+      "repo": "audio-cpp/audio.cpp-gguf",
+      "revision": "b0cc520b36ebcf0434a97184224a670677379895",
+      "tags": ["Transcription"],
+      "files": [
+        { "path": "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf", "sha256": "3bc2462eca3a3a8f56abcd860d0943ffdc0546547dde55a9d08589607d6f3936" }
       ]
     }
   ]

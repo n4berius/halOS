@@ -8,7 +8,7 @@ On the first visit you choose the password for `halos_admin`, the main admin. It
 
 ## Your first answer
 
-1. Open **Models**. The list under **Recommended** is picked for the memory in your machine, best match first.
+1. Open **Models**. The list under **Get models** starts with what is picked for the memory in your machine, best match first.
 2. Choose **Download** on one. Nothing downloads until you do. Some models are very large.
 3. When the download is finished, choose **Use this model**. The first start can take several minutes.
 4. Open **Chat** and write a message.

@@ -43,7 +43,7 @@ pub struct Settings {
     pub admins_only: bool,
     /// Minutes.
     pub keep: u64,
-    /// Models that no request may load, as "engine/model". New downloads may be.
+    /// Models that no request may load, by id. New downloads may be.
     pub off: BTreeSet<String>,
 }
 
@@ -233,7 +233,7 @@ fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
                 .or_else(|| known.get(&key).map(|k| &k.name))
                 .unwrap_or(&m.id)
                 .clone();
-            let why_not = if set.off.contains(&key) {
+            let why_not = if set.off.contains(&m.id) {
                 Some("off")
             } else if accept::check(app, m).is_err() {
                 Some("accept")
@@ -255,6 +255,7 @@ fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
             });
         }
     }
+    once(app, &mut all)?;
     // A name that means two models is no name: each goes by its id then.
     let shared: Vec<bool> = all
         .iter()
@@ -272,6 +273,31 @@ fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
         }
     }
     Ok(all)
+}
+
+/// A model that two engines run from one folder is one model: on the engine that runs now, else on
+/// one that can load it, the proven one first.
+fn once(app: &App, all: &mut Vec<Offer>) -> Answer<()> {
+    let active = app.config()?.active;
+    let rank = |o: &Offer| {
+        let other = active.as_deref() != Some(o.engine.id.as_str());
+        (other, o.why_not.is_some(), o.engine.experimental)
+    };
+    let keep: Vec<bool> = all
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            !all.iter().enumerate().any(|(j, b)| {
+                i != j
+                    && a.model.id == b.model.id
+                    && (a.model.borrowed || b.model.borrowed)
+                    && (rank(b), j) < (rank(a), i)
+            })
+        })
+        .collect();
+    let mut keep = keep.into_iter();
+    all.retain(|_| keep.next().unwrap_or(true));
+    Ok(())
 }
 
 /// The name, and what stands behind a colon after it: an adapter of the model.
@@ -703,11 +729,17 @@ pub fn list(app: &App, who: &Caller) -> Answer<Option<Value>> {
     let l = loaded(app);
     let conf = app.config()?;
     let engine = conf.active.as_deref().and_then(|id| app.engine(id).ok());
-    let own = engine.and_then(|e| match idle::nap(app, &e.id) {
+    let own = engine.as_ref().and_then(|e| match idle::nap(app, &e.id) {
         Some(nap) => Some(nap.models),
         None => engines::running(app).and_then(|(e, _)| engines::models_list(app, &e)),
     });
     let mut list = own.unwrap_or_else(|| json!({ "object": "list", "data": [] }));
+    // The loaded model's adapters, where the engine doesn't list them itself.
+    if let Some(e) = &engine
+        && let Some(on) = crate::adapters::told_per_request(app, e)
+    {
+        list = crate::adapters::listed(list, &on);
+    }
     let Some(data) = list["data"].as_array_mut() else {
         return Ok(None);
     };
@@ -729,8 +761,8 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         let models: Vec<Value> = all
             .iter()
             .map(|o| {
-                json!({ "key": o.key, "name": o.model.name, "call": o.name, "engine": o.engine.name,
-                    "allowed": !set.off.contains(&o.key), "why_not": o.why_not.filter(|w| *w != "off") })
+                json!({ "key": o.model.id, "name": o.model.name, "call": o.name, "engine": o.engine.name,
+                    "allowed": !set.off.contains(&o.model.id), "why_not": o.why_not.filter(|w| *w != "off") })
             })
             .collect();
         let n = lock(&app.switch.now);

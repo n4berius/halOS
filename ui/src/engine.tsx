@@ -12,6 +12,7 @@ export const start = async (e: EngineSummary) => {
   if (!removed) return run()
   ask({ title: 'Start ' + e.model!.name + '?', text: '', ok: 'Accept and start', removed, run })
 }
+const goBack = async (e: EngineSummary) => { await post(`/engines/${e.id}/go-back`); await refresh() }
 export const restart = (e: EngineSummary) => ask({
   title: 'Restart ' + e.name + '?', text: 'Replies being written now stop. The model takes a few minutes to load again.', ok: 'Restart', removed: unread(e.model),
   run: async () => { await post(`/engines/${e.id}/restart`); await refresh() },
@@ -40,7 +41,7 @@ export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine' | 're
 export const wakeTime = (e: EngineSummary) => e.load_seconds ? 'about ' + (e.load_seconds < 90 ? e.load_seconds + ' seconds' : duration(e.load_seconds)) : 'a few minutes'
 
 export const StartStop = ({ e, primary }: { e: EngineSummary; primary?: boolean }) =>
-  e.state === 'not_set_up' ? <a class="b p" href="#/models">Choose a model</a>
+  e.state === 'not_set_up' ? <a class="b p" href={'#/models/get/' + e.id}>Choose a model</a>
     : e.state === 'stopped' || e.state === 'failed' ? <Btn kind={primary ? 'p' : ''} busy="Starting" run={() => start(e)}>{e.state === 'failed' ? 'Try again' : 'Start'}</Btn>
       : e.state === 'asleep' ? <><Btn busy="Waking" run={() => start(e)}>Wake up</Btn><Btn run={() => stop(e)}>Stop</Btn></>
       : <Btn run={() => stop(e)}>{e.state === 'running' ? 'Stop' : 'Cancel start'}</Btn>
@@ -67,6 +68,16 @@ export function Progress({ e }: { e: EngineSummary }) {
       </div>
     )
   }
-  if (e.state === 'failed') return <div class="note er" role="alert"><b>{e.name} did not start.</b> {e.message}</div>
+  if (e.state === 'failed') {
+    return (
+      <div class="note er" role="alert">
+        <b>{e.name} did not start.</b> {e.message}
+        {e.go_back && <>
+          <p class="sm" style={{ overflowWrap: 'anywhere' }}>{e.go_back.model} on {e.go_back.engine} ran last.</p>
+          <p><Btn busy="Starting" run={() => goBack(e)}>Go back to it</Btn></p>
+        </>}
+      </div>
+    )
+  }
   return null
 }

@@ -39,7 +39,7 @@ export function SwitchModels() {
         <p class="mut sm">Answers that are being written are always finished first.{data.waiting > 0 && ` Requests waiting now: ${data.waiting}.`}</p>
         <div class="rows">
           {data.models.map((m) => (
-            <label key={m.key} class="radio">
+            <label key={m.engine + m.key} class="radio">
               <input type="checkbox" checked={m.allowed} onChange={(e) => save({}, { [m.key]: !e.currentTarget.checked })} />
               <span class="fill"><b>{m.name}</b> <span class="mut sm">on {m.engine}. Apps call it <span class="mono">{m.call}</span></span>{m.allowed && m.why_not && <span class="err sm"> {WHY[m.why_not]}</span>}</span>
             </label>

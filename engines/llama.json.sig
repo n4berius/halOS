@@ -1,4 +1,4 @@
 {
-  "text": "{\"type\":\"halOS engine file\",\"id\":\"llama\",\"version\":\"1.2.0\",\"sha256\":\"05308d7c142ac4d84237cd9d3fec136057d1ca8f407a8f7b8f67db5035adf120\"}",
-  "signature": "3045022100c75192806a17d824ff8f06cf8938c3e5d4674b026b5407307374474e560e842f0220283eb24a74e779b6881d4618760f152dba4c906299d2b5687a7b3fb669e0885f"
+  "text": "{\"type\":\"halOS engine file\",\"id\":\"llama\",\"version\":\"1.2.0\",\"sha256\":\"f7946759a20d480a7c690bd5ac1988c3e3574d1b572e7dec4b460779a8556351\"}",
+  "signature": "3046022100eedc6fdb752c822febecb352aff440ba1ca84b0d9d41be2914421578466037f3022100ada21e3847ecd67556e20f25737dc894df4d793a343d9b096de364941e88c9e8"
 }

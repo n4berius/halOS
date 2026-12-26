@@ -25,7 +25,9 @@ The **Engines** workflow looks for a newer Halogen every six hours. If there is 
 
 It stops with an error if Halogen's licence changed or its container starts in another way. Then somebody has to look first, and change `engines/halogen.json` by hand.
 
-Every approved file also stays in `engines/versions/`, and `engines/versions/<id>.list` names them. People can choose any of those on the Engines page. To stop offering one, take its line out of the list.
+Every approved file also stays in `engines/versions/`, and `engines/versions/<id>.list` names the newest five. People can choose any of those on the Engines page. To stop offering one, take its line out of the list.
+
+To offer an older version, put its file at `engines/versions/<id>/<version>.json` on main. It waits for the same click, together with whatever else waits, and its page shows how it differs from the newest.
 
 A file changed by hand on main waits for the click too. Until its approval fits, machines don't offer the new version.
 
