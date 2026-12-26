@@ -463,7 +463,8 @@ export interface CatalogModel {
   id: string
   name: string
   text: string
-  engine: string
+  engine: string // the one to offer, or the one that uses it
+  engines?: string[] // every engine that can run it, `engine` first
   format: 'native' | 'loom'
   repo: string
   download: number
@@ -490,6 +491,7 @@ export interface InstalledModel {
   family: string // such as "Qwen4-35B-A3B", whoever made it. Empty: halOS knows none, and for the NPU's
   size: number
   engine: string | null // the engine that can run it, or null when none can
+  engines?: string[] // every engine that can run it, `engine` first
   in_use: boolean
   kind: 'main' | 'npu'
   format: 'native' | 'loom'

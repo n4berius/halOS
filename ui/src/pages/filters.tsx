@@ -8,6 +8,7 @@ export interface Facts {
   family: string // the same model, whoever made it. Empty: halOS knows none
   maker: string
   engine: string // id, empty when no engine here runs it
+  engines?: string[] // all that run it, when more than one can
   kinds: string[] // "Chat", "Reads images", "Long context", "Pictures", "Music", "Sound effects", "Read aloud", "Transcription"
   params?: number | null
   active?: number | null
@@ -29,11 +30,15 @@ const sizeOf = (b: number | null) => SIZES[b === null ? 3 : b < 20e9 ? 0 : b <= 
 /** A tag has room for "Halogen", not for "Halogen Flash Server". */
 export const short = (name: string) => name.replace(/( Flash)? Server$/, '')
 
+export const enginesOf = (m: Pick<Facts, 'engine' | 'engines'>) => m.engines?.length ? m.engines : [m.engine]
+/** The engine a model is listed under: the one asked for, when it can run it. */
+export const under = (m: Pick<Facts, 'engine' | 'engines'>, asked: string) => asked && enginesOf(m).includes(asked) ? asked : m.engine
+
 export const narrowed = (f: Filter, engine: string) => !!(f.q.trim() || f.kind || f.params || f.size || f.maker || f.removed || engine)
 
 export function matches(m: Facts & { repo?: string }, f: Filter, engine: string) {
   const text = [m.name, m.repo ?? '', m.family, m.maker].join(' ').toLowerCase()
-  return (!engine || m.engine === engine) && (!f.kind || m.kinds.includes(f.kind))
+  return (!engine || enginesOf(m).includes(engine)) && (!f.kind || m.kinds.includes(f.kind))
     && (!f.params || paramsOf(m.params) === f.params) && (!f.size || sizeOf(m.bytes) === f.size)
     && (!f.maker || m.maker === f.maker) && (f.removed !== 'hide' || !m.removed) && (f.removed !== 'only' || m.removed)
     && f.q.toLowerCase().split(/\s+/).every((w) => !w || text.includes(w))
@@ -62,7 +67,7 @@ export function FilterBar({ all, filter: f, set, engine, setEngine, engines, pla
   const params = PARAMS.filter((p) => f.params === p || all.some((m) => paramsOf(m.params) === p))
   const sizes = SIZES.filter((s) => f.size === s || all.some((m) => sizeOf(m.bytes) === s))
   const makers = [...new Set([...all.map((m) => m.maker), f.maker].filter(Boolean))].sort((a, b) => a.localeCompare(b))
-  const used = engines.filter(([id]) => id === engine || has(all.map((m) => m.engine), id))
+  const used = engines.filter(([id]) => id === engine || has(all.flatMap(enginesOf), id))
   const chosen = [engine, f.params, f.size, f.maker, f.removed].filter(Boolean).length
   const select = (name: string, value: string, options: [string, string][], change: (v: string) => void) => (
     <label class="sm">{name}<select class="in" value={value} onChange={(e) => change(e.currentTarget.value)}>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>

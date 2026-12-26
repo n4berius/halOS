@@ -951,10 +951,32 @@ class Test:
         check(made["johnlockejrr"] and not made["Quat3rnion"], f"weights of a Loom program are not a model by themselves: {made}")
         hits = a.api("GET", "/models/search?source=huggingface&q=nemochonk")["results"]
         check({h["repo"].count("abliterated"): h["refusals_removed"] for h in hits} == {0: False, 1: True}, f"labels: {hits}")
-        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["makes"]}
+        loom = lambda: {m["refusals_removed"]: m for m in a.api("GET", "/models")["recommended"] if m["format"] == "loom" and m["engine"] == "halogen" and not m["repo"].startswith("loom-fun/") and not m["makes"]}
         name = "NemoChonk Nano"
         m = wait("the Loom catalog", lambda: loom().get(True), 20)
         check("Refusals removed" in m["tags"] and m["name"] == name == loom()[False]["name"] and "Refusals removed" not in loom()[False]["tags"], f"loom: {loom()}")
+        step("A Loom model is listed once, for both engines that run it")
+        listed = a.api("GET", "/models")["recommended"]
+        ids = [x["id"] for x in listed]
+        check(len(ids) == len(set(ids)), f"listed twice: {ids}")
+        port = next(x for x in listed if x["id"] == "loom-qwen3-0.6b")
+        check(port["engine"] == "halogen" and port["engines"] == ["halogen", "loom"], f"port: {port}")
+        check(loom()[False]["engines"] == ["halogen", "loom"], f"from the catalog: {loom()[False]}")
+        step("One download of it runs on either engine, and is deleted for both")
+        port = loom()[False]["id"]
+        self.finish(a.api("POST", "/models/download", {"catalog": port})["job"])
+        state = lambda id_: next(e for e in a.api("GET", "/overview")["engines"] if e["id"] == id_)["state"]
+        mine = lambda: [x for x in a.api("GET", "/models")["installed"] if x["id"] == port]
+        for engine in ("halogen", "loom"):
+            a.api("POST", f"/engines/{engine}/use", {"model": port})
+            wait(f"{engine} to run it", lambda: state(engine) == "running", 90)
+            here = mine()
+            check(len(here) == 1 and here[0]["in_use"] and here[0]["engines"][0] == engine, f"on {engine}: {here}")
+        a.api("DELETE", "/models/" + port, expect=409)
+        a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
+        self.running()
+        a.api("DELETE", "/models/" + port)
+        check(not mine(), f"still here: {mine()}")
         step("A model without refusals waits until somebody accepts the warning")
         accept = lambda repo: a.api("POST", "/models/accept", {"repo": repo})
         e = a.api("POST", "/models/download", {"catalog": m["id"]}, expect=428)["error"]

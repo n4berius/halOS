@@ -8,7 +8,7 @@ import { bytes, gib, num, plain } from '../format'
 import { ModelPrice } from '../money'
 import { go, refresh, theEngine, useGet, useStore } from '../store'
 import { Btn, Chip, Fit, MemoryMap, RemovedBanner, RemovedMark } from '../ui'
-import { FilterBar, GroupBy, NOTHING, Params, Size, matches, narrowed, short, type Facts, type Filter, type Group } from './filters'
+import { FilterBar, GroupBy, NOTHING, Params, Size, matches, narrowed, short, type Facts, type Filter, type Group, enginesOf, under } from './filters'
 import { Links, WantToken } from './huggingface'
 import { Repo, modelJobs, sameRepo, twins, wanted, Tags } from './models'
 import { Terms, audioUse } from './sounds'
@@ -29,7 +29,7 @@ const UNFINISHED: Partial<Record<Job['state'], string>> = { running: 'Downloadin
 const asRepo = (q: string) => q.trim().replace(/^https?:\/\/(www\.)?huggingface\.co\//, '').split(/[?#]/)[0].match(/^([\w.-]+\/[\w.-]+)(\/(tree|blob|resolve)\/.*)?\/?$/)?.[1] ?? null
 
 const catalog = (m: CatalogModel, rank: number): Item => ({
-  from: 'catalog', m, key: m.engine + '/' + m.id, rank, downloads: 0, name: m.name, repo: m.repo, family: m.family, maker: m.repo.split('/')[0], engine: m.engine,
+  from: 'catalog', m, key: m.engine + '/' + m.id, rank, downloads: 0, name: m.name, repo: m.repo, family: m.family, maker: m.repo.split('/')[0], engine: m.engine, engines: m.engines,
   kinds: m.makes ? [m.makes] : ['Chat', ...(m.tags.includes('Reads images') ? ['Reads images'] : []), ...((m.context ?? 0) >= 1_000_000 ? ['Long context'] : [])],
   params: m.params, active: m.active, bytes: m.download || null, fit: m.estimate.verdict, removed: m.refusals_removed,
 })
@@ -121,8 +121,8 @@ export function Get({ data, engine }: { data: Models; engine: string }) {
       {!search && (makers.error || popular.error) && <p class="mut"><Links text={makers.error || popular.error || ''} /></p>}
       <div class="stack" data-tour="models">
         {group === 'engine' ? [...engines, ['', 'No engine for these'] as [string, string]].map(([id, name]) => {
-          const mine = offered.filter((x) => x.engine === id)
-          const kept = have.filter((x) => x.engine === id)
+          const mine = offered.filter((x) => under(x, engine) === id)
+          const kept = have.filter((x) => under(x, engine) === id)
           return (mine.length > 0 || kept.length > 0) && <Section key={id} name={name} about={about(id)} items={mine} kept={kept} first={some ? MANY : FIRST} rows={rows} />
         }) : <ByModel items={offered} rows={rows} />}
       </div>
@@ -184,7 +184,7 @@ function ByModel({ items, rows }: { items: Item[]; rows: Rows }) {
           <div class="mrow">
             <div class="mwhat">
               <button type="button" class={'fold' + (is ? ' open' : '')} aria-expanded={is} aria-label={'Versions of ' + name} onClick={() => setOpen(is ? open.filter((n) => n !== name) : [...open, name])}><Arrow /></button>
-              <div><div class="mname"><h3>{name}</h3>{[...new Set(l.map((x) => x.engine))].map((id) => <Chip key={id}>{rows.names.find((n) => n[0] === id)?.[1] ?? 'No engine'}</Chip>)}</div></div>
+              <div><div class="mname"><h3>{name}</h3>{[...new Set(l.flatMap(enginesOf))].map((id) => <Chip key={id}>{rows.names.find((n) => n[0] === id)?.[1] ?? 'No engine'}</Chip>)}</div></div>
             </div>
             <div><span class="mkey">Parameters</span><Params m={l.find((x) => x.params) ?? best} /></div>
             <div><span class="mkey">Download</span>{!sizes.length ? '–' : low === high ? gib(low / 1e9) : num(low / 1e9, 0) + ' to ' + gib(high / 1e9)}</div>
@@ -204,8 +204,11 @@ const Chance = ({ fit }: { fit: Facts['fit'] }) => fit === null ? <span class="m
 function Row({ x, inFamily, all }: RowProps) {
   const { overview } = useStore()
   const [open, setOpen] = useState(false)
-  const engine = all.names.find((n) => n[0] === x.engine)?.[1]
-  const also = [...new Set(all.list.filter((y) => x.family && y.family === x.family && y.engine && y.engine !== x.engine).map((y) => all.names.find((n) => n[0] === y.engine)?.[1]))]
+  const called = (id: string) => all.names.find((n) => n[0] === id)?.[1]
+  const engine = x.engine ? enginesOf(x).map(called).join(' or ') : ''
+  // Where else it, or another version of it, runs.
+  const elsewhere = [...enginesOf(x), ...all.list.filter((y) => x.family && y.family === x.family).flatMap(enginesOf)]
+  const also = [...new Set(elsewhere.filter((id) => id && id !== x.engine).map(called))]
   const catalogued = x.from === 'catalog' ? x.m : null
   const here = catalogued && (all.here.find((i) => i.id === catalogued.id) ?? all.here.find((i) => i.repo === catalogued.repo && i.kind === 'main'))
   const hit = x.from === 'hit' ? x.h : null
@@ -228,7 +231,7 @@ function Row({ x, inFamily, all }: RowProps) {
           <div>
             <div class="mname">{catalogued?.refusals_removed && here?.accepted && <RemovedMark accepted={here.accepted} />}<h3>{x.name}</h3>{chips}</div>
             <div class="mut sm">
-              {inFamily && <>Runs on <b>{engine ?? 'no engine here'}</b>. </>}
+              {inFamily && <>Runs on <b>{engine || 'no engine here'}</b>. </>}
               {x.maker && <>By {x.maker}. </>}
               {hit && <>{plain(hit.downloads, 'download')}. </>}
               {!inFamily && also.length > 0 && <>Also on {also.join(', ')}. </>}

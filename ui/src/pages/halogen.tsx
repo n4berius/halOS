@@ -131,7 +131,7 @@ function isLoom(m: { id: string } | null, models: Models | null): boolean {
 }
 
 function ModelRow({ detail, installed }: { detail: EngineDetail; installed: InstalledModel[] }) {
-  const mine = installed.filter((m) => m.kind === 'main' && m.engine === detail.id)
+  const mine = installed.filter((m) => m.kind === 'main' && (m.engines ?? [m.engine]).includes(detail.id))
   const select = useRef<HTMLSelectElement>(null)
   if (!detail.model) return null
   return (
@@ -143,7 +143,7 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
         <select ref={select} class="in" aria-label="Main model" value={detail.model.id} onChange={(e) => {
           const m = mine.find((x) => x.id === e.currentTarget.value)
           e.currentTarget.value = detail.model!.id
-          if (m) use(m, detail)
+          if (m) use({ ...m, engine: detail.id }, detail)
         }}>
           {!mine.some((m) => m.id === detail.model!.id) && <option value={detail.model.id}>{detail.model.name}</option>}
           {mine.map((m) => <option key={m.id} value={m.id}>{m.name}{twins(m, mine) && ' · ' + m.repo.split('/').pop()}</option>)}
@@ -333,7 +333,7 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
     <>
       <p class="mut lead">Loom runs models that come as ready-made packages, inside the same engine and with the same address. A package takes the place of the main model while it is in use.</p>
       <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models on this machine</h2>
-        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<span>{m.name}</span></b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
+        {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<span>{m.name}</span></b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use({ ...m, engine: detail.id }, detail)}>Use this model</Btn>}</div>)}</div>
           : <p class="mut">None yet.</p>}
       </section>
       {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/get/halogen')}>See this model</Btn></div>)}</div></section>}

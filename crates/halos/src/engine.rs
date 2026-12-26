@@ -323,6 +323,9 @@ pub struct Model {
     #[serde(default)]
     pub tags: Vec<String>,
     pub files: Vec<ModelFile>,
+    /// Another engine's model, which this one can run from the same folder. See `share_loom`.
+    #[serde(skip)]
+    pub borrowed: bool,
 }
 
 /// The tag of a model that takes pictures.
@@ -377,6 +380,48 @@ pub fn refusals_removed(text: &str) -> bool {
     ]
     .iter()
     .any(|w| text.contains(w))
+}
+
+/// Gives every engine that runs Loom packages the text models the others have in that form. The
+/// files are the same, in the same folder; only the variables that name them differ. What makes
+/// music or sounds stays where it is.
+pub fn share_loom(engines: &mut [Engine]) {
+    let text = |m: &&Model| !m.borrowed && m.format == Format::Loom && m.makes().is_none();
+    let shared: Vec<Vec<Model>> = engines
+        .iter()
+        .map(|to| {
+            let Some((folder, preset)) = to.loom_variables() else {
+                return Vec::new();
+            };
+            let mut taken = Vec::new();
+            for from in engines.iter().filter(|e| e.id != to.id) {
+                let theirs = from.loom_variables().and_then(|v| v.1);
+                for m in from.models.iter().filter(text) {
+                    if to.any_model(&m.id).is_ok() || taken.iter().any(|t: &Model| t.id == m.id) {
+                        continue;
+                    }
+                    let chosen = theirs.as_ref().and_then(|p| m.env.get(p));
+                    let mut env = BTreeMap::from([(folder.clone(), "{dir}".to_owned())]);
+                    if let Some(p) = &preset {
+                        let chosen = chosen.map_or("chat", String::as_str);
+                        env.insert(p.clone(), chosen.to_owned());
+                    }
+                    taken.push(Model {
+                        env,
+                        // Both are about the engine it came from.
+                        memory_defaults: Vec::new(),
+                        speed: String::new(),
+                        borrowed: true,
+                        ..m.clone()
+                    });
+                }
+            }
+            taken
+        })
+        .collect();
+    for (e, models) in engines.iter_mut().zip(shared) {
+        e.models.extend(models);
+    }
 }
 
 impl Model {
@@ -750,6 +795,27 @@ impl Engine {
         }
     }
 
+    pub fn runs_loom(&self) -> bool {
+        self.loom_variables().is_some()
+    }
+
+    /// The variables that name a Loom package's folder and its preset, for an engine that runs them.
+    fn loom_variables(&self) -> Option<(String, Option<String>)> {
+        let is_preset = |v: &str| v.ends_with("LOOM_PRESET");
+        let own = self.models.iter().filter(|m| !m.borrowed);
+        // An engine that only runs packages names both in its own models.
+        for m in own.clone().filter(|m| m.format == Format::Loom) {
+            if let Some((folder, _)) = m.env.iter().find(|(_, v)| *v == "{dir}") {
+                let preset = m.env.keys().find(|k| is_preset(k));
+                return Some((folder.clone(), preset.cloned()));
+            }
+        }
+        // One with a format of its own takes a package where it takes a checkpoint.
+        let preset = self.settings.iter().find(|s| is_preset(&s.env))?;
+        let folder = own.clone().find_map(|m| self.checkpoint(m))?.0;
+        Some((folder, Some(preset.env.clone())))
+    }
+
     pub fn model(&self, id: &str) -> Result<&Model> {
         self.models
             .iter()
@@ -933,6 +999,41 @@ pub mod tests {
         let text = include_str!("../../../engines/halogen.json");
         assert!(text.contains(from), "{from} is not in the engine file");
         Engine::parse(&text.replacen(from, to, 1))
+    }
+
+    #[test]
+    fn a_loom_package_runs_on_both_engines_from_one_folder() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
+        let mut all = load_all(&[PathBuf::from(dir)]);
+        share_loom(&mut all);
+        let by = |id: &str| all.iter().find(|e| e.id == id).unwrap();
+        let (halogen, loom) = (by("halogen"), by("loom"));
+        let port = halogen.model("loom-qwen3-0.6b").unwrap();
+        assert!(port.borrowed && !loom.model("loom-qwen3-0.6b").unwrap().borrowed);
+        let env = |name: &str| port.env.get(name).map(String::as_str);
+        assert_eq!(env("HALOGEN_CHECKPOINT"), Some("{dir}"));
+        assert_eq!(env("HALOGEN_LOOM_PRESET"), Some("chat"));
+        assert_eq!(port.env.len(), 2);
+        // Halogen's own format stays where it is, and so does every engine that runs no packages.
+        assert!(loom.models.iter().all(|m| m.format == Format::Loom));
+        assert!(!by("llama").models.iter().any(|m| m.borrowed));
+
+        // A package the user added to Halogen is Loom's too.
+        let mut theirs = port.clone();
+        theirs.id = "loom-mine".into();
+        theirs.borrowed = false;
+        let mut all = load_all(&[PathBuf::from(dir)]);
+        let i = all.iter().position(|e| e.id == "halogen").unwrap();
+        let e = all.remove(i).with_models(vec![theirs]);
+        all.push(e);
+        share_loom(&mut all);
+        let loom = all.iter().find(|e| e.id == "loom").unwrap();
+        let mine = loom.model("loom-mine").unwrap();
+        assert!(mine.borrowed);
+        assert_eq!(
+            mine.env.get("LOOM_MODEL").map(String::as_str),
+            Some("{dir}")
+        );
     }
 
     #[test]

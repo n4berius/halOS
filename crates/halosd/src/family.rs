@@ -24,7 +24,7 @@ impl Families {
             let own = e
                 .models
                 .iter()
-                .filter(|m| added.iter().all(|a| a.id != m.id));
+                .filter(|m| !m.borrowed && added.iter().all(|a| a.id != m.id));
             names.extend(own.map(|m| m.name.clone()));
         }
         Families::of(names.iter().map(String::as_str))

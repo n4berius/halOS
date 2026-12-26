@@ -257,6 +257,7 @@ fn speech(
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     let model = Model {
+        borrowed: false,
         id: slug,
         name: name.to_owned(),
         about: r.about.into(),
@@ -345,6 +346,7 @@ fn model(
         })
         .collect::<Result<_>>()?;
     Ok(Model {
+        borrowed: false,
         id: slug,
         name,
         about: format!(

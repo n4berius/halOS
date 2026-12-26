@@ -3,7 +3,7 @@ import { api, del, post, type AudioModels, type InstalledModel, type Job, type M
 import { use } from '../engine'
 import { bytes, num, plain, web } from '../format'
 import { ModelPrice } from '../money'
-import { FilterBar, GroupBy, NOTHING, Params, matches, narrowed, short, type Facts, type Filter, type Group } from './filters'
+import { FilterBar, GroupBy, NOTHING, Params, matches, narrowed, short, type Facts, type Filter, type Group, under } from './filters'
 import { ModelAdapters, onFor, useAdapters } from './adapters'
 import { Get } from './find'
 import { ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
@@ -84,7 +84,7 @@ const maker = (m: InstalledModel) => m.source === 'local' ? 'Copied from a share
 /** Only what halOS knows: nothing is guessed from a name. */
 const can = (m: InstalledModel) => m.kind === 'npu' ? ['NPU helper'] : m.makes ? [m.makes] : !m.engine ? [] : ['Chat', ...(m.tags.includes('Reads images') ? ['Reads images'] : []), ...(m.context && m.context >= 1_000_000 ? ['Long context'] : [])]
 const facts = (m: InstalledModel): Facts => ({
-  name: m.name, family: m.family, maker: maker(m), engine: m.engine ?? '', kinds: can(m), params: m.params, active: m.active,
+  name: m.name, family: m.family, maker: maker(m), engine: m.engine ?? '', engines: m.engines, kinds: can(m), params: m.params, active: m.active,
   bytes: m.size, fit: null, removed: m.refusals_removed,
 })
 
@@ -112,7 +112,8 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
     reload()
     say(found ? plain(found, 'model') + ' with a newer version' : 'Every model is up to date')
   }
-  const engineName = (m: InstalledModel) => { const e = overview?.engines.find((e) => e.id === m.engine); return e && short(e.name) }
+  const engineName = (id: string) => { const e = overview?.engines.find((e) => e.id === id); return e && short(e.name) }
+  const enginesFor = (m: InstalledModel) => m.engines?.length ? m.engines : m.engine ? [m.engine] : []
   const experimental = (m: InstalledModel) => !!overview?.engines.find((e) => e.id === m.engine)?.experimental
   const beside: Beside[] = [
     ...(pictures.data?.models.filter((m) => m.state === 'installed').map((m): Beside => ({ kind: 'images', id: m.id, name: m.name, engine: 'images', makes: 'Pictures', download: m.download })) ?? []),
@@ -143,10 +144,10 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <div class="mr-what">
             <span class="named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<b>{m.name}</b></span>
             <span class="tagline">
-              {m.kind === 'main' && m.engine && <Chip kind="in2">{engineName(m)}</Chip>}
+              {m.kind === 'main' && enginesFor(m).map((id) => <Chip key={id} kind="in2">{engineName(id)}</Chip>)}
               {experimental(m) && <Chip kind="wa">Experimental</Chip>}
               {can_.filter((t) => t !== 'Chat').map((t) => <Chip key={t}>{t}</Chip>)}
-              {m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}
+              {m.format === 'loom' && !m.makes && enginesFor(m).length < 2 && <Chip>Loom</Chip>}
               {m.update && !m.updating && <Chip kind="wa">Newer version</Chip>}
               {onFor(adapters.data, m.id) > 0 && <Chip>{plain(onFor(adapters.data, m.id), 'adapter')} on</Chip>}
             </span>
@@ -172,6 +173,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
             <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
           {adapters.data && <ModelAdapters model={m} all={adapters.data} reload={adapters.reload} />}
           <div class="r">
+            {m.kind === 'main' && !m.makes && enginesFor(m).slice(1).map((id) => <Btn key={id} label={'Use ' + m.name + ' on ' + engineName(id)} busy="Starting" run={() => use({ ...m, engine: id }, now)}>Use on {engineName(id)}</Btn>)}
             {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
             {!m.in_use && <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.size)}. You can ${m.source === 'local' ? 'copy' : 'download'} it again later.`, ok: 'Delete', danger: true, run: async () => { await del(path(m)); say(m.name + ' deleted'); reload() } })}>Delete</button>}
             {m.in_use && <span class="mut sm">It can’t be deleted while it is in use.</span>}
@@ -226,7 +228,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <GroupBy now={group} set={setGroup} />
         </div>
       </>}
-      {group === 'engine' || !many ? order.map(([id, name]) => section(name, runs.filter((m) => m.engine === id), besideShown.filter((m) => m.engine === id), id === 'images' || id === 'audio' ? 'These run beside your chat model.' : undefined))
+      {group === 'engine' || !many ? order.map(([id, name]) => section(name, runs.filter((m) => under(facts(m), only) === id), besideShown.filter((m) => m.engine === id), id === 'images' || id === 'audio' ? 'These run beside your chat model.' : undefined))
         : <>{section('Chat models', runs.filter((m) => !m.makes))}{section('Pictures, sound and speech', runs.filter((m) => m.makes), besideShown, 'These run beside your chat model, or take its place.')}</>}
       {npu.length > 0 && <section class="pn c tight">
         <div class="r"><h2>NPU helpers</h2><span class="mut sm grow">{running} in use, {npu.length} installed, {bytes(total(npu))}</span>

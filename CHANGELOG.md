@@ -18,6 +18,7 @@
 - Speech, under Chat: have text read aloud, or a recording written down, beside your chat model. It uses audio.cpp with Supertonic 3, Parakeet TDT or Qwen3-ASR, and apps can ask through OpenAI's audio addresses (/v1/audio/speech and /v1/audio/transcriptions). Not yet tried on real hardware.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- A Loom model runs on Halogen or on Loom from the same download, and is listed once. Halogen is offered first. Loom stays experimental, and most of these models are not yet tried on both.
 - Adapters (LoRA) for Halogen and llama.cpp models. Open a model under My models to add one from Hugging Face, a shared folder or a USB drive, switch it on, and ask for it from an app as model:adapter. Halogen takes them for Qwen3.8-27B only, and not yet tried on real hardware.
 - Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 - Download models from Pirate Face or OpenFace as well as Hugging Face, chosen at the bottom of Get models. They hand out torrents. halOS takes only open-licence models that are still public, keeps a file only if it is exactly the expected one, and stops sharing once it is here. Not yet tried with other torrent users.

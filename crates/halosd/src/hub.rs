@@ -587,6 +587,7 @@ impl Hub {
             tags.push(REFUSALS_REMOVED.into());
         }
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name: format!("{short} · {}", quant(&v.name, short)),
             about: format!("From {} on Hugging Face.", t.repo),
@@ -744,6 +745,7 @@ impl Hub {
         };
         let removed = t.refusals_removed || refusals_removed(&v.name);
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name,
             about: format!("From {} on Hugging Face.", t.repo),

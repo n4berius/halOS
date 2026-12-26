@@ -17,13 +17,16 @@ fn service() -> String {
 }
 
 pub fn find(id: &str) -> Result<Engine> {
-    engine::load_all(&system::engine_dirs())
+    let mut all: Vec<Engine> = engine::load_all(&system::engine_dirs())
         .into_iter()
-        .find(|e| e.id == id)
         .map(|e| {
-            let added = added_models(Path::new(system::SECURE), id);
+            let added = added_models(Path::new(system::SECURE), &e.id);
             e.with_models(added)
         })
+        .collect();
+    engine::share_loom(&mut all);
+    all.into_iter()
+        .find(|e| e.id == id)
         .with_context(|| format!("there is no engine {id}. See: halos engine list"))
 }
 
