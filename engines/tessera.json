@@ -1,7 +1,7 @@
 {
   "id": "tessera",
   "name": "Tessera",
-  "about": "A young, fast-moving engine from Kindling AI. Not yet tried on a Strix Halo machine with halOS, so it may fail to start or answer wrongly.",
+  "about": "A young, fast-moving engine from Kindling AI. Still new on this hardware, so it may fail to start or answer wrongly. Its first start takes five minutes or more.",
   "version": "0.8.23.1",
   "experimental": true,
   "image": "ghcr.io/kindlingai/tessera@sha256:afaf2e783321a42d67072f095344732260e2d8af1a2c8aa471ab9007800a0ec4",

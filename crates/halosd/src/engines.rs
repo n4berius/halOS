@@ -687,7 +687,7 @@ fn starting(app: &App, e: &Engine) -> String {
     let took = load_seconds(app, &e.id);
     if took.is_none() && unit::keeps_built_code(e) {
         return "Loading the model. The first start also builds code for your GPU, which can take \
-                many minutes. Later starts reuse it."
+                five minutes or more. Later starts reuse it."
             .into();
     }
     loading(took)
