@@ -18,6 +18,7 @@ mod drives;
 mod engines;
 mod estimate;
 mod factors;
+mod facts;
 mod family;
 mod gateway;
 mod gguf;
@@ -237,6 +238,7 @@ fn routes(app: Shared) -> Router {
         .route("/models/terms", get(models::terms))
         .route("/models/search", get(models::search))
         .route("/models/makers", get(models::makers))
+        .route("/models/popular", get(models::popular))
         .route("/models/repo", get(models::repo))
         .route("/models/download", post(models::download))
         .route("/models/check", post(newer::check))
