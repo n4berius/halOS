@@ -2,6 +2,10 @@
 
 ## 0.1.7
 
+- Attach a PDF to a chat and ask about it. halOS takes its text out in your browser, so any model can read it. Scanned pages are sent as pictures to a model that reads pictures.
+- Attach a video to a chat. A model that reads pictures gets up to 24 still pictures from it, without the sound.
+- Text files can be attached too. The Picture button in Chat is now Attach.
+- When the running model can't read what you attach, Chat says so and names installed models that can.
 - Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
 - Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
 - Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.

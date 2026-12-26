@@ -239,6 +239,15 @@ async function main() {
     await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await page.locator('.use summary').click()
     await atEveryWidth('a chat with an answer', (where) => look(page, where))
+    // Files that wait to be sent, with long names, and then sent.
+    const name = 'Quarterly_report_of_the_whole_group_final_version_2_reviewed_and_signed.txt'
+    await page.getByLabel('Files to attach').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Two lemons') })
+    await page.getByRole('button', { name: 'Remove ' + name }).waitFor()
+    await atEveryWidth('a chat with a file that waits', (where) => look(page, where))
+    await page.getByLabel('Your message').fill('What is on the list?')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.locator('.msg.bot').nth(1).getByText(/tokens per second/).waitFor({ timeout: 60000 })
+    await atEveryWidth('a chat with a file that was sent', (where) => look(page, where))
     // Speech and words, which stay on their page only until it is left.
     await api('POST', '/models/accept', { repo: 'terms:Supertone/supertonic-3' })
     for (const id of ['supertonic-3', 'parakeet-tdt-0.6b-v3', 'qwen3-asr-1.7b']) await api('POST', '/audio/' + id + '/download')
