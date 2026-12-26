@@ -50,6 +50,7 @@ pub struct Live {
 pub struct Op {
     engine: String,
     cancelled: AtomicBool,
+    done: AtomicBool,
     /// The container from before is gone, so what the watcher sees is this start's.
     own: AtomicBool,
     /// "installing" or "starting"
@@ -288,6 +289,9 @@ pub fn watch(app: &App) {
         return;
     }
     crate::newer::seen(app, &e, was, live.seen.clone());
+    if live.seen == Seen::Running && !same {
+        crate::switch::learn(app, &e, &live.model_name);
+    }
     if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
         // Started without this service, such as for an update at a set time.
         idle::over(app, false);
@@ -357,8 +361,25 @@ fn take_turn<'a>(app: &'a App, op: Option<&Op>) -> Option<std::sync::MutexGuard<
     }
 }
 
+impl Op {
+    /// The start has ended, well or not.
+    pub fn over(&self) -> bool {
+        self.done.load(Ordering::SeqCst)
+    }
+
+    /// Somebody stopped the engine or started it anew before this start was over.
+    pub fn was_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
 /// Starts the engine, or starts it again with its newest settings. Returns at once.
 pub fn launch(app: &Shared, id: &str) -> Answer<()> {
+    begin(app, id).map(|_| ())
+}
+
+/// The same, with the start to follow.
+pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
     let e = app.engine(id).map_err(bad)?;
     let conf = app.config()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
@@ -368,6 +389,7 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
     let op = Arc::new(Op {
         engine: id.into(),
         cancelled: AtomicBool::new(false),
+        done: AtomicBool::new(false),
         own: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
         began: Mutex::new(None),
@@ -377,6 +399,7 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
     idle::over(app, true);
     let app = app.clone();
     let id = id.to_owned();
+    let followed = op.clone();
     std::thread::spawn(move || {
         if let Some(o) = old {
             o.cancelled.store(true, Ordering::Relaxed);
@@ -412,8 +435,9 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
             *current = None;
             idle::awake(&app);
         }
+        op.done.store(true, Ordering::SeqCst);
     });
-    Ok(())
+    Ok(followed)
 }
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
@@ -1183,6 +1207,25 @@ pub async fn set_config(
     .await
 }
 
+/// The recommended settings for a model on this machine.
+pub fn fresh_choice(app: &App, e: &Engine, m: &Model, npu_models: Vec<String>) -> Choice {
+    let mut c = Choice {
+        model: Some(m.id.clone()),
+        npu_models,
+        ..Default::default()
+    };
+    let est = estimate_here(app, e, Some(m), &c);
+    if m.format == Format::Native
+        && let Some(fix) = est["fix"].as_object()
+    {
+        c.settings = fix
+            .iter()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+            .collect();
+    }
+    c
+}
+
 #[derive(Deserialize)]
 pub struct Use {
     model: String,
@@ -1198,22 +1241,9 @@ pub async fn use_model(
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
         must_be_able(&app, &e, m)?;
-        let mut c = Choice {
-            model: Some(m.id.clone()),
-            npu_models: saved(&app, &id)?.npu_models,
-            ..Default::default()
-        };
+        let c = fresh_choice(&app, &e, m, saved(&app, &id)?.npu_models);
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        let est = estimate_here(&app, &e, Some(m), &c);
-        if m.format == Format::Native
-            && let Some(fix) = est["fix"].as_object()
-        {
-            c.settings = fix
-                .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                .collect();
-        }
         app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
         launch(&app, &id)?;
         Ok(Json(json!({})))

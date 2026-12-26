@@ -6,6 +6,7 @@ import { Egg } from '../egg'
 import { web } from '../format'
 import { say, useGet, useStore } from '../store'
 import { Btn, Chip, EngineChip, Wait } from '../ui'
+import { SwitchModels } from './switching'
 import { Install, Versions, day } from './updates'
 
 const SOUND: Record<SoundEngine['state'], [string, '' | 'ok' | 'in2']> = {
@@ -63,6 +64,7 @@ export function Engines() {
           <Progress e={e} />
         </section>
       ))}
+      <SwitchModels />
       <div class="sh"><h2>Music and sound effects</h2><p class="mut">Runs beside your chat model and never takes its place.</p></div>
       <section class="pn c">
         <div class="r">

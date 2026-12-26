@@ -19,7 +19,7 @@ use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, costs, engines, idle, images, line, pool, report};
+use crate::{audio, costs, engines, idle, images, line, pool, report, switch};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -313,6 +313,7 @@ struct Held {
     _turn: Option<Turn>,
     _inside: Option<idle::Inside>,
     _going: Option<route::Going>,
+    _using: Option<switch::Using>,
 }
 
 /// How much a request says it sends.
@@ -340,6 +341,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             _turn: None,
             _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
             _going: None,
+            _using: None,
         };
         return here(app, None, req, held).await;
     }
@@ -422,6 +424,10 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     };
     if route::elsewhere(&app) {
         if req.method() == Method::GET && req.uri().path() == "/v1/models" {
+            let path = "/v1/models".to_owned();
+            if let Some(r) = switchable(app.clone(), who.clone(), path).await? {
+                return Ok(r);
+            }
             return Ok(Json(all_models(app).await?).into_response());
         }
         let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
@@ -448,12 +454,91 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             }
         }
     }
-    let held = Held {
+    let mut held = Held {
         _turn: Some(turn),
-        _inside: Some(idle::enter(&app, req.method(), req.uri().path())),
+        _inside: None,
         _going: None,
+        _using: None,
     };
+    if switch::settings(&app).on {
+        let path = req.uri().path();
+        if req.method() == Method::GET
+            && (path == "/v1/models" || path.starts_with("/v1/models/"))
+            && let Some(r) = switchable(app.clone(), who.clone(), path.to_owned()).await?
+        {
+            return Ok(r);
+        }
+        let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
+        if req.method() == Method::POST && switch::writes(path) && is_json(req.headers()) && small {
+            let (mut parts, body) = req.into_parts();
+            let (body, room) = match idle::whole(&app, body, length(&parts.headers)).await {
+                Ok(read) => read,
+                Err(refused) => return Ok(refused),
+            };
+            let way = {
+                let (app, who, body) = (app.clone(), who.clone(), body.clone());
+                blocking(move || {
+                    let rank = crate::usage::rank(&app, &who);
+                    switch::way(&app, &who, rank, &body)
+                })
+                .await?
+            };
+            match way {
+                switch::Way::Refused(r) => return Ok(r),
+                switch::Way::Go(using, asked) => {
+                    held._using = using;
+                    tell(&mut parts.extensions, asked);
+                    req = Request::from_parts(parts, Body::from(body));
+                }
+                switch::Way::Wait(ticket, asked) => {
+                    tell(&mut parts.extensions, asked);
+                    let anthropic = parts.uri.path() == "/v1/messages";
+                    let streamed = idle::wants_stream(&body);
+                    let req = Request::from_parts(parts, Body::from(body));
+                    let then = async move {
+                        held._using = Some(switch::wait(app.clone(), ticket).await?);
+                        held._inside = Some(idle::enter(&app, req.method(), req.uri().path()));
+                        let answer = here(app, Some(who), req, held).await;
+                        drop(room);
+                        answer
+                    };
+                    if streamed {
+                        return Ok(idle::stream(anthropic, "loading the model", then));
+                    }
+                    // In the form apps know, so that they show the reason.
+                    return Ok(then.await.unwrap_or_else(|f| switch::said(f.0, f.1)));
+                }
+            }
+        }
+    }
+    held._inside = Some(idle::enter(&app, req.method(), req.uri().path()));
     here(app, Some(who), req, held).await
+}
+
+fn tell(to: &mut axum::http::Extensions, asked: Option<switch::Asked>) {
+    if let Some(a) = asked {
+        to.insert(a);
+    }
+}
+
+/// The list of models, or one of them, with the ones a request can load. None: as always.
+async fn switchable(app: Shared, who: Caller, path: String) -> Answer<Option<Response>> {
+    blocking(move || {
+        let Some(mut list) = switch::list(&app, &who)? else {
+            return Ok(None);
+        };
+        if route::elsewhere(&app) {
+            list = route::with_workers(&app, list);
+        }
+        let Some(id) = path.strip_prefix("/v1/models/") else {
+            return Ok(Some(Json(list).into_response()));
+        };
+        let one = list["data"]
+            .as_array()
+            .and_then(|d| d.iter().find(|m| m["id"] == id));
+        Ok(one.map(|m| Json(m.clone()).into_response()))
+    })
+    .await
 }
 
 /// What apps call the model on this machine, running or asleep.
@@ -516,7 +601,12 @@ async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Ans
         }
     };
     if streamed {
-        return Ok(idle::stream(app, anthropic, then));
+        let app = app.clone();
+        let then = async move {
+            idle::wake(&app).await?;
+            then.await
+        };
+        return Ok(idle::stream(anthropic, "waking the model", then));
     }
     idle::wake(&app).await?;
     then.await
@@ -543,9 +633,22 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
             "No engine is running. Start one in halOS first.",
         );
     };
-    let (parts, body) = req.into_parts();
+    let (parts, mut body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
+    // The app may call the model by another name than the engine does.
+    let mut length = None;
+    if let Some(asked) = parts.extensions.get::<switch::Asked>()
+        && let Some(name) = switch::engines_name(&app, asked)
+    {
+        let Ok(read) = axum::body::to_bytes(body, route::LARGEST).await else {
+            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
+        };
+        let new = switch::renamed(&read, &name);
+        // It isn't as long as the app said.
+        length = new.as_ref().map(Vec::len);
+        body = new.map_or_else(|| Body::from(read), Body::from);
+    }
     let model = answering(&app, to.path());
     let counts = parts.method == Method::POST;
     let near = near(&app, who.as_ref(), &parts.method);
@@ -572,6 +675,9 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         _ => None,
     };
     let mut headers = passed_on(&parts.headers);
+    if let Some(length) = length {
+        headers.insert(header::CONTENT_LENGTH, length.into());
+    }
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
@@ -621,6 +727,7 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         _turn: Some(turn),
         _inside: None,
         _going: Some(far.going),
+        _using: None,
     };
     send(sent, request, body, (held, None)).await
 }
