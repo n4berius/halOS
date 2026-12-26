@@ -3,8 +3,13 @@
 ## 0.1.7
 
 - Tessera keeps the code it builds for your GPU, so it builds it on the first start only instead of on every start. The page says so while the first start runs. Update Tessera on the Engines page to get this.
+- Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
+- Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
+- Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
+- Choose a model on an engine's page opens the list for that engine.
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+- Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 
 ## 0.1.6
 
