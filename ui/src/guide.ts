@@ -31,7 +31,7 @@ export interface Step {
 /** From an empty machine to a first answer, then what matters next. */
 export const TOUR: Step[] = [
   { id: 'welcome', page: '/dashboard', target: 'status', title: 'Welcome to halOS', help: 'first-steps', text: 'This short tour takes you to a first answer in Chat, then shows what to set up next. It stays at the top while you use the pages, and you can skip it at any time.' },
-  { id: 'model', page: '/models/recommended', target: 'models', title: 'Pick a model', help: 'models', text: 'A model is what answers you. These suit this machine, best match first. Choose Download on one. It can take a while, and you can go on with the tour.' },
+  { id: 'model', page: '/models/get', target: 'models', title: 'Pick a model', help: 'models', text: 'A model is what answers you. These suit this machine, best match first. Choose Download on one. It can take a while, and you can go on with the tour.' },
   { id: 'start', page: '/dashboard', target: 'status', title: 'Start it', help: 'engine', text: 'When the download is finished, choose “Use this model” here. The first start can take several minutes.' },
   { id: 'chat', page: '/chat', target: 'chat', title: 'Ask it something', help: 'chat', text: 'Write a message and press Send. Your chats stay on this machine, and other users don’t see them.' },
   { id: 'recovery', page: '/system/backup', target: 'recovery', title: 'Save your recovery key', help: 'backups', text: 'It opens your settings if this machine can’t. Create it and keep it somewhere else. It is shown only once.' },

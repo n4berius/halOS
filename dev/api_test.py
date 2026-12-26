@@ -189,7 +189,7 @@ ROUTES = {
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /self-test, POST /self-test, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, POST /models/accept, GET /models/terms, GET /models/search,
-    GET /models/makers, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
+    GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
@@ -915,6 +915,16 @@ class Test:
         # Which version run.sh's model is depends on --model, so ask what is here.
         mine = [m["repo"] for m in a.api("GET", "/models")["installed"]]
         check(any(v["here"] for v in i["variants"]) == (i["repo"] in mine) and not all(v["here"] for v in i["variants"]), f"which version is here: {i['variants']}, {mine}")
+        step("A type of model that this llama.cpp can't load yet")
+        hit = a.api("GET", "/models/search?source=huggingface&q=dory2")["results"][0]
+        check("dory2" in (hit["cant_run"] or ""), f"the search should say so: {hit}")
+        v = repo("nvidia/Dory2-4B-GGUF")["variants"][0]
+        check("llama.cpp" in (v["cant_run"] or "") and "dory2" in v["cant_run"], f"before the download: {v}")
+        check(all(x["cant_run"] is None for x in repo("ggml-org/Qwen4-35B-A3B-GGUF")["variants"]), "nothing is claimed where the type isn't known")
+        self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "nvidia/Dory2-4B-GGUF"})["job"])
+        here = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == "nvidia/Dory2-4B-GGUF")
+        check("dory2" in (here["cant_run"] or ""), f"and once it is here: {here}")
+        a.api("DELETE", f"/models/{here['id']}")
         step("A gated repository, without and with a token")
         gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
         body = {"source": "huggingface", "repo": gated}

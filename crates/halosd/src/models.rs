@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -20,7 +21,7 @@ use crate::auth::{self, Admin};
 use crate::estimate::estimate_here;
 use crate::family::Families;
 pub use crate::hub::Tree;
-use crate::hub::{Hub, is_repo};
+use crate::hub::{Hub, TYPE_BYTES, is_repo};
 use crate::jobs::What;
 use crate::{Body, Shared};
 
@@ -28,6 +29,17 @@ type Json_ = Answer<Json<Value>>;
 
 pub fn hub(app: &Shared) -> Hub {
     Hub::new(&app.env.hugging_face, auth::token(app))
+}
+
+/// Why the engine can't load a model that is here. Looked at anew each time, so that it goes away
+/// once an engine version that knows the model is installed.
+fn cant_load(app: &App, e: &Engine, m: &Model) -> Option<String> {
+    e.gguf.as_ref().filter(|g| !g.architectures.is_empty())?;
+    let file = folder_in(&app.env.models, e, m).join(e.checkpoint(m)?.1);
+    let mut start = Vec::new();
+    let file = fs::File::open(file).ok()?;
+    file.take(TYPE_BYTES).read_to_end(&mut start).ok()?;
+    e.cant_run(&crate::gguf::architecture(&start)?)
 }
 
 pub fn installed(app: &App, e: &Engine, m: &Model) -> bool {
@@ -99,6 +111,7 @@ fn list(app: &Shared) -> Answer<Value> {
                     "previous": crate::newer::previous_size(app, &m.id),
                     "refusals_removed": m.refusals_removed(), "accepted": crate::accept::accepted(app, &m.repo)?,
                     "makes": m.makes(), "context": m.reach.map(|r| r.most), "fixed": crate::sends::stays(m),
+                    "cant_run": cant_load(app, &e, m),
                 }));
             }
             if npu || from_user {
@@ -122,6 +135,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
                 "refusals_removed": m.refusals_removed(), "makes": m.makes(), "terms": null,
                 "best": false, "estimate": estimate_here(app, &e, Some(m), &plain), "state": state,
+                "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             }));
         }
     }
@@ -151,6 +165,7 @@ fn list(app: &Shared) -> Answer<Value> {
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
             "refusals_removed": m.refusals_removed(), "makes": m.makes(),
             "terms": unaccepted(app, &m.repo)?,
+            "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             "estimate": estimate_here(app, &e, Some(m), &Choice::default()), "state": state,
         }));
     }
@@ -175,6 +190,7 @@ fn list(app: &Shared) -> Answer<Value> {
         m["best"] = json!(true);
     }
     crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
+    crate::facts::tag(recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
 }
 
@@ -239,7 +255,23 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
         let mut found = found.map_err(bad)?;
         crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
         Ok(Json(json!({ "results": found })))
+    })
+    .await
+}
+
+pub async fn popular(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let engines = app.engines();
+        let families = Families::new(&app, &engines);
+        let found = hub(&app).popular(&engines, &families, app.memory_gib());
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
+        Ok(Json(json!({ "models": found })))
     })
     .await
 }
@@ -258,6 +290,8 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
             crate::costs::tag(&app, &mut models);
+            crate::facts::tag(&mut models);
+            crate::facts::about(&engines, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))
@@ -280,11 +314,19 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
         for e in app.engines() {
             match hub.variants(&e, &t) {
                 Ok(v) if !v.is_empty() => {
+                    // The versions of one repository are nearly always of one type: each is looked
+                    // at only where the first can't run.
+                    let first = hub.cant_run(&e, &t, &v[0]);
                     let found: Vec<Value> = v
                         .iter()
-                        .map(|v| {
+                        .enumerate()
+                        .map(|(i, v)| {
                             let here = hub.known(&e, &t, v).filter(|m| installed(&app, &e, m));
-                            json!({ "name": v.name, "files": v.files(), "size": v.size, "here": here.is_some() })
+                            let cant_run = match (&first, i) {
+                                (Some(_), 1..) => hub.cant_run(&e, &t, v),
+                                _ => first.clone(),
+                            };
+                            json!({ "name": v.name, "files": v.files(), "size": v.size, "here": here.is_some(), "cant_run": cant_run })
                         })
                         .collect();
                     return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
