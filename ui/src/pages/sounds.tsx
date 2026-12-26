@@ -3,21 +3,22 @@
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel } from '../api'
 import { bytes } from '../format'
-import { ask, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
+import { deleteKept, keptOf, newRef } from '../kept'
+import { ask, explain, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Dialog, Form, Wait } from '../ui'
 import { download } from './models'
 
-interface Clip { id: number; title: string; url: string; file: string }
+interface Clip { id: number; title: string; url: string; file: string; kept?: string /* its id in Artifacts */ }
 // Kept outside the page, so that a sound goes on being made while you look at another one.
 const made = {
   owner: '', clips: [] as Clip[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
-  prompt: '', lyrics: '', negative: '', seconds: { Music: 30, 'Sound effects': 5 } as Record<string, number>, bpm: '', best: false, pick: '',
+  prompt: '', lyrics: '', negative: '', seconds: { Music: 30, 'Sound effects': 5 } as Record<string, number>, bpm: '', best: false, pick: '', unkept: '',
   redraw: () => {},
 }
 function forget() {
   made.busy?.abort.abort()
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
-  Object.assign(made, { clips: [], busy: null, error: '', prompt: '', lyrics: '', negative: '', bpm: '' })
+  Object.assign(made, { clips: [], busy: null, error: '', prompt: '', lyrics: '', negative: '', bpm: '', unkept: '' })
 }
 
 async function make(m: { id: string; makes: string }) {
@@ -35,10 +36,12 @@ async function make(m: { id: string; makes: string }) {
   const abort = new AbortController()
   const mine = (made.busy = { since: Date.now(), abort })
   made.error = ''
+  made.unkept = ''
   made.redraw()
   try {
     // x-halos-patient: the answer begins at once, however long the sound takes.
-    const r = await fetch('/v1/audio/speech', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json', 'x-halos': '1', 'x-halos-patient': '1' }, body: JSON.stringify(body) })
+    const ref = newRef()
+    const r = await fetch('/v1/audio/speech', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json', 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref }, body: JSON.stringify(body) })
     if (r.status === 401) signedOut()
     const answer = await r.blob()
     const start = await answer.slice(0, 4).text()
@@ -46,10 +49,12 @@ async function make(m: { id: string; makes: string }) {
       const { error } = await answer.text().then(JSON.parse).catch(() => ({}))
       throw new Error((typeof error === 'string' ? error : error?.message) || 'No sound came back (' + r.status + ').')
     }
+    const { ids, why } = await keptOf(ref, 1)
     if (made.busy !== mine) return
+    made.unkept = why
     const id = ++made.count
     const name = prompt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'sound'
-    made.clips = [{ id, title: prompt, url: URL.createObjectURL(answer.slice(0, answer.size, 'audio/wav')), file: name + '.wav' }, ...made.clips]
+    made.clips = [{ id, title: prompt, url: URL.createObjectURL(answer.slice(0, answer.size, 'audio/wav')), file: name + '.wav', kept: ids[0] }, ...made.clips]
   } catch (x) {
     if (made.busy !== mine) return
     if (!abort.signal.aborted) made.error = x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
@@ -188,18 +193,21 @@ export function Sounds() {
         </form>
       </section>}
       {made.clips.length > 0 && <section class="pn c">
-        <h2>Your sounds</h2>
+        <h2>Just made</h2>
+        {made.unkept && <p class="err" role="alert">{made.unkept}</p>}
         <div class="rows">{made.clips.map((c) => (
           <div key={c.id} class="c">
             <b class="clip">{c.title}</b>
             <audio controls preload="metadata" src={c.url} aria-label={c.title} />
             <div class="r">
               <a class="b p" href={c.url} download={c.file}>Save</a>
-              <button type="button" class="b d" aria-label={'Remove ' + c.title} onClick={() => { URL.revokeObjectURL(c.url); set('clips', made.clips.filter((x) => x !== c)); say('Removed') }}>Remove</button>
+              <button type="button" class="b d" aria-label={'Delete ' + c.title} onClick={async () => {
+                try { if (c.kept) await deleteKept(c.kept); URL.revokeObjectURL(c.url); set('clips', made.clips.filter((x) => x !== c)) } catch (x) { say(explain(x), true) }
+              }}>Delete</button>
             </div>
           </div>
         ))}</div>
-        <p class="mut sm">These stay only while this page is open in your browser. Save the ones you want to keep.</p>
+        <p class="mut sm">What you make is kept under <a href="#/chat/artifacts">Artifacts</a>.{!isAdmin() && ' The admins of this machine can see it.'}</p>
       </section>}
       {isAdmin() && <Choose />}
     </>

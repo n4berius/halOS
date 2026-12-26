@@ -165,6 +165,7 @@ export interface EngineSummary {
   model: { id: string; name: string; repo: string; refusals_removed: boolean; accepted: { by?: string; at: number } | null; makes: Makes | null } | null // by is for admins
   model_name: string // the id apps send as "model"
   images: boolean // the model reads pictures sent along
+  images_off: boolean // it doesn't, and the engine has a setting that turns reading them on
   context: number | null // the most tokens one conversation can hold; null while nothing runs
   since: number | null // running or asleep
   load_seconds: number | null // how long this model's last start took
@@ -817,3 +818,20 @@ export interface SelfTestReport {
   checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string }[]
   finished: boolean // false: it still runs, or halOS restarted in the middle
 }
+// ---- Artifacts: what people made in halOS ----
+// GET /api/artifacts -> Artifacts (your own)   GET /api/artifacts?all=true -> everybody's (admin)
+// POST /api/artifacts {text} -> Artifact (a document)   DELETE /api/artifacts/{id} -> {}
+// GET /api/artifacts/{id}/file   your own, or anybody's for an admin
+export interface Artifact {
+  id: string
+  kind: 'picture' | 'music' | 'sound' | 'document'
+  title: string
+  model: string // empty for a document
+  created: number
+  size: number
+  owner: string
+  ending: string
+  ref: string // the request that made it
+}
+export interface Artifacts { items: Artifact[]; used: number; limit: number; full: string | null /* why nothing more of yours is kept */ }
+export const artifactFile = (id: string) => '/api/artifacts/' + id + '/file'

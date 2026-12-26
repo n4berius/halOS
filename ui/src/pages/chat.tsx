@@ -1,14 +1,15 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
-import { api, get, OWN, type EngineSummary, type Models, type SavedChat } from '../api'
+import { api, get, OWN, post, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use, wakeTime } from '../engine'
+import { content, kindOf, PAGE_TOKENS, room, textTokens, type Attached } from '../attach'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, Copy, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
 
-interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
+interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; files?: Attached[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
 /** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
 interface Count { read: number; known: number /* of those read, still in the engine's memory */; wrote: number; used: number; about?: boolean }
 const NONE: Count = { read: 0, known: 0, wrote: 0, used: 0 }
@@ -26,47 +27,50 @@ function total(list: Message[]) {
 }
 
 // Kept outside the component so that a reply goes on while you look at another page.
-const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], owner: '', abort: null as AbortController | null, redraw: () => {} }
+const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], files: [] as Attached[], reading: '', owner: '', abort: null as AbortController | null, redraw: () => {} }
 let queued = false
 const redraw = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; talk.redraw() }, 40) } }
 
 // A message being written stays when the page loads again, as it does after an update of halOS.
 const KEPT = 'unsent'
 function keepUnsent() {
-  if (!talk.draft && !talk.images.length) return
-  const { owner, id, draft, images } = talk
-  try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images })) }
-  catch { try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images: [] })) } catch { /* private window */ } }
+  if (!talk.draft && !talk.images.length && !talk.files.length) return
+  const { owner, id, draft, images, files } = talk
+  try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images, files })) }
+  catch { try { sessionStorage.setItem(KEPT, JSON.stringify({ owner, id, draft, images: [], files: [] })) } catch { /* private window */ } }
 }
 addEventListener('pagehide', keepUnsent)
 // Signing out ends the reply being written and takes the conversation off the page, also when the chat isn't on
 // screen: the next person at this tab must not get it. A message being written waits for its writer.
-leaving.add(() => { keepUnsent(); clear(); talk.draft = ''; talk.images = []; talk.owner = '' })
+leaving.add(() => { keepUnsent(); clear(); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = '' })
 async function unsent(owner: string) {
-  let kept: { owner: string; id: string; draft: string; images: string[] }
+  let kept: { owner: string; id: string; draft: string; images: string[]; files?: Attached[] }
   try { kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); sessionStorage.removeItem(KEPT) } catch { return }
   if (kept?.owner !== owner) return
-  talk.draft = kept.draft; talk.images = kept.images
+  talk.draft = kept.draft; talk.images = kept.images; talk.files = kept.files ?? []
   if (!kept.id) return
   const c = await get<{ messages: Message[] }>('/chats/' + kept.id).catch(() => null)
   if (c && talk.owner === owner && !talk.list.length) { talk.id = kept.id; talk.list = c.messages; redraw() }
 }
 
+// A file that is still being read when another chat opens doesn't go into that one.
+let opened = 0
+
 const words = (e: unknown): string => typeof e === 'string' ? e : (e as { message?: string })?.message ?? ''
 
-async function send(model: string) {
+const has = (m: Message) => !!(m.text || m.images || m.files)
+
+async function send(model: string, sees: boolean) {
   const text = talk.draft.trim()
-  if ((!text && !talk.images.length) || talk.abort) return
-  talk.list.push({ role: 'user', text, thinking: '', images: talk.images.length ? talk.images : undefined })
+  if ((!text && !talk.images.length && !talk.files.length) || talk.abort || talk.reading) return
+  talk.list.push({ role: 'user', text, thinking: '', images: talk.images.length ? talk.images : undefined, files: talk.files.length ? talk.files : undefined })
   talk.draft = ''
   talk.images = []
-  await answer(model)
+  talk.files = []
+  await answer(model, sees)
 }
-async function answer(model: string, earlier = NONE) {
-  const messages = talk.list.filter((m) => m.text || m.images).map((m) => ({
-    role: m.role,
-    content: m.images ? [...m.images.map((url) => ({ type: 'image_url', image_url: { url } })), ...(m.text ? [{ type: 'text', text: m.text }] : [])] : m.text,
-  }))
+async function answer(model: string, sees: boolean, earlier = NONE) {
+  const messages = talk.list.filter(has).map((m) => ({ role: m.role, content: content(m, sees) }))
   talk.id ||= newId()
   // Until the engine tells the real numbers, and if the reply is stopped before that: one token for each part, and four letters a token.
   const asked = talk.list.at(-1)
@@ -133,7 +137,7 @@ async function answer(model: string, earlier = NONE) {
   redraw()
   await save(kept)
 }
-export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.id = ''; talk.list = []; redraw() }
+export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.reading = ''; opened++; talk.id = ''; talk.list = []; redraw() }
 
 // Not crypto.randomUUID: browsers offer that only over HTTPS.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -144,25 +148,71 @@ async function save(c: { id: string; owner: string; list: Message[] }) {
   if (deleted.has(c.id) || c.owner !== talk.owner || c.owner !== state.session?.user?.name) return
   const first = c.list[0]
   try {
-    await api('PUT', '/chats/' + c.id, { title: first.text.replace(/\s+/g, ' ').slice(0, 80) || 'A picture', messages: c.list })
+    await api('PUT', '/chats/' + c.id, { title: (first.text.replace(/\s+/g, ' ') || first.files?.[0].name || 'A picture').slice(0, 80), messages: c.list })
   } catch (e) { say('This chat isn’t saved. ' + explain(e), true) }
 }
 
 const SIDE = 1536 // pixels: more takes longer to read and rarely shows more
-async function addImages(files: Iterable<File>) {
-  for (const f of files) {
-    if (!f.type.startsWith('image/')) continue
-    if (talk.images.length >= 4) { say('A message can have up to 4 pictures.', true); break }
+async function addImage(f: File) {
+  if (talk.images.length >= 4) return say('A message can have up to 4 pictures.', true)
+  try {
+    const from = await createImageBitmap(f)
+    const by = Math.min(1, SIDE / Math.max(from.width, from.height))
+    const c = document.createElement('canvas')
+    c.width = Math.max(1, Math.round(from.width * by)); c.height = Math.max(1, Math.round(from.height * by))
+    const g = c.getContext('2d')!
+    g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
+    g.drawImage(from, 0, 0, c.width, c.height)
+    talk.images = [...talk.images, c.toDataURL('image/jpeg', 0.88)]
+  } catch { say('halOS can’t open ' + f.name + '. Try a JPEG or PNG picture.', true) }
+}
+
+/** Says why the running model can't read a file, and what would. */
+async function cantSee(e: EngineSummary, why: string) {
+  const name = e.model?.name ?? 'This model'
+  if (!isAdmin()) return say(`${why} ${name} can’t read pictures. Ask an admin to ${e.images_off ? 'turn on “Read images”' : 'switch to a model that can'}.`, true)
+  if (e.images_off) return ask({
+    title: 'Turn on reading pictures?',
+    text: why + ' It takes about 2 GB more memory. Turn on “Read images” in the engine’s settings and apply it.',
+    ok: 'Open the settings', run: async () => go('/engines/' + e.id),
+  })
+  const others = await get<Models>('/models').then((m) => m.installed.filter((i) => i.kind === 'main' && i.engine && i.tags.includes('Reads images')), () => [])
+  const names = [...new Set(others.map((m) => m.name))].slice(0, 3)
+  ask({
+    title: name + ' can’t read pictures',
+    text: why + (names.length ? ' Switch to a model that can, such as ' + names.join(' or ') + '.' : ' Download a model marked “Reads images”.'),
+    ok: 'Open Models', run: async () => go(names.length ? '/models/installed' : '/models'),
+  })
+}
+
+async function addFiles(list: Iterable<File>, e: EngineSummary) {
+  const now = opened, owner = talk.owner
+  const gone = () => now !== opened || owner !== talk.owner
+  if (talk.reading) return say('Wait until ' + talk.reading + ' is read.', true)
+  for (const f of list) {
+    const kind = kindOf(f)
+    if (!kind) { say('halOS can’t read ' + f.name + '. It takes pictures, PDFs, videos and text files.', true); continue }
+    if (kind === 'picture') {
+      if (e.images) await addImage(f)
+      else await cantSee(e, 'This is a picture.')
+      continue
+    }
+    if (talk.files.length >= 4) { say('A message can have up to 4 files.', true); break }
+    talk.reading = f.name
+    redraw()
     try {
-      const from = await createImageBitmap(f)
-      const by = Math.min(1, SIDE / Math.max(from.width, from.height))
-      const c = document.createElement('canvas')
-      c.width = Math.max(1, Math.round(from.width * by)); c.height = Math.max(1, Math.round(from.height * by))
-      const g = c.getContext('2d')!
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
-      g.drawImage(from, 0, 0, c.width, c.height)
-      talk.images = [...talk.images, c.toDataURL('image/jpeg', 0.88)]
-    } catch { say('halOS can’t open ' + f.name + '. Try a JPEG or PNG picture.', true) }
+      // What the files that already wait will take counts too.
+      const waiting = talk.files.flatMap((a) => a.parts).reduce((n, p) => n + ('text' in p ? textTokens(p.text) : PAGE_TOKENS), 0)
+      const { read } = await import('../read')
+      const done = await read(f, kind, { tokens: room(e.context, total(talk.list).used + waiting), sees: e.images })
+      if (gone()) return
+      talk.files = [...talk.files, done]
+    } catch (err) {
+      if (gone()) return
+      const { NeedsPictures } = await import('../read').catch(() => ({ NeedsPictures: null }))
+      if (NeedsPictures && err instanceof NeedsPictures) await cantSee(e, err.message)
+      else say(NeedsPictures ? (err as Error).message : 'halOS couldn’t read ' + f.name + '. Load the page again and retry.', true)
+    } finally { if (!gone()) talk.reading = '' }
   }
   redraw()
 }
@@ -175,7 +225,7 @@ const TOUCH = matchMedia('(hover: none)')
 export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's chat.
-  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.owner = session.user.name; unsent(talk.owner) }
+  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = session.user.name; unsent(talk.owner) }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const [past, setPast] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -219,16 +269,10 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   useEffect(() => { if (ready && !inDock && matchMedia('(hover: hover)').matches) box.current?.focus({ preventScroll: true }) }, [ready])
   if (!overview) return <Wait />
   const busy = !!talk.abort
-  const submit = () => { if (ready && e) { follow.current = true; send(e.model_name) } }
-  const again = () => { const old = talk.list.pop(); if (e) answer(e.model_name, old?.count) }
-  const pick = () => {
-    if (e?.images) return file.current?.click()
-    ask({
-      title: 'Turn on reading pictures?',
-      text: 'It takes about 2 GB more memory. Turn on “Read images” in the engine’s settings and apply it.',
-      ok: 'Open the settings', run: async () => go('/engines/' + e!.id),
-    })
-  }
+  const submit = () => { if (ready && e) { follow.current = true; send(e.model_name, e.images) } }
+  const again = () => { const old = talk.list.pop(); if (e) answer(e.model_name, e.images, old?.count) }
+  const waits = !!(talk.draft.trim() || talk.images.length || talk.files.length)
+  const unseen = !!e && !e.images && (talk.images.length > 0 || talk.files.some((f) => f.parts.some((p) => 'image' in p)))
   const buttons = <>
     {talk.list.length > 0 && <Btn run={async () => { clear(); setPast(false) }}>New chat</Btn>}
     <button type="button" class="b" aria-pressed={past} onClick={() => setPast(!past)}>{past ? 'Back to chat' : 'Past chats'}</button>
@@ -242,7 +286,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
         {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
-        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
+        {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.files?.map((f, n) => <FileCard key={n} file={f} />)}{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
       {audio && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It makes audio{e!.audio ? '' : ', which ' + e!.name + ' can’t do yet'}. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p>{(isAdmin() || overview.audio.length > 0) && <a class="b p" href="#/chat/sounds">Open Music &amp; sounds</a>}</section>}
@@ -253,14 +297,17 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
         <Use most={e.context} />
         {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
+        {talk.files.map((f, n) => <FileCard key={n} file={f} remove={() => { talk.files = talk.files.filter((_, i) => i !== n); tick(undefined as never) }} />)}
+        {talk.reading && <p class="mut sm r nw" role="status"><span class="spin" /><span class="fill">Reading {talk.reading}</span></p>}
+        {unseen && <p class="note wa sm">This model can’t read pictures, so it gets only the text of what is attached.</p>}
         <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
-          {(e.images || isAdmin()) && <button type="button" class="b pic" onClick={pick}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15 9h.01" /></svg><span>Picture</span></button>}
-          <input ref={file} type="file" accept="image/*" multiple hidden aria-label="Pictures" onChange={(ev) => { addImages([...ev.currentTarget.files ?? []]); ev.currentTarget.value = '' }} />
+          <button type="button" class="b pic" title="Attach a picture, PDF, video or text file" onClick={() => file.current?.click()}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6L15.5 6" /></svg><span>Attach</span></button>
+          <input ref={file} type="file" accept="image/*,video/*,application/pdf,.pdf,text/*,.md,.csv,.json,.log,.yaml,.yml,.toml" multiple hidden aria-label="Files to attach" onChange={(ev) => { addFiles([...ev.currentTarget.files ?? []], e); ev.currentTarget.value = '' }} />
           <textarea ref={box} rows={1} aria-label="Your message" placeholder="Write a message" value={talk.draft}
             onInput={(ev) => { talk.draft = ev.currentTarget.value; tick(undefined as never) }}
-            onPaste={(ev) => { const f = [...ev.clipboardData?.files ?? []]; if (f.length && e.images) { ev.preventDefault(); addImages(f) } }}
+            onPaste={(ev) => { const f = [...ev.clipboardData?.files ?? []]; if (f.length) { ev.preventDefault(); addFiles(f, e) } }}
             onKeyDown={(ev) => { if (ev.key === 'Enter' && !TOUCH.matches && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit() } }} />
-          {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!talk.draft.trim() && !talk.images.length}>Send</button>}
+          {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!waits || !!talk.reading}>Send</button>}
         </form>
       </div>}
     </div>
@@ -276,6 +323,20 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       </header>
       {body}
     </>
+  )
+}
+
+/** A file that was attached: its name, how it was read, and the first of its pictures. */
+function FileCard({ file, remove }: { file: Attached; remove?: () => void }) {
+  const pictures = file.parts.flatMap((p) => 'image' in p ? [p.image] : [])
+  return (
+    <div class="att">
+      <div class="r nw">
+        <div class="fill"><b>{file.name}</b><div class="mut sm">{file.about}</div></div>
+        {remove && <button type="button" class="b" aria-label={'Remove ' + file.name} onClick={remove}>Remove</button>}
+      </div>
+      {pictures.length > 0 && <div class="strip" aria-hidden="true">{pictures.slice(0, 6).map((u, n) => <img key={n} src={u} alt="" />)}{pictures.length > 6 && <span class="mut sm">+{pictures.length - 6}</span>}</div>}
+    </div>
   )
 }
 
@@ -362,6 +423,17 @@ function Steps({ e }: { e: EngineSummary }) {
   )
 }
 
+/** Keeps a reply as a document under Artifacts. */
+function Keep({ text }: { text: string }) {
+  const [saved, setSaved] = useState('')
+  if (saved === text) return <a class="b" href="#/chat/artifacts">Saved in Artifacts</a>
+  return <Btn run={async () => {
+    await post('/artifacts', { text })
+    setSaved(text)
+    say('Saved in Artifacts.' + (isAdmin() ? '' : ' The admins of this machine can see it there.'))
+  }}>Save to Artifacts</Btn>
+}
+
 function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; last: boolean; waking: string /* how long that takes */; again?: () => void }) {
   return (
     <div class="msg bot">
@@ -374,6 +446,7 @@ function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; la
       {m.cut && <p class="mut sm">The reply reached its length limit. Ask the model to continue.</p>}
       {!live && <div class="r">
         {m.text && <Copy text={m.text} />}
+        {m.text && !m.error && <Keep text={m.text} />}
         {last && again && <Btn run={again}>Try again</Btn>}
         {m.speed && <span class="mut sm">{num(m.speed, m.speed < 10 ? 1 : 0)} tokens per second</span>}
       </div>}
