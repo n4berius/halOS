@@ -6,6 +6,12 @@
 - Attach a video to a chat. A model that reads pictures gets up to 24 still pictures from it, without the sound.
 - Text files can be attached too. The Picture button in Chat is now Attach.
 - When the running model can't read what you attach, Chat says so and names installed models that can.
+- Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
+- Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
+- Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
+- Choose a model on an engine's page opens the list for that engine.
+- A GitHub icon at the foot of the menu opens halOS's code.
+- On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 
 ## 0.1.6
 
@@ -14,6 +20,7 @@
 - More about the engine. New charts under Reporting, Engine: the wait for the first word of a reply, the longest request, and for models that guess ahead how many guesses were right. Each chart says what it shows. Charts an engine can't fill are left out.
 - The Dashboard has a few of these numbers under Engine, and with Halogen, Reporting shows how many earlier conversations are kept ready.
 - On a phone, the model families under Find models are readable again, and headings, model names and notes beside buttons no longer shrink into a narrow column.
+- Tessera and native Loom can use the GPU. halOS's security rules (SELinux) stopped an engine in a container from mapping the GPU's compute device, so they ended with "Memory critical error ... Memory in use" or "PERMISSION_DENIED" while loading a model. Halogen and llama.cpp were not affected.
 
 ## 0.1.5
 
