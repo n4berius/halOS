@@ -901,7 +901,7 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "warning",
             "HTTPS needs your attention".into(),
             why,
-            "/system/network",
+            "/settings/https",
         );
     }
     if let Some(why) = crate::mail::problem(app) {

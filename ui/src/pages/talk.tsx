@@ -3,7 +3,6 @@
 import type { ComponentType } from 'preact'
 import type { Overview } from '../api'
 import { isAdmin, useStore } from '../store'
-import { Tabs } from '../ui'
 import { Artifacts } from './artifacts'
 import { Chat } from './chat'
 import { Pictures } from './pictures'
@@ -27,7 +26,6 @@ export function Talk({ sub }: { sub: string[] }) {
   const Body = side?.page ?? Chat
   return (
     <>
-      <Tabs base="/chat" now={side?.id ?? 'messages'} label="Chat sections" items={[['messages', 'Chat'], ...sides.map((x): [string, string] => [x.id, x.name])]} />
       <Body />
     </>
   )

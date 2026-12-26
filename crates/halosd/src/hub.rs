@@ -127,11 +127,11 @@ impl Hub {
         match e {
             ureq::Error::StatusCode(401 | 403) if self.token.is_none() => anyhow!(
                 "the model {repo} isn't open to everyone, or doesn't exist. Sign in to Hugging Face, accept the \
-                 terms on huggingface.co/{repo}, then add your token under Credentials"
+                 terms on huggingface.co/{repo}, then add your token under Users and keys"
             ),
             // It says this for models that are open to everyone, too.
             ureq::Error::StatusCode(401) => anyhow!(
-                "Hugging Face no longer accepts your token. Replace or remove it under Credentials"
+                "Hugging Face no longer accepts your token. Replace or remove it under Users and keys"
             ),
             ureq::Error::StatusCode(403) => anyhow!(
                 "your Hugging Face account has no access to {repo} yet. Accept the terms on \
@@ -142,7 +142,7 @@ impl Hub {
             ureq::Error::StatusCode(404) => anyhow!("there is no {repo} on Hugging Face"),
             ureq::Error::StatusCode(429) if self.token.is_none() => anyhow!(
                 "Hugging Face asks to slow down. Try again in a few minutes. Its limits are higher \
-                 with a token, which you can add under Credentials"
+                 with a token, which you can add under Users and keys"
             ),
             ureq::Error::StatusCode(429) => {
                 anyhow!("Hugging Face asks to slow down. Try again in a few minutes")

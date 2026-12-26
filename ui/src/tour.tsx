@@ -92,9 +92,10 @@ function Card({ id }: { id: string }) {
 /** Outlines what the step is about, also when the page draws it later. Returns how to get at it. */
 function useMark(target: string) {
   const [there, setThere] = useState(false)
-  const get = () => document.querySelector<HTMLElement>(`.main [data-tour="${target}"]`)
+  // Some steps are in the Settings window, which lies over the page.
+  const get = () => document.querySelector<HTMLElement>(`dialog.settings [data-tour="${target}"]`) ?? document.querySelector<HTMLElement>(`.main [data-tour="${target}"]`)
   useEffect(() => {
-    const main = document.querySelector('.main')
+    const main = document.querySelector('.app')
     if (!main) return
     let marked: Element | null = null
     const mark = () => {

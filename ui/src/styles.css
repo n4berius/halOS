@@ -403,23 +403,23 @@ details.think > div { white-space: pre-wrap; color: var(--mut); }
   .pop { left: 0; right: auto; width: 100%; }
   .chat .ask { padding-bottom: 12px; }
   /* Chat fills what the keyboard leaves free, and only the messages scroll. */
-  .app:has(.main > .chat) { height: var(--seen, 100dvh); min-height: 0; }
-  .main:has(> .chat) { flex: 1; min-height: 0; gap: 12px; padding-top: 16px; overflow: hidden; }
-  .main > .chat { min-height: 0; } .main > :not(.chat) { flex: none; }
+  .app:has(.chatbody) { height: var(--seen, 100dvh); min-height: 0; }
+  .main:has(> .chatbody) { flex: 1; min-height: 0; gap: 0; overflow: hidden; }
+  .main > .chatbody { min-height: 0; flex: 1; gap: 12px; }
+  .main > :not(.chatbody) { flex: none; }
+  .chatbody > .chat { min-height: 0; } .chatbody > :not(.chat) { flex: none; }
   /* In Chat the tour is short, to leave room for the messages. */
-  .main:has(> .chat) > .tour { padding: 10px 14px; gap: 4px; }
-  .main:has(> .chat .msg, > .chat textarea:focus) > .tour > :not(.r:last-child),
-  .main:has(> .chat .msg, > .chat textarea:focus) > .tour .extra { display: none; }
-  .main > .chat > .msgs, .main > .chat > .past { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .main > .chat > .pn:not(.past) { overflow-y: auto; }
+  .chatbody > .tour { padding: 10px 14px; gap: 4px; }
+  .chatbody:has(.msg, textarea:focus) > .tour > :not(.r:last-child),
+  .chatbody:has(.msg, textarea:focus) > .tour .extra { display: none; }
+  .chatbody > .chat > .msgs, .chatbody > .chat > .past { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .chatbody > .chat > .pn:not(.past) { overflow-y: auto; }
   /* In a conversation, or while writing, the room goes to the messages. */
-  .main:has(> .chat .msg, > .chat textarea:focus) { padding-top: 8px; }
-  .main:has(> .chat .msg, > .chat textarea:focus) > :not(.chat, .head, .tabs, .tour) { display: none; }
-  .main:has(> .chat textarea:focus) > .tabs { display: none; }
-  @media (max-height: 500px) { .main:has(> .chat .msg) > .tabs { display: none; } }
-  .main:has(> .chat .msg, > .chat textarea:focus) > .head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .main:has(> .chat .msg, > .chat textarea:focus) .tools { display: none; }
-  .app:has(.main > .chat) ~ .toasts { top: 68px; bottom: auto; }
+  .chatbody:has(.msg, textarea:focus) { padding-top: 8px; }
+  .chatbody:has(.msg, textarea:focus) > :not(.chat, .tour) { display: none; }
+  .main:has(.chatbody .msg, .chatbody textarea:focus) > .head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .main:has(.chatbody .msg, .chatbody textarea:focus) .tools { display: none; }
+  .app:has(.chatbody) ~ .toasts { top: 68px; bottom: auto; }
   .ask .pic { padding: 0 12px; } .ask .pic span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 /* On a phone each table row becomes a small card, with the column name before each value. */

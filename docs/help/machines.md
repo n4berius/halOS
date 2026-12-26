@@ -4,8 +4,8 @@ This is for advanced use, and off until you turn it on. One halOS, the **lead**,
 
 ## Pair two machines
 
-1. On the lead, turn on **Add other machines** under **System**.
-2. On the other machine, choose **Join another halOS** under **System**. It shows its address and a code.
+1. On the lead, turn on **Add other machines** under **Settings**, **Other machines**.
+2. On the other machine, choose **Join another halOS** under **Settings**, **Other machines**. It shows its address and a code.
 3. On the lead, open **Machines**, choose **Add a machine**, and type both.
 
 ## What changes

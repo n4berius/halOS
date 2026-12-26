@@ -4,7 +4,7 @@ The engine is the program that runs a model. **Engines** lists them by what they
 
 For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
 
-An engine marked **Experimental** is new and not proven on this hardware. It may fail to start or answer wrongly. It is listed last, its models are never suggested, and nothing of it is downloaded until you choose one. There are two so far, each with its own models under **Models**: [Tessera](https://github.com/kindlingai/tessera) and **Loom**, AMD's own server for Loom programs. Tessera's first start builds code for your GPU and can take five minutes or more. halOS keeps it, so later starts are quicker. Apps have to send the model's own name to Tessera, as **Connect an app** shows it. The dashboard shows less about them than about the others, and halOS doesn't update them by itself.
+An engine marked **Experimental** is new and not proven on this hardware. It may fail to start or answer wrongly. It is listed last, its models are never suggested, and nothing of it is downloaded until you choose one. There are two so far, each with its own models under **Models**: [Tessera](https://github.com/kindlingai/tessera) and **Loom**, AMD's own server for Loom programs. Tessera's first start builds code for your GPU and can take five minutes or more. halOS keeps it, so later starts are quicker. Apps have to send the model's own name to Tessera, as **Connect an app** shows it. **Overview** shows less about them than about the others, and halOS doesn't update them by itself.
 
 Loom is new in halOS and has had little testing on real hardware. It builds the model's program at each start, which takes a while. Apps can use its OpenAI compatible chat API, not the Anthropic one. A Loom model, from the community or AMD, runs on Halogen or on Loom from the same download, so it is listed once. Halogen is offered first. Music and sound programs don't count: they aren't shared between the two. Start with the small Qwen3 0.6B to see whether it runs on your machine.
 
@@ -55,7 +55,7 @@ The engine can stop when nobody uses it, and give its memory back. The next mess
 
 ## Performance mode
 
-Under **System**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.
+Under **Settings**, **Power**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.
 
 ## If a model does not start
 
@@ -64,7 +64,7 @@ halOS tries to keep you running by itself. It does at most these two things, one
 1. It starts the same model **the way it last worked**: the settings, adapters and models on the NPU it had then. If it failed right after an update of the model, the version before comes back. If it failed after an engine update, and no other model has run on the new version yet, the engine version before is used again.
 2. If that doesn't work either, it starts **the model that worked before**, with its own settings.
 
-The dashboard and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, with the same settings and adapters. **Dismiss** puts the note away. If halOS switched to another model, the one that failed keeps your settings for the next time you choose it. After a version of the engine was taken back, install the newer one under **Version** to try it again.
+**Overview** and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, with the same settings and adapters. **Dismiss** puts the note away. If halOS switched to another model, the one that failed keeps your settings for the next time you choose it. After a version of the engine was taken back, install the newer one under **Version** to try it again.
 
 halOS does not switch to another model if you had stopped the engine, or if exactly what ran last fails to start again, because then something else is wrong. It never downloads anything for this. It does the same when the machine starts, and at a restart that you set for later.
 

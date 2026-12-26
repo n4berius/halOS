@@ -61,7 +61,7 @@ pub fn stopped(name: &str, log: &str) -> Option<String> {
              then Loom, and pick one under Preset"
         } else {
             "can't open this Loom package. Choose another model, or go back to the one that ran \
-             before. To get it fixed, send the report from System, Logs to the package's maker"
+             before. To get it fixed, send the report from Logs to the package's maker"
         };
         return Some(format!("{name} {help}. Its last words: {said}"));
     }

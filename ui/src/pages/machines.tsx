@@ -47,7 +47,7 @@ function Add(p: { close: () => void; added: () => unknown }) {
   const [code, setCode] = useState('')
   return (
     <Dialog title="Add a machine" close={p.close}>
-      <p class="mut">On the other machine, open System and choose "Join another halOS". It shows its address and a code.</p>
+      <p class="mut">On the other machine, open Settings, Other machines, and choose "Join another halOS". It shows its address and a code.</p>
       <Form ok="Add" busy="Adding" onCancel={p.close} run={async () => { await post('/pool/workers', { address, code }); say('Machine added'); await p.added(); p.close() }}>
         <Field label="Address of the other machine" value={address} set={setAddress} placeholder="192.168.1.20" focus />
         <Field label="Code it shows" value={code} set={setCode} />
@@ -120,7 +120,7 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
   )
 }
 
-/** Under System: turn it on, or join a lead. */
+/** Under Settings: turn it on, or join a lead. */
 export function PoolPanel() {
   const { session } = useStore()
   const { data, error, reload } = useGet<Pool>('/pool', '', 3000)

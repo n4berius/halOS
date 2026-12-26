@@ -43,7 +43,6 @@ export function Engines() {
   const models = overview.audio.map((m) => m.name).join(', ')
   return (
     <>
-      <p class="mut lead">An engine is the program that runs a model. halOS keeps it apart from the rest of the system, so it can be updated or restarted safely.</p>
       <div class="r">
         <p class="mut sm grow">{updates?.checked ? 'Last checked for updates ' + day(updates.checked) + '.' : 'Not checked for updates since the last start.'} Nothing updates by itself.</p>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check for updates</Btn>
@@ -58,7 +57,7 @@ export function Engines() {
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}<Issues name={e.name} url={e.issues_url} /></p>
             </div>
             <StartStop e={e} />
-            <a class={'b' + (e.state === 'not_set_up' ? '' : ' p')} href={'#/engines/' + e.id}>Settings</a>
+            <a class="b" href={'#/engines/' + e.id}>Settings</a>
           </div>
           {updates?.items.filter((u) => u.id === e.id).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} choose={() => setPick(u)} />)}
           <Progress e={e} />
@@ -73,7 +72,7 @@ export function Engines() {
             <p class="mut" style={{ marginTop: '4px' }}>Songs and sound effects from a description. It starts by itself when one is asked for. New versions come with halOS updates.</p>
             <p class="mut sm" style={{ marginTop: '6px' }}>{models ? (overview.audio.length > 1 ? 'Models: ' : 'Model: ') + models + '. ' : ''}Version {sound.version}<Issues name={sound.name} url={sound.issues_url} /></p>
           </div>
-          <a class={'b' + (sound.state === 'no_model' ? ' p' : '')} href={sound.state === 'downloading' ? '#/models/downloads' : '#/chat/sounds'}>
+          <a class="b" href={sound.state === 'downloading' ? '#/models/downloads' : '#/chat/sounds'}>
             {sound.state === 'no_model' ? 'Choose a model' : sound.state === 'downloading' ? 'See the download' : 'Make music or sounds'}
           </a>
         </div>
@@ -86,7 +85,7 @@ export function Engines() {
             <p class="mut" style={{ marginTop: '4px' }}>Pictures from a description, and changes to a picture of yours. It starts by itself when one is asked for. New versions come with halOS updates.</p>
             <p class="mut sm" style={{ marginTop: '6px' }}>{overview.images.length ? (overview.images.length > 1 ? 'Models: ' : 'Model: ') + overview.images.map((m) => m.name).join(', ') + '. ' : ''}Version {pictures.version}<Issues name={pictures.name} url={pictures.issues_url} /></p>
           </div>
-          <a class={'b' + (pictures.state === 'no_model' ? ' p' : '')} href={pictures.state === 'downloading' ? '#/models/downloads' : '#/chat/pictures'}>
+          <a class="b" href={pictures.state === 'downloading' ? '#/models/downloads' : '#/chat/pictures'}>
             {pictures.state === 'no_model' ? 'Choose a model' : pictures.state === 'downloading' ? 'See the download' : 'Make pictures'}
           </a>
         </div>

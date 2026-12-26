@@ -61,8 +61,10 @@ async function main() {
   }
   const login = (name, password, more) => post('/login', { name, password, ...more })
   const button = (name, exact = true) => page.getByRole('button', { name, exact })
-  const inDialog = (name) => page.getByRole('dialog').getByRole('button', { name, exact: true })
-  const signOut = async () => { await button('Account').click(); await button('Sign out').click(); await page.getByRole('heading', { name: 'Sign in' }).waitFor() }
+  const inDialog = (name) => page.locator('dialog[open]:not(.settings)').getByRole('button', { name, exact: true })
+  const signOut = async () => { const close = page.locator('dialog.settings').getByRole('button', { name: 'Close' })
+    if (await close.count()) await close.click()
+    await button('Account').click(); await button('Sign out').click(); await page.getByRole('heading', { name: 'Sign in' }).waitFor() }
   const typed = async (name, password) => { await page.getByLabel('Name', { exact: true }).fill(name); await page.getByLabel('Password', { exact: true }).fill(password); await button('Sign in').click() }
   const ready = () => button('Account').waitFor()
   const open = async (hash) => { await page.goto(safe + '/#' + hash); await page.getByRole('heading', { name: 'How you sign in' }).waitFor() }
@@ -163,9 +165,9 @@ async function main() {
       check((await fetch(plain + '/api/usage/me', { headers: { cookie: sam } })).status === 401, 'sam should be signed out')
     })
     await step('Turning off HTTPS says what happens to passkeys, and the password works again', async () => {
-      await page.goto(safe + '/#/system/network')
+      await page.goto(safe + '/#/settings/https')
       await page.locator('section').filter({ has: page.getByRole('heading', { name: 'HTTPS', exact: true }) }).getByRole('button', { name: 'Turn off' }).click()
-      await page.getByRole('dialog').getByText('back to the password', { exact: false }).waitFor()
+      await page.locator('dialog[open]:not(.settings)').getByText('back to the password', { exact: false }).waitFor()
       await inDialog('Cancel').click()
       await stop()
       https('other.example.org')
@@ -194,14 +196,14 @@ async function main() {
       await picture.waitFor()
       check(await picture.evaluate((i) => i.naturalWidth > 100), 'the QR code should be drawn')
       if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, 'qr.png') })
-      secret = (await page.getByRole('dialog').locator('code').innerText()).trim()
+      secret = (await page.locator('dialog[open]:not(.settings)').locator('code').innerText()).trim()
       await page.getByLabel('Code from the app').fill('000000')
       await inDialog('Turn on').click()
       await page.getByText('That code isn’t right', { exact: false }).waitFor()
       await page.getByLabel('Code from the app').fill(codeFor(secret))
       await inDialog('Turn on').click()
       await page.getByRole('heading', { name: 'Save your recovery codes' }).waitFor()
-      recovery = (await page.getByRole('dialog').locator('code').innerText()).trim().split('\n')
+      recovery = (await page.locator('dialog[open]:not(.settings)').locator('code').innerText()).trim().split('\n')
       check(recovery.length === 8, 'eight codes')
       await inDialog('I saved them').click()
     })
