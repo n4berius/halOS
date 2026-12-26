@@ -433,7 +433,9 @@ def supervise(name, cid):
     """Looks after one container: starts it, writes its log, records its exit, starts it again as asked."""
     c = read(cpath(name))
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/root", "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", **c["Passed"], **c["Env"]}
-    api = int(c["Env"].get("HALOGEN_API_PORT") or 8731) if (c["Env"].get("HALOGEN_API_PORT") or "8731").isdigit() else 8731
+    # The Loom engine names its port with another variable.
+    said = c["Env"].get("HALOGEN_API_PORT") or c["Env"].get("LOOM_PORT") or ""
+    api = int(said) if said.isdigit() else 8731
     program = "fake_halogen.py"
     if "/audio.cpp" in c["Image"]:
         api, program = 8733, "fake_audiocpp.py"

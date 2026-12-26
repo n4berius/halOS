@@ -285,14 +285,16 @@ impl App {
             return e.clone();
         }
         let fake = lock(&self.fake_files);
-        let all: Vec<Arc<Engine>> = engine::load_all(&self.env.engine_dirs)
+        let mut all: Vec<Engine> = engine::load_all(&self.env.engine_dirs)
             .into_iter()
             .map(|mut e| {
                 models::use_files_of(&mut e, &fake);
                 let added = run::added_models(&self.env.secure, &e.id);
-                Arc::new(e.with_models(added))
+                e.with_models(added)
             })
             .collect();
+        engine::share_loom(&mut all);
+        let all: Vec<Arc<Engine>> = all.into_iter().map(Arc::new).collect();
         *kept = Some((stamp, all.clone()));
         all
     }

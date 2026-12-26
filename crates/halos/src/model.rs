@@ -353,6 +353,7 @@ mod tests {
 
     fn model(sha256: &str) -> Model {
         Model {
+            borrowed: false,
             id: "m".into(),
             name: "M".into(),
             about: String::new(),
