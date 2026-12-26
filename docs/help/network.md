@@ -2,11 +2,11 @@
 
 ## The address
 
-Open `http://halos.local`, or the address the machine's display shows. Under **System**, **Network**, you can give each network port a fixed address. Leave the router empty for a cable that goes straight to another machine.
+Open `http://halos.local`, or the address the machine's display shows. Under **Settings**, **Network and address**, you can give each network port a fixed address. Leave the router empty for a cable that goes straight to another machine.
 
 ## The machine's name
 
-**Change name** under **System**, **Network** renames the machine. `halos.local` then becomes the new name with `.local`, so change it in your bookmarks and apps. The IP address stays the same, and a domain of your own, HTTPS and passkeys keep working.
+**Change name** under **Settings**, **Network and address** renames the machine. `halos.local` then becomes the new name with `.local`, so change it in your bookmarks and apps. The IP address stays the same, and a domain of your own, HTTPS and passkeys keep working.
 
 ## Several network ports
 
@@ -31,7 +31,7 @@ A new address can cut the link between them. See [lead and worker machines](mach
 
 Without HTTPS, others on your network could read what you type and the answers. HTTPS encrypts it. halOS gets a free certificate from Let's Encrypt and renews it.
 
-You need a name from a domain you own, or a free one from DuckDNS. At your DNS provider, point the name to this machine's address on your network. Then choose **Set up** under **System**, **Network**.
+You need a name from a domain you own, or a free one from DuckDNS. At your DNS provider, point the name to this machine's address on your network. Then choose **Set up** under **Settings**, **HTTPS**.
 
 Passkeys need HTTPS.
 

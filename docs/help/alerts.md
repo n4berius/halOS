@@ -1,6 +1,6 @@
 # Alerts on your phone and elsewhere
 
-halOS shows alerts on its pages. It can also send them to you. An admin sets this up under **System**, **Alerts**.
+halOS shows alerts on its pages. It can also send them to you. An admin sets this up under **Settings**, **Where alerts go**.
 
 ## Your phone
 

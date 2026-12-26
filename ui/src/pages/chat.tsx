@@ -1,4 +1,5 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
+import { Ico, Menu, ModelPick, P, Ring } from '../composer'
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { api, get, OWN, post, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use, wakeTime } from '../engine'
@@ -6,7 +7,7 @@ import { content, kindOf, PAGE_TOKENS, room, textTokens, type Attached } from '.
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, Copy, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
+import { Bar, Btn, copyText, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; files?: Attached[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
@@ -277,15 +278,12 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
     {talk.list.length > 0 && <Btn run={async () => { clear(); setPast(false) }}>New chat</Btn>}
     <button type="button" class="b" aria-pressed={past} onClick={() => setPast(!past)}>{past ? 'Back to chat' : 'Past chats'}</button>
   </>
-  const mark = e?.model?.accepted && <RemovedMark accepted={e.model.accepted} />
-  const top = !dock && <div class="r"><span class="mut sm fill named">{mark}<span>{e?.model?.name}</span></span>{buttons}</div>
+    const top = null
   const body = past ? <div class="chat">{top}<Past open={() => { follow.current = true; setPast(false) }} /></div> : (
-    <div class="chat">
-      {top}
-      {dock && mark && <div class="named mut sm">{mark}<span>{e?.model?.name}</span></div>}
-      {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
+    <div class={'chat' + (!talk.list.length && ready && !dock ? ' fresh' : '')}>
+            {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
-        {!talk.list.length && ready && <section class="pn c hello"><h2>Ask {e.model?.name} anything</h2><p class="mut">It runs on this machine, and what you write stays here. Replies can be wrong, so check what matters. Your chats are kept in the encrypted area, and other users don’t see them.</p></section>}
+        {!talk.list.length && ready && <section class="hello"><h2>What can I help with?</h2><p class="mut sm">It runs on this machine, and what you write stays here. Replies can be wrong.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.files?.map((f, n) => <FileCard key={n} file={f} />)}{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
@@ -294,21 +292,30 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {!ready && talk.list.length > 0 && <Use most={null} />}
       {ready && <div class="ask" data-tour="chat">
         <MyLimit busy={busy} />
-        <Use most={e.context} />
         {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
         {talk.files.map((f, n) => <FileCard key={n} file={f} remove={() => { talk.files = talk.files.filter((_, i) => i !== n); tick(undefined as never) }} />)}
         {talk.reading && <p class="mut sm r nw" role="status"><span class="spin" /><span class="fill">Reading {talk.reading}</span></p>}
         {unseen && <p class="note wa sm">This model can’t read pictures, so it gets only the text of what is attached.</p>}
-        <form onSubmit={(ev) => { ev.preventDefault(); submit() }}>
-          <button type="button" class="b pic" title="Attach a picture, PDF, video or text file" onClick={() => file.current?.click()}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l9-9a3.7 3.7 0 0 1 5.2 5.2l-9 9a1.8 1.8 0 0 1-2.6-2.6L15.5 6" /></svg><span>Attach</span></button>
-          <input ref={file} type="file" accept="image/*,video/*,application/pdf,.pdf,text/*,.md,.csv,.json,.log,.yaml,.yml,.toml" multiple hidden aria-label="Files to attach" onChange={(ev) => { addFiles([...ev.currentTarget.files ?? []], e); ev.currentTarget.value = '' }} />
-          <textarea ref={box} rows={1} aria-label="Your message" placeholder="Write a message" value={talk.draft}
+        <form class="composer" onSubmit={(ev) => { ev.preventDefault(); submit() }}>
+          <textarea ref={box} rows={1} aria-label="Your message" placeholder={'Ask ' + (e.model?.name ?? 'the model') + ' anything'} value={talk.draft}
             onInput={(ev) => { talk.draft = ev.currentTarget.value; tick(undefined as never) }}
             onPaste={(ev) => { const f = [...ev.clipboardData?.files ?? []]; if (f.length) { ev.preventDefault(); addFiles(f, e) } }}
             onKeyDown={(ev) => { if (ev.key === 'Enter' && !TOUCH.matches && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); submit() } }} />
-          {busy ? <button type="button" class="b" onClick={() => talk.abort?.abort()}>Stop</button> : <button class="b p" disabled={!waits || !!talk.reading}>Send</button>}
+          <input ref={file} type="file" accept="image/*,video/*,application/pdf,.pdf,text/*,.md,.csv,.json,.log,.yaml,.yml,.toml" multiple hidden aria-label="Files to attach" onChange={(ev) => { addFiles([...ev.currentTarget.files ?? []], e); ev.currentTarget.value = '' }} />
+          <div class="crow">
+            <Menu name="Add" kind="cbtn icon" label={<Ico d={P.plus} s={18} />}>
+              <button type="button" onClick={() => file.current?.click()}><Ico d={P.clip} />Attach a picture, PDF, video or text file</button>
+              <button type="button" onClick={() => go('/chat/pictures')}>Make a picture</button>
+              <button type="button" onClick={() => go('/chat/sounds')}>Make music or a sound</button>
+            </Menu>
+            <ModelPick />
+            <span class="sp" />
+            <button type="button" class="cbtn icon" aria-label="Use your voice" title="Use your voice" onClick={() => go('/chat/speech')}><Ico d={P.mic} s={18} /></button>
+            {busy ? <button type="button" class="send" aria-label="Stop" title="Stop (Esc)" onClick={() => talk.abort?.abort()}><Ico d={P.stop} /></button> : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!waits || !!talk.reading}><Ico d={P.up} s={18} /></button>}
+          </div>
         </form>
+        <div class="under"><span class="mut sm">{e.model?.accepted && <RemovedMark accepted={e.model.accepted} />}</span><span class="sp" /><Use most={e.context} /></div>
       </div>}
     </div>
   )
@@ -350,13 +357,8 @@ function Use({ most }: { most: number | null }) {
   return (
     <>
       {part !== null && part >= 0.9 && <p class="note wa sm">This chat has almost filled the model’s context. Start a new chat soon, or the model can’t answer any more.</p>}
-      <details class="use sm">
-        <summary>
-          <span>Context {percent || short(t.used)}</span>
-          {speed && <span>{speed} tokens/s</span>}
-          <span>{short(t.read)} in</span><span>{short(t.wrote)} out</span>
-        </summary>
-        <dl>
+      <Menu name="Context and speed" kind="cbtn flat" label={<><Ring part={part ?? 0} /><span>{percent || short(t.used)}</span>{speed && <span class="mut">{speed} tokens/s</span>}</>}>
+        <div class="use">        <dl>
           <div><dt>Context used</dt><dd>{num(t.used)}{most ? ' of ' + num(most) : ''} tokens</dd></div>
           {part !== null && <Bar part={part} label="Context used" />}
           <p class="mut">What the model keeps in mind of this chat. When it is full, start a new one.</p>
@@ -366,9 +368,19 @@ function Use({ most }: { most: number | null }) {
           <div><dt>Tokens out</dt><dd>{num(t.wrote)}</dd></div>
           <p class="mut">Its replies and its thinking.{t.about && ' Replies that were stopped are counted roughly.'}</p>
         </dl>
-      </details>
+</div>
+      </Menu>
     </>
   )
+}
+
+export const newChat = () => { clear(); talk.redraw() }
+export async function openChat(c: SavedChat) {
+  const { messages } = await get<{ messages: Message[] }>('/chats/' + c.id)
+  clear()
+  talk.id = c.id
+  talk.list = messages
+  talk.redraw()
 }
 
 function Past({ open }: { open: () => void }) {
@@ -423,31 +435,20 @@ function Steps({ e }: { e: EngineSummary }) {
   )
 }
 
-/** Keeps a reply as a document under Artifacts. */
-function Keep({ text }: { text: string }) {
-  const [saved, setSaved] = useState('')
-  if (saved === text) return <a class="b" href="#/chat/artifacts">Saved in Artifacts</a>
-  return <Btn run={async () => {
-    await post('/artifacts', { text })
-    setSaved(text)
-    say('Saved in Artifacts.' + (isAdmin() ? '' : ' The admins of this machine can see it there.'))
-  }}>Save to Artifacts</Btn>
-}
-
 function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; last: boolean; waking: string /* how long that takes */; again?: () => void }) {
   return (
     <div class="msg bot">
       <span class="vh">Reply: </span>
-      {m.thinking && <details class="think"><summary>{live && !m.text ? 'Thinking' : 'Show the thinking'}{live && !m.text && <span class="spin" />}</summary><div>{m.thinking}</div></details>}
+      {m.thinking && <details class="think"><summary>{live && !m.text ? 'Thinking' : 'Thought'}{live && !m.text && <span class="spin" />}</summary><div>{m.thinking}</div></details>}
       {live && !m.text && !m.thinking && <p class="mut r"><span class="spin" />{waking ? `Waking the model. This takes ${waking}.` : 'Reading your message'}</p>}
       {m.text && <Markdown text={m.text} />}
       {m.error && <p class="err" role="alert">{m.error}</p>}
       {m.stopped && <p class="mut sm">You stopped this reply.</p>}
       {m.cut && <p class="mut sm">The reply reached its length limit. Ask the model to continue.</p>}
-      {!live && <div class="r">
-        {m.text && <Copy text={m.text} />}
-        {m.text && !m.error && <Keep text={m.text} />}
-        {last && again && <Btn run={again}>Try again</Btn>}
+      {!live && <div class="acts">
+        {m.text && <button type="button" class="cbtn icon" aria-label="Copy" title="Copy" onClick={() => copyText(m.text)}><Ico d={P.copy} /></button>}
+        {m.text && !m.error && <button type="button" class="cbtn icon" aria-label="Save to Artifacts" title="Save to Artifacts" onClick={() => post('/artifacts', { text: m.text }).then(() => say('Saved in Artifacts'))}><Ico d={P.save} /></button>}
+        {last && again && <button type="button" class="cbtn icon" aria-label="Try again" title="Try again" onClick={again}><Ico d={P.again} /></button>}
         {m.speed && <span class="mut sm">{num(m.speed, m.speed < 10 ? 1 : 0)} tokens per second</span>}
       </div>}
     </div>

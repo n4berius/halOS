@@ -1,4 +1,4 @@
-// How you sign in: passkeys, and codes from an authenticator app. On the System page and on My access.
+// How you sign in: passkeys, and codes from an authenticator app. In Settings and on My access.
 import { useState } from 'preact/hooks'
 import { post, type Factors, type NewTotp, type Passkey } from '../api'
 import { web } from '../format'

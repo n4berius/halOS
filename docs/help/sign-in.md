@@ -1,6 +1,6 @@
 # Signing in safely
 
-Change your password under **System**, **Sign-in**. Users find it under **My access**.
+Change your password under **Settings**, **Your password**. Users find it under **My access**.
 
 ## Passkeys
 
@@ -16,7 +16,7 @@ SSH is a command line from another computer, for people who know Linux. It is of
 
 ## If you are locked out
 
-- **A user**: an admin sets a new password or resets the sign-in under **Credentials**.
+- **A user**: an admin sets a new password or resets the sign-in under **Users and keys**.
 - **halos_admin**: plug a screen and keyboard into the machine. The menu there sets a new password and removes passkeys and codes.
 
 So anyone who can touch the machine can take over `halos_admin`. Put it where you trust the people.

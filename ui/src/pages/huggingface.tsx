@@ -1,4 +1,4 @@
-// The Hugging Face access token: under Credentials, and what points there from the models.
+// The Hugging Face access token: under Users and keys, and what points there from the models.
 import { useState } from 'preact/hooks'
 import { put, type Settings } from '../api'
 import { ask, isAdmin, say, useGet } from '../store'
@@ -41,7 +41,7 @@ export function WantToken() {
 
 /** A message with the model's page and the place for the token to click on. */
 export function Links({ text }: { text: string }) {
-  return <>{text.split(/(huggingface\.co\/[\w.-]+\/[\w.-]*\w|under Credentials)/).map((t) =>
+  return <>{text.split(/(huggingface\.co\/[\w.-]+\/[\w.-]*\w|under Users and keys)/).map((t) =>
     t.startsWith('huggingface.co/') ? <a href={'https://' + t} target="_blank" rel="noreferrer">{t}</a>
-      : t === 'under Credentials' ? <a href="#/credentials/huggingface">{t}</a> : t)}</>
+      : t === 'under Users and keys' ? <a href="#/credentials/huggingface">{t}</a> : t)}</>
 }
