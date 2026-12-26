@@ -25,6 +25,7 @@
 - For those two sites you can add your VPN provider's WireGuard file. Only these downloads use the VPN, and they stop if it drops. Not yet tried with a real VPN.
 - Two more picture models. ERNIE-Image Turbo makes pictures with words in them, such as signs and posters. Qwen-Image-Edit 2511 changes pictures, including the words in them, and is much slower than FLUX.2 klein. Not yet tried on real hardware.
 - The Pictures page takes a width and height of your own for new pictures.
+- Check for updates asks again when the place that holds the engine files is busy for a moment, instead of saying that it couldn't look. An update that you start while halOS is looking is no longer lost.
 
 ## 0.1.6
 
