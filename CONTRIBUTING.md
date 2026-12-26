@@ -1,5 +1,20 @@
 # Contributing
 
+Bug reports, reports of how halOS runs on your machine, and pull requests are welcome. Please follow the [code of conduct](CODE_OF_CONDUCT.md). Report a security problem [privately](SECURITY.md), not in an issue or a pull request.
+
+## Pull requests
+
+1. Open an issue first for anything bigger than a fix, so that nobody builds what won't be taken. halOS is an inference server first: see [what goes where](AGENTS.md#when-you-change-something).
+2. Fork the repository, make a branch, and open a pull request against `main`.
+3. The **Checks** workflow runs for it. It needs no key or secret, and no special hardware. The maintainer may have to press a button before it runs for your first pull request. Run the [same checks](#checks) on your computer to see the result sooner.
+4. The maintainer decides what is merged, and in which version. A pull request can wait while a version is being tested.
+
+You don't need a Strix Halo machine: `dev/run.sh` starts halOS on stand-ins. Say in the pull request what you only tried that way.
+
+Some things are the maintainer's alone: releases, the signing keys, the `.sig` files and the files that start halOS from the network. See [signing](signing/README.md). A change to `.github/`, `signing/`, `scripts/` or `engines/` is read with extra care, since it can reach every machine.
+
+What you contribute comes under the [Apache License 2.0](LICENSE), like the rest of halOS, as its section 5 says. There is nothing to sign. Code, pictures or sounds from elsewhere need a licence that fits, and say where they are from.
+
 ## Commits
 
 Commit messages follow [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
@@ -39,6 +54,8 @@ The tests in `dev/` start halOS on stand-ins for the engine, podman and Hugging 
 A page has to fit a phone. `dev/phone_test.cjs` opens every page and dialog at 360 and 412 pixels, with long names, and fails when something sticks out, lies on top of something else or is squeezed into a narrow column. When you add a page, add it to the list in that file, and give what it shows a long name there. `E2E_SHOTS=DIR` keeps a picture of everything it looked at.
 
 `rust-toolchain.toml` names the Rust that checks the code. It is the one in `RUST_IMAGE` of `versions.env`, which builds the system image. Raise both together.
+
+To build the system image and try it in a virtual machine takes Linux with Podman, root and KVM: see `scripts/build.sh` and `tests/vm/install.sh`. The checks for a pull request don't do this, so say so if your change is in `image/`, `installer/` or `netboot/` and you couldn't try it.
 
 Once a week the workflow also asks `cargo audit` and `npm audit` whether a package has a known problem.
 
