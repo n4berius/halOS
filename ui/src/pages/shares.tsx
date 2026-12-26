@@ -129,11 +129,12 @@ function Sides({ id, name, noun, writable, data, reloadModels, change }: { id: s
                   <li key={key} class="side-row">
                     <input type="checkbox" aria-label={`Pick ${m.label} on the ${noun}`} disabled={!!job} checked={theirs.includes(key) && !job} onChange={() => setTheirs(toggle(theirs, key))} />
                     <div>
-                      <b style={{ overflowWrap: 'anywhere' }}>{m.label}</b> {m.npu && <Chip>NPU helper</Chip>}{m.format === 'loom' && <Chip>Loom</Chip>}{m.refusals_removed && <Chip kind="er">Refusals removed</Chip>}
+                      <b style={{ overflowWrap: 'anywhere' }}>{m.label}</b> {m.npu && <Chip>NPU helper</Chip>}{m.format === 'loom' && <Chip>Loom</Chip>}{m.refusals_removed && <Chip kind="er">Refusals removed</Chip>}{m.cant_run && <> <Chip kind="wa">Can’t run yet</Chip></>}
                       <div class="side-what">
                         {job ? <Mark is="busy">{'Copying to this machine' + percent(job)}</Mark> : m.here ? <Mark is="yes">On this machine</Mark> : <Mark is="no">Not on this machine</Mark>}
                         <span class="mut">{bytes(m.size)} in {m.path || 'the top folder'}{m.missing > 0 && `. ${bytes(m.missing)} more comes from Hugging Face`}</span>
                       </div>
+                      {m.cant_run && <p class="mut sm">{m.cant_run}</p>}
                     </div>
                   </li>
                 )

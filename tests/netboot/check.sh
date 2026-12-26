@@ -21,7 +21,7 @@ web() { # path, JSON to send
 }
 # The page's look for updates. Versions before 0.1.7 answer with an error when the host of the
 # engine files is busy for a moment, so the look is repeated then.
-look() {
+updates_look() {
   for _ in 1 2 3; do
     web updates/check '{}' && return
     sleep 5
@@ -48,7 +48,7 @@ new_page() {
 own_memory() {
   web overview | jq .own | tee /dev/stderr | jq -e 'length == 3 and all(.memory > 0)'
 }
-export -f web web_job_done new_page own_memory
+export -f web updates_look web_job_done new_page own_memory
 answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
@@ -142,7 +142,7 @@ case "$stage" in
   update)
     registry
     sign_in
-    ok "the web page offers version $how" "look | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
+    ok "the web page offers version $how" "updates_look | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
     [ "$failed" = 0 ] || bootc status --format=json | jq -c '.status | {booted, staged, rollback} | map_values({image, cachedUpdate}?)'
     # Why the page had no answer: its own words, and what halosd wrote.
     if [ "$failed" != 0 ]; then
@@ -185,7 +185,7 @@ case "$stage" in
   older)
     registry
     sign_in
-    ok "an older version isn't offered" "look | tee /dev/stderr | jq -e \"$row | .available == null and .downloaded == null\""
+    ok "an older version isn't offered" "updates_look | tee /dev/stderr | jq -e \"$row | .available == null and .downloaded == null\""
     ok "it isn't used" "! halos update download 2> /tmp/why && grep \"isn't newer\" /tmp/why && ! halos update apply"
     exit "$failed"
     ;;
@@ -208,7 +208,7 @@ case "$stage" in
     kept
     ok "the model without refusals is still the one in use" "web overview | tee /dev/stderr | jq -e \"$mine true)\""
     ok "the API key from after the update is there" "web keys | jq -e 'any(.name == \"after\")'"
-    ok "the web page offers the update again" "look | tee /dev/stderr | jq -e \"$row | .available != null or .downloaded != null\""
+    ok "the web page offers the update again" "updates_look | tee /dev/stderr | jq -e \"$row | .available != null or .downloaded != null\""
     ;;
   memory)
     ok "everything is in memory" "halos live | jq -e '.in_memory and .disk == null'"
