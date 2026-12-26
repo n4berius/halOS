@@ -94,7 +94,7 @@ function Choose() {
       <div class="rows">{data.models.map((m) => (
         <div key={m.id} class="c">
           <div class="r">
-            <div class="r grow"><b>{m.name}</b>{m.changes && <Chip>Changes pictures</Chip>}</div>
+            <div class="r grow"><b>{m.name}</b>{m.changes && <Chip>{m.makes ? 'Changes pictures' : 'Only changes pictures'}</Chip>}</div>
             {m.state === 'installed' ? <button type="button" class="b d" aria-label={'Delete ' + m.name} onClick={() => ask({ title: 'Delete ' + m.name + '?', text: `This frees ${bytes(m.download)}. You can download it again later.`, ok: 'Delete', danger: true, run: async () => { await del('/images/' + m.id); await refresh(); reload() } })}>Delete</button>
               : m.state === 'downloading' ? <a class="b" href="#/models/downloads">See the download</a>
                 : <Btn busy="Starting" label={'Download ' + m.name} run={() => get(m)}>Download {bytes(m.download)}</Btn>}
@@ -125,6 +125,8 @@ export function Pictures() {
   const m = models.find((x) => x.id === made.pick) ?? models[0]
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   if (made.from && !m?.changes) made.from = ''
+  // Some only change pictures: theirs has to be there first.
+  const needs = !!m && !m.makes && !made.from
   const source = async (file?: File) => {
     if (!file) return
     try { set('from', await asSource(file)) } catch { say('halOS can’t open ' + file.name + '. Try a JPEG or PNG picture.', true) }
@@ -133,18 +135,18 @@ export function Pictures() {
     <>
       {!m && <p class="mut lead">Describe a picture, and a model on this machine makes it. It runs beside your chat model.</p>}
       {m && <section class="pn c">
-        <div class="r"><h2 class="grow">{made.from ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
+        <div class="r"><h2 class="grow">{made.from || m.makes === false ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
         <p class="mut sm">This is new and not yet tried on real hardware.</p>
-        <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m.id) }}>
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); if (!needs) make(m.id) }}>
           {models.length > 1 && <label class="f">Model<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
             {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select></label>}
-          {made.from && <div class="r"><img class="source" src={made.from} alt="The picture to change" /><button type="button" class="b" onClick={() => set('from', '')}>Make a new one instead</button></div>}
-          <label class="f">{made.from ? 'What should change?' : 'What should it show?'}
-            <textarea class="in" rows={3} maxLength={2000} required placeholder={made.from ? 'Make the bicycle blue' : 'A red bicycle leaning on a yellow wall'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
-          {!made.from && m.changes && <label class="f">Or change a picture of yours<input class="in" type="file" accept="image/*" onChange={(ev) => { source(ev.currentTarget.files?.[0]); ev.currentTarget.value = '' }} /></label>}
+          {made.from && <div class="r"><img class="source" src={made.from} alt="The picture to change" /><button type="button" class="b" onClick={() => set('from', '')}>{m.makes ? 'Make a new one instead' : 'Choose another one'}</button></div>}
+          <label class="f">{made.from || !m.makes ? 'What should change?' : 'What should it show?'}
+            <textarea class="in" rows={3} maxLength={2000} required placeholder={made.from || !m.makes ? 'Make the bicycle blue' : 'A red bicycle leaning on a yellow wall'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
+          {!made.from && m.changes && <label class="f">{m.makes ? 'Or change a picture of yours' : 'The picture to change'}<input class="in" type="file" accept="image/*" onChange={(ev) => { source(ev.currentTarget.files?.[0]); ev.currentTarget.value = '' }} /></label>}
           <div class="r">
-            {!made.from && <label class="f grow">Shape<select class="in" value={made.size} onChange={(ev) => set('size', ev.currentTarget.value)}>
+            {!made.from && m.makes && <label class="f grow">Shape<select class="in" value={made.size} onChange={(ev) => set('size', ev.currentTarget.value)}>
               <option value="1024x1024">Square</option><option value="1344x768">Wide</option><option value="768x1344">Tall</option>
             </select></label>}
             <label class="f grow">How many<select class="in" value={made.n} onChange={(ev) => set('n', Number(ev.currentTarget.value))}>
@@ -154,7 +156,7 @@ export function Pictures() {
           {made.busy ? <div class="r" role="status">
             <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.</span>
             <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop waiting</button>
-          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{made.from ? 'Change it' : 'Make picture'}</button></div>}
+          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim() || needs}>{made.from || !m.makes ? 'Change it' : 'Make picture'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
         </form>
       </section>}

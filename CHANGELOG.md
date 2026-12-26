@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.7
+
+- Two more picture models. ERNIE-Image Turbo makes pictures with words in them, such as signs and posters. Qwen-Image-Edit 2511 changes pictures, including the words in them, and is much slower than FLUX.2 klein. Not yet tried on real hardware.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

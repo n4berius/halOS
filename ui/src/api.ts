@@ -92,7 +92,7 @@ export interface Overview {
   engines: EngineSummary[]
   audio: { id: string; name: string; makes: Makes }[] // the models ready to make music or sound effects
   sound_engine: SoundEngine
-  images: { id: string; name: string; changes: boolean }[] // the models ready to make pictures
+  images: { id: string; name: string; makes: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
@@ -142,7 +142,8 @@ export interface PictureModel {
   id: string // also what apps send as "model" to /v1/images/generations
   name: string
   about: string
-  changes: boolean // it can also change a picture it is given
+  makes: boolean // it makes new pictures from a description
+  changes: boolean // it can change a picture it is given
   download: number
   memory: number // about what it takes while it makes something
   state: 'available' | 'downloading' | 'installed'
