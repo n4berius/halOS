@@ -9,6 +9,7 @@
 - A GitHub icon at the foot of the menu opens halOS's code.
 - On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
 - A Loom model runs on Halogen or on Loom from the same download, and is listed once. Halogen is offered first. Loom stays experimental, and most of these models are not yet tried on both.
+- Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 
 ## 0.1.6
 
