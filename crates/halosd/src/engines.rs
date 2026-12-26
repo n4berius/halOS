@@ -799,8 +799,9 @@ pub fn put_to_sleep(app: &App, agree: impl FnOnce() -> bool) {
     app.engine.round.fetch_add(1, Ordering::SeqCst);
 }
 
-/// For the sign-in page: whether a model is ready, loading, asleep or off, and its name.
-pub fn at_a_glance(app: &App) -> (&'static str, Option<String>) {
+/// For the sign-in page: whether a model is ready, loading, asleep or off, its name, and how many
+/// billion parameters it has, where halOS knows.
+pub fn at_a_glance(app: &App) -> (&'static str, Option<String>, Option<f64>) {
     let now = app.config().ok().and_then(|c| {
         let e = app.engine(c.current()?).ok()?;
         Some(summary(app, &e))
@@ -811,10 +812,15 @@ pub fn at_a_glance(app: &App) -> (&'static str, Option<String>) {
         Some("asleep") => "asleep",
         _ => "off",
     };
-    let name = now
-        .filter(|_| state != "off")
-        .and_then(|s| s.model?.get("name")?.as_str().map(str::to_owned));
-    (state, name)
+    let model = now.filter(|_| state != "off").and_then(|s| s.model);
+    let text = |k: &str| model.as_ref()?.get(k)?.as_str().map(str::to_owned);
+    let name = text("name");
+    let size = name.as_deref().and_then(|n| {
+        let repo = text("repo").unwrap_or_default();
+        let repo = repo.split('/').next_back().unwrap_or_default();
+        crate::facts::parameters(&[n, repo], n, None).0
+    });
+    (state, name, size)
 }
 
 pub fn summary(app: &App, e: &Engine) -> Summary {

@@ -4,7 +4,7 @@ Change your password under **System**, **Sign-in**. Users find it under **My acc
 
 ## What the sign-in page shows
 
-Beside the form it shows the machine's name, the running model, its speed, and how many requests are in progress or waiting. It never shows who asks, or what.
+Beside the form it shows the machine's name, the running model, its speed, and how many requests are in progress or waiting. The more parameters the model has, the larger the core of light. It never shows who asks, or what.
 
 At first only visitors on your own network see more than the name. An admin can change that under **System**, **Sign-in**: your network, everyone who can open the page, or nobody.
 

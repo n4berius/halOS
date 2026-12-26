@@ -27,6 +27,7 @@ export type Glance = { shown: false } | {
   shown: true
   state: 'ready' | 'loading' | 'asleep' | 'off'
   model: string | null
+  size: number | null // billions of parameters, where halOS knows
   tps: number | null // null: the engine doesn't say
   running: number | null
   waiting: number | null

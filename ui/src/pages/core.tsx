@@ -33,9 +33,9 @@ export function Core({ host, glance }: { host: string; glance: Glance | null }) 
   const canvas = useRef<HTMLCanvasElement>(null)
   const [tps, setTps] = useState(0)
   const g = glance?.shown ? glance : null
-  const pulse = useRef<Pulse>({ name: 'halOS', state: 'unknown', tps: 0, running: 0, waiting: 0 })
-  pulse.current = !g ? { name: 'halOS', state: 'unknown', tps: 0, running: 0, waiting: 0 }
-    : { name: g.model ?? 'halOS', state: g.state, tps: g.tps ?? 0, running: g.running ?? 0, waiting: g.waiting ?? 0 }
+  const pulse = useRef<Pulse>({ name: 'halOS', state: 'unknown', size: null, tps: 0, running: 0, waiting: 0 })
+  pulse.current = !g ? { name: 'halOS', state: 'unknown', size: null, tps: 0, running: 0, waiting: 0 }
+    : { name: g.model ?? 'halOS', state: g.state, size: g.size, tps: g.tps ?? 0, running: g.running ?? 0, waiting: g.waiting ?? 0 }
   useEffect(() => startCore(canvas.current!, () => pulse.current, setTps), [])
   const number = (n: number | null | undefined) => n ?? '–'
   return (

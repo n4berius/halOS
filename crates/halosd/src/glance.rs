@@ -1,5 +1,5 @@
 //! What the sign-in page shows of the machine at work. Nobody has signed in there, so it says
-//! little: the model, its speed and how many requests there are. Never who asks, or what.
+//! little: the model and its size, its speed and how many requests there are. Never who asks, or what.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -63,7 +63,7 @@ static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
 static LAST: Mutex<Option<(u64, usize, Value)>> = Mutex::new(None);
 
 fn reading(app: &App) -> Value {
-    let (state, model) = crate::engines::at_a_glance(app);
+    let (state, model, size) = crate::engines::at_a_glance(app);
     // Numbers only of a model that runs. An engine that doesn't count gives none.
     let m = app.machine.now().filter(|_| state == "ready");
     let running = m.as_ref().and_then(|m| m.requests);
@@ -76,6 +76,7 @@ fn reading(app: &App) -> Value {
         "shown": true,
         "state": state,
         "model": model,
+        "size": size,
         "tps": tps,
         "running": running,
         "waiting": m.and_then(|m| m.queued),

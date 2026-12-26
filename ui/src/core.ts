@@ -4,6 +4,7 @@
 export interface Pulse {
   name: string // the look follows from this alone, so a model always looks the same
   state: 'ready' | 'loading' | 'asleep' | 'off' | 'unknown' // unknown: this visitor isn't told
+  size: number | null // billions of parameters: the more, the larger the core
   tps: number
   running: number
   waiting: number
@@ -83,6 +84,10 @@ export function look(name: string) {
   return { hue: hueOf(name), traces, rings, spokes, sparks, iris: pick(3, 8), tilt: (R() - 0.5) * 0.7 }
 }
 
+// Half size at 8 billion parameters, all of it at 200 billion. By ratio, so that 20 and 35 billion
+// still look different. A size nobody states is drawn in between.
+export const scaleOf = (size: number | null) => (size === null ? 0.8 : Math.max(0.5, Math.min(1.05, 0.5 + (0.55 * Math.log(size / 8)) / Math.log(25))))
+
 /** Draws on the canvas until stop(). `pulse` is asked at every picture for what the machine does. */
 export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps: number) => void) {
   const ctx = cv.getContext('2d')
@@ -92,7 +97,7 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
   let col = { line: '', hot: '' }
   const sprite = document.createElement('canvas')
   sprite.width = sprite.height = 64
-  let energy = 0.1, spin = 0, ringT = 0, clock = 0, flow = 0, tps = 0, told = -1, stillOf = ''
+  let energy = 0.1, spin = 0, ringT = 0, clock = 0, flow = 0, tps = 0, told = -1, stillOf = '', grown = 0
   let pulses: { s: number; f: number }[] = []
   let ca = 1, sa = 0, cb = 1, sb = 0, S = 1, C = 0
 
@@ -158,7 +163,8 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
     ringT += dt * (off ? 0.02 : 0.15 + energy * 1.5)
     flow += dt * (0.2 + energy * 1.4)
 
-    const w = cv.width, px = w / 600
+    grown = grown ? grown + (scaleOf(now.size) - grown) * calm : scaleOf(now.size)
+    const w = cv.width, px = w / 600 / Math.sqrt(grown)
     const breathe = 1 + Math.sin(clock * (1.1 + energy * 3)) * (0.012 + energy * 0.018)
     C = w / 2
     S = w * 0.34 * breathe
@@ -168,7 +174,9 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
     cb = Math.cos(tilt)
     sb = Math.sin(tilt)
     ctx.globalCompositeOperation = 'source-over'
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, w, w)
+    ctx.setTransform(grown, 0, 0, grown, C * (1 - grown), C * (1 - grown))
     ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over'
     const lum = (off ? 0.45 : asleep ? 0.4 : 0.62 + energy * 0.5) * (dark ? 1 : 1.35)
     glow(C, C, w * 0.46, off ? 0.06 : (dark ? 0.12 : 0.07) + energy * 0.14)
