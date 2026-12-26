@@ -24,11 +24,12 @@ const HEIGHT = 800
 const SHOTS = process.env.E2E_SHOTS
 
 // Repositories of dev/fake_hf.py whose names are as long as real ones.
-const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next']
+const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
-  'engines/halogen/version', 'engines/halogen/log', 'models/recommended', 'models/installed', 'models/find', 'models/share',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
+  'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/speed', 'reporting/prometheus',
@@ -44,7 +45,8 @@ function faults() {
   const out = []
   const wide = document.documentElement.scrollWidth - innerWidth
   if (wide > 1) out.push(`the page is ${wide} px wider than the phone`)
-  const root = document.querySelector('dialog[open]') ?? document.body
+  // An artifact that is open lies over the whole page.
+  const root = document.querySelector('dialog[open]') ?? document.querySelector('.viewer') ?? document.body
   const say = (el) => {
     const t = (el.textContent || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')
     return `<${el.tagName.toLowerCase()}${el.className && typeof el.className === 'string' ? ' class="' + el.className + '"' : ''}> “${t.slice(0, 60)}”`
@@ -74,8 +76,9 @@ function faults() {
     if (box) {
       const b = box.getBoundingClientRect()
       if (how === 'hidden' && getComputedStyle(box).textOverflow !== 'ellipsis' && rects.some((r) => r.right > b.right + 2 && r.left < b.right)) out.push('cut off: ' + say(el))
-      // What is scrolled out of sight can't lie on top of anything.
+      // What is scrolled out of sight can't lie on top of anything, such as the end of a title with "…".
       rects = rects.filter((r) => r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+        .map((r) => new DOMRect(Math.max(r.left, b.left), r.top, Math.min(r.right, b.right) - Math.max(r.left, b.left), r.height))
     } else if (rects.some((r) => r.right > innerWidth + 1)) out.push('past the edge: ' + say(el))
     if (!rects.length) continue
     const lines = new Set(rects.map((r) => Math.round(r.top))).size
@@ -220,6 +223,12 @@ async function main() {
     const overview = () => api('GET', '/overview')
     await until('the downloads', async () => (await overview()).jobs.every((j) => j.state !== 'running'))
     const installed = (await api('GET', '/models')).installed
+    // An adapter with a long name, on the model that takes one.
+    const takes = installed.find((m) => m.repo === 'peonist-ai/halogen-qwen3.8-27b-ht4').id
+    await api('POST', '/adapters', { model: takes, repo: 'halos-test/Qwen3.8-27B-pirate-talk-lora', path: '' })
+    await until('the adapter', async () => (await api('GET', '/adapters')).adapters.length > 0)
+    const [adapter] = (await api('GET', '/adapters')).adapters
+    await api('PUT', '/adapters/' + encodeURIComponent(adapter.id), { model: takes, on: true })
     await api('POST', '/engines/halogen/use', { model: installed.find((m) => m.kind === 'main').id })
     await until('the engine', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
     await api('POST', '/users', { ...USER, role: 'user' })
@@ -228,6 +237,7 @@ async function main() {
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/pool', { on: true })
+    await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.
     await visit(page, base, 'chat')
     await page.getByLabel('Your message').fill('What is in huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2?')
@@ -235,6 +245,27 @@ async function main() {
     await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await page.locator('.use summary').click()
     await atEveryWidth('a chat with an answer', (where) => look(page, where))
+    // Files that wait to be sent, with long names, and then sent.
+    const name = 'Quarterly_report_of_the_whole_group_final_version_2_reviewed_and_signed.txt'
+    await page.getByLabel('Files to attach').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Two lemons') })
+    await page.getByRole('button', { name: 'Remove ' + name }).waitFor()
+    await atEveryWidth('a chat with a file that waits', (where) => look(page, where))
+    await page.getByLabel('Your message').fill('What is on the list?')
+    await page.getByRole('button', { name: 'Send' }).click()
+    await page.locator('.msg.bot').nth(1).getByText(/tokens per second/).waitFor({ timeout: 60000 })
+    await atEveryWidth('a chat with a file that was sent', (where) => look(page, where))
+    // Speech and words, which stay on their page only until it is left.
+    await api('POST', '/models/accept', { repo: 'terms:Supertone/supertonic-3' })
+    for (const id of ['supertonic-3', 'parakeet-tdt-0.6b-v3', 'qwen3-asr-1.7b']) await api('POST', '/audio/' + id + '/download')
+    await until('the speech models', async () => (await overview()).audio.length === 3)
+    await visit(page, base, 'chat/speech')
+    await page.getByLabel('Text', { exact: true }).fill('Read me huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2')
+    await page.getByRole('button', { name: 'Read aloud' }).click()
+    await page.locator('audio').first().waitFor({ timeout: 60000 })
+    await page.locator('input[type=file]').setInputFiles({ name: 'minutes-of-the-quarterly-meeting-of-the-gardening-society-2026.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF\0\0\0\0WAVE') })
+    await page.getByRole('button', { name: 'Write it down' }).click()
+    await page.getByRole('button', { name: 'Copy' }).waitFor({ timeout: 60000 })
+    await atEveryWidth('speech and words', (where) => look(page, where))
 
     const seen = []
     for (const to of PAGES) {
@@ -246,13 +277,37 @@ async function main() {
       if (!to.startsWith('help')) await dialogs(page, base, to, to, seen, atEveryWidth)
     }
 
+    console.log('An artifact that is open')
+    await visit(page, base, 'chat/artifacts')
+    await page.locator('.tile').first().click()
+    await page.locator('.viewer .md, .viewer .shown p').first().waitFor()
+    await atEveryWidth('chat/artifacts, one open', (where) => look(page, where))
+
     console.log('A search for models, the menu and what the buttons at the top open')
-    await visit(page, base, 'models/find')
+    await visit(page, base, 'models/get')
     await page.getByRole('searchbox').fill(SEARCHED)
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.getByRole('button', { name: /^See versions|^Other versions/ }).first().waitFor()
     await unfold(page)
-    await atEveryWidth('models/find, a search', (where) => look(page, where))
+    await atEveryWidth('models/get, a search', (where) => look(page, where))
+    await page.getByRole('button', { name: 'Model', exact: true }).click()
+    await unfold(page)
+    await atEveryWidth('models/get, a search by model', (where) => look(page, where))
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    // Folding rows have to hold their names on a wide screen too: once, two styles of the same name squeezed them.
+    console.log('The model lists on a wide screen')
+    await page.setViewportSize({ width: 2000, height: HEIGHT })
+    for (const to of ['models/get', 'models/installed']) {
+      await visit(page, base, to)
+      await unfold(page)
+      await look(page, to + ' on a wide screen')
+    }
+    await visit(page, base, 'models/get')
+    await page.getByRole('button', { name: 'Model', exact: true }).click()
+    await unfold(page)
+    await look(page, 'models by model on a wide screen')
+    await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT })
     await visit(page, base, 'dashboard')
     await page.getByRole('button', { name: 'Menu' }).click()
     await atEveryWidth('the menu', (where) => look(page, where))

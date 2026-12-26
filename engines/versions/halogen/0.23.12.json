@@ -1,0 +1,1960 @@
+{
+  "id": "halogen",
+  "name": "Halogen Flash Server",
+  "about": "Fast local models for AMD Strix Halo, with OpenAI and Anthropic compatible APIs.",
+  "version": "0.23.12",
+  "image": "ghcr.io/peonist-ai/halogen-flash-server@sha256:e5ed3f95d1ce493d781e028fb04af706e2f13f1c2a73291efc854c4c29d0b36f",
+  "licence_url": "https://github.com/peonist-ai/halogen-flash-server/blob/v0.23.12/LICENSE.md",
+  "docs_url": "https://github.com/peonist-ai/halogen-flash-server/tree/v0.23.12/docs",
+  "notes_url": "https://github.com/peonist-ai/halogen-flash-server/blob/v0.23.12/CHANGELOG.md",
+  "port": 8731,
+  "health": {
+    "path": "/health",
+    "timeout_s": 900
+  },
+  "api_key_env": "HALOGEN_API_KEY",
+  "devices": [
+    "/dev/kfd",
+    "/dev/dri"
+  ],
+  "host_ipc": true,
+  "unlimited_memlock": true,
+  "writable": [
+    "/root",
+    "/tmp",
+    "/var/tmp"
+  ],
+  "env": {
+    "HALOGEN_API_PORT": "8731",
+    "HALOGEN_PORT": "8730",
+    "HALOGEN_BIND": "127.0.0.1",
+    "HALOGEN_CACHE_PRUNE_OLD": "1"
+  },
+  "model_required": true,
+  "settings": [
+    {
+      "env": "HALOGEN_CTX",
+      "group": "Conversations and memory",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together. Shorter needs less memory.",
+      "type": "int",
+      "min": 8192,
+      "max": 1048576,
+      "default": "262144",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        },
+        {
+          "value": "1048576",
+          "label": "1,048,576 tokens"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_KV_POOL_POSITIONS",
+      "group": "Conversations and memory",
+      "label": "Memory for conversations",
+      "help": "How much text stays ready across everyone. This setting uses the most memory.",
+      "type": "int",
+      "min": 8192,
+      "max": 2097152,
+      "default": "Twice the longest conversation",
+      "presets": [
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "196608",
+          "label": "196,608 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        },
+        {
+          "value": "393216",
+          "label": "393,216 tokens"
+        },
+        {
+          "value": "524288",
+          "label": "524,288 tokens"
+        },
+        {
+          "value": "786432",
+          "label": "786,432 tokens"
+        },
+        {
+          "value": "1048576",
+          "label": "1,048,576 tokens"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_KV_SLOTS",
+      "group": "Conversations and memory",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait.",
+      "type": "int",
+      "min": 1,
+      "max": 64,
+      "default": "4, or 8 on Qwen4-35B-A3B",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        },
+        {
+          "value": "16",
+          "label": "16"
+        },
+        {
+          "value": "32",
+          "label": "32"
+        },
+        {
+          "value": "64",
+          "label": "64"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_KV8",
+      "group": "Conversations and memory",
+      "label": "Compact conversation memory",
+      "help": "Nearly halves the memory conversations take, and changes answers slightly.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_MAX_TOK",
+      "group": "Conversations and memory",
+      "label": "Prompt reading size",
+      "help": "A smaller size frees about 4 GiB and reads long prompts about 9% slower.",
+      "type": "int",
+      "min": 1024,
+      "max": 65536,
+      "default": "32768",
+      "advanced": true,
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32,768 (fastest)"
+        },
+        {
+          "value": "16384",
+          "label": "16,384 (less memory)"
+        },
+        {
+          "value": "8192",
+          "label": "8,192"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_HOST_RESERVE_GIB",
+      "group": "Conversations and memory",
+      "label": "Memory kept free",
+      "help": "GiB of memory left for the rest of the system. Too little makes long prompts slow.",
+      "type": "int",
+      "min": 4,
+      "max": 64,
+      "default": "20",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_PROMPT_CACHE",
+      "group": "Speed",
+      "label": "Remember conversations",
+      "help": "A follow-up starts in about 2 seconds instead of reading everything again.",
+      "type": "choice",
+      "choices": [
+        "2",
+        "1",
+        "0"
+      ],
+      "labels": [
+        "On (recommended)",
+        "On, and repeats stay identical",
+        "Off"
+      ],
+      "default": "2",
+      "only": "native"
+    },
+    {
+      "env": "HALOGEN_CACHE_DIR",
+      "group": "Speed",
+      "label": "Keep conversations over a restart",
+      "help": "Saves what the engine has read on the drive, so a long conversation goes on in seconds after a restart. The files hold what people wrote and aren't encrypted. Turning this off deletes them.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_CACHE_DISK_GIB",
+      "group": "Speed",
+      "label": "Room for kept conversations",
+      "help": "In GiB, while the setting above is on. The oldest ones go first. 100,000 tokens take about 3 GiB.",
+      "type": "int",
+      "min": 8,
+      "max": 1024,
+      "default": "64",
+      "presets": [
+        {
+          "value": "32",
+          "label": "32 GiB"
+        },
+        {
+          "value": "64",
+          "label": "64 GiB"
+        },
+        {
+          "value": "128",
+          "label": "128 GiB"
+        },
+        {
+          "value": "256",
+          "label": "256 GiB"
+        }
+      ]
+    },
+    {
+      "env": "HALOGEN_CONC_MODE",
+      "group": "Speed",
+      "label": "Tuned for several people",
+      "help": "Raises the total speed when requests overlap.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "advanced": true,
+      "only": "native"
+    },
+    {
+      "env": "HALOGEN_DRAFTER_DEFAULT",
+      "group": "Speed",
+      "label": "Draft ahead",
+      "help": "Guesses the next words and checks them. Faster, with the same answers.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "advanced": true,
+      "only": "native"
+    },
+    {
+      "env": "HALOGEN_ENABLE_THINKING",
+      "group": "Replies",
+      "label": "Think before answering",
+      "help": "Used when an app doesn't say.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on"
+    },
+    {
+      "env": "HALOGEN_REASONING_EFFORT",
+      "group": "Replies",
+      "label": "Thinking effort",
+      "help": "Higher is slower and more careful. Used when an app doesn't say.",
+      "type": "choice",
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "labels": [
+        "Low",
+        "Medium",
+        "High",
+        "Highest"
+      ]
+    },
+    {
+      "env": "HALOGEN_TEMPERATURE",
+      "group": "Replies",
+      "label": "Temperature",
+      "help": "0 always picks the likeliest word; higher is more varied. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_TOP_P",
+      "group": "Replies",
+      "label": "Top P",
+      "help": "Limits word choice to the likeliest part. Used when an app doesn't say.",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_MAX_TOKENS_DEFAULT",
+      "group": "Replies",
+      "label": "Usual reply limit",
+      "help": "The most tokens in a reply, when an app doesn't say.",
+      "type": "int",
+      "min": 1,
+      "max": 65536,
+      "default": "8192",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_MAX_TOKENS_CAP",
+      "group": "Replies",
+      "label": "Longest reply an app may ask for",
+      "help": "Requests for more are refused.",
+      "type": "int",
+      "min": 1,
+      "max": 262144,
+      "default": "65536",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_VISION_TOWER",
+      "group": "Images",
+      "label": "Read images",
+      "help": "Lets the model read images sent with a request. Takes about 2 GiB more memory.",
+      "type": "bool",
+      "default": "off"
+    },
+    {
+      "env": "HALOGEN_MODEL_ID",
+      "group": "Connections",
+      "label": "Name apps see",
+      "help": "What the model is called in the API. Empty uses its own name.",
+      "type": "text",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_QUEUE_TIMEOUT",
+      "group": "Connections",
+      "label": "Longest wait in the queue",
+      "help": "Seconds before a waiting request gets a busy answer.",
+      "type": "int",
+      "min": 1,
+      "max": 86400,
+      "default": "3600",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_LOOM_PRESET",
+      "group": "Loom",
+      "label": "Preset",
+      "help": "A package can carry several ready setups. Empty uses its own default.",
+      "type": "text",
+      "only": "loom"
+    },
+    {
+      "env": "HALOGEN_LOOM_MODE",
+      "group": "Loom",
+      "label": "Chat handling",
+      "help": "Leaving this alone is right for most packages.",
+      "type": "choice",
+      "choices": [
+        "native",
+        "token"
+      ],
+      "labels": [
+        "The package's own",
+        "Halogen's"
+      ],
+      "only": "loom",
+      "advanced": true
+    },
+    {
+      "env": "HALOGEN_LOOM_SAMPLER",
+      "group": "Loom",
+      "label": "Halogen's reply controls",
+      "help": "Adds structured output and penalties to packages that allow it.",
+      "type": "bool",
+      "off_value": "0",
+      "default": "on",
+      "only": "loom"
+    }
+  ],
+  "extra_prefix": "HALOGEN_",
+  "memory": {
+    "context": "HALOGEN_CTX",
+    "pool": "HALOGEN_KV_POOL_POSITIONS",
+    "slots": "HALOGEN_KV_SLOTS",
+    "compact": "HALOGEN_KV8",
+    "batch": "HALOGEN_MAX_TOK",
+    "images": "HALOGEN_VISION_TOWER",
+    "reserve": "HALOGEN_HOST_RESERVE_GIB",
+    "stretch": "HALOGEN_ROPE_YARN"
+  },
+  "models": [
+    {
+      "id": "qwen3.8-flash-next",
+      "name": "Qwen3.8-Flash-Next",
+      "about": "Halogen's main model, and the strongest choice for coding agents and long conversations.",
+      "min_memory_gib": 100,
+      "download_gib": 113,
+      "repo": "peonist-ai/halogen-qwen3.8-flash-next",
+      "revision": "05ec74b75cd68c4d6486d15825f2fc73b2ffe304",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen38-flash-next-v2.hgn"
+      },
+      "memory": {
+        "weights_gib": 62.1,
+        "position_bytes": 29500,
+        "position_bytes_compact": 16712,
+        "work_gib": 12.4,
+        "work_small_gib": 8,
+        "reserve_gib": 20,
+        "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 1048576
+      },
+      "speed": "100 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "qwen38-flash-next-drafter-r2-ht4.hgn",
+          "sha256": "f9aa330800cc921fe20f4cf997d660f519c67b0052af0c8078b6b648972b07e6"
+        },
+        {
+          "path": "qwen38-flash-next-ngram.hgn",
+          "sha256": "3450acada94e19aabad88bd49b45eb70304820949c2240fc178067b20ae5dffe"
+        },
+        {
+          "path": "qwen38-flash-next-v2.hgn",
+          "sha256": "71246c6ab3fc1de2cf06326f18e275fe9c2a18366d646ed3357d194c884fc687"
+        },
+        {
+          "path": "qwen38-flash-next-vision.hgn",
+          "sha256": "d62e0ae553fe88afd3833733d4a4c669f34d20fd8dfce4b9610525bed2134b10"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4-35B-A3B ht4",
+      "about": "The smaller version of Qwen4-35B-A3B, 4 bits a weight. Faster for one person.",
+      "min_memory_gib": 80,
+      "download_gib": 38,
+      "repo": "peonist-ai/halogen-qwen4-35b-a3b-ht4",
+      "revision": "fd1c9c83f45e645564ea18b8c151ad33f199d89d",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen4-35b-a3b-ht4.hgn"
+      },
+      "memory": {
+        "weights_gib": 17,
+        "position_bytes": 25280,
+        "position_bytes_compact": 14456,
+        "work_gib": 12.65,
+        "work_small_gib": 8.2,
+        "reserve_gib": 19,
+        "slots": 8
+      },
+      "reach": {
+        "native": 1048576,
+        "most": 1048576
+      },
+      "speed": "161 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "qwen4-35b-a3b-drafter-v2.hgn",
+          "sha256": "db6da154237b1f6e4b33234ac9cbc62bc2052389c6d99ce3b0fdbefbc42b5d2c"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht4-ngram.hgn",
+          "sha256": "a26a3cbd62b7fcf0c2a0ce612c73485d309ba390118e48eee01bdc6549f84ec0"
+        },
+        {
+          "path": "qwen4-35b-a3b-ht4.hgn",
+          "sha256": "77fe2562e9003e52ec0029a947a90f110a2f6f758ff49c0d8d30be1b2827bab4"
+        },
+        {
+          "path": "qwen4-35b-a3b-vision.hgn",
+          "sha256": "25891f2862587630a4ff259676589ecbad9d6678ca11c231860dcb9157cd5101"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "33d8fe1cbc49b3320af4afe54b00b9cb14dbf26745e2284fa601bbf46eb958e0"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "c816d8f77053cf52c4e3f7eca130460b3f6cc72c1eac31bb0251db38a86a75dd"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "316eca8075beddb07a7b31357de252d0a208b9e550d44ec723459e46c8dafda9"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "af00aa80af1c7596b813f6f4123ffc70791aeafcf903f66dc5506cf8d93b7b42"
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen3.8-27B",
+      "about": "The smallest download, and the one for 64 GB machines.",
+      "min_memory_gib": 56,
+      "download_gib": 14,
+      "repo": "peonist-ai/halogen-qwen3.8-27b-ht4",
+      "revision": "3871ab6e901b33dd4714f77e0d88c2d271d9a08f",
+      "env": {
+        "HALOGEN_CHECKPOINT": "{dir}/qwen38-27b-ht4.hgn"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 80,
+          "settings": {
+            "HALOGEN_CTX": "65536",
+            "HALOGEN_KV_SLOTS": "2"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 12.8,
+        "position_bytes": 74816,
+        "position_bytes_compact": 41360,
+        "work_gib": 12,
+        "work_small_gib": 8,
+        "reserve_gib": 8,
+        "slots": 4
+      },
+      "speed": "38 tokens a second",
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "qwen38-27b-ht4.hgn",
+          "sha256": "cd2570dc985174ecbea82b65b2ed5c3125d56512fdf88ddd43f7b17c37cd5eff"
+        },
+        {
+          "path": "qwen38-27b-vision.hgn",
+          "sha256": "869fa7d2347c67f2a74a7cbb18fe271e73e4d8e359ced8e2548397343f001829"
+        },
+        {
+          "path": "tokenizer/chat_template.jinja",
+          "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041"
+        },
+        {
+          "path": "tokenizer/generation_config.json",
+          "sha256": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e"
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "sha256": "a9d356d7bdf1ef4949e3e748e95b8e10ad9d4e2e838eddc38a0a7b6b94d1db8d"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "sha256": "0997f410c57a1f4e53b09e4be8f4a172d90edd9564368fb0847030937229b9f3"
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "sha256": "b11349aafa7cdc6a320767cf7ceb29ed82f7eda5d65e8e0819e76f0ce947bf27"
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "sha256": "ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003"
+        }
+      ]
+    }
+  ],
+  "npu": {
+    "about": "Runs small helper models on the NPU while the main model runs on the GPU.",
+    "devices": [
+      "/dev/accel/accel0"
+    ],
+    "models_env": "HALOGEN_NPU_MODELS",
+    "suggested": [
+      "decider-0.8b",
+      "qwen3-embedding-0.6b",
+      "qwen3-reranker-0.6b",
+      "qwen3guard-gen-0.6b",
+      "qwen3.5-2b"
+    ],
+    "hold_fabric_clock": true,
+    "models": [
+      {
+        "id": "decider-0.8b",
+        "name": "decider-0.8b",
+        "about": "Answers questions that have a fixed set of options.",
+        "min_memory_gib": 1,
+        "download_gib": 3,
+        "repo": "peonist-ai/halogen-npu-decider-0.8b",
+        "revision": "258225cccc72622c3d1c663df43345a18d95ed4e",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "3e849c93e8911539e5caf1f10264c3b21ec13cb50ffd7f2c4ba7eda94dbef6e8"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "c8fa731e039a143e69198212b8f5891abb357607257778f52f6c004bfba2311d"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "2fc3d6fe44e7a0b2ecf2f89bb513d3fdb0fcf0e5ff2813fd8f0a36dcb475b87e"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "d9246a43c521000ea8502c5954b15d867af8c90678f1d9589af5166920852d05"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "a13922dc3dfc8e0b04e3c89d8f66228cef62ae91e08eb1fa0fc5a5c62941b13e"
+          },
+          {
+            "path": "devices/u11.elf",
+            "sha256": "7688b75fdeee300997c22dd44c57ac6542f46f1bd3b030eb1a207ab72a4c0a5b"
+          },
+          {
+            "path": "devices/u12.elf",
+            "sha256": "b127341eaa165419c45f4c460721e286f5b56c2ff432b3ced0eff012f6c89ac1"
+          },
+          {
+            "path": "devices/u13.elf",
+            "sha256": "8e130c87aa0223cd3bba234eb34656b67c6d7aa2365ca435865d1671ef409a25"
+          },
+          {
+            "path": "devices/u14.elf",
+            "sha256": "af7ff3a8a6b16b82f1b21bbae5a7f931cff1add075a4f36953ace853bef70e18"
+          },
+          {
+            "path": "devices/u15.elf",
+            "sha256": "577e026161da3440ba0681335c033fb2dcd12ae1ec31a3e2cc5eaa4154cbc648"
+          },
+          {
+            "path": "devices/u16.elf",
+            "sha256": "13ad6b569015b4dac041b92cbef097a63289c544b55d3d947aee8f843c4a5cf0"
+          },
+          {
+            "path": "devices/u17.elf",
+            "sha256": "1b02b18c454aed40a6394b1d19d5eee9734d31a500f3c9922a69f71ccac887f4"
+          },
+          {
+            "path": "devices/u18.elf",
+            "sha256": "00235cae8219a4e151a3ca9260020e0151dc1257ebbedddff3958e0f853cc21f"
+          },
+          {
+            "path": "devices/u19.elf",
+            "sha256": "23201074a2b15b745e343fe5c6ac22fe35e51fc97d922e4d9e2b880b467c5329"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "2f14543a3e0e07bf5b6afd6b849ec52f51a0a7bb4d784dee3bf957646c0b2306"
+          },
+          {
+            "path": "devices/u20.elf",
+            "sha256": "422cf8764c8c13724c4962fe1b1600112325d4c388fca4cda3552e7e3866451e"
+          },
+          {
+            "path": "devices/u21.elf",
+            "sha256": "e7d12b1f3248aa12a9f50e70a03c944c27c506506dab16675c3ffda09823b1cf"
+          },
+          {
+            "path": "devices/u22.elf",
+            "sha256": "678469ca9befe2afae3b0366ca286f9f2b2e47c15515ca7d9f90277a45a7b6f6"
+          },
+          {
+            "path": "devices/u23.elf",
+            "sha256": "6b8bd6d13a647816f41d65f8c71f0cbb8687ccf69a3a99c4d56a1e8690bf0392"
+          },
+          {
+            "path": "devices/u24.elf",
+            "sha256": "e45f746f07eb95299bf8a98ff70a3dcd1470ffc7cefb7319fbf93f14e9e59100"
+          },
+          {
+            "path": "devices/u25.elf",
+            "sha256": "9c1bf6687566cf0b2dd3451f5d56dd84484632a77dbbcd602680d826109e1e6b"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "193fc5236e7bdcb794ec8f0a87298c3a4f7432c0b5476e9af2b2d80c925062f9"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "ea2cdfb1b68927df4b0489a9de457aeeba2760349cd46c75b9c0a71a6d694cd5"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "678409df56d6cd5e71a1de9ba929edcc3bb31d13b15d899278cab09552dbc109"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "f28ba8b08600d6c23c08296c4abbb05b772cba51e999910ba9688d317268d84b"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "8a003c956075951b2ab73ba40f31f11d0f82bc1484c7fcb3c0077c81a4961c19"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "b368c56ec1867a6cf5d640c0c50612b7887b0c125b00e3c54486e25b8426a161"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "b361de279076cece9c587fe7cde5b17b48272b265e9ac2dc5eac211302ffde7f"
+          },
+          {
+            "path": "devices/u26.elf",
+            "sha256": "ce59f8753b9b929b06750a1343f4161268e8c1dd535ee310c3b79d611677ab5a"
+          },
+          {
+            "path": "decider-0.8b.hnpw",
+            "sha256": "9108bb2d200cabb1b898e5dfe4b398dd993020bf6874501e8333a5c6e62c06d4"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+          }
+        ]
+      },
+      {
+        "id": "decider-4b",
+        "name": "decider-4b",
+        "about": "Answers questions that have a fixed set of options.",
+        "min_memory_gib": 1,
+        "download_gib": 6,
+        "repo": "peonist-ai/halogen-npu-decider-4b",
+        "revision": "01f1d8e14b6a565eb485bca102a1a2f6cc8b5381",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "a875fc7420091ee85916d0bb11d5a94bee9f55d9d0157232d8162d8a305bc2e4"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "c58efd6b7be9bdd13527a88f633c4f606032e14403d0aebde26499feb7a61b4b"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "d10fae7427515445c9a4e24c617b03e90b11e617157373bda6b5fd41c1a00270"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "8b777907e45cf193323650b4fa75222bffc302a5aa32728c0e00d8f5e2461f23"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "d441ffa02599f63da270c8829cc26e0d82823f19585c48df05edda9d32332708"
+          },
+          {
+            "path": "devices/u11.elf",
+            "sha256": "d3f9df828d166e1dc41442ff7c8ae40134a8303f28e3d49aec6de9b0837da928"
+          },
+          {
+            "path": "devices/u12.elf",
+            "sha256": "cebab5474e2f9b4a7394c83fe04344b2983ca41615be729b6abff843c2bbfc31"
+          },
+          {
+            "path": "devices/u13.elf",
+            "sha256": "cc3a5488706fdbd3a7cdc28dacfd4a918b5d2417a793d0cf641f8962c158f63d"
+          },
+          {
+            "path": "devices/u14.elf",
+            "sha256": "1e28313f8259a8191f5b8fe67bcd8c829b588d7b6eed665e20bcabe90503f29a"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "8802d5f962f20b8588b573ddbb0733143e222a611a27faad0e3dd9ee761a709e"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "75daad2676acf6f0f3755d142c5e9c27be05116e2794c0c6b4c8f447edc81bce"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "a54e85a16eba088ee08f34552d5d858a2da0f3d5afde6bd86c177c5fb8e4eeb4"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "3f7348405a069888a7f0963af262a04e06237d288c5f97ce42e5c74a5adffaa5"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "3edcc54bd67ddca44518bcedaf6f4362923809f3571f5637d49b8bd4d2621ad4"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "a99d48be81dabe1669ab95bd4e7a3d54906df481d8bd790ddf0af73ea7381fa9"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "474dfc2f2d7493e3e8cc91f8ede73bd0c43f8280d05afa69bd3b40c7d89ce1e2"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "aae8b0f281b6a3adeb9fec5382fc46039f23d1b288af76041b2c5b5dabc3736b"
+          },
+          {
+            "path": "decider-4b.hnpw",
+            "sha256": "b4bb8b9143068afbf1f4986fbb54365d356a8b52811fafd9a74dd344db6c4e23"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-embedding-0.6b",
+        "name": "Qwen3-Embedding-0.6B",
+        "about": "Turns text into numbers for search.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-qwen3-embedding-0.6b",
+        "revision": "8fd44c9f18861618a509bea75c51ff8a37e3bd5d",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "5af7c1f2f24d45a9054872bba882461cf7f6ffda832e785b700643d6467ad88b"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "85d870f6b900de1829659955f0dc701d57984580f5e5ec251add5d6969f03e3d"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "f74df12eb8c79e4e90cbedcc1dd8f142219772d400e3a142fde8a95378b105eb"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "ac5a3f89f934951b315b62ab53e1d0a74dbe6396134192641c405d08da332754"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "ef2e0f399f149a5476955bcf233c6fa2e896fcef1f86ecb0d8113c952c41a8b2"
+          },
+          {
+            "path": "devices/u11.elf",
+            "sha256": "68a2519eee2d6a61ccc4ca2007e3186d44c9eb4e81162d742fe2f1756ec5a528"
+          },
+          {
+            "path": "devices/u12.elf",
+            "sha256": "2bdc6abfa58cac1d5795a3ef52fe8a9ab4e7c2a4792822d615499a913401f728"
+          },
+          {
+            "path": "devices/u13.elf",
+            "sha256": "4a3ce14f7ba15987b9bcbb4a010083e8aef68cd87c20cbe43403a98263179fe2"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "5e4f0d3342f262816289866d7e8c966f56a9f938c2e12e7341718cc7312aa480"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "94cf5d269fa286d91c26bf4654cedf101c047d23c4495b74c9c129cdc33b210f"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "cbd2796050d4c675f5cb3da117111087d510173e26f262f1b36aab66dd49dc91"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "7bf6a4470546bb888da02af395c07d92a24fb6d43aef27eb2151b3a9eda19e4d"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "10b9d50b635993e1f9c23775c0b94901d922c1e433cd10910e9f97174235f5ac"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "e0b06063b7379d05c85b3f435b819d96fda1223d8025d6d15958854b5711ace9"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "3bad204f782a68b97e27c1172530b13d7fbb0b495fa95f9504530a1048560644"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "875e313280358ce116e2a51a29a2c42794b5a9fadb3d48db702c90d18d838c2c"
+          },
+          {
+            "path": "qwen3-embedding-0.6b.hnpw",
+            "sha256": "b9f9901429df7b46ec17153aa3899f738adbea8e4356080da0c6e6586fb750d1"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-reranker-0.6b",
+        "name": "Qwen3-Reranker-0.6B",
+        "about": "Sorts search results by how well they fit.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-qwen3-reranker-0.6b",
+        "revision": "56c8cfa84a67f07577d0e26c2f67f18e39d2516e",
+        "needs": [
+          "qwen3-embedding-0.6b"
+        ],
+        "files": [
+          {
+            "path": "qwen3-reranker-0.6b.hnpw",
+            "sha256": "57e4f9bd3b25aa9bd2eb1784dae6dcc64cadbd908236ea9ba4d03feee8a171fe"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        ]
+      },
+      {
+        "id": "qwen3guard-gen-0.6b",
+        "name": "Qwen3Guard-Gen-0.6B",
+        "about": "Says whether a text is safe.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-qwen3guard-gen-0.6b",
+        "revision": "36e9db2f0405b0a9e86e5615b36b8a8db0229a30",
+        "needs": [
+          "qwen3-embedding-0.6b"
+        ],
+        "files": [
+          {
+            "path": "qwen3guard-gen-0.6b.hnpw",
+            "sha256": "59d8ffc439ae5d3a2bb60c67c14a538e3456c8bfc53923ea260c232a6fac41f4"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        ]
+      },
+      {
+        "id": "qwen3guard-stream-0.6b",
+        "name": "Qwen3Guard-Stream-0.6B",
+        "about": "Watches replies for unsafe text while they are written.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-qwen3guard-stream-0.6b",
+        "revision": "83f8f2ab0c55811cd15277d986d4c4e88c6288ca",
+        "needs": [
+          "qwen3-embedding-0.6b"
+        ],
+        "files": [
+          {
+            "path": "qwen3guard-stream-0.6b.hnpw",
+            "sha256": "3304508136b6435632c00042606fb0d0204869374abf8daacb734f7ce7c776d9"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          },
+          {
+            "path": "heads.npz",
+            "sha256": "ad426b23dcd257fc1350b0b5b9311f3f1348ede6928ea69417067ac5ece58c41"
+          }
+        ]
+      },
+      {
+        "id": "halogen-spotter-0.6b",
+        "name": "halogen-spotter-0.6b",
+        "about": "Says whether a text is safe.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-spotter-0.6b",
+        "revision": "827eb67e9631fae618ed66b1b4d1b8ba74be8fca",
+        "needs": [
+          "qwen3-embedding-0.6b"
+        ],
+        "files": [
+          {
+            "path": "halogen-spotter-0.6b.hnpw",
+            "sha256": "ddf3fe003b710a80d1df80a5e6b0f66c3ffdcbbed304f8a4e88bb39c04f8676c"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-embedding-4b",
+        "name": "Qwen3-Embedding-4B",
+        "about": "Turns text into numbers for search.",
+        "min_memory_gib": 1,
+        "download_gib": 5,
+        "repo": "peonist-ai/halogen-npu-qwen3-embedding-4b",
+        "revision": "0ab7221987083c7f2ba4fcde2a2219dc95ab0523",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "123713df2e2339e2906754b6f3556da83874939ba8b751cc62d7b3703f6f4a2b"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "24065d912b3182c3ca497f7aa0bca40a212bbcddcb88a13276f9a5c6c32cfee9"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "8ee68d87cc53ab63a91e5853b0f574715d938d79605342c48e7cb6c31ec228ec"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "8ab1bf38e777f3457a7e406d523b44259f5866b18c705b06b2c31abe9ba4f62a"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "867546de2f13c2d0aebbbe1de02d45acec2f32eb7fea57f07143c6151dbdd888"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "59ae1bb5f7274bc9a9fc6575de6252e271b12e95e5c82e232fbf2e93de63f376"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "63282bd8169a3304474c4ca1d2bfbc1d15adb92b0a19c5fbf95855561e9c5f4e"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "307e9eb35fdca3fc473c10e39d0b24c3dcdfec95e2f5c6c016de2acc68666999"
+          },
+          {
+            "path": "qwen3-embedding-4b.hnpw",
+            "sha256": "0437c87a47749a761320d249b5856050e0fe9116a2cebe8874eb36d999ecf01f"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "83cdf8c3a34f68862319cb1810ee7b1e2c0a44e0864ae930194ddb76bb7feb8d"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-reranker-4b",
+        "name": "Qwen3-Reranker-4B",
+        "about": "Sorts search results by how well they fit.",
+        "min_memory_gib": 1,
+        "download_gib": 5,
+        "repo": "peonist-ai/halogen-npu-qwen3-reranker-4b",
+        "revision": "2cca7588f6e6aa07a8420fee908d4d1921c6efd1",
+        "needs": [
+          "qwen3-embedding-4b"
+        ],
+        "files": [
+          {
+            "path": "qwen3-reranker-4b.hnpw",
+            "sha256": "5f9f2c158b2f14b015d31ace8b4c578e05ede10883ed16f401034d261ffd8def"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          }
+        ]
+      },
+      {
+        "id": "embeddinggemma-2",
+        "name": "embeddinggemma-2",
+        "about": "Turns text into numbers for search.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-embeddinggemma-2",
+        "revision": "0f934587975da89c73ff68bbc345f8ad08fb52bb",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "1316b90f99e90c8a40c6b7cef3ee9b2bd5e1cf93a6e077020696840036d0a707"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "f3b6b39db8fa64e84a74330c1d7f7f2b47d98c67e32b3196f905b66f55585a6f"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "aa2296462d151049d785cd7ace24c5f60633e56abaad98e1cd92c8d47f123ac7"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "b53f55bdf199ad56ec325d1c9c1bf9d5447297783ba7099db337a39d61d54b6c"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "e4d80f556f733b403c236bfe9d73ded35de4c1ee41e5e2ed820adff20020f1e9"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "5c6c17cbf8063220a63cddf9cc8b6f0c08d53d26f43a34066f27ae1c7696bb04"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "bba34375fb63e283d0ee814d4d4e23f7c25dd7f0920734c675c9f170e54eb89f"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "5af94293c2ee2469ec1209752d663b65278f78da978dcbf04b2b516a475ae949"
+          },
+          {
+            "path": "embeddinggemma-2.hnpw",
+            "sha256": "e46cdde70f264ec0f03499148043b043af748a4165c0785ff64dabd5019156e6"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4"
+          }
+        ]
+      },
+      {
+        "id": "qwen3.5-2b",
+        "name": "Qwen3.5-2B",
+        "about": "Summaries and other short jobs.",
+        "min_memory_gib": 1,
+        "download_gib": 3,
+        "repo": "peonist-ai/halogen-npu-qwen3.5-2b",
+        "revision": "5bd5c985211e37fc204ea98ba992d7afc8a037f7",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "37e4350b410b0356f41bce17bbad0369135b8f59562b0d140dc7db4bc4782171"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "721781c8fb0973722c3be772eb0f242c6a25d3b3eec0efac8aabdd053647b855"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "ca21681a598863e154f7e99435b4b70b3452c43ba8e92c630c3513f3862d3497"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "a39522487ae1253b8c6d81c859091e2678f155d3c07bab2dff1d455f0874356e"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "708928f60194a94884e702bad61809fa833c021f7061cdc5f0792512fc02e642"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "ad9188aa5d2102eda076e14a8813b6e2f134c5effc9ad04480116ec292b2960d"
+          },
+          {
+            "path": "qwen3.5-2b.hnpw",
+            "sha256": "6b8a5f1a8fc701ff7afa2ddd773a5d17d25d82fb6066ab49aaf6da07e27e2f14"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+          }
+        ]
+      },
+      {
+        "id": "flux2-klein-4b",
+        "name": "FLUX.2-klein-4B",
+        "about": "Makes pictures from a description.",
+        "min_memory_gib": 1,
+        "download_gib": 8,
+        "repo": "peonist-ai/halogen-npu-flux2-klein-4b",
+        "revision": "79524d2bb970a18ade84829d55f41cc7f209f1e2",
+        "files": [
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "f4fc54a9dd436591d9aa156db9ca4e8396cba9b7edd165cf2088485f9fc5139d"
+          },
+          {
+            "path": "devices/taef2.safetensors",
+            "sha256": "701d31c0ecbef3b609fe236e2e3a65ffb17f3a94237acdd771e8ea3194df557a"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "b2b37baf020cc720725a108483b23f0d02e19b918e3c7fe21924f7e794ccb6a1"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "20cfa67d819430e9aa05695be2c011b702de50cf785c4dfa8e4f43c42aa5a560"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "0c7591a16fc3021340a970a29376f10db46d84971b692c90b27eeef2f0a07925"
+          },
+          {
+            "path": "devices/u11.elf",
+            "sha256": "89dc6135d4f9067225f6e51d20bab849f52c9ba24129d715df50f411c13c9fa7"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "da1fb250327aa503929391dc7fa4860d02bb6bfeb3af7fc86aecb05218325748"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "edc33cf3a16e6079c0c8fd985384c74fe7e615172c474c4701eded59dc684118"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "d14bbe688f8273e6c84ebef14ca49bdb3b031e66aa848d9efb8e4f8f86f2948b"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "ffbe9c92f56774335dfbf0252ceebe323b61ecb6ebf4de3b8ed8dd42e8c936da"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "cdea1b210565c043acbe99dccff74d698b1bd54042ad0d155a836ed046a2796f"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "a852041773f61631d57010f543a236c459b9b85fa11e18c940fd5e5063933e46"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "45fee971234e589189e7f23aa9be93fc6d0b33b636ca17f223ed9c7b3a97e2a4"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "11011732eef9047b0d5933d62ba483a2c09422192e59a3c00edd326ab38213a5"
+          },
+          {
+            "path": "flux2-klein-4b.hnpw",
+            "sha256": "913caa1f5508be42edc8790ed5229c58128798276e4a8c1f5b36a49b52172608"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+          },
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/TAEF2-LICENSE.md",
+            "sha256": "3079c1c4ffed3f3077b80aac47a773c5dd626d27ace342de43238ce991867be1"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "d368febd8a2ab4774e34874e38118d54d043b57b4a23edf2d7953c8af67ce69f"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-asr-0.6b",
+        "name": "Qwen3-ASR-0.6B",
+        "about": "Turns speech into text.",
+        "min_memory_gib": 1,
+        "download_gib": 1,
+        "repo": "peonist-ai/halogen-npu-qwen3-asr-0.6b",
+        "revision": "b21cd6703b56fc3cd2d5c1bed252cd6a2ef4f611",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "5ae638bf2c2c0f9547d76a8935925f3ff60e3d1fe38d92917ce80b3440a2db5e"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "8ecea0ba829ffef85d894a5eb7978dcd5b1a4033e95d68e80b0119307e0ef64d"
+          },
+          {
+            "path": "devices/fold.bin",
+            "sha256": "d7271ecee19ad4c551205481a6e78589b93eb8f57d95414f681c543df158ebf6"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "bd257019b1ce252069fdab5bc8f99df05b0621d54e773eee785e71fed255ce43"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "6f486464b98e5384257b6f27f77a2d10cbb3066ecf8436c4b05ffddfec672e73"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "19751271143499b57247d0bc6cf444c6836e7c0e3c9a8a833d3d738f81c34462"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "caf01dd3d49fb660078fffd366982d69992d7138f10354b2084f1df0cf67c8f4"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "609403f1a578ab91739a65dc1eadf8b7d083a90ca4c63f2b2f2d7582b39cad9e"
+          },
+          {
+            "path": "enc/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "enc/devices.hnpm",
+            "sha256": "baed662e63ee3ac5d9081aa67c0a12d73685c0e1ee7530446bffa3bd456097a6"
+          },
+          {
+            "path": "enc/u0.elf",
+            "sha256": "83727d0beb113ce3212ec0b183a1e237b804c14b99038c991830598dfb925204"
+          },
+          {
+            "path": "enc/u1.elf",
+            "sha256": "d39a2eac45a286a9ab7b6c2734ba5298ea84c9ec803d6890504415f1258b9246"
+          },
+          {
+            "path": "enc/weights.hnpw",
+            "sha256": "aba64116f568a217555088270422314ec7d52a3fb809d955a74ba49a8f1d342f"
+          },
+          {
+            "path": "enc/consts.hnpb",
+            "sha256": "77c344103a2cca46d6f2ce14e7118da997702e27ce8f7ba3acb94d4d671d7075"
+          },
+          {
+            "path": "qwen3-asr-0.6b.hnpw",
+            "sha256": "99a13222f7bb94c9eb0ea21c5245ce3b8110835c27b113be4cce1339622bcf05"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "df2d00266ff92c5a4c7689a3f6b659546303679a3306d85160dbcea64c9d773d"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-asr-1.7b",
+        "name": "Qwen3-ASR-1.7B",
+        "about": "Turns speech into text.",
+        "min_memory_gib": 1,
+        "download_gib": 4,
+        "repo": "peonist-ai/halogen-npu-qwen3-asr-1.7b",
+        "revision": "cf36ee5ad5aebe647dd9d40768cd1371c8d40560",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "be1fc65b1b3a1b0f5cbef67cbc8496e6aac2c9340b8b3f88c2b19d69738e25ff"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "d7ff57d0e120c65968b6f50d6c33e3107b05a897104aa3c300024ce84d082780"
+          },
+          {
+            "path": "devices/fold.bin",
+            "sha256": "f7642e0091966cde32ae4815c354607ea47800410f4bda051462c0bd13143434"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "2f0acc646950c88c8fb21b60bf646a751b24d712ed7691bbdd2864e93bc21ec3"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "4aaecc09c457da471c5904f46857a946345dfa8975869801f39cfae376b173f3"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "4a3843efd61f73ad548187101e5609deab2628dd902ebffc3bf557bbe6a4371e"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "25047397acd14e0576d0dba110bef40a986f5b75714b1f728b804ba9f468a023"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "9f7269d93235b41caea00ed91e09228fe8b8b02c57b2d432488062bfc29c6925"
+          },
+          {
+            "path": "enc/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "enc/devices.hnpm",
+            "sha256": "6afebd800d67749e9d84e5dbc7f993db9b8aeed2ef12e1770292f281edc0b44c"
+          },
+          {
+            "path": "enc/u0.elf",
+            "sha256": "15c906a96d872e4e4a58511f3517eb40f473be8dad3c2fe166bade5341845c0f"
+          },
+          {
+            "path": "enc/u1.elf",
+            "sha256": "652bd390de79611f26ed4493d09f09da83e0afddc1bc7733cb1081461bf8aa4a"
+          },
+          {
+            "path": "enc/weights.hnpw",
+            "sha256": "5af6bcc65f4e4a9dedaa2fdf43cd3b71594c382329e6066860a8f61b914eff97"
+          },
+          {
+            "path": "enc/consts.hnpb",
+            "sha256": "77c344103a2cca46d6f2ce14e7118da997702e27ce8f7ba3acb94d4d671d7075"
+          },
+          {
+            "path": "qwen3-asr-1.7b.hnpw",
+            "sha256": "83d7d0c6ee55777495cd728270dcb9b69a962dcca8276fdb1361f9a10865a104"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "df2d00266ff92c5a4c7689a3f6b659546303679a3306d85160dbcea64c9d773d"
+          }
+        ]
+      },
+      {
+        "id": "wemm-embedding-4b",
+        "name": "WeMM-Embedding-4B",
+        "about": "Turns text into numbers for search.",
+        "min_memory_gib": 1,
+        "download_gib": 6,
+        "repo": "peonist-ai/halogen-npu-wemm-embedding-4b",
+        "revision": "38f1379199b3ae5286a589c9cf02ec5ca6288004",
+        "needs": [
+          "decider-4b"
+        ],
+        "files": [
+          {
+            "path": "vis/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "vis/devices.hnpm",
+            "sha256": "9b010f7ae1e16a8c2df01ff3ba1ed59bddf8ea5a3c0344bc209fa091e928bff2"
+          },
+          {
+            "path": "vis/u0.elf",
+            "sha256": "ceb09ac171e1eed3f33a63523f8aeda238267fea2220413addf0429a38812913"
+          },
+          {
+            "path": "vis/u1.elf",
+            "sha256": "2a7a6cbd6649fd4e2ad28f0ad369538f982585a0984e356478d1d7fca603e9b4"
+          },
+          {
+            "path": "vis/weights.hnpw",
+            "sha256": "2acbb5ed0177e625614e83c73f74b08292317f1ab3a99f7b0a8400c2077c3648"
+          },
+          {
+            "path": "vis/consts.hnpb",
+            "sha256": "7037614f882c438903c918e8ab4aec44c77d799135cf7eaf460fecf8e679bcf4"
+          },
+          {
+            "path": "wemm-embedding-4b.hnpw",
+            "sha256": "38bc8fb6f5666a3d8e8288af1be282a7a51b97aa579067ba8d87c163bfce06bb"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "40e444c744512f423da4c8443c47c21e22ff76056ba4e9796a81c04c13a9daf0"
+          }
+        ]
+      },
+      {
+        "id": "d3-lite",
+        "name": "d3-lite",
+        "about": "Answers questions that have a fixed set of options.",
+        "min_memory_gib": 1,
+        "download_gib": 2,
+        "repo": "peonist-ai/halogen-npu-d3-lite",
+        "revision": "8919811a106cd7071defc9f284261a589b021266",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "06ef85455827947345ff5e38752e454015bf44e9c8ad97d4df3e2f2b34c44580"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "b5f4a42c5b3c4dfdc970dbefd8194c560264a8944e6821c0d7f3ebca87c5c829"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "996c77ee191161db6cb4ae038e7882e41f694f1c01388f889afc077e1912a0b4"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "fd3d8e99bc01348efbbe16386be2285f522db48a00772164de664eae1cf9941e"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "7aafa6ec3c8dc26e0c78a2ac2955b866a4aecc4a6ee163fd5b333821b5c3ce26"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "59cafb120c84c05f21eb414f2e0815667a8b4c3d8f3c0649f60018f2ced05c1e"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "06dc8a785dff5f608a641afa3a64242821fb27c6950456ada6f498c44b422290"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "e6a6c0c1784c84f4720bb19ea4e5f55fe93fca3f962df8b30ada7e77aa752e76"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "d52d082400454fd35f54b3b6860bdc64f2966f7ff262a5c8e5b600fe560b9170"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "eee9c451a7d9854f19b820f1400c044c433a42356bc301a3aa0b3e7ebd8a3b3e"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "395cd12375334a6a3587eac54f014547b93228bb7a446c6a5f03ce1b0dd9e122"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "2a4b38f7972865276915609ba3df3f938fb90e3779c447f0395adf7fbdd06a82"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "f9736d95a5186f476d80df319620275f307f4208ce8a056e8aa4312236a2b816"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "d6d566971f3d63cc5a84c3d11df391e1406e3524d262353a8aff67912daf6e52"
+          },
+          {
+            "path": "devices/u11.elf",
+            "sha256": "46a9c3744330e525c66be743a56e5ba593b545696c179d11ebb5d3673f724e28"
+          },
+          {
+            "path": "vis/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "vis/devices.hnpm",
+            "sha256": "f539dbfa4d6b3b907f6ef17f07585bac8f6f534f801d855137897019eb9bd23e"
+          },
+          {
+            "path": "vis/u0.elf",
+            "sha256": "16dcce2b4bf62c526b41ce4d782fe7963b88daa7b693d24622dfae295957712a"
+          },
+          {
+            "path": "vis/u1.elf",
+            "sha256": "f6a1a1e13a01cf10996668f0da05ac6f5a7a1d1202e5db1ce53dcc28c89e2215"
+          },
+          {
+            "path": "vis/weights.hnpw",
+            "sha256": "8a45a3ada2316948928522be9f2f5b0a1f0e2ef8bdcf50a1b27c3a132b4f1272"
+          },
+          {
+            "path": "vis/consts.hnpb",
+            "sha256": "6f4633018c90f8512fc728b3adde95a2b88a2044dddaf6b5871add9ea21ecd60"
+          },
+          {
+            "path": "d3-lite.hnpw",
+            "sha256": "6512d1bdc220a79bb5d8fc265cdec7d93d329381ddfc4c2fd55dec38ae96275d"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+          }
+        ]
+      },
+      {
+        "id": "d3-nano",
+        "name": "d3-nano",
+        "about": "Answers questions that have a fixed set of options.",
+        "min_memory_gib": 1,
+        "download_gib": 3,
+        "repo": "peonist-ai/halogen-npu-d3-nano",
+        "revision": "318043118f3791cf4cde55f9401114ce517d04ca",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "06ef85455827947345ff5e38752e454015bf44e9c8ad97d4df3e2f2b34c44580"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "89cb5f28ddaabc219020fd48626fc04fbc3be7c4814de89685fcf211745b0498"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "59d2f67a448f2c3b3168d8d138a4c75ab5e276f4d5fd51ca2c599597c4c2f54e"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "17e24b5c70249e3bcd60203c1920be141df3b665a8cdcf4f03b7a0b4dc7325d3"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "d02e42b3c93ea99d3bedd1988f94ab931cb86c0a9146f2807ad826b5ca3fa7ea"
+          },
+          {
+            "path": "devices/u10.elf",
+            "sha256": "94ed3a0bf95ca6e54e8ed7c42eb9b8a1c4b2e1ab3bea7677dfbf117dc7131869"
+          },
+          {
+            "path": "devices/u2.elf",
+            "sha256": "7919d107f36fa347572fb891a2a203f08e7516ea5d60db5ef343bc4d1ca0db1c"
+          },
+          {
+            "path": "devices/u3.elf",
+            "sha256": "c9a9cca80a8a46c2ee460838125d43b7791a6ebb582f82b93269babd78a70deb"
+          },
+          {
+            "path": "devices/u4.elf",
+            "sha256": "c0a99d4c631025b8a51f4bacc59093a27cfe34015b64d9943980dc7873630e94"
+          },
+          {
+            "path": "devices/u5.elf",
+            "sha256": "ecd5bed59bd6e8d2ea2fda5b1f76e21bd85b8d3272b0d0d81f66c4f2413b4c87"
+          },
+          {
+            "path": "devices/u6.elf",
+            "sha256": "594ce839c87b8541fbde8aba18a42de1d095e72566e331f53eb2645ce3c0ed6a"
+          },
+          {
+            "path": "devices/u7.elf",
+            "sha256": "f73a5bc1fd38d7d12dab3fc004841c6215c148495ff1333c3d8b943a8e2ccddb"
+          },
+          {
+            "path": "devices/u8.elf",
+            "sha256": "ac91bb139da96d394f896ae3053c3515891ca1cdeb7eeb4f4d78a04d7f2dde1e"
+          },
+          {
+            "path": "devices/u9.elf",
+            "sha256": "ea965e6fe3909d4c2d9ef362b4b0d81881a3716d85a1f15ebb55bcab63abd9f5"
+          },
+          {
+            "path": "vis/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "vis/devices.hnpm",
+            "sha256": "a8719a240e4252461ecf90389fc0f50a9e7ac772f619ee4cb48bd2a7377d7a09"
+          },
+          {
+            "path": "vis/u0.elf",
+            "sha256": "25552cf5fce73e7636f58f262743acc4cb407539c3bb344c33714dc02e6ee948"
+          },
+          {
+            "path": "vis/u1.elf",
+            "sha256": "4c5564a100639154cd5a016c8222cb2981e832e8aee26d4df812b182cc5cd1d8"
+          },
+          {
+            "path": "vis/weights.hnpw",
+            "sha256": "a3cce1bfb7d72b9e7ab9f639c81ed2745cbbf080ae3ac053913b05fd5151026d"
+          },
+          {
+            "path": "vis/consts.hnpb",
+            "sha256": "69d70cffe9dcef31999a345e71d91c28882d09a1cafa62027e158e509ce939f2"
+          },
+          {
+            "path": "d3-nano.hnpw",
+            "sha256": "60f372e759a98213935f091bb398a0cbaad3010939f1ee0eba8b70dadeebb156"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-tts-0.6b-customvoice",
+        "name": "Qwen3-TTS-12Hz-0.6B-CustomVoice",
+        "about": "Reads text aloud.",
+        "min_memory_gib": 1,
+        "download_gib": 3,
+        "repo": "peonist-ai/halogen-npu-qwen3-tts-0.6b-customvoice",
+        "revision": "a3866d9b17c0a9217246c20770689b3fa3eb02cd",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "8d979554d2ed9906b8f40ac7a4c838fc1bff6cef501f44c84d0a3be080dadd0e"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "e8fbe2a9aae89f1689d733307a5d8a5915c08329aba34b0d8c70541d4555d340"
+          },
+          {
+            "path": "devices/pf/consts.hnpb",
+            "sha256": "7025797c43cbe18d5773fda2aea0c02817b350c417ec67eedaef95b51a8792e0"
+          },
+          {
+            "path": "devices/pf/devices.hnpm",
+            "sha256": "fab0c46e4c2ede96800e718bbc8d8d64eae062d3d7e11ac6c8e65d7f7a6845ff"
+          },
+          {
+            "path": "devices/pf/u0.elf",
+            "sha256": "476027878722ed6f34f48306991ce8c3f8f96477162565403cca88f1c545d076"
+          },
+          {
+            "path": "devices/pf/u1.elf",
+            "sha256": "f99e239446f74c2c3cf9d95913619196eb9e02f06cc3d8fe500a3238cc1155ae"
+          },
+          {
+            "path": "devices/pf/u2.elf",
+            "sha256": "80746e16fa804a25be308e36447403ea329b2bace7117f98206d03c2b1892157"
+          },
+          {
+            "path": "devices/pf/u3.elf",
+            "sha256": "8744dc8adac2f87e62024c2005910c070311ab201e1950b752292a7571a9b1f1"
+          },
+          {
+            "path": "devices/pf/u4.elf",
+            "sha256": "efedae2175e861f85e270a00695ea2780a0f8b1b13ca4f99e07ed4fb5a2e6eea"
+          },
+          {
+            "path": "devices/pf/weights.hnpw",
+            "sha256": "107beca64aa4195fe995e954df9abafce7ea42bb1181bce03ecd92c7b54affc9"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "d35e81329c6eb7d1ae72804b81dc5d76d7e2ff07dc55768fca26888be616e4ea"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "95d037d9f364831fcb4604285146c0e77750d64bbe22dd0136b53f1e6c3a4551"
+          },
+          {
+            "path": "qwen3-tts-0.6b-customvoice.hnpw",
+            "sha256": "4f2790d4293a0fdd1c4c3d32433a9d1ee1dc6f403afe82ad171cb7dbbf0140bf"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "11451ba634be80e206ab41c839fb299401ccdd286fd4b40207fa4021b432b930"
+          },
+          {
+            "path": "hf/config.json",
+            "sha256": "81aca2b6fac304944d8acf345272d8a9a727d5fc2e2e66b222ab4729340c7455"
+          },
+          {
+            "path": "hf/generation_config.json",
+            "sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"
+          },
+          {
+            "path": "hf/merges.txt",
+            "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+          },
+          {
+            "path": "hf/model.safetensors",
+            "sha256": "bc3c7e785eb961179c25450d1acff03f839e0002f2f3a5aeb67b5735c0fa2adb"
+          },
+          {
+            "path": "hf/preprocessor_config.json",
+            "sha256": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"
+          },
+          {
+            "path": "hf/speech_tokenizer/config.json",
+            "sha256": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"
+          },
+          {
+            "path": "hf/speech_tokenizer/configuration.json",
+            "sha256": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"
+          },
+          {
+            "path": "hf/speech_tokenizer/model.safetensors",
+            "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+          },
+          {
+            "path": "hf/speech_tokenizer/preprocessor_config.json",
+            "sha256": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"
+          },
+          {
+            "path": "hf/tokenizer_config.json",
+            "sha256": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"
+          },
+          {
+            "path": "hf/vocab.json",
+            "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          }
+        ]
+      },
+      {
+        "id": "qwen3-tts-1.7b-customvoice",
+        "name": "Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "about": "Reads text aloud.",
+        "min_memory_gib": 1,
+        "download_gib": 7,
+        "repo": "peonist-ai/halogen-npu-qwen3-tts-1.7b-customvoice",
+        "revision": "1a1a60eb2d1cff28b11687e82f5916d459a5a4c8",
+        "files": [
+          {
+            "path": "devices/NOTICE.md",
+            "sha256": "0f267b3d2523ddf14997ee58660a492a9eaf10ccf6b08bf19dfdc85b9a478b91"
+          },
+          {
+            "path": "devices/consts.hnpb",
+            "sha256": "6e571b9d94026b203ffd905d064541b8faf6542356149eca2d173f0d8a6ea3f3"
+          },
+          {
+            "path": "devices/devices.hnpm",
+            "sha256": "7112f021b9ae1bc26a431883f9b162c67317a3f6b07b1e50ad033a5d0e0a454a"
+          },
+          {
+            "path": "devices/pf/consts.hnpb",
+            "sha256": "7025797c43cbe18d5773fda2aea0c02817b350c417ec67eedaef95b51a8792e0"
+          },
+          {
+            "path": "devices/pf/devices.hnpm",
+            "sha256": "ffab0fcfdd2268157d039534572cdd5dcca8b9913eba48eede53e24eaf690e32"
+          },
+          {
+            "path": "devices/pf/u0.elf",
+            "sha256": "3b85e8c97f0ac37fd5a3fddd5e940ca2cdadbe26710631e644325fb69baf6757"
+          },
+          {
+            "path": "devices/pf/u1.elf",
+            "sha256": "d12ba1f316c3b2f0620ae479100e3a8565ba6382b1dbe90d133489ff38c4e233"
+          },
+          {
+            "path": "devices/pf/u2.elf",
+            "sha256": "d3ab7b93977aee7800e990f412a2aeb2345bd92c8daeae59344c8773d1f9b139"
+          },
+          {
+            "path": "devices/pf/u3.elf",
+            "sha256": "0786bf949d518dfeb075b8e8ff895382e89471c8c9f00e053b7d646207ffd544"
+          },
+          {
+            "path": "devices/pf/u4.elf",
+            "sha256": "63559af40d3a6957839bdbb5a6cbf566ea7347bec4f9d8870381675b8cbdae7e"
+          },
+          {
+            "path": "devices/pf/weights.hnpw",
+            "sha256": "9dd964df8c801ef738ab8c9b6e6a0b26eae6009a0867246fb08a0f2a26c8fe99"
+          },
+          {
+            "path": "devices/u0.elf",
+            "sha256": "c4039b7340abf75c5a05d2124814b5c8c0e064e224f18caa08fe0a86d4642e29"
+          },
+          {
+            "path": "devices/u1.elf",
+            "sha256": "84432e81d8f1f5628811aafb300f3514a6d0e18acf1a82fc91167629637c18b3"
+          },
+          {
+            "path": "qwen3-tts-1.7b-customvoice.hnpw",
+            "sha256": "7298c959dfae3e60b748ce7fa1a6045687c84a5ee08ac8c966d9adcb44fc8130"
+          },
+          {
+            "path": "tokenizer/tokenizer.json",
+            "sha256": "11451ba634be80e206ab41c839fb299401ccdd286fd4b40207fa4021b432b930"
+          },
+          {
+            "path": "hf/config.json",
+            "sha256": "17a07f527a1c25ea30b4e023a184482a23d3e279d697b1dc81b1bde498d29cf9"
+          },
+          {
+            "path": "hf/generation_config.json",
+            "sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa"
+          },
+          {
+            "path": "hf/merges.txt",
+            "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3"
+          },
+          {
+            "path": "hf/model.safetensors",
+            "sha256": "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137"
+          },
+          {
+            "path": "hf/preprocessor_config.json",
+            "sha256": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119"
+          },
+          {
+            "path": "hf/speech_tokenizer/config.json",
+            "sha256": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167"
+          },
+          {
+            "path": "hf/speech_tokenizer/configuration.json",
+            "sha256": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd"
+          },
+          {
+            "path": "hf/speech_tokenizer/model.safetensors",
+            "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+          },
+          {
+            "path": "hf/speech_tokenizer/preprocessor_config.json",
+            "sha256": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb"
+          },
+          {
+            "path": "hf/tokenizer_config.json",
+            "sha256": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670"
+          },
+          {
+            "path": "hf/vocab.json",
+            "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
+          }
+        ]
+      }
+    ]
+  }
+}

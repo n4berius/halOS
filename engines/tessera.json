@@ -1,8 +1,8 @@
 {
   "id": "tessera",
   "name": "Tessera",
-  "about": "A young, fast-moving engine from Kindling AI. Not yet tried on a Strix Halo machine with halOS, so it may fail to start or answer wrongly.",
-  "version": "0.8.23",
+  "about": "A young, fast-moving engine from Kindling AI. Still new on this hardware, so it may fail to start or answer wrongly. Its first start takes five minutes or more.",
+  "version": "0.8.23.1",
   "experimental": true,
   "image": "ghcr.io/kindlingai/tessera@sha256:afaf2e783321a42d67072f095344732260e2d8af1a2c8aa471ab9007800a0ec4",
   "licence_url": "https://github.com/kindlingai/tessera/blob/v0.8.23/LICENSE",
@@ -11,7 +11,7 @@
   "port": 8736,
   "health": {
     "path": "/health",
-    "timeout_s": 900
+    "timeout_s": 1800
   },
   "devices": [
     "/dev/kfd",
@@ -43,7 +43,8 @@
     "ARG_KV": "--kv-dtype"
   },
   "env": {
-    "TESSERA_BACKEND": "rocm"
+    "TESSERA_BACKEND": "rocm",
+    "TESSERA_KERNEL_CACHE": "/cache"
   },
   "model_required": true,
   "memory": {

@@ -164,6 +164,10 @@ pub fn url(base: &str, model: &Model, f: &ModelFile) -> String {
     format!("{base}/{repo}/resolve/{revision}/{path}")
 }
 
+pub fn sha256_of(path: &Path) -> Result<String> {
+    Ok(hex(&hash_file(path)?.finalize()))
+}
+
 fn hash_file(path: &Path) -> Result<Sha256> {
     let mut h = Sha256::new();
     let mut f = File::open(path)?;
@@ -353,6 +357,7 @@ mod tests {
 
     fn model(sha256: &str) -> Model {
         Model {
+            borrowed: false,
             id: "m".into(),
             name: "M".into(),
             about: String::new(),

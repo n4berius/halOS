@@ -11,3 +11,7 @@ The address is `http://` followed by this machine's address, then `/v1`.
 Make one key for each app or device. Then you can revoke one without touching the others, and you see what each has used.
 
 While HTTPS is off, others on your network could read what an app sends. An admin can turn HTTPS on.
+
+## Files from an app
+
+The API takes pictures, as `image_url` parts that hold the picture itself, when the model reads pictures. It doesn't take a PDF: an app has to send its text, or its pages as pictures, as **Chat** in halOS does. llama.cpp also has its own `input_video` part for video. Halogen's chat models take no video.

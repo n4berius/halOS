@@ -8,7 +8,7 @@ use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use halos::config::Choice;
+use halos::config::{Choice, Config};
 use halos::engine::{Engine, Model};
 use halos::model::{bytes_in, folder_in, free_bytes, is_here};
 use halos::run;
@@ -122,6 +122,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 "repo": m.repo, "download": m.download_gib << 30, "speed": m.speed, "tags": m.tags,
                 "refusals_removed": m.refusals_removed(), "makes": m.makes(), "terms": null,
                 "best": false, "estimate": estimate_here(app, &e, Some(m), &plain), "state": state,
+                "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             }));
         }
     }
@@ -151,6 +152,7 @@ fn list(app: &Shared) -> Answer<Value> {
             "repo": m.repo, "download": p.size, "speed": "", "tags": m.tags, "best": false,
             "refusals_removed": m.refusals_removed(), "makes": m.makes(),
             "terms": unaccepted(app, &m.repo)?,
+            "family": families.find([m.name.as_str(), &m.repo].into_iter()), "context": m.reach.map(|r| r.most),
             "estimate": estimate_here(app, &e, Some(m), &Choice::default()), "state": state,
         }));
     }
@@ -174,8 +176,71 @@ fn list(app: &Shared) -> Answer<Value> {
     {
         m["best"] = json!(true);
     }
+    once(app, &conf, &mut recommended, false)?;
+    once(app, &conf, &mut here, true)?;
     crate::costs::tag(app, recommended.iter_mut().chain(here.iter_mut()));
+    crate::facts::tag(recommended.iter_mut().chain(here.iter_mut()));
     Ok(json!({ "recommended": recommended, "installed": here, "disk": disk(app) }))
+}
+
+/// The engines that have a model, the one to offer first. An experimental one comes after the rest.
+fn engines_of(app: &App, id: &str) -> Vec<Arc<Engine>> {
+    let mut all = app.engines();
+    all.retain(|e| e.any_model(id).is_ok());
+    all.sort_by_key(|e| e.experimental);
+    all
+}
+
+/// Lists a model once, though several engines can run it: "engine" is the one that uses it now, or
+/// else the one to offer, and "engines" names them all in that order.
+fn once(app: &Shared, conf: &Config, list: &mut Vec<Value>, here: bool) -> Answer<()> {
+    let id_of = |m: &Value| m["id"].as_str().unwrap_or_default().to_owned();
+    // What is left is each model's own entry.
+    list.retain(|m| {
+        let e = app.engine(m["engine"].as_str().unwrap_or_default());
+        !e.is_ok_and(|e| e.any_model(&id_of(m)).is_ok_and(|x| x.borrowed))
+    });
+    for entry in list {
+        let id = id_of(entry);
+        let home = entry["engine"].as_str().unwrap_or_default().to_owned();
+        let mut all = engines_of(app, &id);
+        // One from the community's catalog that isn't here yet is in no engine's list.
+        if all.is_empty() {
+            all = app.engines();
+            let loom = entry["makes"].is_null() && entry["format"] == "loom";
+            all.retain(|e| e.id == home || (loom && e.runs_loom()));
+            all.sort_by_key(|e| (e.experimental, e.id != home));
+        }
+        let uses = |e: &Arc<Engine>| {
+            let current = conf.current().is_none_or(|x| x == e.id);
+            let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
+            current && in_use(e, &choice, &id)
+        };
+        let used = all.iter().position(uses);
+        if let Some(i) = used {
+            all[..=i].rotate_right(1);
+        }
+        let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
+        entry["engines"] = json!(ids);
+        if here {
+            entry["in_use"] = json!(used.is_some());
+        } else if used.is_some() && entry["state"] == "installed" {
+            entry["state"] = json!("in_use");
+        }
+        let Some(first) = all.first().filter(|e| e.id != home) else {
+            continue;
+        };
+        entry["engine"] = json!(first.id);
+        // What fits and what it takes depends on the engine.
+        if !here && let Ok(m) = first.any_model(&id) {
+            let plain = Choice {
+                model: Some(id.clone()),
+                ..Default::default()
+            };
+            entry["estimate"] = json!(estimate_here(app, first, Some(m), &plain));
+        }
+    }
+    Ok(())
 }
 
 /// The repository whose terms still have to be read and accepted.
@@ -239,7 +304,23 @@ pub async fn search(State(app): State<Shared>, _: Admin, Query(q): Query<Search>
         let found = hub(&app).search(&engines, &families, &q.q.unwrap_or_default());
         let mut found = found.map_err(bad)?;
         crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
         Ok(Json(json!({ "results": found })))
+    })
+    .await
+}
+
+pub async fn popular(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let engines = app.engines();
+        let families = Families::new(&app, &engines);
+        let found = hub(&app).popular(&engines, &families, app.memory_gib());
+        let mut found = found.map_err(bad)?;
+        crate::costs::tag(&app, &mut found);
+        crate::facts::tag(&mut found);
+        crate::facts::about(&engines, &mut found);
+        Ok(Json(json!({ "models": found })))
     })
     .await
 }
@@ -258,6 +339,8 @@ pub async fn makers(State(app): State<Shared>, _: Admin) -> Json_ {
             // Weights of a Loom program don't run alone. The program is under Recommended.
             models.retain(|h| programs.iter().all(|p| h["repo"] != p.model.repo.as_str()));
             crate::costs::tag(&app, &mut models);
+            crate::facts::tag(&mut models);
+            crate::facts::about(&engines, &mut models);
             all.push(json!({ "maker": m, "models": models }));
         }
         Ok(Json(json!({ "makers": all })))
@@ -269,7 +352,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
     blocking(move || {
         only_hugging_face(q.source.as_deref())?;
         let hub = hub(&app);
-        let t = hub.tree(&q.repo.unwrap_or_default(), None).map_err(bad)?;
+        let t = crate::sources::tree(&app, &hub, &q.repo.unwrap_or_default()).map_err(bad)?;
         let files: Vec<Value> = t
             .files
             .iter()
@@ -372,7 +455,9 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
 
 pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>) -> Json_ {
     blocking(move || {
-        let Some(e) = app.engines().into_iter().find(|e| e.any_model(&id).is_ok()) else {
+        let all = engines_of(&app, &id);
+        let own = |e: &&Arc<Engine>| e.any_model(&id).is_ok_and(|m| !m.borrowed);
+        let Some(e) = all.iter().find(own) else {
             return refuse(StatusCode::NOT_FOUND, "That model is gone already.");
         };
         let m = e.any_model(&id).map_err(bad)?;
@@ -389,43 +474,50 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
             );
         }
         let conf = app.config()?;
-        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        let current = conf.current().is_none_or(|x| x == e.id);
-        if current && in_use(&e, &c, &id) {
+        let uses = |e: &Arc<Engine>| {
+            let choice = conf.engines.get(&e.id).cloned().unwrap_or_default();
+            in_use(e, &choice, &id)
+        };
+        let current = |e: &Arc<Engine>| conf.current().is_none_or(|x| x == e.id);
+        if let Some(by) = all.iter().find(|e| current(e) && uses(e)) {
             return refuse(
                 StatusCode::CONFLICT,
                 format!(
                     "{} is set to use {}. Choose another model first.",
-                    e.name, m.name
+                    by.name, m.name
                 ),
             );
         }
         if let Some(other) = e
             .all_models()
-            .find(|o| o.needs.contains(&id) && installed(&app, &e, o))
+            .find(|o| o.needs.contains(&id) && installed(&app, e, o))
         {
             return refuse(
                 StatusCode::CONFLICT,
                 format!("{} uses its files. Delete that one first.", other.name),
             );
         }
-        let dir = folder_in(&app.env.models, &e, m);
+        let dir = folder_in(&app.env.models, e, m);
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         crate::drives::delete(&app, &dir).map_err(anyhow::Error::from)?;
-        if !current && in_use(&e, &c, &id) {
-            app.change_config(|conf| {
-                if let Some(c) = conf.engines.get_mut(&e.id) {
-                    c.model = c.model.take().filter(|m| *m != id);
-                    c.npu_models.retain(|m| *m != id);
-                }
-            })?;
+        for e in &all {
+            if uses(e) {
+                app.change_config(|conf| {
+                    if let Some(c) = conf.engines.get_mut(&e.id) {
+                        c.model = c.model.take().filter(|m| *m != id);
+                        c.npu_models.retain(|m| *m != id);
+                    }
+                })?;
+            }
         }
         crate::newer::forget_model(&app, &id)?;
-        let mut added = run::added_models(&app.env.secure, &e.id);
-        if added.iter().any(|a| a.id == id) {
-            added.retain(|a| a.id != id);
-            run::save_added_models(&app.env.secure, &e.id, &added)?;
+        for e in &all {
+            let mut added = run::added_models(&app.env.secure, &e.id);
+            if added.iter().any(|a| a.id == id) {
+                added.retain(|a| a.id != id);
+                run::save_added_models(&app.env.secure, &e.id, &added)?;
+            }
         }
         Ok(Json(json!({})))
     })

@@ -311,6 +311,7 @@
     }
   ],
   "extra_prefix": "LLAMA_ARG_",
+  "adapters": { "format": "gguf", "most": 8, "flag": "--lora-scaled", "off": ":0" },
   "memory": {
     "context": "LLAMA_ARG_KV_UNIFIED_PER_SLOT",
     "pool": "LLAMA_ARG_CTX_SIZE",
