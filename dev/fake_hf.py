@@ -149,7 +149,8 @@ GITATTRIBUTES = Text("*.hgn filter=lfs diff=lfs merge=lfs -text\n*.hnpw filter=l
 # ---- Repositories ------------------------------------------------------------------------------
 
 class Repo:
-    def __init__(self, id_, files, downloads, tags, sha=None, gated=False, modified="2026-12-14T09:12:44.000Z"):
+    def __init__(self, id_, files, downloads, tags, sha=None, gated=False, modified="2026-12-14T09:12:44.000Z", parameters=None):
+        self.parameters = parameters  # what a GGUF file's header says
         self.id, self.downloads, self.tags, self.gated, self.modified = id_, downloads, tags, gated, modified
         self.files = dict(sorted({".gitattributes": GITATTRIBUTES, **files}.items()))
         self.sha = sha or hashlib.sha1(id_.encode()).hexdigest()
@@ -216,6 +217,19 @@ def sound_repos():
         yield Repo(origin["repository"], files, 40, ["license:other"], origin["revision"])
 
 
+def adapter_repo():
+    """A LoRA adapter for Qwen3.8-27B, as PEFT writes one: its layout is real, its weights are zeros."""
+    config = {"peft_type": "LORA", "bias": "none", "r": 4, "lora_alpha": 4, "base_model_name_or_path": "Qwen/Qwen3.8-27B"}
+    key = "base_model.model.model.language_model.layers.0.self_attn.q_proj.lora_"
+    header = json.dumps({key + side + ".weight": {"dtype": "F32", "shape": shape, "data_offsets": at}
+                         for side, shape, at in (("A", [4, 8], [0, 128]), ("B", [8, 4], [128, 256]))})
+    # 512 bytes of header, whose length is then plain text too.
+    weights = (512).to_bytes(8, "little").decode() + header.ljust(512) + "\0" * 256
+    return Repo("halos-test/Qwen3.8-27B-pirate-talk-lora",
+                {"adapter_config.json": Text(json.dumps(config)), "adapter_model.safetensors": Text(weights, lfs=True)},
+                40, ["peft", "lora", "base_model:adapter:Qwen/Qwen3.8-27B"])
+
+
 def build():
     q3, q4 = tokenizer("qwen3"), tokenizer("qwen4")
     qtags = ["halogen", "text-generation", "conversational", "en"]
@@ -228,6 +242,7 @@ def build():
         "qwen4-35b-a3b-dflash2-ht5-mixed.hgn": hgn("qwen4-35b-a3b-drafter-dflash2-ht5", 3),
         "qwen4-35b-a3b-vision.hgn": hgn("qwen4-35b-a3b-vision", 5), **q4}
     repos = [
+        adapter_repo(),
         Repo(flash, {
             "README.md": readme(flash, "apache-2.0", "Qwen/Qwen3.8-Flash-Next", "Qwen3.8-Flash-Next for halogen-flash-server."),
             "qwen38-flash-next-v2.hgn": hgn("qwen3.8-flash-next-v2", 60), "qwen38-flash-next-ht43.hgn": hgn("qwen3.8-flash-next-ht43", 52),
@@ -279,7 +294,15 @@ def build():
     gguf, gcommit = "ggml-org/Qwen4-35B-A3B-GGUF", hashlib.sha1(b"ggml-org/Qwen4-35B-A3B-GGUF").hexdigest()
     gfiles = {"Qwen4-35B-A3B-Q4_K_M.gguf": Big("qwen4-gguf", 40 * MB, b"GGUF\x03\0\0\0"), "mmproj-Qwen4-35B-A3B-Q8_0.gguf": Big("qwen4-mmproj", 4 * MB, b"GGUF\x03\0\0\0"),
               "Qwen4-35B-A3B-Q8_0.gguf": Big("qwen4-gguf-q8", 60 * MB, b"GGUF\x03\0\0\0")}
-    repos.append(Repo(gguf, {**gfiles, "README.md": readme(gguf, "apache-2.0", "Qwen/Qwen4-35B-A3B", "GGUF files for llama.cpp.")}, 512007, ["gguf", "text-generation", "license:apache-2.0"], gcommit))
+    repos.append(Repo(gguf, {**gfiles, "README.md": readme(gguf, "apache-2.0", "Qwen/Qwen4-35B-A3B", "GGUF files for llama.cpp.")}, 512007, ["gguf", "text-generation", "conversational", "license:apache-2.0"], gcommit, parameters=55518065792))
+    # A type of model that the llama.cpp of the engine file can't load: the start of its file says so.
+    dory = b"GGUF\x03\0\0\0" + struct.pack("<QQQ", 0, 1, 20) + b"general.architecture" + struct.pack("<IQ", 8, 5) + b"dory2"
+    repos.append(Repo("nvidia/Dory2-4B-GGUF", {"Dory2-4B-BF16.gguf": Big("dory2", 3 * MB, dory)}, 12, ["gguf", "license:other"], parameters=4_000_000_000))
+    repos[-1].architecture = "dory2"
+    # What else ggml-org has, for the popular list: two that belong in it, one too large and one that isn't for chat.
+    for name, n, billions, kind in (("gpt-oss-120b", 906465, 116.8, "conversational"), ("SmolLM3-3B", 241677, 3.1, "conversational"),
+                                    ("Huge-900B", 990000, 900, "conversational"), ("embeddinggemma-300M", 382263, 0.3, "feature-extraction")):
+        repos.append(Repo(f"ggml-org/{name}-GGUF", {f"{name}-Q4_K_M.gguf": Big(name, 6 * MB, b"GGUF\x03\0\0\0")}, n, ["gguf", kind], parameters=int(billions * 1e9)))
     part = lambda f: {"files": [{"path": "parameter/" + f, "format": "gguf", "origin": "@checkpoint/" + f}]}
     used = list(gfiles)[:2]
     lock = Text(js({"schema_version": 2, "origins": {"checkpoint": {"requested": {"kind": "hf", "repository": gguf, "revision": gcommit}, "resolved": {"revision": gcommit}}},
@@ -306,7 +329,14 @@ def build():
     repos.extend(sound_repos())
     # The ready-made files audio.cpp runs.
     repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
-    repos.append(Repo("audio-cpp/audio.cpp-gguf", {"MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB)}, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    repos.append(Repo("audio-cpp/audio.cpp-gguf", {
+        "MOSS-SoundEffect-v2-GGUF/moss-soundeffect-v2-q8_0.gguf": Big("moss-gguf", 9 * MB),
+        "Supertonic-3-GGUF/supertonic-3-q8_0.gguf": Big("supertonic-gguf", 2 * MB),
+        "Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf": Big("parakeet-gguf", 3 * MB),
+        "Qwen3-ASR-1.7B-GGUF/qwen3-asr-1.7b-q8_0.gguf": Big("qwen-asr-gguf", 4 * MB),
+    }, 40, ["license:other"], "b0cc520b36ebcf0434a97184224a670677379895"))
+    # The maker of the voices: only its terms are read from here.
+    repos.append(Repo("Supertone/supertonic-3", {"LICENSE": Text("BigScience Open RAIL-M License\n\nThis is a made-up stand-in for the maker's terms.\n" * 12)}, 40, ["license:openrail"], "3cadd1ee6394adea1bd021217a0e650ede09a323"))
     repos.extend(picture_repos())
     return {r.id: r for r in repos}
 
@@ -478,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
     def info(self, r, full=False, blobs=False):
         d = {"_id": hashlib.md5(r.id.encode()).hexdigest()[:24], "id": r.id, "modelId": r.id, "author": r.id.split("/")[0], "sha": r.sha, "lastModified": r.modified,
              "createdAt": "2026-10-02T08:00:00.000Z", "private": False, "disabled": False, "gated": r.gated, "downloads": r.downloads, "likes": r.downloads // 300, "tags": r.tags}
+        if r.parameters:
+            d["gguf"] = {"total": r.parameters, **({"architecture": r.architecture} if getattr(r, "architecture", None) else {})}
         if full:
             sib = []
             for path, f in r.files.items():

@@ -16,6 +16,8 @@ ok "the settings can't hold programs" "findmnt -no OPTIONS /var/lib/halos/secure
 ok "the models belong to the engine account" "stat -c %U /var/lib/halos/models | grep -x halos-engine"
 ok "the display shows the menu" "systemctl is-active halos-menu"
 ok "SELinux is on" "getenforce | grep -x Enforcing"
+# The VM has no AMD GPU to try it on, and the image has no tool that reads the policy's rules.
+ok "the rule that lets engines map the GPU is installed" "semodule -l | grep -x halos-gpu"
 ok "the system follows the halOS image" "bootc status | grep ghcr.io/n4berius/halos:edge"
 ok "updates can be downloaded without starting them" "bootc upgrade --help | grep -e --download-only && bootc upgrade --help | grep -e --from-downloaded"
 ok "without an earlier version there is nothing to go back to" "bootc rollback --help > /dev/null && ! halos update back 2> /tmp/why && grep 'no earlier version' /tmp/why"
@@ -158,6 +160,7 @@ if [ "$stage" = restarted ]; then
   ok "after a restart the kept bond is there, and the change nobody kept is gone" "web /api/network | jq -e '.changing == false and (.bonds[0] | .connected and .mode == \"speed\" and (.ports | length == 2))'"
   ok "the display's menu resets the network" "printf '1\\nr\\n\\n' | halos menu | grep 'network is reset' && sleep 15 && web /api/network | jq -e '.bonds == [] and all(.ports[]; .connected and .automatic)'"
 fi
+ok "accounts can be looked up before services start" "[ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -gt 0 ] && [ \"\$(systemctl show -P ExecMainExitTimestampMonotonic authselect-apply-changes)\" -le \"\$(systemctl show -P ActiveEnterTimestampMonotonic sysinit.target)\" ]"
 ok "no service failed" "systemctl --failed --no-legend; systemctl --failed --no-legend | wc -l | grep -x 0"
 
 if [ "$failed" = 1 ]; then

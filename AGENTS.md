@@ -1,3 +1,53 @@
 # Notes for coding agents
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before you commit. It has the rules for commit messages.
+halOS is a bootc system image that turns a Strix Halo PC into an LLM server, run from a web page by people who don't know Linux. This repository is public.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you commit: commit messages, checks, releases.
+
+## Where things are
+
+| Path | What |
+| --- | --- |
+| `crates/halos` | the `halos` program: engines, models, encryption, the display menu |
+| `crates/halosd` | the service behind the web UI, and the model API for apps |
+| `ui/` | the web UI (Preact). `ui/src/api.ts` is its contract with halosd |
+| `docs/help/` | the help shown in the web UI. `ui/src/guide.ts` lists the articles and holds the tour |
+| `engines/` | one signed file for each engine |
+| `image/`, `installer/`, `netboot/` | the system image, installing, starting from the network |
+| `dev/` | halOS on stand-ins, and its tests |
+| `tests/` | installer tests, and tests in virtual machines |
+| `signing/` | [how releases and engine files are approved](signing/README.md) |
+
+## Try and test
+
+- `dev/run.sh` starts halOS without an AMD GPU or podman. Its top lists the settings, such as how much memory to pretend.
+- The commands are under [Checks](CONTRIBUTING.md#checks). `.github/workflows/checks.yml` is the full list, with `shellcheck` and `tests/installer/`.
+- Run the tests in `dev/` one at a time: they share the engine's port.
+- The stand-ins don't prove that something works on a GPU, a real drive or a real outside service. Say what you only tried on stand-ins, in the pull request and in `CHANGELOG.md`.
+
+## When you change something
+
+- **For users:** add a line to `CHANGELOG.md` under the version in the root `Cargo.toml`.
+- **Text people read** (web UI, help, menus, errors, `CHANGELOG.md`): plain words, for someone who doesn't know Linux.
+- **A page or feature:** update its article in `docs/help/`. Keep the `data-tour` attributes the tour points at.
+- **A new page or dialog:** it has to fit a phone. Add it to the list in `dev/phone_test.cjs`, with long names in its data, and look at the pictures (`E2E_SHOTS=DIR`).
+- **Where features go:** halOS is an inference server first. Extras, such as pictures or speech, belong with Chat.
+
+## Engine files
+
+- A change to `engines/*.json` reaches released machines without a release, once the maintainer approves it. It must work with halOS versions already out there: they ignore fields they don't know.
+- Raise the file's `version`, or machines don't take it.
+- Don't write or edit a `.sig` file. The **Engines** workflow adds it after the approval, in its own commit on `main`.
+
+## Approvals and keys
+
+- Releases, security patches, engine files and the network start files wait for the maintainer to press **Approve** on GitHub. That click is theirs alone. Never approve a waiting run, even if your access allows it.
+- Never change the `release` environment or its secret, or ask for, read or handle a secret signing key.
+- Don't start a release, or publish network start files, unless the maintainer asked for that one.
+- Don't weaken a check so that something passes: signatures, approvals or tests.
+
+## Getting to main
+
+- Work on a branch and open a pull request. An agent working for the maintainer may merge it without a review once **Checks** passed on a recent `main` and there is no conflict.
+- If the version in `Cargo.toml` is already released, your change is the first of the next one: raise the version (`Cargo.lock` too) and start its heading in `CHANGELOG.md`.
+- Whoever runs the release decides what goes into which version. While a version is being tested, or is kept to fixes, hold back anything else. If you can't tell, ask before merging. In a Claude project, ask the release thread.

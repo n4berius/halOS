@@ -33,7 +33,7 @@ const SOURCES: [(&str, &str); 7] = [
 ];
 
 /// Words that mark a line worth reading in a log where every line has the same weight.
-const TROUBLE: [&str; 17] = [
+pub(crate) const TROUBLE: [&str; 17] = [
     "error",
     "fail",
     "panic",
@@ -338,6 +338,18 @@ fn names(secure: &Path) -> Vec<(String, &'static str)> {
     all.extend(users.filter_map(|u| Some((u["name"].as_str()?.to_owned(), "[user]"))));
     all.retain(|(n, _)| n.len() >= 3 && !["halos", "halos_admin"].contains(&n.as_str()));
     all
+}
+
+/// Text of a log without keys, passwords, addresses and the names of the machine and its people.
+/// `own`: more names to take out, such as of a model that a person named.
+pub(crate) fn scrub(app: &App, text: &str, own: &[String]) -> String {
+    let mut names = names(&app.env.secure);
+    names.extend(
+        own.iter()
+            .filter(|n| n.len() >= 3)
+            .map(|n| (n.clone(), "[name]")),
+    );
+    without_names(&without_secrets(text, &kept(app)), &names)
 }
 
 // ---- Requests -------------------------------------------------------------------------------------

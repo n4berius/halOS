@@ -1,5 +1,6 @@
 //! What halOS does, for the command line, the display menu and the web service to share.
 
+pub mod adapters;
 pub mod addon;
 pub mod admin;
 pub mod audio;

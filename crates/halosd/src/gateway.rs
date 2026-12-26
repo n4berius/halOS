@@ -15,11 +15,12 @@ use serde_json::json;
 
 use crate::Shared;
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
+use crate::artifacts;
 use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, costs, engines, idle, images, line, pool, report};
+use crate::{audio, costs, engines, idle, images, line, pool, report, speech};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -372,6 +373,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let mut req = req;
     if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
         let patient = req.headers().contains_key("x-halos-patient");
+        let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
         let Ok(body) = axum::body::to_bytes(body, audio::LARGEST).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
@@ -381,7 +383,33 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Ok(turn) => turn,
                 Err(f) => return Ok(too_many(&f)),
             };
-            return Ok(audio::answer(app, who, m, request, patient).await);
+            return Ok(audio::answer(app, who, m, request, patient, reference).await);
+        }
+        req = Request::from_parts(parts, Body::from(body));
+    }
+    // Recordings too. Only with a model for them here is a form read before it is passed on.
+    if req.method() == Method::POST
+        && req.uri().path() == speech::PATH
+        && is_form(req.headers())
+        && audio::transcribes_here(&app)
+    {
+        let patient = req.headers().contains_key("x-halos-patient");
+        let (parts, body) = req.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, speech::LARGEST).await else {
+            return refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "That recording is too large.",
+            );
+        };
+        let kind = parts.headers.get(header::CONTENT_TYPE);
+        let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
+        if let Some((m, asked)) = speech::wanted(kind, body.clone()).await {
+            let _turn = match crate::usage::turn(&app, &who) {
+                Ok(turn) => turn,
+                Err(f) => return Ok(too_many(&f)),
+            };
+            let reference = crate::artifacts::reference(&parts.headers);
+            return Ok(speech::answer(app, who, m, asked, patient, reference).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -391,6 +419,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     let change = path == images::CHANGE && is_form(req.headers());
     if req.method() == Method::POST && (new || change) {
         let patient = req.headers().contains_key("x-halos-patient");
+        let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
         let Ok(body) = axum::body::to_bytes(body, images::LARGEST).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
@@ -407,7 +436,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Ok(turn) => turn,
                 Err(f) => return Ok(too_many(&f)),
             };
-            return Ok(images::answer(app, who, m, picture, patient).await);
+            return Ok(images::answer(app, who, m, picture, patient, reference).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -482,6 +511,18 @@ async fn all_models(app: Shared) -> Answer<serde_json::Value> {
     .await
 }
 
+async fn with_adapters(
+    app: Shared,
+    e: Arc<halos::engine::Engine>,
+    on: Vec<(String, f64)>,
+) -> Answer<Option<serde_json::Value>> {
+    blocking(move || {
+        let list = engines::models_list(&app, &e);
+        Ok(list.map(|l| crate::adapters::listed(l, &on)))
+    })
+    .await
+}
+
 /// Answered by this machine's engine, which may have to wake first.
 async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
     if !idle::must_wait(&app) {
@@ -546,6 +587,27 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
     let (parts, body) = req.into_parts();
     let path = parts.uri.path_and_query().map_or("/", |p| p.as_str());
     let to = engine_address(e.port, path)?;
+    // llama.cpp doesn't know an adapter by name: halOS says which one, in the request.
+    let on = crate::adapters::told_per_request(&app, &e);
+    let mut body = body;
+    if let Some(on) = &on {
+        if parts.method == Method::GET
+            && to.path() == "/v1/models"
+            && let Some(list) = with_adapters(app.clone(), e.clone(), on.clone()).await?
+        {
+            return Ok(Json(list).into_response());
+        }
+        if parts.method == Method::POST && is_json(&parts.headers) {
+            let Ok(read) = axum::body::to_bytes(body, route::LARGEST).await else {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
+            };
+            let chat = matches!(to.path(), "/v1/chat/completions" | "/v1/completions");
+            body = match crate::adapters::rewrite(&read, on, chat).map_err(crate::app::bad)? {
+                Some(new) => Body::from(new),
+                None => Body::from(read),
+            };
+        }
+    }
     let model = answering(&app, to.path());
     let counts = parts.method == Method::POST;
     let near = near(&app, who.as_ref(), &parts.method);
@@ -572,6 +634,10 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         _ => None,
     };
     let mut headers = passed_on(&parts.headers);
+    if on.is_some() {
+        // It may no longer be as long as the caller said.
+        headers.remove(header::CONTENT_LENGTH);
+    }
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;
     headers.insert(header::AUTHORIZATION, bearer);
