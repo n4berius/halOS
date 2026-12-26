@@ -133,6 +133,10 @@ jobs:
             id="$(jq -er .id "$f")"
             version="$(jq -er .version "$f")"
             [[ "$id" =~ ^[a-z0-9-]+$ && "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "$f: $id $version isn't an engine and a version."; exit 1; }
+            # An older version's file names itself: under another name it would take over another's copy.
+            if [[ "$f" == engines/versions/* && "$f" != "engines/versions/$id/$version.json" ]]; then
+              echo "$f: it says it is $id $version, so it belongs in engines/versions/$id/$version.json."; exit 1
+            fi
             mkdir -p "engines/versions/$id"
             if [ "$f" != "engines/versions/$id/$version.json" ]; then
               cp "$f" "engines/versions/$id/$version.json"
