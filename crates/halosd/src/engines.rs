@@ -1245,7 +1245,7 @@ fn setups_json(e: &Engine, m: &Model, c: &Choice, memory: u64) -> Vec<Value> {
         .collect()
 }
 
-fn with_commas(n: &str) -> String {
+pub(crate) fn with_commas(n: &str) -> String {
     let mut out = String::new();
     for (i, c) in n.chars().enumerate() {
         if i > 0 && (n.len() - i).is_multiple_of(3) {

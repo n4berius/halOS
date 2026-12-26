@@ -321,14 +321,14 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
 /// A setting's value as the page words it. None: the recommended one.
 fn worded(e: &Engine, env: &str, v: Option<&String>) -> String {
     let Some(v) = v else {
-        return "Recommended".into();
+        return "recommended".into();
     };
     let Ok(s) = e.setting(env) else {
         return v.clone();
     };
     match s.kind {
-        Kind::Bool if v == "1" || v == "on" => "On".into(),
-        Kind::Bool if v == "0" || v == "off" => "Off".into(),
+        Kind::Bool if v == "1" || v == "on" => "on".into(),
+        Kind::Bool if v == "0" || v == "off" => "off".into(),
         Kind::Choice => s
             .choices
             .iter()
@@ -340,7 +340,16 @@ fn worded(e: &Engine, env: &str, v: Option<&String>) -> String {
             .presets
             .iter()
             .find(|p| p.value == *v)
-            .map_or_else(|| v.clone(), |p| p.label.clone()),
+            .map_or_else(|| numbered(v), |p| p.label.clone()),
+    }
+}
+
+/// A large number as the rest of the page writes it.
+fn numbered(v: &str) -> String {
+    if v.len() >= 4 && v.bytes().all(|b| b.is_ascii_digit()) {
+        engines::with_commas(v)
+    } else {
+        v.to_owned()
     }
 }
 
@@ -365,12 +374,12 @@ fn changes(e: &Engine, all: &[Adapter], failed: &Setup, worked: &remember::Worke
     }
     let keys: std::collections::BTreeSet<&String> = a.extra.keys().chain(b.extra.keys()).collect();
     for k in keys {
-        let said = |c: &Choice| c.extra.get(k).cloned().unwrap_or_else(|| "Not set".into());
+        let said = |c: &Choice| c.extra.get(k).cloned().unwrap_or_else(|| "not set".into());
         add(k.clone(), said(a), said(b));
     }
     let npu = |c: &Choice| {
         if c.npu_models.is_empty() {
-            "Off".to_owned()
+            "off".to_owned()
         } else {
             c.npu_models.join(", ")
         }
@@ -386,7 +395,7 @@ fn changes(e: &Engine, all: &[Adapter], failed: &Setup, worked: &remember::Worke
                 })
                 .collect();
             if each.is_empty() {
-                "None".to_owned()
+                "none".to_owned()
             } else {
                 each.join(", ")
             }
