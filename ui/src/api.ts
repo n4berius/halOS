@@ -769,7 +769,6 @@ export interface SavedChat { id: string; title: string; updated: number }
 // GET /api/bench -> Benchmarks. POST /api/bench {tests, full} starts a run.
 // POST /api/bench/{id}/pause, resume or stop. DELETE /api/bench/{id} removes a run.
 export interface Benchmarks {
-  ready: boolean // false: this halOS has no questions yet
   tests: BenchTest[]
   measured: boolean // the times come from a speed test of this machine, else from a guess
   step: string | null // what the running one does; null: none runs

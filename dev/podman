@@ -380,7 +380,7 @@ def cmd_run(args):
     opts, words = parse(args, RUN_VALUES, RUN_FLAGS, RUN_SHORT, stop_at_word=True)
     if not words:
         die(125, "requires at least 1 arg(s), only received 0")
-    if words[0] == "localhost/halos-bench" or words[0].startswith("ghcr.io/generality-labs/"):
+    if words[0].startswith("ghcr.io/n4berius/halos-bench@") or words[0].startswith("ghcr.io/generality-labs/"):
         return bench(words)
     last = lambda k, d="": opts.get(k, [d])[-1]
     name = last("name") or random.choice(["brave", "calm", "eager", "happy"]) + "_" + random.choice(["bell", "curie", "hopper", "turing"]) + str(random.randrange(100))

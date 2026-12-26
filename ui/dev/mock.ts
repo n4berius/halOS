@@ -323,7 +323,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /bench') {
     const tests = [['mmlu-pro', 'Knowledge', 'MMLU-Pro', 12032, 100, 3750], ['gpqa', 'Science reasoning', 'GPQA Diamond', 198, 50, 7500], ['aime', 'Maths', 'AIME 2026', 30, 30, 9000], ['ifeval', 'Following instructions', 'IFEval', 541, 100, 2500], ['code', 'Coding', 'BigCodeBench', 1140, 100, 3750], ['bfcl', 'Using tools', 'BFCL', 1240, 100, 1250]] as const
     const run = (id: string, model: string, engine: string, rights: number[]) => ({ id, at: now() - 86400, engine, version: '0.24.2', model, full: false, state: 'done', note: '', parts: tests.map(([test, , , , count], i) => ({ test, count, done: count, right: rights[i] })) })
-    return { ready: true, measured: true, step: null, tests: tests.map(([id, area, name, total, quick, s]) => ({ id, area, name, total, quick, quick_s: s, full_s: Math.round((s * total) / quick) })), runs: [run('a1', 'Qwen3.8-Flash-Next', 'Halogen', [71, 29, 19, 88, 52, 86]), run('a2', 'gpt-oss 20B', 'llama.cpp', [64, 23, 12, 84, 41, 79])] }
+    return { measured: true, step: null, tests: tests.map(([id, area, name, total, quick, s]) => ({ id, area, name, total, quick, quick_s: s, full_s: Math.round((s * total) / quick) })), runs: [run('a1', 'Qwen3.8-Flash-Next', 'Halogen', [71, 29, 19, 88, 52, 86]), run('a2', 'gpt-oss 20B', 'llama.cpp', [64, 23, 12, 84, 41, 79])] }
   }
   if (r === 'GET /metrics') {
     if (w.scene === 'first' || w.scene === 'empty') return { from: now() - 720, end: now(), step: 60, points: [], tops: [], average: metric(0, true), highest: metric(0, true), now: null }
