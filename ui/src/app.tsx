@@ -230,7 +230,7 @@ function Frame() {
           <Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} />
         </div>
         <div class={'body ' + (mode === 'server' ? 'p-' + page.id : CHATS[sub[0]] ? 'p-' + sub[0] : 'chatbody')}>
-          {page !== INSTALL && <Tour />}
+          {page !== INSTALL && section === null && <Tour />}
           {admin && page !== INSTALL && mode === 'server' && <LivePanel />}
           {admin && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
           <Body key={mode === 'server' ? page.id : mode + (sub[0] ?? '')} sub={sub} />

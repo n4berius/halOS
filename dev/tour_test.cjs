@@ -167,6 +167,7 @@ async function main() {
     check(await heading('New: a tour of halOS').count() === 0, 'The offer comes back')
 
     console.log('On a phone every step fits')
+    await button('Menu').click()
     await button('Account').click()
     await button('Take the tour').click()
     for (let n = 1; n <= STEPS.length; n++) {

@@ -19,7 +19,7 @@ import { SignInPanel } from './pages/signin'
 import { SshPanel } from './pages/ssh'
 import { PowerPanel, UpdatesPanel } from './pages/updates'
 import { About, PowerOff, Recovery } from './pages/system'
-import { startTour, isMain } from './tour'
+import { Tour, startTour, isMain } from './tour'
 
 export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
 export const ICON = {
@@ -95,7 +95,7 @@ export function Settings({ id, close }: { id: string; close: () => void }) {
           {list.map((s) => { const head = s.group !== group; group = s.group; return <>{head && <h3>{s.group}</h3>}<a key={s.id} href={'#/settings/' + s.id} aria-current={s === show ? 'page' : undefined}>{s.name}</a></> })}
           {!list.length && <p class="mut sm">Nothing matches.</p>}
         </nav>
-        <div class="scontent"><a class="back" href="#/settings">‹ All settings</a><Body key={show.id} /></div>
+        <div class="scontent"><a class="back" href="#/settings">‹ All settings</a><Tour /><Body key={show.id} /></div>
       </div>
       {/* The window lies over the page, so messages are said inside it too. */}
       <Toasts />
@@ -174,6 +174,7 @@ export function MachineCard({ report }: { report: ComponentChildren }) {
         <div class="mut sm">{s.session!.user?.name} · halOS {s.session!.version}</div>
         <button type="button" class="item" onClick={() => { setOpen(false); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
         {!isAdmin() && <Looks />}
+        {isMain() && <button type="button" class="item" onClick={() => { setOpen(false); startTour() }}>Take the tour</button>}
         {report}
         {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
       </div>}
