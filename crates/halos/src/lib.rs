@@ -11,6 +11,7 @@ pub mod firmware;
 pub mod images;
 pub mod iommu;
 pub mod live;
+pub mod loom;
 pub mod menu;
 pub mod model;
 pub mod network;
