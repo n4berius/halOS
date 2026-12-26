@@ -262,6 +262,8 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     for (engine, choice) in &app.config()?.engines {
         crate::recall::keep(app, engine, choice);
     }
+    // What ran last here stays that: the backup's may never have run on this machine.
+    conf.last_worked = app.config()?.last_worked;
     app.change_config(|x| *x = conf)?;
     let remembered = c.remembered;
     crate::recall::change(app, |r| r.merge(remembered))?;

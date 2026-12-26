@@ -11,7 +11,7 @@ const FROM = { engine: 'From the engine’s makers', model: 'From the model’s 
 const FIT = { fits: ['ok', 'Fits'], tight: ['wa', 'Tight'], too_big: ['er', 'Too big for this machine'] } as const
 const ISSUES = 'https://github.com/n4berius/halOS/issues/new'
 
-const word = (s: Setting, v: string) => s.kind === 'toggle' ? (v === '1' ? 'on' : 'off') : s.choices.find((c) => c.value === v)?.label ?? (/^\d{4,}$/.test(v) ? num(Number(v)) : v)
+const word = (s: Setting, v: string) => v === '' ? 'not set' : s.kind === 'toggle' ? (v === '1' ? 'on' : 'off') : s.choices.find((c) => c.value === v)?.label ?? (/^\d{4,}$/.test(v) ? num(Number(v)) : v)
 
 function Lines({ values, known }: { values: Values; known: Setting[] }) {
   return <ul class="sm changes">{Object.entries(values).map(([k, v]) => { const s = known.find((x) => x.key === k); return <li key={k} title={k}>{s ? s.label + ': ' + word(s, v) : k + '=' + v}</li> })}</ul>
@@ -49,12 +49,20 @@ export function Setups({ data, config, known, edit, reload }: { data: EngineDeta
       </div>
     </div>
   )
-  // What a saved setup changes, next to the recommended one.
+  // What a saved setup changes, next to the recommended one: also what it leaves as it usually is.
   const differs = (c: Config) => {
-    const values = Object.fromEntries(Object.entries(c.values).filter(([k, v]) => recommended.values[k] !== v))
+    const value = (of: Config, k: string) => of.values[k] ?? known.find((s) => s.key === k)?.default ?? ''
+    const keys = [...new Set([...Object.keys(recommended.values), ...Object.keys(c.values)])]
+    const values = Object.fromEntries(keys.filter((k) => value(c, k) !== value(recommended, k)).map((k) => [k, value(c, k)]))
     const extra = c.extra
+    const named = (ids: string[]) => ids.map((id) => data.npu_models.find((m) => m.id === id)?.name ?? id).sort().join(', ')
+    const npu = named(c.npu_models) === named(recommended.npu_models) ? null : named(c.npu_models) || 'none'
     const n = Object.keys(values).length + Object.keys(extra).length
-    return n ? <Lines values={{ ...values, ...extra }} known={known} /> : <p class="mut sm">The recommended settings.</p>
+    if (!n && npu === null) return <p class="mut sm">The recommended settings.</p>
+    return <>
+      {n > 0 && <Lines values={{ ...values, ...extra }} known={known} />}
+      {npu !== null && <p class="sm">Models on the NPU: {npu}</p>}
+    </>
   }
   const cards: { chosen: boolean; view: preact.ComponentChildren }[] = [
     { chosen: holds(recommended), view: card('recommended', 'Recommended', holds(recommended), () => whole(recommended), <p class="sm">What halOS chooses for this model on this machine.</p>) },

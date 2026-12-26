@@ -99,7 +99,25 @@ pub fn worked(app: &App, e: &Engine, version: &str) {
         r.worked(&setup, version, now());
         // It starts after all, so what was said about it no longer holds.
         r.report
-            .take_if(|report| report.failed.choice == setup.choice);
+            .take_if(|report| report.no_longer_holds(&setup, version));
+    });
+}
+
+/// A model that a request asked for didn't start, and the one before runs again: says so.
+pub fn the_one_before_runs(app: &App, engine: &str, model: &str) {
+    let (Ok(conf), Ok(all)) = (app.config(), adapters::load(&app.env.secure)) else {
+        return;
+    };
+    let Some(active) = &conf.active else { return };
+    let runs = fallback::current(&conf, &all, active);
+    note(app, |r| {
+        if let Some(report) = &mut r.report
+            && report.running.is_none()
+            && report.failed.engine == engine
+            && report.failed.choice.model.as_deref() == Some(model)
+        {
+            report.running = Some(runs);
+        }
     });
 }
 
@@ -137,20 +155,8 @@ pub fn plan(app: &App, id: &str, fallback: Fallback, was_up: bool) -> Option<Pla
     let tried = fallback::current(&conf, &all, id);
     let model = tried.choice.model.clone()?;
     let r = read(app);
-    // Only where no model has worked with this version: else it isn't the engine that is broken,
-    // and going back would change what the others run on.
-    let worked_here = r.models.iter().any(|(k, m)| {
-        k.split_once('/').is_some_and(|(engine, _)| engine == id)
-            && m.worked
-                .as_ref()
-                .is_some_and(|w| w.engine_version == e.version)
-    });
-    let back_to = r
-        .of(id, &model)
-        .and_then(|m| m.worked.as_ref())
-        .map(|w| w.engine_version.clone())
-        .filter(|v| !v.is_empty() && *v != e.version && !worked_here)
-        .filter(|v| updates::previous_is(app, id, v));
+    let back_to =
+        fallback::back_to(&r, id, &model, &e.version).filter(|v| updates::previous_is(app, id, v));
     let old = back_to
         .as_ref()
         .and_then(|_| updates::previous_engine(app, id));
@@ -234,6 +240,21 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
             &engine,
             format!("{name} didn't start. halOS is trying {other} now."),
         );
+        // What the step's engine is set to now stays with that model.
+        let current = app
+            .config()
+            .ok()
+            .and_then(|c| c.engines.get(&engine).cloned());
+        if let Some(c) = current {
+            keep(app, &engine, &c);
+        }
+        // Noted before it is tried: a machine that is turned off meanwhile still knows.
+        note(app, |r| {
+            r.report = Some(Report {
+                running: Some(step.setup.clone()),
+                ..report.clone()
+            });
+        });
 
         // Other files for the same model: the update or the engine version before.
         let mut swapped = None;
@@ -287,6 +308,7 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
     }
     // Stopped, or something else was asked for: there is nothing to tell.
     if op.was_cancelled() {
+        dismiss(app);
         return Err(why);
     }
     let ran = report.running.is_some();
@@ -419,8 +441,6 @@ pub fn failed_start(app: &App) -> Value {
         }),
         "changes": differs,
         "went_back_to": went_back_to,
-        // What was tried, to try it once more.
-        "config": e.as_ref().map(|e| engines::web_config(e, &failed.choice)),
     })
 }
 
@@ -543,6 +563,37 @@ pub async fn forget(
         if !found {
             return refuse(StatusCode::NOT_FOUND, "That saved setup is gone already.");
         }
+        Ok(Json(json!({})))
+    })
+    .await
+}
+
+/// Starts what didn't work once more: the model with those settings and adapters.
+pub async fn retry(State(app): State<Shared>, _: Admin) -> Json_ {
+    blocking(move || {
+        let Some(report) = read(&app).report else {
+            return refuse(StatusCode::NOT_FOUND, "There is nothing to try again.");
+        };
+        let failed = report.failed;
+        let e = app.engine(&failed.engine).map_err(bad)?;
+        let m = unit::chosen_model(&e, &failed.choice).map_err(bad)?;
+        engines::must_be_here(&app, &e, &failed.choice)?;
+        if let Some(m) = m {
+            accept::check(&app, m)?;
+        }
+        let current = app.config()?.engines.get(&e.id).cloned();
+        if let Some(c) = current {
+            keep(&app, &e.id, &c);
+        }
+        if let (Some(model), Some(on)) = (&failed.choice.model, &failed.adapters) {
+            crate::adapters::change_all(&app, |all| {
+                adapters::set_strengths(all, model, on);
+                Ok(())
+            })?;
+        }
+        app.change_config(|c| c.engines.insert(e.id.clone(), failed.choice.clone()))?;
+        dismiss(&app);
+        engines::launch(&app, &e.id)?;
         Ok(Json(json!({})))
     })
     .await

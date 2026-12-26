@@ -81,6 +81,13 @@ fn command(args: &[&str]) -> Result<()> {
                 r.stash(&e.id, &was);
                 r.settings(&c, &e.id, &m.id)
             })?;
+            // What was set before a model was chosen is meant for the one chosen now.
+            let next = next.or_else(|| {
+                was.model.is_none().then(|| config::Choice {
+                    model: Some(m.id.clone()),
+                    ..was.clone()
+                })
+            });
             // The settings the model had, or else the engine's defaults.
             let next = next.map_or_else(
                 || config::Choice {

@@ -291,6 +291,7 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/saves", post(recall::save))
         .route("/engines/{id}/saves/{save}", delete(recall::forget))
         .route("/failed-start/dismiss", post(recall::seen))
+        .route("/failed-start/retry", post(recall::retry))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
         .route("/engines/{id}/{action}", post(engines::act))

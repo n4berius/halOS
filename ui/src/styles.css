@@ -115,7 +115,7 @@ fieldset.sets { margin: 0; min-width: 0; }
 .setup.used { border-color: var(--ac); background: var(--acs); }
 .setup > .r { align-self: stretch; }
 .setup h3 { margin: 0; font-size: 16px; }
-.changes { margin: 0; padding-left: 18px; }
+.changes { margin: 0; padding-left: 18px; max-width: 100%; overflow-wrap: anywhere; }
 textarea.in { width: 100%; height: auto; resize: vertical; padding-block: 10px; }
 .rows > * { padding: 14px 0; border-top: 1px solid var(--ln); }
 .rows > :last-child { padding-bottom: 0; }

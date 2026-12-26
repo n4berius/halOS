@@ -14,6 +14,8 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use halos::config::{Choice, Worked};
 use halos::engine::{Engine, Format, Kind, Model};
+use halos::said::stopped;
+pub(crate) use halos::said::{own_words, reason};
 use halos::system::{self, as_engine_user, random_hex, run};
 use halos::{adapters, loom, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
@@ -147,74 +149,6 @@ pub fn container_log(app: &App, name: &str, lines: usize) -> String {
         run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &far, &service]))
             .unwrap_or_default();
     own_words(&log, name, lines)
-}
-
-/// The last lines the engine wrote itself, without what podman says about its container: the events
-/// for it and its volumes, and the names and ids its commands print.
-pub(crate) fn own_words(log: &str, name: &str, lines: usize) -> String {
-    let hex = |w: &str| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit());
-    let podman = |l: &str| {
-        let mut words = l.split_whitespace();
-        let (first, second, third) = (words.next(), words.next(), words.next());
-        let thing = matches!(
-            first,
-            Some("container" | "volume" | "image" | "network" | "pod")
-        );
-        // Such as "container died 1e62... (image=...)" and "image pull 3533... ghcr.io/...".
-        let event = thing && second.is_some() && third.is_some_and(hex);
-        event || l == name || hex(l)
-    };
-    let mut own: Vec<&str> = log.lines().filter(|l| !podman(l)).collect();
-    own.drain(..own.len().saturating_sub(lines));
-    own.iter().map(|l| format!("{l}\n")).collect()
-}
-
-/// The line of the log that says why it stopped: the last one that isn't a detail of another or
-/// only says that it ended.
-pub fn reason(log: &str) -> Option<String> {
-    let dull = |l: &str| {
-        l.is_empty()
-            || l.starts_with(char::is_whitespace)
-            || l.contains("exited after")
-            || l.contains("not starting")
-            || l.starts_with("Error: ")
-    };
-    let line = log.lines().rev().find(|l| !dull(l))?;
-    Some(line.chars().take(300).collect())
-}
-
-/// Why the engine stopped, from the last lines of its log: in plain words where halOS knows them,
-/// else the engine's own.
-fn stopped(name: &str, log: &str) -> Option<String> {
-    // Only the last lines: older ones can be from the model tried before.
-    let end = log.lines().rev().take(8);
-    let kind = end
-        .filter_map(|l| l.split_once("unknown model architecture: '"))
-        .find_map(|(_, rest)| Some(rest.split_once('\'')?.0));
-    if let Some(kind) = kind {
-        return Some(format!(
-            "This version of {name} can't run this kind of model ({kind}). Choose another model, or \
-             try again after an engine update."
-        ));
-    }
-    let said = reason(log)?;
-    // What Loom says when it can't open a package means little by itself.
-    let unopened = said.starts_with("flash_serve-loom: ") && said.contains("failed")
-        || said.starts_with("loom: ") && said.contains("can't run here");
-    if unopened {
-        let help = if said.contains("RESOURCE_EXHAUSTED") {
-            "ran out of memory opening this Loom package. Choose a smaller model, or make \
-             conversations shorter in the engine's settings"
-        } else if said.contains("select a preset") {
-            "needs to be told which preset of this Loom package to use. Open the engine's page, \
-             then Loom, and pick one under Preset"
-        } else {
-            "can't open this Loom package. Choose another model, or go back to the one that ran \
-             before. To get it fixed, send the report from System, Logs to the package's maker"
-        };
-        return Some(format!("{name} {help}. Its last words: {said}"));
-    }
-    Some(format!("{name} stopped. Its last words: {said}"))
 }
 
 fn why(app: &App, e: &Engine) -> String {
@@ -512,7 +446,9 @@ pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>>
         trying: Mutex::new(None),
     });
     // Whether something ran, or had failed: not one that somebody stopped on purpose.
-    let up = lock(&app.engine.live).seen != Seen::Nothing || idle::asleep(app);
+    let up = lock(&app.engine.live).seen != Seen::Nothing
+        || idle::asleep(app)
+        || lock(&app.engine.failed).is_some();
     let old = lock(&app.engine.op).replace(op.clone());
     let up = up || old.is_some();
     *lock(&app.engine.failed) = None;
@@ -1412,7 +1348,7 @@ pub async fn estimate_route(
     .await
 }
 
-fn must_be_here(app: &App, e: &Engine, c: &Choice) -> Answer<()> {
+pub(crate) fn must_be_here(app: &App, e: &Engine, c: &Choice) -> Answer<()> {
     let main = c.model.as_deref().and_then(|m| e.model(m).ok());
     let npu = e.npu_files_for(&c.npu_models).map_err(bad)?;
     for m in main.into_iter().chain(npu) {

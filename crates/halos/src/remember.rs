@@ -69,6 +69,16 @@ pub struct Report {
     pub went_back_to: Option<String>,
 }
 
+impl Report {
+    /// Whether what it says no longer holds: what failed runs after all, on version `version` of
+    /// its engine. After halOS went back a version, or turned something off, it still holds.
+    pub fn no_longer_holds(&self, runs: &Setup, version: &str) -> bool {
+        self.failed == *runs
+            && (self.running.as_ref() != Some(runs)
+                || self.went_back_to.as_deref().is_some_and(|v| v != version))
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     /// Its settings while the engine is set to another model.
@@ -171,16 +181,20 @@ impl Remembered {
     }
 
     /// Adds what a backup has. It wins for a model's settings and for saves of the same name; what
-    /// started here counts over what started where the backup was made.
+    /// started here counts over what started where the backup was made. All saves are kept, even
+    /// more than can be saved by hand.
     pub fn merge(&mut self, backup: Remembered) {
         for (key, theirs) in backup.models {
             let mine = self.models.entry(key).or_default();
             mine.choice = theirs.choice.or(mine.choice.take());
-            mine.worked = mine.worked.take().or(theirs.worked);
+            // Not known to have run here, so never taken for what ran last.
+            mine.worked = mine
+                .worked
+                .take()
+                .or(theirs.worked.map(|w| Worked { at: 0, ..w }));
             mine.saves
                 .retain(|m| !theirs.saves.iter().any(|t| same_name(&t.name, &m.name)));
             mine.saves.splice(0..0, theirs.saves);
-            mine.saves.truncate(MOST_SAVES);
         }
     }
 
@@ -354,10 +368,59 @@ mod tests {
         let mut backup = Remembered::default();
         backup.entry("halogen", "a").saves = vec![save("Long", "2")];
         backup.entry("halogen", "a").choice = Some(choice("a", "2"));
+        backup.worked(
+            &Setup {
+                engine: "halogen".into(),
+                choice: choice("b", "1"),
+                adapters: None,
+            },
+            "1.0",
+            500,
+        );
         here.merge(backup);
         let m = here.of("halogen", "a").unwrap();
         assert_eq!(m.choice, Some(choice("a", "2")));
         assert_eq!(m.saves, [save("Long", "2"), save("mine", "1")]);
+        // It worked where the backup was made, which says nothing about when it did here.
+        assert_eq!(here.newest().unwrap().1.at, 0);
+        // And nothing that was saved here goes missing.
+        let mut many = Remembered::default();
+        many.entry("halogen", "a").saves = (0..MOST_SAVES)
+            .map(|n| save(&format!("backup {n}"), "3"))
+            .collect();
+        here.merge(many);
+        assert_eq!(here.of("halogen", "a").unwrap().saves.len(), MOST_SAVES + 2);
+    }
+
+    #[test]
+    fn what_was_said_about_a_failed_start_holds_until_it_runs_after_all() {
+        let setup = |context: &str| Setup {
+            engine: "halogen".into(),
+            choice: choice("a", context),
+            adapters: Some(BTreeMap::new()),
+        };
+        let mut report = Report {
+            failed: setup("9"),
+            running: Some(setup("1")),
+            ..Default::default()
+        };
+        // The one halOS started instead is what runs.
+        assert!(!report.no_longer_holds(&setup("1"), "2.0"));
+        assert!(report.no_longer_holds(&setup("9"), "2.0"));
+        // The same settings, with an adapter that halOS turned off.
+        report.failed = setup("1");
+        report.failed.adapters = Some(BTreeMap::from([("x".into(), 1.0)]));
+        assert!(!report.no_longer_holds(&setup("1"), "2.0"));
+        assert!(report.no_longer_holds(&report.failed.clone(), "2.0"));
+        // The very same, on the engine version before: until a newer one runs it.
+        report.failed = setup("1");
+        report.went_back_to = Some("1.0".into());
+        assert!(!report.no_longer_holds(&setup("1"), "1.0"));
+        assert!(report.no_longer_holds(&setup("1"), "3.0"));
+        // Nothing ran, and now it does.
+        report.running = None;
+        report.went_back_to = None;
+        assert!(report.no_longer_holds(&setup("1"), "2.0"));
     }
 
     #[test]

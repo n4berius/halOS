@@ -85,6 +85,27 @@ pub fn undo(conf: &mut Config, all: &mut [Adapter], u: Undo) {
     }
 }
 
+/// Whether the engine is still set up to run `setup`. Else somebody stopped it or chose something
+/// else meanwhile, and that counts.
+pub fn in_place(conf: &Config, setup: &Setup) -> bool {
+    conf.active.as_deref() == Some(setup.engine.as_str())
+        && conf.engines.get(&setup.engine).cloned().unwrap_or_default() == setup.choice
+}
+
+/// The earlier engine version to try a model with, when it doesn't start on `version`: the one it
+/// worked with. Only where no model has worked with this version: else it isn't the engine that is
+/// broken, and going back would change what the others run on.
+pub fn back_to(r: &Remembered, engine: &str, model: &str, version: &str) -> Option<String> {
+    let worked_here = r.models.iter().any(|(k, m)| {
+        k.split_once('/').is_some_and(|(e, _)| e == engine)
+            && m.worked
+                .as_ref()
+                .is_some_and(|w| w.engine_version == version)
+    });
+    let w = r.of(engine, model)?.worked.as_ref()?;
+    (!w.engine_version.is_empty() && !worked_here).then(|| w.engine_version.clone())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     /// The model that failed, the way it last worked. Else it is another model.
@@ -110,6 +131,7 @@ pub fn plan(
     // Exactly what ran last, started again: nothing about it changed, so something else is wrong,
     // and another model in its place wouldn't help.
     if let Some((last, w)) = r.newest()
+        && w.at > 0
         && last == key
         && !other_files
         && same(w, tried)
@@ -292,6 +314,30 @@ mod tests {
         undo(&mut conf, &mut all, u);
         assert_eq!(conf.engines["halogen"], setup("c", "3").choice);
         assert_eq!(all[0].on["a"], 1.5);
+    }
+
+    #[test]
+    fn what_somebody_stopped_or_changed_meanwhile_is_no_longer_in_place() {
+        let mut conf = Config {
+            active: Some("halogen".into()),
+            ..Default::default()
+        };
+        conf.engines
+            .insert("halogen".into(), setup("a", "1").choice);
+        assert!(in_place(&conf, &setup("a", "1")));
+        assert!(!in_place(&conf, &setup("a", "2")));
+        conf.stop();
+        assert!(!in_place(&conf, &setup("a", "1")));
+    }
+
+    #[test]
+    fn an_engine_goes_back_only_where_nothing_worked_on_the_new_version() {
+        let mut r = ran(&[("a", "1"), ("b", "1")]);
+        assert_eq!(back_to(&r, "halogen", "a", "2.0").as_deref(), Some("1.0"));
+        // Never ran, so there is no version it is known to work with.
+        assert_eq!(back_to(&r, "halogen", "new", "2.0"), None);
+        r.worked(&setup("b", "1"), "2.0", 9);
+        assert_eq!(back_to(&r, "halogen", "a", "2.0"), None);
     }
 
     #[test]

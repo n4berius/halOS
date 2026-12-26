@@ -274,7 +274,6 @@ export interface FailedStart {
   running: { engine: string; engine_name: string; model: string | null; model_name: string } | null
   changes: { label: string; tried: string; worked: string }[] // against what the model last worked with
   went_back_to: string | null // an engine version
-  config: Config | null // what was tried
 }
 /** Settings saved under a name, for one model. */
 export interface Save { id: string; name: string; config: Config; verdict: Estimate['verdict'] | null; at: number }

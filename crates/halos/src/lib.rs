@@ -19,11 +19,13 @@ pub mod network;
 pub mod power;
 pub mod remember;
 pub mod run;
+pub mod said;
 pub mod ssh;
 pub mod system;
 pub mod unit;
 pub mod update;
 pub mod vault;
+pub mod versions;
 
 /// The version of this halOS. A security patch raises it without building the programs again, so an
 /// installed system has it in a file.

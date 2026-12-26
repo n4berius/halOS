@@ -699,8 +699,11 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
         c.engines.insert(before.clone(), old);
         c.active = Some(before.clone());
     })?;
-    if let Ok(op) = engines::begin(app, &before) {
-        follow(&op);
+    if let Ok(op) = engines::begin(app, &before)
+        && follow(&op)
+        && engines::running(app).is_some()
+    {
+        recall::the_one_before_runs(app, &e.id, &m.id);
     }
     Err(why)
 }
