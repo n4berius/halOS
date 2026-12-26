@@ -68,7 +68,12 @@ jobs:
             scripts/engine-diff.sh "${files[@]}"
             echo
             # Last, and without HTML: these are the engine makers' words.
-            sed 's/</\&lt;/g' /tmp/notes.md 2> /dev/null || true
+            if [ -s /tmp/notes.md ]; then
+              echo "---"
+              echo "**Below: notes about the new versions, with the engine makers' own words. halOS doesn't check them.**"
+              echo
+              sed 's/</\&lt;/g' /tmp/notes.md
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Check that halOS can read them
         if: steps.look.outputs.files
