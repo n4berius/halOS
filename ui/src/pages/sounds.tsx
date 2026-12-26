@@ -66,6 +66,11 @@ async function make(m: { id: string; makes: string }) {
 /** The models of the Speech page. The others here are for Music & sounds. */
 export const SPEECH: string[] = ['Read aloud', 'Transcription']
 
+/** Where a model of audio.cpp is used, and what the button that goes there says. */
+export const audioUse = (makes: string): [string, string] => makes === 'Read aloud' ? ['speech', 'Read text aloud']
+  : makes === 'Transcription' ? ['speech', 'Write down a recording']
+  : ['sounds', makes === 'Music' ? 'Make music' : 'Make sounds']
+
 /** ACE Music's licence asks for this wherever its music is offered. */
 const Credit = () => <p class="mut sm">Music is made with <a href="https://acemusic.ai" target="_blank" rel="noreferrer">ACE Music</a>.</p>
 
