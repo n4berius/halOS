@@ -2,6 +2,9 @@
 
 ## 0.1.7
 
+- A model that fails to start no longer blocks the next one. Before, switching back could be refused for up to 15 minutes.
+- When a start fails, the page offers to go back to the model that last worked. When llama.cpp can't run a kind of model, it says so in plain words.
+- After a restart of the machine, if the chosen model doesn't load, the one that last worked starts instead.
 - Attach a PDF to a chat and ask about it. halOS takes its text out in your browser, so any model can read it. Scanned pages are sent as pictures to a model that reads pictures.
 - Attach a video to a chat. A model that reads pictures gets up to 24 still pictures from it, without the sound.
 - Text files can be attached too. The Picture button in Chat is now Attach.

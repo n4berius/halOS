@@ -258,6 +258,7 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/estimate", post(engines::estimate_route))
         .route("/engines/{id}/config", put(engines::set_config))
         .route("/engines/{id}/use", post(engines::use_model))
+        .route("/engines/{id}/go-back", post(engines::go_back))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
         .route("/engines/{id}/{action}", post(engines::act))

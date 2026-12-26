@@ -140,12 +140,17 @@ pub fn start(id: &str) -> Result<()> {
         0o644,
     )?;
     run(as_engine_user("systemctl").args(["--user", "daemon-reload"]))?;
-    run(as_engine_user("systemctl").args(["--user", "start", &service()])).with_context(|| {
-        format!(
-            "{} didn't start. See why with: sudo halos engine logs",
+    // All engines share this unit, and systemd counts its starts: a model that failed three times would
+    // block the next one. This start was asked for, so count from zero. A unit systemd doesn't
+    // know yet has nothing to forget, and says so.
+    let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
+    if let Err(why) = run(as_engine_user("systemctl").args(["--user", "start", &service()])) {
+        eprintln!("halos: {why:#}");
+        bail!(
+            "{} didn't start. Its log says why: see the web page, or run: sudo halos engine logs",
             e.name
-        )
-    })?;
+        );
+    }
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e)
@@ -372,14 +377,29 @@ pub fn restart() -> Result<()> {
 }
 
 /// Later at every start: starts the engine the user had running.
+/// If it can't, the one that last worked starts instead: else the machine would come up with a model
+/// that doesn't load at every start.
 pub fn autostart() -> Result<()> {
-    match config::load()?.active {
-        Some(id) => start(&id),
-        None => {
-            println!("No engine is set to start");
-            Ok(())
-        }
+    let conf = config::load()?;
+    let Some(id) = conf.active else {
+        println!("No engine is set to start");
+        return Ok(());
+    };
+    let tried = conf.engines.get(&id);
+    let Err(why) = start(&id) else {
+        return Ok(());
+    };
+    // Slow is not failed: one that still loads is left alone.
+    if is_running() {
+        return Err(why);
     }
+    let mut conf = config::load()?;
+    let Some(back) = conf.go_back(&id, tried) else {
+        return Err(why);
+    };
+    config::save(&conf)?;
+    eprintln!("{why:#}. Starting what last worked instead.");
+    start(&back)
 }
 
 #[cfg(test)]
