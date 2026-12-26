@@ -608,7 +608,7 @@ async function main() {
       const fake = (body) => fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify(body) })
       const repo = 'loom-examples/Qwen3-4B-loom'
       await page.goto(base + '/#/models/get')
-      await page.getByRole('searchbox').fill(repo)
+      await page.getByRole('searchbox', { name: 'Search models' }).fill(repo)
       await button(page, 'Search').click()
       await button(page, /^Download/).click()
       await visible(at.finished(at.card(page, 'Qwen3-4B-loom')), 60)
@@ -638,7 +638,7 @@ async function main() {
 
     if (own) await step('An adapter for a model: find it, get it, turn it on and delete it', async () => {
       await page.goto(base + '/#/models/get')
-      await page.getByRole('searchbox').fill('peonist-ai/halogen-qwen3.8-27b-ht4')
+      await page.getByRole('searchbox', { name: 'Search models' }).fill('peonist-ai/halogen-qwen3.8-27b-ht4')
       await button(page, 'Search').click()
       await button(page, /^Download/).click()
       await visible(at.finished(at.card(page, /3\.8-27b/i)), 120)
@@ -833,7 +833,7 @@ async function main() {
       await visible(page.getByText(/one of the type Read/))
       await shot('hf-saved')
       await page.goto(base + '/#/models/get')
-      await page.getByRole('searchbox').fill('johnlockejrr/Qwen3.8-Flash-Next-HGN')
+      await page.getByRole('searchbox', { name: 'Search models' }).fill('johnlockejrr/Qwen3.8-Flash-Next-HGN')
       await button(page, 'Search').click()
       await visible(page.getByRole('link', { name: 'huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN' }))
       await shot('hf-terms')
