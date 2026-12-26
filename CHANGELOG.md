@@ -1,6 +1,6 @@
 # What's new
 
-## 0.1.10
+## 0.2.0
 
 - A new layout for the web page. The menu on the left has Chat and Server, and the server's pages are grouped. Chats you had, Artifacts, Pictures, Music & sounds and Speech are under Chat.
 - System is now Settings, a window with a search box. Logs and Self-test are pages of their own. Old links still open the right place.
