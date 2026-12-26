@@ -4,7 +4,7 @@ Change your password under **System**, **Sign-in**. Users find it under **My acc
 
 ## Passkeys
 
-A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS. Add a second one on another device, so that a lost phone doesn't keep you out.
+A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS, which halOS or a reverse proxy in front of it provides. Add a second one on another device, so that a lost phone doesn't keep you out.
 
 ## Codes from an app
 

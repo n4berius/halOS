@@ -4,7 +4,7 @@
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
   { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'engine' }, { id: 'apps', users: true },
-  { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
+  { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'proxy' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
 /** The article that explains a page, from the address in the bar. */

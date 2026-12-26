@@ -1,7 +1,7 @@
 //! Passkeys, and codes from an authenticator app.
 //!
 //! A passkey takes the place of the password on the web page, but only where it can work: browsers
-//! want HTTPS, and tie it to the name it was made for. While HTTPS is off, its certificate has run out
+//! want HTTPS, halOS's own or a reverse proxy's, and tie it to the name it was made for. While HTTPS is off, its certificate has run out
 //! or the name is another one, the password counts again, so nobody is locked out. The machine's
 //! display and SSH always take halos_admin's password.
 //!
@@ -170,16 +170,23 @@ pub fn accounts_with_passkeys(app: &App) -> Answer<usize> {
     }
 }
 
+/// The name that passkeys are for now, and the address where they work: halOS's own HTTPS, or else
+/// that of a proxy in front of it.
+fn place(app: &App) -> Option<(String, String)> {
+    let own = https::site(app).map(|s| (s.clone(), format!("https://{s}")));
+    own.or_else(|| crate::proxy::site(app))
+}
+
 /// The address where signing in with a passkey works, if anybody has one.
 pub fn passkeys_at(app: &App) -> Option<String> {
-    let site = https::site(app)?;
+    let (site, address) = place(app)?;
     let any = holders(app, &site).is_ok_and(|h| !h.is_empty());
-    any.then(|| format!("https://{site}"))
+    any.then_some(address)
 }
 
 /// The web page takes no password for this account now.
 pub fn passkey_only(app: &App, name: &str) -> Answer<bool> {
-    let Some(site) = https::site(app) else {
+    let Some((site, _)) = place(app) else {
         return Ok(false);
     };
     Ok(read(app, name)?.works_at(&site))
@@ -224,13 +231,13 @@ fn started(id: &str, user: &str) -> Answer<Started> {
 
 /// The name for passkeys, and what checks them. Only pages of that name can use them.
 fn relying_party(app: &App) -> Answer<(String, Webauthn)> {
-    let Some(site) = https::site(app) else {
+    let Some((site, address)) = place(app) else {
         return refuse(
             StatusCode::CONFLICT,
             "Passkeys need HTTPS. An admin can set it up on the System page.",
         );
     };
-    let origin = Url::parse(&format!("https://{site}")).map_err(anyhow::Error::from)?;
+    let origin = Url::parse(&address).map_err(anyhow::Error::from)?;
     let checks = WebauthnBuilder::new(&site, &origin)
         .and_then(|b| {
             b.rp_name("halOS")
@@ -256,7 +263,7 @@ fn short_name(name: &str) -> Answer<String> {
 pub async fn mine(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
     blocking(move || {
         let f = read(&app, &me.name)?;
-        let site = https::site(&app);
+        let (site, address) = place(&app).unzip();
         let passkeys: Vec<_> = f
             .passkeys
             .iter()
@@ -267,7 +274,7 @@ pub async fn mine(State(app): State<Shared>, Someone(me): Someone) -> Answer<Jso
             .collect();
         Ok(Json(json!({
             "passkeys": passkeys,
-            "https": site.map(|s| format!("https://{s}")),
+            "https": address,
             "totp": f.wants_code(),
             "recovery_left": f.totp.map_or(0, |t| t.recovery.len()),
         })))

@@ -319,6 +319,15 @@ export interface LiveDisk { name: string; model: string; bytes: number; has: 'no
 // GET /api/ssh -> Ssh     PUT /api/ssh {on} -> {}
 export interface Ssh { on: boolean; can_change: boolean /* not until halOS is installed */ }
 
+// ---- Reverse proxy (admin) ----
+// GET /api/proxy -> Proxy     PUT /api/proxy {addresses, standard, address} -> {}
+export interface Proxy {
+  addresses: string[] // believed when they say who their visitor is
+  standard: boolean // they send Forwarded, not X-Forwarded-*
+  address: string // the https address at the proxy, for passkeys. Empty: none
+  seen: { peer: string; headers: boolean; listed: boolean; visitor: string } | null // of this request
+}
+
 // ---- HTTPS (admin) ----
 // GET    /api/https -> Https
 // PUT    /api/https {name, provider: id | null, credentials} -> {}   gets a certificate; null proves the name on port 80.
