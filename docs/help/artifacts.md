@@ -2,6 +2,8 @@
 
 What you make in halOS is kept under **Chat**, then **Artifacts**: pictures, music, sound effects and documents. It is there on every device you sign in on.
 
+Press one to open it beside the list. **Full screen** gives it the whole window, and **Close** or the Escape key puts it away.
+
 ## Who sees it
 
 - You see what you made.
