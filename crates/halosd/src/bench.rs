@@ -33,6 +33,8 @@ use crate::{Body, Shared, engines, idle, line, speed};
 const BENCH_IMAGE: &str = "ghcr.io/n4berius/halos-bench@sha256:a8f69fc62db973add6f75e987a7d8c213cad9f4681b6967b6e2d3bfa6e6a27b8";
 /// Where model-written code runs: Inspect Evals' own sandbox for BigCodeBench, with its libraries.
 const CODE_IMAGE: &str = "ghcr.io/generality-labs/inspect-eval-bigcodebench:2026-07-28@sha256:d7c88bf92782a7486d64bc1d07cd38ba9e735b5f58235fc0c0f36f8f692a1cfe";
+/// The containers the benchmarks download, for the page that uninstalls them.
+pub const IMAGES: [&str; 2] = [BENCH_IMAGE, CODE_IMAGE];
 /// Answers that are scored at once. Fewer starts of the container.
 const BATCH: usize = 10;
 /// Room for a long line of thought. An answer that needs more counts as wrong.

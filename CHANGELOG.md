@@ -1,5 +1,11 @@
 # What's new
 
+## 0.1.10
+
+- Uninstall engines you don't use, under Engines: the chat engines, the music and speech maker, the picture maker and the benchmark tools. It takes every version off the system drive and says how much that frees. Models and settings stay. An uninstalled engine stays away until you choose Install, start it, update it or download a model for it. Not yet tried on real hardware.
+- The Engines page shows which engines are installed, what each takes on the system drive, and how much is free there. Install downloads one ahead of time.
+- The self-test no longer downloads the sound maker when it is missing.
+
 ## 0.1.9
 
 - Switch models on request, under Engines: an app names another model on this machine and halOS loads it, on the engine it needs. The request waits meanwhile. It is off until you turn it on, and you choose which models can be loaded and who may cause it. Not yet tried on real hardware.

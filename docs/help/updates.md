@@ -16,4 +16,4 @@ Between versions there can be a patch, with a number such as 0.0.7.1. It brings 
 
 ## Engines and models
 
-Engines update on the same page. Models update under **Models**, **My models**.
+Engines update on the same page. Older versions of an engine stay on the system drive until you uninstall it. Models update under **Models**, **My models**.

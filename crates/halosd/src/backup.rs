@@ -248,6 +248,14 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
             start = None;
         }
     }
+    // What was uninstalled here is about this machine's drive, not about the settings. A restore
+    // downloads none of it, and neither starts it nor goes back to it.
+    let uninstalled = app.config()?.uninstalled;
+    start = start.filter(|id| !uninstalled.contains(id));
+    conf.uninstalled.clear();
+    for id in &uninstalled {
+        conf.uninstall(id);
+    }
     let mode = conf.power_mode;
     app.change_config(|x| *x = conf)?;
     app.change_web(|w| {

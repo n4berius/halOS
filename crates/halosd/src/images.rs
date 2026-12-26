@@ -5,8 +5,7 @@
 
 use std::fs;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -26,7 +25,7 @@ use crate::artifacts::{self, Kind, New};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
 use crate::usage::{Named, Sum};
-use crate::{Shared, engines};
+use crate::{Shared, engines, installed};
 
 /// Where apps ask for a new picture, and for a changed one.
 pub const NEW: &str = "/v1/images/generations";
@@ -46,9 +45,7 @@ const SIDE: std::ops::RangeInclusive<u64> = 256..=2048;
 #[derive(Default)]
 pub struct Images {
     /// One request at a time: the server holds one model.
-    turn: tokio::sync::Mutex<()>,
-    /// Its image is on the way.
-    pulling: AtomicBool,
+    pub(crate) turn: tokio::sync::Mutex<()>,
     /// The model the container was started with.
     up: Mutex<Option<String>>,
 }
@@ -99,8 +96,10 @@ pub fn program(app: &App) -> Value {
     } else {
         "no_model"
     };
-    json!({ "name": e.name, "about": e.about, "version": e.version, "state": state,
-        "issues_url": e.issues_url() })
+    let mut out = json!({ "name": e.name, "about": e.about, "version": e.version, "state": state,
+        "issues_url": e.issues_url() });
+    installed::describe(app, images::ID, &mut out);
+    out
 }
 
 pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
@@ -153,15 +152,7 @@ pub async fn download(
         };
         let job = app.jobs.add(&app, what, m.name.clone())?;
         // Its container comes along, so that the first picture doesn't wait for it.
-        if !engines::has_image(&app, &e) && !app.images.pulling.swap(true, Ordering::SeqCst) {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                if let Err(err) = engines::pull(&app, &e, &AtomicBool::new(false)) {
-                    eprintln!("halosd: {err:#}");
-                }
-                app.images.pulling.store(false, Ordering::SeqCst);
-            });
-        }
+        installed::install(&app, Arc::new(e))?;
         Ok(Json(json!({ "job": job })))
     })
     .await
@@ -205,7 +196,7 @@ pub async fn remove(
 
 // ---- The container --------------------------------------------------------------------------------
 
-fn stop(app: &App) -> anyhow::Result<()> {
+pub(crate) fn stop(app: &App) -> anyhow::Result<()> {
     *lock(&app.images.up) = None;
     if app.env.dev() {
         let _ = engines::podman(app)
@@ -242,6 +233,11 @@ fn ensure_up(app: &Shared, e: &Engine, m: &Model) -> anyhow::Result<()> {
         return Ok(());
     }
     if !engines::has_image(app, e) {
+        anyhow::ensure!(
+            !installed::uninstalled(app, images::ID),
+            "{} was uninstalled. An admin can install it again under Engines",
+            e.name
+        );
         engines::pull(app, e, &Default::default())?;
     }
     stop(app)?;

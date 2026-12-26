@@ -194,7 +194,8 @@ ROUTES = {
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
-    GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, POST /engines/{id}/install, DELETE /engines/{id}/install,
+    GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}
     """,
 }
@@ -823,6 +824,110 @@ class Test:
         put(on=False)
         a.api("POST", "/engines/halogen/use", {"model": first})
         self.running()
+
+    def uninstall(self):
+        a = self.admin
+        over = lambda: a.api("GET", "/overview")
+        sound = lambda: over()["sound_engine"]
+        free = lambda: over()["system_drive"]["free"]
+        coming = lambda id_: any(j["engine"] == id_ and j["state"] == "running" for j in over()["jobs"] if j["kind"] == "image")
+        step("An engine is uninstalled: not while it runs, and then it is off the drive")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
+        self.running(after=t)
+        e = self.engine()
+        check(e["installed"] and e["disk"] > 0 and not e["installing"], f"installed: {e}")
+        p = a.api("GET", "/engines/halogen/uninstall")
+        check("running" in p["blocked"] and p["disk"] == e["disk"], f"while it runs: {p}")
+        a.api("POST", "/engines/halogen/uninstall", {}, expect=409)
+        a.api("POST", "/engines/nothing/uninstall", {}, expect=404)
+        a.api("POST", "/engines/bench/install", {}, expect=400)
+        with_it_running = a.api("POST", "/backup", {"password": "backup password"})
+        a.api("POST", "/engines/halogen/stop")
+        wait("the engine to stop", lambda: self.engine()["state"] == "stopped", 30)
+        p = a.api("GET", "/engines/halogen/uninstall")
+        check(p["blocked"] is None and p["versions"] >= 1 and self.model["name"] in p["models"], f"what it would do: {p}")
+        before, config = free(), a.api("GET", "/engines/halogen")["config"]
+        freed = a.api("POST", "/engines/halogen/uninstall", {})["freed"]
+        check(freed == p["disk"] and free() == before + freed, f"it freed {freed} of {p['disk']}, and {free() - before} more is free")
+        e = self.engine()
+        check(not e["installed"] and e["disk"] == 0 and not e["active"] and e["state"] == "stopped" and e["model"]["id"] == self.model["id"], f"uninstalled: {e}")
+        check(a.api("GET", "/engines/halogen")["config"] == config, "its settings stay")
+        check(any(x["id"] == self.model["id"] for x in a.api("GET", "/models")["installed"]), "its models stay")
+        step("Nothing brings it back by itself: not the self-test, nor an app")
+        self.self_test(sleep=False, sound=False, engines=True)
+        ask_for = lambda model: a.raw("POST", "/v1/chat/completions", {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Hi"}]})
+        check(ask_for(self.name).status == 503, "no engine is running")
+        check(not self.engine()["installed"] and not coming("halogen"), f"something downloaded it: {self.engine()}")
+        step("Nor does a backup that was made while it ran")
+        a.api("POST", "/backup/restore", {"password": "backup password", "file": with_it_running})
+        time.sleep(3)
+        e = self.engine()
+        check(not e["installed"] and e["state"] == "stopped" and not e["active"] and not coming("halogen"), f"the restore brought it back: {e}")
+        step("Starting it installs it again, with the model and settings it had")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        e = self.engine()
+        check(e["installed"] and e["model"]["id"] == self.model["id"] and a.api("GET", "/engines/halogen")["config"] == config, f"back: {e}")
+        step("Another engine is installed ahead of time, and uninstalled")
+        llama = lambda: next(x for x in over()["engines"] if x["id"] == "llama")
+        if not llama()["installed"]:
+            a.api("POST", "/engines/llama/install", {})
+            wait("llama.cpp to install", lambda: llama()["installed"] and not llama()["installing"], 30)
+        check(self.engine()["state"] == "running", "installing one leaves the running engine alone")
+        gguf = next((m for m in a.api("GET", "/models")["installed"] if m["engine"] == "llama"), None)
+        if not gguf:
+            self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "ggml-org/Qwen4-35B-A3B-GGUF"})["job"])
+            gguf = next(m for m in a.api("GET", "/models")["installed"] if m["engine"] == "llama")
+        a.api("POST", "/engines/llama/use", {"model": gguf["id"]})
+        check("Another engine is starting" in a.api("GET", "/engines/halogen/uninstall")["blocked"], "while another starts")
+        a.api("POST", "/engines/halogen/uninstall", {}, expect=409)
+        wait("llama.cpp to run", lambda: llama()["state"] == "running", 60)
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
+        self.running(after=t)
+        check(gguf["name"] in a.api("GET", "/engines/llama/uninstall")["models"], "its model is named")
+        a.api("POST", "/engines/llama/uninstall", {})
+        check(not llama()["installed"] and self.engine()["state"] == "running" and self.engine()["installed"], f"only llama.cpp: {over()['engines']}")
+        a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+        other = next(m for m in a.api("GET", "/switching")["models"] if m["engine"] == llama()["name"])
+        check(other["why_not"] == "engine", f"switching: {other}")
+        r = ask_for(other["call"])
+        answer = r.read().decode()
+        check(r.status == 503 and "installed" in answer and not coming("llama") and not llama()["installed"], f"a request for its model: {r.status} {answer}")
+        a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
+        a.api("DELETE", f"/models/{gguf['id']}")
+        step("The sound maker too: a request doesn't download it, and a restored backup doesn't either")
+        # One that has no terms to accept, so that the steps of --more find the others as new.
+        effect = next(m for m in a.api("GET", "/audio")["models"] if m["makes"] == "Sound effects")
+        self.finish(a.api("POST", f"/audio/{effect['id']}/download", {})["job"])
+        wait("its program", lambda: sound()["installed"] and not sound()["installing"], 30)
+        ask = {"model": effect["id"], "input": "rain on a tin roof", "options": {"duration_sec": 2}}
+        check(a.raw("POST", "/v1/audio/speech", ask).status == 200, "a sound")
+        saved = a.api("POST", "/backup", {"password": "backup password"})
+        check(effect["name"] in a.api("GET", "/engines/audio/uninstall")["models"], "its model is named")
+        a.api("POST", "/engines/audio/uninstall", {})
+        check((s := sound())["uninstalled"] and not s["installed"] and s["state"] == "ready", f"uninstalled: {s}")
+        r = a.raw("POST", "/v1/audio/speech", ask)
+        answer = r.read().decode()
+        check(r.status >= 400 and "uninstalled" in answer and not coming("audio") and not sound()["installed"], f"a request for speech: {r.status} {answer}")
+        t = int(time.time())
+        a.api("POST", "/backup/restore", {"password": "backup password", "file": saved})
+        self.running(after=t)
+        check(sound()["uninstalled"], f"the backup brought it back: {sound()}")
+        step("An install that is called off leaves it uninstalled, and the next one brings it")
+        a.api("POST", "/engines/audio/install", {})
+        a.api("DELETE", "/engines/audio/install")
+        wait("the install to end", lambda: not sound()["installing"], 30)
+        check((s := sound())["uninstalled"] and not s["install_error"], f"called off: {s}")
+        a.api("POST", "/engines/audio/install", {})
+        wait("the install", lambda: sound()["installed"] and not sound()["installing"], 30)
+        check(not sound()["uninstalled"] and a.raw("POST", "/v1/audio/speech", ask).status == 200, f"a sound again: {sound()}")
+        a.api("DELETE", f"/audio/{effect['id']}")
+        step("The benchmarks' tools are asked about like the rest, also while there are none")
+        check(over()["bench_tools"] is None, "the stand-in downloads none")
+        check((p := a.api("GET", "/engines/bench/uninstall"))["blocked"] is None and p["disk"] == 0, f"what it would do: {p}")
+        check(a.api("POST", "/engines/bench/uninstall", {})["freed"] == 0, "nothing to free")
 
     def stop(self):
         a = self.admin
@@ -1578,7 +1683,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.switching, t.selftest, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

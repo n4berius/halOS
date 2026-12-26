@@ -186,6 +186,11 @@ struct Offer {
     why_not: Option<&'static str>,
 }
 
+/// An engine came or went: looks at the drive again next time.
+pub fn forget_images(app: &App) {
+    lock(&app.switch.images).clear();
+}
+
 fn has_image(app: &App, e: &Engine) -> bool {
     let mut kept = lock(&app.switch.images);
     match kept.get(&e.image) {

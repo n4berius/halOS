@@ -251,7 +251,10 @@ pub async fn rouse(app: &Shared) -> Answer<()> {
         blocking(move || {
             let _ = fs::remove_file(file(&app));
             println!("halosd: a request wakes {}", nap.engine);
-            engines::launch(&app, &nap.engine).inspect_err(|_| awake(&app))
+            // Not `launch`: an app's request downloads nothing that was uninstalled.
+            engines::begin(&app, &nap.engine)
+                .map(|_| ())
+                .inspect_err(|_| awake(&app))
         })
         .await?;
     }

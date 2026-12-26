@@ -1,6 +1,6 @@
 //! The user's choices, in one file in the encrypted area.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,10 @@ pub struct Config {
     /// What an engine last loaded with and answered, to go back to when another start fails.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_worked: Option<Worked>,
+    /// Engines and add-ons an admin uninstalled. Nothing halOS does by itself downloads one of
+    /// these again.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub uninstalled: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +78,15 @@ impl Config {
     /// Keeps it stopped, and remembers which it was.
     pub fn stop(&mut self) {
         self.last = self.active.take().or(self.last.take());
+    }
+
+    /// Notes that an engine was uninstalled, so that nothing starts it or goes back to it by
+    /// itself. Its settings stay, for when it is installed again.
+    pub fn uninstall(&mut self, id: &str) {
+        self.uninstalled.insert(id.into());
+        self.active.take_if(|e| e == id);
+        self.last.take_if(|e| e == id);
+        self.last_worked.take_if(|w| w.engine == id);
     }
 }
 
@@ -135,6 +148,29 @@ mod tests {
         assert_eq!(c.engines["halogen"], choice("good"));
         // What worked before failing now has nothing to give way to.
         assert_eq!(c.go_back("halogen", Some(&choice("good"))), None);
+    }
+
+    #[test]
+    fn an_uninstalled_engine_is_not_started_or_gone_back_to() {
+        let mut c = Config {
+            active: Some("llama".into()),
+            last: Some("llama".into()),
+            engines: BTreeMap::from([("llama".into(), Choice::default())]),
+            last_worked: Some(Worked {
+                engine: "llama".into(),
+                choice: Choice::default(),
+            }),
+            ..Default::default()
+        };
+        c.uninstall("llama");
+        assert_eq!((c.current(), &c.last_worked), (None, &None));
+        assert!(c.uninstalled.contains("llama"));
+        // Its settings wait for it.
+        assert!(c.engines.contains_key("llama"));
+        // What another engine is set to stays.
+        c.active = Some("halogen".into());
+        c.uninstall("loom");
+        assert_eq!(c.current(), Some("halogen"));
     }
 
     #[test]

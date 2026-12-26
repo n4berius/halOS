@@ -129,7 +129,14 @@ fn command(args: &[&str]) -> Result<()> {
             config::save(&c)?;
             println!("Saved. It takes effect the next time {} starts", e.name);
         }
-        ["engine", "install", id] => run::install(&run::find(id)?)?,
+        ["engine", "install", id] => {
+            run::install(&run::find(id)?)?;
+            // Wanted again, if it had been uninstalled.
+            let mut c = config::load()?;
+            if c.uninstalled.remove(*id) {
+                config::save(&c)?;
+            }
+        }
         ["engine", "start", id] => run::start(id)?,
         ["engine", "add", file] => {
             let e = run::add(std::path::Path::new(file))?;

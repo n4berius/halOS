@@ -2,6 +2,7 @@
 // that chats, so chat goes on meanwhile.
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel } from '../api'
+import { Gone } from '../engine'
 import { bytes } from '../format'
 import { deleteKept, keptOf, newRef } from '../kept'
 import { ask, explain, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
@@ -176,6 +177,7 @@ export function Sounds() {
   return (
     <>
       {!m && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it. It runs beside your chat model.</p>}
+      {m && <Gone id="audio" />}
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2><span class="mut sm">{m.name}</span></div>
         {music && <p class="mut sm">A song can take a few minutes.</p>}

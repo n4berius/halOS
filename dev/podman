@@ -185,15 +185,20 @@ def pull(ref, quiet=False):
     digest = full.partition("@")[2] or "sha256:" + sha("manifest" + full)
     with lock():
         imgs = images()
-        imgs[full] = {"Id": iid, "Tag": name, "Repo": repo, "Digest": digest, "Created": int(time.time()) - 86400 * 3, "Size": 6_812_345_678 + int(iid[:6], 16)}
+        imgs[full] = {"Id": iid, "Ref": full, "Tag": name, "Repo": repo, "Digest": digest, "Created": int(time.time()) - 86400 * 3, "Size": 6_812_345_678 + int(iid[:6], 16)}
         write(os.path.join(DIR, "images.json"), imgs)
     return imgs[full]
 
 
 def image_json(i):
     users = sum(c["ImageID"] == i["Id"] for c in containers())
-    return {"Id": i["Id"], "ParentId": "", "RepoTags": [i["Tag"]], "RepoDigests": [f"{i['Repo']}@{i['Digest']}"], "Size": i["Size"], "SharedSize": 0, "VirtualSize": i["Size"], "Labels": {"org.opencontainers.image.version": i["Tag"].rpartition(":")[2]},
-            "Containers": users, "Names": [i["Tag"]], "Digest": i["Digest"], "History": [i["Tag"]], "Created": i["Created"], "CreatedAt": datetime.datetime.fromtimestamp(i["Created"], datetime.timezone.utc).isoformat().replace("+00:00", "Z")}
+    # One pulled by its digest has that as its name and no tag, like in Podman.
+    ref = i.get("Ref", "")
+    tags, digests, names = [i["Tag"]], [f"{i['Repo']}@{i['Digest']}"], [i["Tag"]]
+    if "@" in ref:
+        tags, digests, names = None, [ref], [ref]
+    return {"Id": i["Id"], "ParentId": "", "RepoTags": tags, "RepoDigests": digests, "Size": i["Size"], "SharedSize": 0, "VirtualSize": i["Size"], "Labels": {"org.opencontainers.image.version": i["Tag"].rpartition(":")[2]},
+            "Containers": users, "Names": names, "Digest": i["Digest"], "History": names, "Created": i["Created"], "CreatedAt": datetime.datetime.fromtimestamp(i["Created"], datetime.timezone.utc).isoformat().replace("+00:00", "Z")}
 
 
 # ---- Arguments ---------------------------------------------------------------------------------
@@ -725,7 +730,7 @@ def cmd_images(args):
         return print(json.dumps(rows, indent=4))
     print(f"{'REPOSITORY':50}{'TAG':12}{'IMAGE ID':14}SIZE")
     for r in rows:
-        repo, _, tag = r["RepoTags"][0].rpartition(":")
+        repo, _, tag = r["RepoTags"][0].rpartition(":") if r["RepoTags"] else (r["Names"][0].partition("@")[0], "", "<none>")
         print(f"{repo:50}{tag:12}{r['Id'][:12]:14}{r['Size'] / 1e9:.2f} GB")
 
 

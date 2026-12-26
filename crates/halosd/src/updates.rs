@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::{Body, Shared, engines};
+use crate::{Body, Shared, engines, installed};
 
 /// The public keys that approve updates. See signing/README.md.
 const KEYS: &str = "/usr/share/halos/keys";
@@ -291,6 +291,7 @@ fn fetch_version(id: &str, version: &str) -> Result<Offer> {
 
 /// (id, name, version) of what has something newer, for the bell.
 pub fn news(app: &App) -> Vec<(String, String, String)> {
+    let gone = app.config().unwrap_or_default().uninstalled;
     let system = lock(&app.updates.system).clone();
     let found = lock(&app.updates.found);
     system
@@ -300,6 +301,7 @@ pub fn news(app: &App) -> Vec<(String, String, String)> {
             found
                 .values()
                 .filter_map(|o| Engine::parse(&o.text).ok())
+                .filter(move |e| !gone.contains(&e.id))
                 .map(|e| (e.id, e.name, e.version)),
         )
         .collect()
@@ -393,6 +395,8 @@ fn list(app: &App) -> Value {
         let running = engines::running_version(app, &e.id);
         let version = running.clone().unwrap_or_else(|| e.version.clone());
         let mut r = row(app, &e.id, &e.name, &version);
+        r["uninstalled"] =
+            json!(installed::uninstalled(app, &e.id) && !installed::presence(app, &e.id).installed);
         r["notes_url"] = json!(e.notes_url);
         r["versions"] = json!(
             lock(&app.updates.versions)
@@ -438,6 +442,7 @@ fn download_engine(app: &Shared, id: &str) -> Result<()> {
 fn change_to(app: &Shared, id: &str, new: &Offer) -> Result<()> {
     let engine = Engine::parse(&new.text)?;
     fits(app, &engine)?;
+    installed::wanted(app, id)?;
     engines::pull(app, &engine, &AtomicBool::new(false))?;
     if let Some(old) = file_in_use(app, id) {
         std::fs::create_dir_all(app.env.secure.join("engines/previous"))?;
@@ -501,6 +506,16 @@ fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
         .join(format!("{id}.json"))
 }
 
+/// The container of the version before the last update.
+pub fn previous_image(app: &App, id: &str) -> Option<String> {
+    Some(previous(app, id)?.0.image)
+}
+
+/// Whether an update of it is going on.
+pub fn busy(app: &App, id: &str) -> bool {
+    lock(&app.updates.busy).get(id).is_some_and(|b| b.0)
+}
+
 /// The version before the last update.
 fn previous(app: &App, id: &str) -> Option<(Engine, Offer)> {
     let file = previous_file(app, id);
@@ -512,6 +527,7 @@ fn previous(app: &App, id: &str) -> Option<(Engine, Offer)> {
 fn engine_back(app: &Shared, id: &str) -> Result<()> {
     let (old, file) = previous(app, id).context("there is no earlier version on this machine")?;
     fits(app, &old)?;
+    installed::wanted(app, id)?;
     // It is mostly still here, so this works without the internet too.
     if !engines::has_image(app, &old) {
         engines::pull(app, &old, &AtomicBool::new(false))?;

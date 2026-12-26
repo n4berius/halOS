@@ -167,7 +167,12 @@ pub fn start(id: &str) -> Result<()> {
             e.name
         );
     }
+    // Read again: an admin may have changed something while this start went on, and saving what
+    // was read before it would undo that.
+    let mut conf = config::load()?;
     conf.active = Some(e.id.clone());
+    // Somebody asked for it, so it is wanted again.
+    conf.uninstalled.remove(id);
     config::save(&conf)?;
     wait_until_healthy(&e)
 }
@@ -292,8 +297,8 @@ pub fn stop_running() -> Result<()> {
 
 /// Stops the engine, and keeps it stopped after a restart.
 pub fn stop() -> Result<()> {
-    let mut conf = config::load()?;
     stop_running()?;
+    let mut conf = config::load()?;
     conf.stop();
     config::save(&conf)
 }

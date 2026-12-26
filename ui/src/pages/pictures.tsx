@@ -2,6 +2,7 @@
 // the model that chats, so chat goes on meanwhile.
 import { useEffect, useReducer, useState } from 'preact/hooks'
 import { del, post, type PictureModel, type PictureModels } from '../api'
+import { Gone } from '../engine'
 import { bytes, duration } from '../format'
 import { deleteKept, keptOf, newRef } from '../kept'
 import { ask, explain, isAdmin, refresh, say, signedOut, useGet, useStore } from '../store'
@@ -142,6 +143,7 @@ export function Pictures() {
   return (
     <>
       {!m && <p class="mut lead">Describe a picture, and a model on this machine makes it. It runs beside your chat model.</p>}
+      {m && <Gone id="images" />}
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{made.from || m.new_pictures === false ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
         <p class="mut sm">This is new and not yet tried on real hardware.</p>
