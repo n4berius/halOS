@@ -66,6 +66,10 @@ function check(ok, what) { console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`); if 
   fails('other', /key that halOS doesn't know/, 'image', '0.0.7.1', digest, approval, path.join(dir, 'c'))
   fails('mine', /something else/, 'image', '0.0.7.2', digest, approval, path.join(dir, 'c'))
   fails('mine', /something else/, 'image', '0.0.7.1', `sha256:${'13'.repeat(32)}`, approval, path.join(dir, 'c'))
+  check(/main key/.test(run('mine', 'verify', '0.0.7.1', digest, path.join(dir, 'a'))), 'a published signature is recognised')
+  fails('mine', /No key of halOS/, 'verify', '0.0.7.2', digest, path.join(dir, 'a'))
+  fails('mine', /No key of halOS/, 'verify', '0.0.7.1', `sha256:${'13'.repeat(32)}`, path.join(dir, 'a'))
+  fails('other', /No key of halOS/, 'verify', '0.0.7.1', digest, path.join(dir, 'a'))
   await approve(request, other.main.replace(/.$/, c => c === '7' ? '8' : '7')).then(() => check(false, 'a typing mistake went unnoticed'), e => check(/mistake/.test(e.message), 'a typing mistake in the key is noticed'))
 
   const file = path.join(dir, 'engine.json')

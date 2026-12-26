@@ -87,13 +87,29 @@ jobs:
         if: github.event_name == 'workflow_run' || inputs.release
         env:
           TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # In a file of its own: the usual one would belong to root then, and the tests couldn't read it.
           login=/root/ghcr.json
           sudo podman login --authfile "$login" ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          tag="${RELEASE#v}"; tag="${tag:-main}"
-          sudo podman pull -q --authfile "$login" "ghcr.io/n4berius/halos:$tag"
-          sudo podman tag "ghcr.io/n4berius/halos:$tag" ghcr.io/n4berius/halos:edge
+          image=ghcr.io/n4berius/halos
+          if [ -n "$RELEASE" ]; then
+            # Only what halOS's maker approved as this version: the tag could name anything by now.
+            # The keys and the check are this branch's, not those of the release's commit.
+            signing="$RUNNER_TEMP/signing"; mkdir -p "$signing/keys"
+            for f in approval.py keys/main.pem keys/spare.pem; do
+              from="signing/$f"; [ "$f" = approval.py ] || from="image/files/usr/share/halos/$f"
+              gh api "repos/$GITHUB_REPOSITORY/contents/$from?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$signing/$f"
+            done
+            skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+            digest="$(skopeo inspect --format '{{.Digest}}' "docker://$image:${RELEASE#v}")"
+            skopeo copy -q --preserve-digests "docker://$image:${digest/:/-}.sig" "oci:$signing/signature:signature" \
+              || { echo "$RELEASE has no signature."; exit 1; }
+            KEYS="$signing/keys" python3 -I "$signing/approval.py" verify "${RELEASE#v}" "$digest" "$signing/signature"
+            from="$image@$digest"
+          else from="$image:main"; fi
+          sudo podman pull -q --authfile "$login" "$from"
+          sudo podman tag "$from" "$image:edge"
       - name: Make the network files
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000
