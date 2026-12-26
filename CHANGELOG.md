@@ -2,11 +2,17 @@
 
 ## 0.2.0
 
-- Uninstall engines you don't use, under Engines: the chat engines, the music and speech maker, the picture maker and the benchmark tools. It takes every version off the system drive and says how much that frees. Models and settings stay. An uninstalled engine stays away until you choose Install, start it, update it or download a model for it. Not yet tried on real hardware.
+- A new layout for the web page. The menu on the left has Chat and Server, and the server's pages are grouped. Chats you had, Artifacts, Pictures, Music & sounds and Speech are under Chat.
+- System is now Settings, a window with a search box. Logs and Self-test are pages of their own. Old links still open the right place.
+- Press Ctrl and K to find a page or a setting.
+- Chat has one message box with the model in it, and shows how full the context is under it.
+- Dashboard is now called Overview, and Credentials is now called Users and keys.
+- Uninstall engines you don't use, under Engines: the chat engines, the music and speech maker, the picture maker and the benchmark tools. It takes every version off the system drive and says how much that frees. Models and settings stay. An uninstalled engine stays away until you choose Install, start it, update it or download a model for it.
 - The Engines page shows which engines are installed, what each takes on the system drive, and how much is free there. Install downloads one ahead of time.
-- halOS keeps two versions of each engine, the one in use and the one before, and removes older ones from the system drive, also the ones that piled up until now. Not yet tried on real hardware.
+- halOS keeps two versions of each engine, the one in use and the one before, and removes older ones from the system drive, also the ones that piled up until now.
 - Fixed: an update to a stopped engine stayed at "downloaded", as if the old version still ran.
 - The self-test no longer downloads the sound maker when it is missing.
+- Not yet tried on real hardware.
 
 ## 0.1.9
 

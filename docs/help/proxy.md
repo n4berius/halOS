@@ -4,7 +4,7 @@ You don't need a proxy: halOS can get its own certificate, see [HTTPS and the ne
 
 ## Tell halOS about it
 
-Under **System**, **Network**, **Reverse proxy**, enter the address your proxy connects from. halOS then believes what it says: who the visitor is, whether they used HTTPS and which name they opened. Without this, halOS treats every visitor who comes through the proxy as far away, and counts wrong passwords against the proxy's address.
+Under **Settings**, **Reverse proxy**, enter the address your proxy connects from. halOS then believes what it says: who the visitor is, whether they used HTTPS and which name they opened. Without this, halOS treats every visitor who comes through the proxy as far away, and counts wrong passwords against the proxy's address.
 
 List only your proxy. Whoever is at a listed address can claim to be anybody. After you save, open that page through the proxy: it says who halOS takes you for.
 
@@ -77,6 +77,6 @@ Enter the proxy's `https://` address in the same dialog, and passkeys work there
 
 - halOS reads either the `X-Forwarded-For`, `-Proto` and `-Host` headers or the `Forwarded` header, as you choose. It doesn't read `X-Real-IP`.
 - With several proxies in a row, list each of them.
-- If the proxy runs in a container, halOS sees the address of the computer it runs on, or of the container network's way out. The page under **System**, **Network** shows which.
+- If the proxy runs in a container, halOS sees the address of the computer it runs on, or of the container network's way out. The page under **Settings**, **Reverse proxy** shows which.
 - A service such as a tunnel or a CDN in front of your proxy is a proxy too. Set your own proxy to pass its visitor's address on, or list that service's addresses as well.
 - Lead and worker machines talk to each other directly, not through a proxy.

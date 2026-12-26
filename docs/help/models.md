@@ -18,7 +18,7 @@ Open a recommended model's row to see how the memory would be used.
 
 Narrow the list with the buttons for what a model does, and with the filters for engine, parameters, download size, maker and refusals removed. On a phone the filters are behind **Filters**. **Only what fits this machine** is on until you turn it off.
 
-Type a name and press **Search** to look through Hugging Face, a large public collection of models. You can also paste the address of a model's page. Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
+Type a name and press **Search** to look through Hugging Face, a large public collection of models. You can also paste the address of a model's page. Some makers ask you to accept their terms first, with a token you add under **Users and keys**, **Hugging Face**.
 
 halOS hasn't tested what community makers publish. Sizes marked “about” are estimates, and a dash means halOS can't tell.
 

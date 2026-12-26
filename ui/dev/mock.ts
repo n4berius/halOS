@@ -303,6 +303,9 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   }
   if (r === 'GET /power') return { mode: 'balanced', watts: 41, modes: [['low-power', 'Quiet', 50], ['balanced', 'Balanced', 100], ['performance', 'Performance', null]].map(([id, name, w]) => ({ id, name, text: 'Sample text.', recommended: id === 'balanced', limit_watts: null, measured_watts: w })) }
   if (r === 'PUT /power') return {}
+  if (r === 'GET /network') return { ports: [{ name: 'enp191s0', cable: true, speed: 2500, mac: '9c:6b:00:11:22:33', driver: 'r8169', bond: null, automatic: true, address: '192.168.1.40/24', gateway: '192.168.1.1', dns: '192.168.1.1' }], bonds: [], via: 'enp191s0', name: 'halos.local', hostname: 'halos', linked: { workers: 0, lead: null }, live: false, changing: false, pending: null, error: '' }
+  if (r === 'GET /mail') return { account: null, error: '' }
+  if (r === 'GET /models/from') return { from: 'huggingface', vpn: null }
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /users') return w.users

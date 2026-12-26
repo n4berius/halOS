@@ -20,7 +20,7 @@ The ten voices are the model's own. halOS offers no way to copy a real person's 
 
 Press **Choose a file** and pick sound or video, or press **Record** to use your microphone. Then press **Write it down**. You can copy the words or save them as a text file.
 
-A browser gives a page the microphone only over HTTPS. Turn it on under **System**, **Sign-in**, or choose a file instead.
+A browser gives a page the microphone only over HTTPS. Turn it on under **Settings**, **HTTPS**, or choose a file instead.
 
 ## Good to know
 
@@ -31,7 +31,7 @@ A browser gives a page the microphone only over HTTPS. Turn it on under **System
 
 ## Use it from an app or a script
 
-Apps that work with OpenAI's audio addresses can use halOS. Give them your machine's address, an **API key** and the model's name. You make keys under **Connect an app** or **Credentials**.
+Apps that work with OpenAI's audio addresses can use halOS. Give them your machine's address, an **API key** and the model's name. You make keys under **Connect an app** or **Users and keys**.
 
 Write down a recording:
 

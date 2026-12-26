@@ -31,7 +31,7 @@ function AddOn({ id, e, state, about, models, open, make, done }: {
           <p class="mut sm" style={{ marginTop: '6px' }}>{models.length ? (models.length > 1 ? 'Models: ' : 'Model: ') + models.join(', ') + '. ' : ''}Version {e.version}{takes(e)}<Issues name={e.name} url={e.issues_url} /></p>
         </div>
         {(e.installed || e.state === 'no_model' || e.state === 'downloading') && (
-          <a class={'b' + (e.state === 'no_model' ? ' p' : '')} href={e.state === 'downloading' ? '#/models/downloads' : open}>
+          <a class="b" href={e.state === 'downloading' ? '#/models/downloads' : open}>
             {e.state === 'no_model' ? 'Choose a model' : e.state === 'downloading' ? 'See the download' : make}
           </a>
         )}
@@ -73,10 +73,8 @@ export function Engines() {
   const tools = overview.bench_tools
   return (
     <>
-      <p class="mut lead">An engine is the program that runs a model. halOS keeps it apart from the rest of the system, so it can be updated or restarted safely.</p>
-      <p class="mut sm">halOS installs an engine when you first use it, and you can uninstall the ones you don’t need.{drive ? ' Free on the system drive, where they are kept: ' + bytes(drive.free) + '.' : ''}</p>
       <div class="r">
-        <p class="mut sm grow">{updates?.checked ? 'Last checked for updates ' + day(updates.checked) + '.' : 'Not checked for updates since the last start.'} Nothing updates by itself.</p>
+        <p class="mut sm grow">{updates?.checked ? 'Last checked for updates ' + day(updates.checked) + '.' : 'Not checked for updates since the last start.'} Nothing updates by itself.{drive ? ' ' + bytes(drive.free) + ' free on the system drive, where engines are kept.' : ''}</p>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check for updates</Btn>
       </div>
       <div class="sh"><h2>Chat</h2><p class="mut">One runs at a time. Using a model switches to its engine.</p></div>
@@ -88,11 +86,10 @@ export function Engines() {
               <p class="mut" style={{ marginTop: '4px' }}>{e.description}</p>
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}{takes(e)}<Issues name={e.name} url={e.issues_url} /></p>
             </div>
-            {!e.installed && (e.state === 'not_set_up' || e.state === 'stopped') ? <>
-              {e.state === 'not_set_up' && <a class="b p" href={'#/models/get/' + e.id}>Choose a model</a>}
-              {!e.installing && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(e.id)}>Install</Btn>}
-            </> : <StartStop e={e} />}
-            <a class={'b' + (e.state === 'not_set_up' || !e.installed ? '' : ' p')} href={'#/engines/' + e.id}>Settings</a>
+            {/* Starting an engine that is stopped and not installed would be a download: Install says so. */}
+            {(e.installed || e.state !== 'stopped') && <StartStop e={e} />}
+            {!e.installed && !e.installing && (e.state === 'not_set_up' || e.state === 'stopped') && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(e.id)}>Install</Btn>}
+            <a class="b" href={'#/engines/' + e.id}>Settings</a>
             {e.installed && !e.installing && e.state !== 'installing' && e.state !== 'starting' && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(e.id, e.name, reload)}>Uninstall</Btn>}
           </div>
           {updates?.items.filter((u) => u.id === e.id && (e.installed || u.busy || u.message)).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} choose={() => setPick(u)} />)}

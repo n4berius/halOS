@@ -14,23 +14,22 @@ export function Dashboard() {
   const e = theEngine(overview)
   if (!overview) return <Wait />
   return (
-    <div class="dash">
+    <div class="over">
       {e && (e.model ? <Status e={e} /> : <NextStep e={e} />)}
-      <section class="pn c"><h2>Alerts</h2>{overview.alerts.length ? <Alerts /> : <p class="mut">All clear.</p>}</section>
-        <section class="pn c">
-          <h2>Apps</h2>
-          <p class="mut">Works with any app that speaks the OpenAI or Anthropic API. Give the app this address and an API key.</p>
-          <CopyLine text={location.origin + '/v1'} />
-          {e?.model_name && <p class="mut sm">Model name for apps: <span class="mono">{e.model_name}</span></p>}
-          <a class="b" href="#/connect">Set up an app</a>
-        </section>
-      {overview.engine_now && <EnginePanel now={overview.engine_now} data={metrics.data} />}
-      <Tally />
-      <CostPanel />
-      <Chart def={{ ...CHARTS.engine[0], help: undefined }} data={metrics.data} />
-      <Chart def={CHARTS.system[0]} data={metrics.data} />
-      {/* Memory, power and temperature, where there is room for them. */}
-      {[3, 4, 5].map((i) => <div key={i} class="more"><Chart def={CHARTS.system[i]} data={metrics.data} /></div>)}
+      {overview.alerts.length > 0 && <section class="pn c"><h2>Needs you</h2><Alerts /></section>}
+      <div class="trio">
+        {overview.engine_now && <EnginePanel now={overview.engine_now} data={metrics.data} />}
+        <Tally />
+        <CostPanel />
+      </div>
+      <div class="pair">
+        <Chart def={{ ...CHARTS.engine[0], help: undefined }} data={metrics.data} />
+        <Chart def={CHARTS.system[0]} data={metrics.data} />
+      </div>
+      <section class="pn c"><h2>Connect an app</h2>
+        <CopyLine text={location.origin + '/v1'} />
+        <p class="mut sm">Any app that speaks the OpenAI or Anthropic API works.{e?.model_name && <> Model name: <span class="mono">{e.model_name}</span>.</>} <a href="#/connect">Set up an app</a></p>
+      </section>
     </div>
   )
 }
@@ -93,7 +92,7 @@ function Status({ e }: { e: EngineSummary }) {
       </div>
       {data && data.estimate.segments.length > 0 && <>
         <div class="r"><h3>Memory</h3><Fit est={data.estimate} /></div>
-        <MemoryMap est={data.estimate} height={64} legend="big" />
+        <MemoryMap est={data.estimate} height={14} legend="small" />
         <Own />
       </>}
     </section>

@@ -60,7 +60,7 @@ The engine can stop when nobody uses it, and give its memory back. The next mess
 
 ## Performance mode
 
-Under **System**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.
+Under **Settings**, **Power**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.
 
 ## If the engine does not start
 

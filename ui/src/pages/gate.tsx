@@ -77,7 +77,7 @@ function SignIn() {
         {code !== null && <Field label="Code" value={code} set={setCode} auto="one-time-code" help="From your authenticator app, or one of your recovery codes." focus />}
         {setup && <Field label="Password again" type="password" value={again} set={setAgain} auto="new-password" />}
       </Form>
-      {!setup && <p class="mut sm">Forgot your name or password, or lost your passkey or phone? Another admin can help under Credentials. For the main admin, plug a screen and keyboard into the machine: its menu shows the name, sets a new password and removes passkeys.</p>}
+      {!setup && <p class="mut sm">Forgot your name or password, or lost your passkey or phone? Another admin can help under Users and keys. For the main admin, plug a screen and keyboard into the machine: its menu shows the name, sets a new password and removes passkeys.</p>}
     </Door>
   )
 }

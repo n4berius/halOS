@@ -740,7 +740,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<St
         if crate::autosave::uses(&app, &id) {
             return refuse(
                 StatusCode::CONFLICT,
-                "The automatic settings backups go there. Turn them off under System first.",
+                "The automatic settings backups go there. Turn them off in Settings, under Backup and recovery, first.",
             );
         }
         app.change_web(|w| {

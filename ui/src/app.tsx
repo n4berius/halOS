@@ -6,10 +6,9 @@ import { bytes } from './format'
 import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
 import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
 import type { Today } from './season'
-import { useTheme } from './theme'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, Toggle, part } from './ui'
 import { Account } from './pages/account'
-import { Chat } from './pages/chat'
+import { Chat, newChat } from './pages/chat'
 import { Connect } from './pages/connect'
 import { Credentials } from './pages/credentials'
 import { Dashboard } from './pages/dashboard'
@@ -25,10 +24,16 @@ import { MyAccess } from './pages/access'
 import { Bench } from './pages/bench'
 import { Reporting } from './pages/reporting'
 import { Storage } from './pages/storage'
-import { SystemPage } from './pages/system'
 import { Talk } from './pages/talk'
 import { helpFor } from './guide'
 import { Tour, isMain, startTour } from './tour'
+import { ChatSide, I, ICON, MachineCard, Palette, Settings, sectionOf, type Place } from './shell'
+import { LogsPanel } from './pages/logs'
+import { SelfTestPanel } from './pages/selftest'
+import { Artifacts } from './pages/artifacts'
+import { Pictures } from './pages/pictures'
+import { Sounds } from './pages/sounds'
+import { Speech } from './pages/speech'
 
 interface Page { id: string; name: string; icon: string; page: ComponentType<{ sub: string[] }> }
 const CHAT: Page = { id: 'chat', name: 'Chat', icon: 'M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12h5', page: Talk }
@@ -44,7 +49,6 @@ const ADMIN: Page[] = [
   { id: 'credentials', name: 'Credentials', icon: 'M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v4', page: Credentials },
   CONNECT,
   { id: 'reporting', name: 'Reporting', icon: 'M3 17l5-6 4 4 8-9M3 21h18', page: Reporting },
-  { id: 'system', name: 'System', icon: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4', page: SystemPage },
   HELP,
 ]
 // Not in the menu: it opens by itself.
@@ -147,56 +151,96 @@ function Dock({ d }: { d: ReturnType<typeof useDock> }) {
   )
 }
 
+// ---- Every place in the menu, once. A new page is one line here; search and the sidebar follow. ----
+const at = (group: string, p: Page): Place => ({ ...p, group })
+const by = (id: string) => ADMIN.find((p) => p.id === id)!
+const PLACES: Place[] = [
+  at('', { ...by('dashboard'), name: 'Overview' }),
+  at('Run', by('engines')), at('Run', by('models')), at('Run', by('benchmarks')),
+  at('Share', CONNECT), at('Share', { ...by('credentials'), name: 'Users and keys' }),
+  at('Machine', by('reporting')), at('Machine', by('storage')),
+  at('Machine', { id: 'logs', name: 'Logs', icon: 'M5 6h14M5 12h14M5 18h9', page: () => <LogsPanel /> }),
+  at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
+  at('', HELP),
+]
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech' }
+
 function Frame() {
   const s = useStore()
-  const [first, ...sub] = useRoute()
+  const route = useRoute()
   const [menu, setMenu] = useState(false)
-  const pages = isAdmin() ? (s.session!.machines ? ADMIN.flatMap((p) => (p.id === 'system' ? [MACHINES, p] : [p])) : ADMIN) : USER
-  const page = isAdmin() && first === INSTALL.id ? INSTALL : pages.find((p) => p.id === first) ?? pages[0]
+  const [search, setSearch] = useState(false)
+  const admin = isAdmin()
+  // The settings window lies over the page you were on.
+  // Logs and the self-test were tabs of the old System page.
+  const moved = admin && route[0] === 'system' ? ({ logs: 'logs', test: 'selftest' } as Record<string, string>)[route[1]] : undefined
+  useLayoutEffect(() => { if (moved) location.replace('#/' + moved) }, [moved])
+  const section = admin && !moved ? sectionOf(route) : null
+  const under = useRef<string[]>([])
+  if (section === null) under.current = route
+  const [first = '', ...sub] = section === null ? route : under.current
+  let places = admin ? PLACES : [at('', CONNECT), at('', USER.find((p) => p.id === 'access')!), at('', HELP)]
+  if (admin && s.session!.machines) places = places.flatMap((p) => (p.id === 'storage' ? [at('Machine', MACHINES), p] : [p]))
+  const mode = first === 'chat' || (!admin && !first) ? 'chat' : 'server'
+  const chat = at('', CHAT)
+  const page: Place = mode === 'chat' ? chat : admin && first === INSTALL.id ? at('', INSTALL) : places.find((p) => p.id === first) ?? places[0]
   const inEngine = page.id === 'engines' && sub[0]
-  const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : page.name
-  const h1 = useRef<HTMLHeadingElement>(null)
+  const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : mode === 'chat' ? CHATS[sub[0]] ?? 'Chat' : page.name
+  const lastServer = useRef('dashboard')
+  if (mode === 'server') lastServer.current = [first, ...sub].join('/') || (admin ? 'dashboard' : 'connect')
   const shown = useRef('')
   useEffect(() => {
     document.title = title + ' | ' + s.session!.hostname
     setMenu(false)
-    // Move the reader to the top of a new page, but not on the first load.
-    if (shown.current && shown.current !== title) {
-      scrollTo(0, 0)
-      if (!document.activeElement?.closest('.main .ask')) h1.current?.focus({ preventScroll: true })
-    }
+    if (shown.current && shown.current !== title) scrollTo(0, 0)
     shown.current = title
   }, [title])
-  const Body = inEngine ? Halogen : page.page
-  const route = useRoute()
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearch((v) => !v) } }
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [])
+  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, pictures: Pictures, sounds: Sounds, speech: Speech } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
   const [, again] = useState(0)
   const today = season()
-  const dock = useDock(page !== CHAT && page !== INSTALL)
+  const dock = useDock(mode === 'server' && page !== INSTALL)
+  const done = () => setMenu(false)
+  let group = ''
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
-        <div class="bar1"><Brand today={today} greet /><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !CHATS[sub[0]] && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
         <div class={'links' + (menu ? ' open' : '')}>
-          {pages.map((p) => (
-            <a key={p.id} href={'#/' + p.id} class={p === page ? 'on' : ''} aria-current={p === page ? 'page' : undefined} onClick={() => setMenu(false)}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={p.icon} /></svg>{p.name}
-            </a>
-          ))}
-        </div>
-        {today && <Falling key={today.id} today={today} />}
-        <div class="foot sm">
-          <div>{s.session!.hostname}<br />Version {s.session!.version}<br /><b>Work in progress</b></div>
-          <div class="links-out">{isAdmin() ? <AdminReport /> : <Report />}<Source /></div>
+          <div class="modes" role="group" aria-label="Part of halOS">
+            <a href="#/chat" aria-current={mode === 'chat' ? 'true' : undefined} onClick={done}>Chat</a>
+            <a href={'#/' + lastServer.current} aria-current={mode === 'server' ? 'true' : undefined} onClick={done}>{admin ? 'Server' : 'Account'}</a>
+          </div>
+          <div class="scroller">
+            {mode === 'chat' ? <ChatSide sub={sub} picked={done} /> : places.map((p) => {
+              const head = p.group !== group; group = p.group
+              return <>{head && <h3 key={'h' + p.group}>{p.group}</h3>}<a key={p.id} href={'#/' + p.id} class={'item' + (p.id === page.id ? ' on' : '')} aria-current={p.id === page.id ? 'page' : undefined} onClick={done}><I d={p.icon} />{p.name}</a></>
+            })}
+            {today && <Falling key={today.id} today={today} />}
+          </div>
+          <MachineCard report={<>{admin ? <AdminReport /> : <Report />}<Source /></>} />
         </div>
       </nav>
       <main class="main">
-        <div class="head"><h1 ref={h1} tabIndex={-1}>{title}</h1>{page !== HELP && <a class="about" href={'#/help/' + helpFor(route)}>Help<span class="vh"> about {title}</span></a>}<Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} /></div>
-        {page !== INSTALL && <Tour />}
-        {isAdmin() && page !== INSTALL && <LivePanel />}
-        {isAdmin() && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
-        <Body key={page.id} sub={sub} />
+        <div class="head">
+          <h1 tabIndex={-1}>{inEngine && <><a href="#/engines">Engines</a><span class="mut"> / </span></>}{title}</h1>
+          {page !== HELP && <a class="about" href={'#/help/' + helpFor([first, ...sub])} title={'Help about ' + title} aria-label={'Help about ' + title}>?</a>}
+          <Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} />
+        </div>
+        <div class={'body ' + (mode === 'server' ? 'p-' + page.id : CHATS[sub[0]] ? 'p-' + sub[0] : 'chatbody')}>
+          {page !== INSTALL && section === null && <Tour />}
+          {admin && page !== INSTALL && mode === 'server' && <LivePanel />}
+          {admin && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
+          <Body key={mode === 'server' ? page.id : mode + (sub[0] ?? '')} sub={sub} />
+        </div>
       </main>
       {dock.shown && <Dock d={dock} />}
+      {section !== null && <Settings id={section} close={() => go('/' + (under.current.join('/') || 'dashboard'))} />}
+      {search && <Palette places={places} close={() => setSearch(false)} />}
       {s.lost && <div class="lost" role="status"><span class="spin" />Reconnecting to halOS</div>}
     </div>
   )
@@ -231,7 +275,6 @@ function AdminReport() {
 
 function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) {
   const s = useStore()
-  const [dark, flip] = useTheme()
   const [festive, setFestive] = useSeasonal(seasonal)
   const [open, setOpen] = useState<'' | 'jobs' | 'alerts' | 'me'>('')
   const [password, setPassword] = useState(false)
@@ -257,8 +300,6 @@ function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) 
     <div class="r tools" ref={box}>
       {isAdmin() && button('jobs', 'Jobs', running.length, 'in2')}
       {isAdmin() && button('alerts', 'Alerts', alerts.length, 'wa')}
-      <button type="button" class="b" onClick={flip} aria-label={dark ? 'Switch to light colors' : 'Switch to dark colors'}>{dark ? 'Light' : 'Dark'}</button>
-      {button('me', 'Account')}
       {chat && <button type="button" class="b" onClick={chat}>Show chat</button>}
       {open === 'jobs' && <section class="pn c pop"><h2>Jobs</h2>
         {!running.length && <p class="mut">Nothing is running.</p>}

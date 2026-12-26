@@ -1,4 +1,4 @@
-// Change your own password. Used on the System page, on My access and in the account menu.
+// Change your own password. Used in Settings, on My access and in the menu at the foot of the sidebar.
 import { useState } from 'preact/hooks'
 import { post, type Session } from '../api'
 import { say, setSession, useStore } from '../store'
