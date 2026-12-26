@@ -1185,6 +1185,28 @@ class Test:
             here = mine()
             check(len(here) == 1 and here[0]["in_use"] and here[0]["engines"][0] == engine, f"on {engine}: {here}")
         a.api("DELETE", "/models/" + port, expect=409)
+        # The catalog package was added to Halogen. The ones Halogen borrows still need their preset.
+        step("A package of the Loom engine starts on Halogen with a preset named, also one the user picks")
+        small = "loom-qwen3-0.6b"
+        self.finish(a.api("POST", "/models/download", {"catalog": small})["job"])
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": small})
+        self.running(after=t)
+        page = lambda: a.api("GET", "/engines/halogen")
+        offered = next(s for s in page()["settings"] if s["key"] == "HALOGEN_LOOM_PRESET")
+        labels = [c["label"] for c in offered["choices"]]
+        check(offered["kind"] == "choice" and offered["default"] == "chat" and [c["value"] for c in offered["choices"]] == ["chat", "chat-16gb", "chat-r9700"], f"presets: {offered}")
+        check(labels == ["chat (recommended)", "chat-16gb: other hardware", "chat-r9700: other hardware"], f"labels: {labels}")
+        check("conversations up to 131,072 tokens, 8 requests at once" in offered["help"], f"in plain words: {offered['help']}")
+        for chosen, context in (("chat-16gb", 40960), ("", 131072)):
+            t = int(time.time())
+            a.api("PUT", "/engines/halogen/config", {**page()["config"], "values": {"HALOGEN_LOOM_PRESET": chosen}})
+            self.running(after=t)
+            got, values = self.engine()["context"], page()["config"]["values"]
+            check(got == context and values.get("HALOGEN_LOOM_PRESET", "") == chosen, f"with {chosen or 'the recommended one'}: {got} {values}")
+        a.api("POST", "/engines/halogen/use", {"model": port})
+        self.running()
+        a.api("DELETE", "/models/" + small)
         a.api("POST", "/engines/halogen/use", {"model": self.model["id"]})
         self.running()
         a.api("DELETE", "/models/" + port)

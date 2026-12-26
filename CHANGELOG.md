@@ -15,6 +15,8 @@
 - Benchmarks, a new page. Quality runs well-known tests (MMLU-Pro, GPQA Diamond, AIME 2026, IFEval, BigCodeBench, BFCL) on the running model, as a quick sample or in full, so you can compare models on your own machine. Not yet tried on real hardware.
 - The speed test moved from Reporting to Benchmarks, Speed. It now also measures texts of other lengths and several requests at once.
 - The self-test asks for a sound effect as the Music & sounds page does, and says how long the sound plays and how loud it is. It had called a working sound maker silent.
+- Adapters show for Qwen3.8-27B on Halogen. They were missing on machines that had updated Halogen from the Engines page, and for one of the two official builds. A Halogen or llama.cpp model that can't take adapters now says why.
+- Fixed: Qwen3 0.6B and other Loom models did not start on Halogen ("select a preset explicitly") once you had downloaded another Loom package, such as NemoChonk or a sound package. halOS now always names a preset, one of the package's ready-made setups. You can choose another under Engines, Halogen, Loom. When a Loom package can't be opened, the page says what you can do.
 
 ## 0.1.8
 
