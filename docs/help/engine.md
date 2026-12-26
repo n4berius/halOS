@@ -32,6 +32,16 @@ People use the same model in different ways, so the settings page offers setups 
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.
 
+## Switch models on request
+
+Normally the model you chose answers every request, whatever name an app sends. Turn on **Switch models on request** on the Engines page, and an app that names another model on this machine gets that one: halOS loads it, on the engine it needs. The list of models at `/v1/models` then shows everything that can be asked for, so apps such as Open WebUI offer them all. It is off until you turn it on.
+
+Loading takes from seconds to minutes. The request waits for it, and a streamed answer says meanwhile that it is still coming. Some apps give up on a request that isn't streamed; try again a little later. Answers that are being written are finished first.
+
+Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
+
+A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS goes back to the one before. A model is loaded with the settings it last ran with. A stopped engine stays stopped, and small models on the NPU go away while another engine runs.
+
 ## Sleep when idle
 
 The engine can stop when nobody uses it, and give its memory back. The next message wakes it. This is off until you turn it on.

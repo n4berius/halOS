@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.9
+
+- Switch models on request, under Engines: an app names another model on this machine and halOS loads it, on the engine it needs. The request waits meanwhile. It is off until you turn it on, and you choose which models can be loaded and who may cause it. Not yet tried on real hardware.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

@@ -227,6 +227,7 @@ async function main() {
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
+    await api('PUT', '/switching', { on: true, admins_only: false, keep: 5, off: {} })
     await api('PUT', '/pool', { on: true })
     // One answer in the chat, with a long word in the question.
     await visit(page, base, 'chat')
