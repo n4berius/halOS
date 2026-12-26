@@ -357,9 +357,10 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   const quoted = (name: string) => /npu|embed|rerank|whisper/i.test(name) ? null : /35B/i.test(name) ? { input: 0.02, output: 0.15, like: 'qwen/qwen4-35b-a3b', how: 'same' as const } : /Flash/i.test(name) ? { input: 0.15, output: 0.47, like: 'qwen/qwen3.8-flash', how: 'name' as const } : { input: 0.12, output: 0.5, like: 'openai/gpt-oss-120b', how: 'size' as const }
   if (r === 'GET /models') return {
     disk: disk(), installed: w.installed.map((i) => ({ ...i, in_use: i.id === w.config.model || (i.kind === 'npu' && w.config.npu_models.includes(i.id)), price: i.kind === 'npu' ? null : quoted(i.name) })),
-    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, price: quoted(c.name), engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
+    recommended: CATALOG.map((c, i): CatalogModel => ({ ...c, price: quoted(c.name), engine: 'halogen', refusals_removed: false, makes: null, terms: null, best: i === 0, family: family(c.repo + c.name), estimate: estimate({ model: c.id, values: {}, extra: {}, mode: 'gpu', npu_models: [] }), state: w.config.model === c.id ? 'in_use' : w.installed.some((x) => x.id === c.id) ? 'installed' : w.jobs.some((j) => j.model === c.id && ['running', 'paused'].includes(j.state)) ? 'downloading' : 'available' })),
   }
   if (r === 'POST /models/download') return fetchModel(b)
+  if (r === 'GET /models/popular') return { models: [] }
   if ((m = r.match(/^DELETE \/models\/(.+)$/))) { w.installed = w.installed.filter((x) => x.id !== decodeURIComponent(m![1])); return {} }
   if (r === 'GET /models/search') return { results: q.get('q') === 'nothing' ? [] : [...CATALOG.map((c) => ({ repo: c.repo, downloads: 48210, updated: '2026-11-30T10:00:00Z', runs: true, family: family(c.repo), gated: c.id === 'qwen38-27b' })), { repo: 'Qwen/Qwen4-35B-A3B', downloads: 1203344, updated: '2026-10-02T10:00:00Z', runs: false, family: 'Qwen4-35B-A3B', gated: false }] }
   if (r === 'GET /models/repo') {

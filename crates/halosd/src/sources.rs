@@ -1,4 +1,4 @@
-//! Where models are downloaded from: the choice on the Find models page, and what it means for a
+//! Where models are downloaded from: the choice on the Get models page, and what it means for a
 //! download. See torrent.rs for the two sites other than Hugging Face, and vpn.rs.
 
 use std::collections::{BTreeMap, HashSet};

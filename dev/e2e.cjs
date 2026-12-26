@@ -44,8 +44,10 @@ const at = {
   tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
   // Models: a card is a section with the model's name as its heading
   card: (p, name) => p.locator('section').filter({ has: p.getByRole('heading', { level: 2, name, exact: true }) }),
-  bestCard: (p) => p.locator('section').filter({ hasText: 'Best match' }).filter({ has: p.getByRole('button', { name: /^Download/ }) }),
-  cardName: (card) => card.getByRole('heading', { level: 2 }),
+  // A row of the list under Get models.
+  row: (p, name) => p.locator('.mitem').filter({ has: p.getByRole('heading', { level: 3, name, exact: true }) }),
+  bestRow: (p) => p.locator('.mitem').filter({ hasText: 'Best match' }).filter({ has: p.getByRole('button', { name: /^Download/ }) }),
+  rowName: (row) => row.getByRole('heading', { level: 3 }),
   download: (card) => card.getByRole('button', { name: /^Download/ }),
   pause: (card) => card.getByRole('button', { name: 'Pause' }),
   resume: (card) => card.getByRole('button', { name: 'Resume' }),
@@ -176,11 +178,11 @@ async function main() {
       await speed(5000000)
       await at.nav(page, 'Models').click()
       await visible(at.title(page, 'Models'))
-      const card = model ? at.card(page, model) : at.bestCard(page)
-      await visible(card)
-      model = (await at.cardName(card).innerText()).trim()
+      const row = model ? at.row(page, model) : at.bestRow(page)
+      await visible(row)
+      model = (await at.rowName(row).innerText()).trim()
       console.log('     ' + model)
-      await at.download(card).click()
+      await at.download(row).click()
       const job = at.card(page, model)
       await visible(at.progress(job))
       const now = async () => Number(await at.progress(job).getAttribute('aria-valuenow'))
@@ -501,7 +503,7 @@ async function main() {
     if (own) await step('A newer version of a model: update it, then go back', async () => {
       const fake = (body) => fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify(body) })
       const repo = 'loom-examples/Qwen3-4B-loom'
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill(repo)
       await button(page, 'Search').click()
       await button(page, /^Download/).click()
@@ -689,7 +691,7 @@ async function main() {
     })
 
     await step('A Hugging Face token: a wrong one is refused, a right one shows its account', async () => {
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('link', { name: 'Add your token' }).click()
       await visible(page.getByRole('heading', { name: 'Hugging Face token' }))
       await page.getByLabel('Token', { exact: true }).fill('hf_wrong')
@@ -701,7 +703,7 @@ async function main() {
       await visible(page.getByText('tester', { exact: true }))
       await visible(page.getByText(/one of the type Read/))
       await shot('hf-saved')
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('johnlockejrr/Qwen3.8-Flash-Next-HGN')
       await button(page, 'Search').click()
       await visible(page.getByRole('link', { name: 'huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN' }))
@@ -713,7 +715,7 @@ async function main() {
     })
 
     if (!MOCK) await step('A search shows what an engine here runs, and the rest on request', async () => {
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('qwen')
       await button(page, 'Search').click()
       const others = page.getByText('No engine for it', { exact: true })
@@ -726,7 +728,33 @@ async function main() {
       await button(page, 'Hide them').click()
       check(await others.count() === 0, 'They should be hidden again')
       await page.getByRole('searchbox').fill('')
-      await visible(page.getByRole('heading', { name: 'From community makers' }))
+      await visible(page.getByText('Recommended first, then the most downloaded.'))
+    })
+
+    if (!MOCK) await step('Models of every engine, one engine’s own, and the filters', async () => {
+      await page.goto(base + '/#/models/get')
+      const section = (name) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
+      await visible(section('llama.cpp'))
+      await visible(section('stable-diffusion.cpp').getByRole('button', { name: 'Download Z-Image Turbo' }))
+      await shot('get-models')
+      await page.goto(base + '/#/models/get/llama')
+      await visible(section('llama.cpp'))
+      check(await section('Halogen Flash').count() + await section('Halogen').count() === 0, 'Another engine’s models show')
+      await visible(button(page, 'See versions of ggml-org/gpt-oss-120b-GGUF'))
+      for (const out of ['Huge-900B', 'embeddinggemma-300M']) check(await button(page, 'See versions of ggml-org/' + out + '-GGUF').count() === 0, out + ' is offered as popular')
+      await shot('engine-models')
+      await page.getByLabel('Parameters').selectOption('Over 100B')
+      await visible(page.getByRole('heading', { level: 3, name: 'gpt-oss-120b-GGUF' }))
+      check(await page.getByRole('heading', { level: 3, name: 'SmolLM3-3B-GGUF' }).count() === 0, 'A small model passes the filter')
+      await button(page, 'Clear filters').click()
+      await visible(section('Halogen'))
+      await button(page, 'Pictures').click()
+      check(await section('llama.cpp').count() === 0, 'A model that makes no pictures passes the filter')
+      await button(page, 'All').click()
+      await button(page, 'Model').click()
+      await button(page, 'Versions of Qwen4-35B-A3B').click()
+      await visible(page.getByText('Runs on').first())
+      await shot('by-model')
     })
 
     if (!MOCK) await step('Every page says so when an update restarts the machine', async () => {
@@ -756,49 +784,28 @@ async function main() {
     })
 
     const WARNING = 'WARNING: This model has had its refusals removed'
-    if (!MOCK) await step('Community models by family: they fold, show five first, and scroll', async () => {
-      await page.goto(base + '/#/models/find')
-      const family = (name) => page.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp('^\\W*' + name) }) })
-      const maker = family('Other models')
-      const rows = maker.getByRole('button', { name: /^See versions/ })
-      await visible(family('Qwen3.8-Flash-Next'))
-      check(await page.getByRole('button', { name: /^See versions/ }).count() === 0, 'They are open at first')
-      await maker.getByRole('button', { name: /Other models/ }).click()
-      await visible(rows.first())
-      check(await rows.count() === 5, 'Not five at first: ' + await rows.count())
-      await shot('makers')
-      await maker.getByRole('button', { name: /^Show \d+ more$/ }).click()
-      check(await rows.count() > 5, 'Show more shows no more')
-      await shot('makers-all')
-      await page.setViewportSize({ width: 390, height: 844 })
-      await shot('makers-phone')
-      await page.setViewportSize({ width: 1280, height: 900 })
-      await maker.getByRole('button', { name: /Other models/ }).click()
-      check(await rows.first().isHidden(), 'It does not fold')
-    })
     if (!MOCK) await step('A model that is here is not offered again, and its other versions are', async () => {
       const repo = 'peonist-ai/halogen-qwen3.8-flash-next'
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('flash-next')
       await button(page, 'Search').click()
-      const family = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*Qwen3.8-Flash-Next/ }) })
-      await visible(family.getByText('You already have one of these.'))
-      check(await page.getByRole('button', { name: 'See versions of ' + repo, exact: true }).count() === 0, 'It is offered again')
-      await shot('find-family')
-      await family.getByRole('button', { name: /^Show what you have/ }).click()
+      await visible(page.getByText(/You already have/).first())
+      check(await button(page, 'Download ' + 'Qwen3.8-Flash-Next').count() === 0, 'It is offered again')
+      await shot('find-here')
+      await button(page, /^Show what you have/).first().click()
       await button(page, 'Other versions of ' + repo).click()
-      const here = family.locator('label').filter({ hasText: 'Installed' })
+      const here = page.locator('.mitem label').filter({ hasText: 'Installed' })
       await visible(here)
       check(await here.getByRole('radio').isDisabled(), 'The version that is here can be downloaded again')
-      await visible(family.getByRole('button', { name: /^Download/ }))
       await shot('find-versions')
       await page.goto(base + '/#/models/installed')
       await visible(page.getByRole('heading', { name: 'Room for models' }))
       await shot('installed')
     })
     if (!MOCK) await step('A model without refusals: the banner, and a warning to accept', async () => {
-      await page.goto(base + '/#/models/recommended')
-      const card = page.locator('section').filter({ hasText: WARNING })
+      await page.goto(base + '/#/models/get')
+      const card = page.locator('.mitem').filter({ hasText: WARNING })
+      if (!await card.count()) await page.getByRole('button', { name: /^Show all \d+ for Halogen/ }).click()
       await visible(card.getByRole('heading', { name: 'NemoChonk Nano', exact: true }))
       await shot('refusals-card')
       await card.getByRole('button', { name: /^Download/ }).click()
@@ -820,11 +827,9 @@ async function main() {
       // Search and filter narrow the list, and give it all back.
       const rows = page.getByRole('button', { name: /^Details of / })
       const all = await rows.count()
-      await page.getByRole('searchbox', { name: 'Search installed models' }).fill('nemo')
+      await page.getByRole('searchbox', { name: 'Search your models' }).fill('nemo')
       await visible(page.getByText(/^\d+ of \d+ models$/))
       check(await rows.count() > 0 && await rows.count() < all, 'The search narrows nothing: ' + await rows.count() + ' of ' + all)
-      await button(page, /^Filter/).click()
-      await button(page, 'No engine').count().then(async (n) => { if (n) { await button(page, 'No engine').click(); await visible(page.getByText('No installed model matches.')) } })
       await button(page, 'Show all').first().click()
       check(await rows.count() === all, 'Not everything came back')
       await rows.first().click()
