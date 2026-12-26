@@ -1,6 +1,6 @@
 # What's new
 
-## 0.1.10
+## 0.2.0
 
 - Every model keeps its own settings. Switch to another model and back, and it is as you left it, instead of back at the recommended settings. Adapters and models on the NPU are part of it.
 - When a model doesn't start, halOS gets you running again by itself. It tries the model the way it last worked, going back a version of the model or engine if an update broke it, and otherwise starts the model you had before. It says what happened and which settings differ. The same happens after a restart of the machine. Not yet tried on real hardware.
