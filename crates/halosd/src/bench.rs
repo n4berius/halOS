@@ -29,8 +29,8 @@ use crate::auth::Admin;
 use crate::{Body, Shared, engines, idle, line, speed};
 
 /// The questions and their scoring. Built by .github/workflows/bench-image.yml, which says the
-/// digest to put here after it published a new one. Empty: none is published yet.
-const BENCH_IMAGE: &str = "";
+/// digest to put here after it published a new one.
+const BENCH_IMAGE: &str = "ghcr.io/n4berius/halos-bench@sha256:a8f69fc62db973add6f75e987a7d8c213cad9f4681b6967b6e2d3bfa6e6a27b8";
 /// Where model-written code runs: Inspect Evals' own sandbox for BigCodeBench, with its libraries.
 const CODE_IMAGE: &str = "ghcr.io/generality-labs/inspect-eval-bigcodebench:2026-07-28@sha256:d7c88bf92782a7486d64bc1d07cd38ba9e735b5f58235fc0c0f36f8f692a1cfe";
 /// Answers that are scored at once. Fewer starts of the container.
@@ -331,8 +331,6 @@ fn locked(app: &App, memory: &str) -> Command {
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
         "--pids-limit=256",
-        "--env=HOME=/tmp",
-        "--env=MPLCONFIGDIR=/tmp",
     ]);
     c.arg(format!("--memory={memory}"));
     c
@@ -342,7 +340,7 @@ fn locked(app: &App, memory: &str) -> Command {
 fn bench_py(app: &App, step: &str, t: &Test, count: usize, input: &str) -> Result<Vec<Value>> {
     let mut c = locked(app, "4g");
     c.arg(format!("--volume={}:/data:ro,z", data_dir(app).display()));
-    c.arg(BENCH_IMAGE_OR_STAND_IN);
+    c.arg(BENCH_IMAGE);
     c.args([step, t.id, "--data=/data", &format!("--count={count}")]);
     let out = piped(c, input.as_bytes())?;
     if !out.status.success() {
@@ -361,6 +359,7 @@ fn bench_py(app: &App, step: &str, t: &Test, count: usize, input: &str) -> Resul
 fn code_passes(app: &App, program: &str) -> Result<bool> {
     let mut c = locked(app, "1g");
     c.args(["--user=65534:65534", "--timeout=90", "--workdir=/tmp"]);
+    c.args(["--env=HOME=/tmp", "--env=MPLCONFIGDIR=/tmp"]);
     c.arg(CODE_IMAGE);
     c.args(["timeout", "30", "python", "-"]);
     let out = piped(c, program.as_bytes())?;
@@ -369,17 +368,6 @@ fn code_passes(app: &App, program: &str) -> Result<bool> {
         bail!("the sandbox for code didn't start");
     }
     Ok(out.status.success())
-}
-
-const BENCH_IMAGE_OR_STAND_IN: &str = if BENCH_IMAGE.is_empty() {
-    "localhost/halos-bench"
-} else {
-    BENCH_IMAGE
-};
-
-/// A real machine needs the published image. The development stand-in doesn't.
-fn published(app: &App) -> bool {
-    !BENCH_IMAGE.is_empty() || app.env.dev()
 }
 
 fn pull(app: &App, image: &str) -> Result<()> {
@@ -536,7 +524,7 @@ fn work(app: &Shared, rt: &tokio::runtime::Handle, id: &str) -> Result<(), Halt>
         asked(app)?;
         say(app, id, format!("Getting {} ready", t.name));
         fetch(app, t)?;
-        pull(app, BENCH_IMAGE_OR_STAND_IN)?;
+        pull(app, BENCH_IMAGE)?;
         if t.id == "code" {
             pull(app, CODE_IMAGE)?;
         }
@@ -654,7 +642,7 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
             })
             .collect();
         Ok(Json(json!({
-            "ready": published(&app), "tests": tests, "measured": measured.is_some(),
+            "tests": tests, "measured": measured.is_some(),
             "step": now.map(|n| n.1), "runs": runs,
         })))
     })
@@ -675,12 +663,6 @@ pub async fn start(
 ) -> Answer<Json<Value>> {
     let rt = tokio::runtime::Handle::current();
     blocking(move || {
-        if !published(&app) {
-            return refuse(
-                StatusCode::CONFLICT,
-                "This version of halOS doesn't have the benchmark questions yet.",
-            );
-        }
         let parts: Vec<Part> = TESTS
             .iter()
             .filter(|t| w.tests.iter().any(|id| id == t.id))

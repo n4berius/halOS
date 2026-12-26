@@ -34,6 +34,7 @@ const PAGES = [
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
+  'settings/appearance', 'settings/power', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]
 const USER_PAGES = ['chat', 'connect', 'access', 'help']
@@ -236,6 +237,7 @@ async function main() {
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
+    await api('PUT', '/switching', { on: true, admins_only: false, keep: 5, off: {} })
     await api('PUT', '/pool', { on: true })
     await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.

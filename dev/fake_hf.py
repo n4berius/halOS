@@ -173,7 +173,9 @@ def loom_card(model_id, params, origins=None):
         "programs": {"source": {"inputs": [{"path": "program/prepare.loom", "data": ["weights.loom", "llm_config.json"]}, "program/control.loom", "program/service.loom", "program/storage.loom"],
                                 "libraries": ["program/llm.loom"]}},
         "variants": {"gguf": {"services": {"chat": {"parameters": params, "tokenizers": {"text": "tokenizer.json"}}}}},
-        "presets": {"chat": {"service": "chat", "variant": "gguf", "context": 131072, "rows": 8}},
+        # Several, as published packages often have. Loom then wants one named.
+        "presets": {name: {"service": "chat", "variant": "gguf", "context": context, "execution": {"rows": rows, "context_capacity": context}}
+                    for name, context, rows in (("chat", 131072, 8), ("chat-16gb", 40960, 4), ("chat-r9700", 65536, 4))},
         **({"origins": origins} if origins else {})}))
 
 
@@ -318,6 +320,13 @@ def build():
         "README.md": readme(lid, "apache-2.0", "Qwen/Qwen3-4B", "A Loom package with its weights inside."), "tokenizer.json": q3["tokenizer/tokenizer.json"],
         "model.json": loom_card(lid, {"model": {"files": [{"path": "parameter/Qwen3-4B-Q4_K_M.gguf", "format": "gguf"}]}}),
         "parameter/Qwen3-4B-Q4_K_M.gguf": Big("qwen3-4b", 20 * MB, b"GGUF\x03\0\0\0"), **loom_program()}, 210, ["loom", "text-generation", "license:apache-2.0"]))
+    # The smallest package of the Loom engine's own file, with its weights at their maker.
+    gguf = Repo("unsloth/Qwen3-0.6B-GGUF", {"Qwen3-0.6B-Q4_K_M.gguf": Big("qwen3-06b", 6 * MB, b"GGUF\x03\0\0\0")}, 1, ["gguf"], "50968a4468ef4233ed78cd7c3de230dd1d61a56b")
+    repos.append(gguf)
+    lid = "loom-fun/unsloth-Qwen3-0.6B-loom"
+    repos.append(Repo(lid, {
+        "tokenizer.json": q3["tokenizer/tokenizer.json"], "model.json": loom_card(lid, {"model": {"files": [{"path": "parameter/Qwen3-0.6B-Q4_K_M.gguf", "format": "gguf"}]}}),
+        **loom_program()}, 1, ["loom", "license:apache-2.0"], "7a98e8c0545031450f994d813929edadbb5c371b"))
     # Not a real repository: a package that tries to write outside its own folder.
     lid = "loom-examples/Escape-loom"
     repos.append(Repo(lid, {

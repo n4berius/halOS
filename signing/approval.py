@@ -7,6 +7,8 @@ approval.py keys <text from approve.html>              writes the public keys in
 approval.py image <version> <sha256:...> <approval> <new folder>
                                                        checks it, and writes the signature as an OCI
                                                        folder for skopeo to publish
+approval.py verify <version> <sha256:...> <folder>    checks the signature of a published version, as
+                                                       skopeo copies it into an OCI folder
 approval.py engine <file> <approval>                   checks it, and writes <file>.sig
 approval.py engine-missing <file>...                   the files without a fitting approval
 approval.py sign <request>                             an approval by the key in HALOS_SIGNING_KEY, as
@@ -130,6 +132,28 @@ def image(version, digest, approval, folder):
     (Path(folder) / "index.json").write_text(compact({"schemaVersion": 2, "manifests": [manifest]}))
 
 
+def verify(version, digest, folder):
+    text = image_text(version, valid_digest(digest)).encode()
+    blobs = Path(folder) / "blobs/sha256"
+
+    def read(item):
+        data = (blobs / valid_digest(item["digest"]).removeprefix("sha256:")).read_bytes()
+        if "sha256:" + hashlib.sha256(data).hexdigest() != item["digest"]:
+            sys.exit("The signature's files don't fit their names.")
+        return data
+
+    for manifest in json.loads((Path(folder) / "index.json").read_bytes())["manifests"]:
+        for layer in json.loads(read(manifest))["layers"]:
+            signature = layer.get("annotations", {}).get("dev.cosignproject.cosign/signature")
+            if not signature or read(layer) != text:
+                continue
+            for key in ("main", "spare"):
+                if signed_by((KEYS / f"{key}.pem").read_text(), text.decode(), base64.b64decode(signature).hex()):
+                    print(f"Signed with the {key} key.")
+                    return
+    sys.exit(f"No key of halOS signed {digest} as version {version}.")
+
+
 def engine(file, approval):
     Path(f"{file}.sig").write_text(json.dumps(approved(approval, engine_text(file)), indent=2) + "\n")
 
@@ -185,7 +209,7 @@ def test_sign(secret, asked):
     print("halos-approval:" + base64.b64encode(compact(items).encode()).decode())
 
 
-COMMANDS = {"request": request, "keys": keys, "image": image, "engine": engine, "engine-missing": engine_missing, "sign": sign, "test-sign": test_sign}
+COMMANDS = {"request": request, "keys": keys, "image": image, "verify": verify, "engine": engine, "engine-missing": engine_missing, "sign": sign, "test-sign": test_sign}
 if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] not in COMMANDS:
         sys.exit(__doc__)

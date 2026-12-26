@@ -128,6 +128,10 @@ jobs:
         if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/pool_test.py
+      - name: Behind a reverse proxy
+        if: matrix.group == 'settings'
+        timeout-minutes: 10
+        run: python3 dev/proxy_test.py
       - name: Certificates
         if: matrix.group == 'settings'
         timeout-minutes: 10

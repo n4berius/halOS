@@ -46,6 +46,7 @@ mod outbox;
 mod own;
 mod phone;
 mod pool;
+mod proxy;
 mod recovery;
 mod report;
 mod selftest;
@@ -57,6 +58,7 @@ mod sources;
 mod speech;
 mod speed;
 mod ssh;
+mod switch;
 mod torrent;
 mod tries;
 mod updates;
@@ -191,6 +193,7 @@ fn routes(app: Shared) -> Router {
         .route("/network/split", post(network::split))
         .route("/network/undo", post(network::undo))
         .route("/network/keep/{code}", post(network::keep))
+        .route("/proxy", get(proxy::get).put(proxy::set))
         .route("/ssh", get(ssh::get).put(ssh::set))
         .route("/live", get(live::get))
         .route("/live/disks", get(live::disks))
@@ -224,6 +227,7 @@ fn routes(app: Shared) -> Router {
         )
         .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
+        .route("/switching", get(switch::get).put(switch::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
@@ -309,6 +313,8 @@ fn routes(app: Shared) -> Router {
         ))
         .fallback_service(pages)
         .layer(middleware::from_fn(safe_headers))
+        // Outside all of the above, which reads who is asking.
+        .layer(middleware::from_fn_with_state(app.clone(), proxy::through))
         .with_state(app)
 }
 

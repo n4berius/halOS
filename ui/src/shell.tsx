@@ -11,6 +11,7 @@ import { deleteChat, deleteChats, openChat, newChat } from './pages/chat'
 import { AutoBackupPanel, BackupPanel } from './pages/backup'
 import { HttpsPanel } from './pages/https'
 import { PoolPanel } from './pages/machines'
+import { ProxyPanel } from './pages/proxy'
 import { MailPanel } from './pages/mail'
 import { NetworkPanel } from './pages/network'
 import { PhonePanel } from './pages/phone'
@@ -65,6 +66,7 @@ export const SECTIONS: Section[] = [
   { id: 'power', group: 'This machine', name: 'Power', words: 'restart shut down performance quiet balanced watts', body: () => <><PowerPanel /><PowerOff /></> },
   { id: 'network', group: 'Network', name: 'Network and address', words: 'ip dns hostname port bond wifi', body: () => <NetworkPanel /> },
   { id: 'https', group: 'Network', name: 'HTTPS', words: 'certificate lets encrypt tls domain', body: () => <HttpsPanel /> },
+  { id: 'proxy', group: 'Network', name: 'Reverse proxy', words: 'forwarded headers nginx caddy traefik', body: () => <ProxyPanel /> },
   { id: 'ssh', group: 'Network', name: 'SSH', words: 'terminal keys remote', body: () => <SshPanel /> },
   { id: 'machines', group: 'Network', name: 'Other machines', words: 'cluster worker lead join link', body: () => <PoolPanel /> },
   { id: 'signin', group: 'Security', name: 'Sign-in', words: 'passkey totp code sign-in page show machine', body: () => <><SignInPanel /><GlancePanel /></> },

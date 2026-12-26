@@ -15,7 +15,7 @@ use axum::http::StatusCode;
 use halos::config::{Choice, Worked};
 use halos::engine::{Engine, Format, Kind, Model};
 use halos::system::{self, as_engine_user, random_hex, run};
-use halos::{adapters, model, run as engine_run, unit};
+use halos::{adapters, loom, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -50,6 +50,7 @@ pub struct Live {
 pub struct Op {
     engine: String,
     cancelled: AtomicBool,
+    done: AtomicBool,
     /// The container from before is gone, so what the watcher sees is this start's.
     own: AtomicBool,
     /// "installing" or "starting"
@@ -191,7 +192,24 @@ fn stopped(name: &str, log: &str) -> Option<String> {
              try again after an engine update."
         ));
     }
-    Some(format!("{name} stopped. Its last words: {}", reason(log)?))
+    let said = reason(log)?;
+    // What Loom says when it can't open a package means little by itself.
+    let unopened = said.starts_with("flash_serve-loom: ") && said.contains("failed")
+        || said.starts_with("loom: ") && said.contains("can't run here");
+    if unopened {
+        let help = if said.contains("RESOURCE_EXHAUSTED") {
+            "ran out of memory opening this Loom package. Choose a smaller model, or make \
+             conversations shorter in the engine's settings"
+        } else if said.contains("select a preset") {
+            "needs to be told which preset of this Loom package to use. Open the engine's page, \
+             then Loom, and pick one under Preset"
+        } else {
+            "can't open this Loom package. Choose another model, or go back to the one that ran \
+             before. To get it fixed, send the report from System, Logs to the package's maker"
+        };
+        return Some(format!("{name} {help}. Its last words: {said}"));
+    }
+    Some(format!("{name} stopped. Its last words: {said}"))
 }
 
 fn why(app: &App, e: &Engine) -> String {
@@ -322,6 +340,9 @@ pub fn watch(app: &App) {
         return;
     }
     crate::newer::seen(app, &e, was, live.seen.clone());
+    if live.seen == Seen::Running && !same {
+        crate::switch::learn(app, &e, &live.model_name);
+    }
     if matches!(live.seen, Seen::Loading | Seen::Running) && idle::asleep(app) {
         // Started without this service, such as for an update at a set time.
         idle::over(app, false);
@@ -433,8 +454,25 @@ fn take_turn<'a>(app: &'a App, op: Option<&Op>) -> Option<std::sync::MutexGuard<
     }
 }
 
+impl Op {
+    /// The start has ended, well or not.
+    pub fn over(&self) -> bool {
+        self.done.load(Ordering::SeqCst)
+    }
+
+    /// Somebody stopped the engine or started it anew before this start was over.
+    pub fn was_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
 /// Starts the engine, or starts it again with its newest settings. Returns at once.
 pub fn launch(app: &Shared, id: &str) -> Answer<()> {
+    begin(app, id).map(|_| ())
+}
+
+/// The same, with the start to follow.
+pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
     let e = app.engine(id).map_err(bad)?;
     let conf = app.config()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
@@ -444,6 +482,7 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
     let op = Arc::new(Op {
         engine: id.into(),
         cancelled: AtomicBool::new(false),
+        done: AtomicBool::new(false),
         own: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
         began: Mutex::new(None),
@@ -453,6 +492,7 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
     idle::over(app, true);
     let app = app.clone();
     let id = id.to_owned();
+    let followed = op.clone();
     std::thread::spawn(move || {
         if let Some(o) = old {
             o.cancelled.store(true, Ordering::Relaxed);
@@ -488,8 +528,9 @@ pub fn launch(app: &Shared, id: &str) -> Answer<()> {
             *current = None;
             idle::awake(&app);
         }
+        op.done.store(true, Ordering::SeqCst);
     });
-    Ok(())
+    Ok(followed)
 }
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
@@ -596,7 +637,11 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
             m.name
         );
     }
-    let env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    let mut env = unit::variables(e, m, &choice, &conf.api_key, app.memory_gib())?;
+    if let Some(m) = m {
+        let folder = model::folder_in(&app.env.models, e, m);
+        loom::name_preset(&mut env, e, Some(m), &choice, &folder);
+    }
     let all = adapters::load(&app.env.secure)?;
     let on = adapters::on_for(&all, e, m);
     unit::check_adapters(e, &env, &on)?;
@@ -1144,6 +1189,49 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
     })
 }
 
+/// The preset of a Loom package is a choice between the ones its card holds, said in plain words.
+/// Only those whose files are here: a download from the catalog has the recommended one's alone.
+/// The entries are short, to fit a phone, and the line above them says what the recommended one does.
+fn offer_presets(setting: &mut Value, presets: &[loom::Preset], usual: Option<&str>) {
+    let Some(pick) = loom::pick(presets, &[usual]) else {
+        return;
+    };
+    let Some(main) = presets.iter().find(|p| p.name == pick) else {
+        return;
+    };
+    let tokens = |n: u64| format!("{} tokens", with_commas(&n.to_string()));
+    let choices: Vec<Value> = presets
+        .iter()
+        .filter(|p| p.loads == main.loads || p.there)
+        .map(|p| {
+            let label = match p.context {
+                _ if p.name == pick => format!("{} (recommended)", p.name),
+                _ if loom::for_other_hardware(&p.name) => format!("{}: other hardware", p.name),
+                Some(n) => format!("{}: {}", p.name, tokens(n)),
+                None => p.name.clone(),
+            };
+            json!({ "value": p.name, "label": label })
+        })
+        .collect();
+    let mut help = "The setups this package's maker made ready.".to_owned();
+    let mut says = Vec::new();
+    if let Some(n) = main.context {
+        says.push(format!("conversations up to {}", tokens(n)));
+    }
+    match main.requests {
+        Some(1) => says.push("1 request at once".into()),
+        Some(n) => says.push(format!("{n} requests at once")),
+        None => {}
+    }
+    if !says.is_empty() {
+        help += &format!(" The recommended one takes {}.", says.join(", "));
+    }
+    setting["kind"] = json!("choice");
+    setting["choices"] = json!(choices);
+    setting["default"] = json!(pick);
+    setting["help"] = json!(help);
+}
+
 /// The ready-made setups for the chosen model, each with whether it fits this machine.
 fn setups_json(e: &Engine, m: &Model, c: &Choice, memory: u64) -> Vec<Value> {
     crate::setups::for_model(e, m)
@@ -1180,14 +1268,28 @@ fn with_commas(n: &str) -> String {
 
 pub fn detail(app: &App, id: &str) -> Answer<Value> {
     let e = app.engine(id).map_err(bad)?;
-    let c = saved(app, id)?;
+    let mut c = saved(app, id)?;
     let memory = app.memory_gib();
     let m = c.model.as_deref().and_then(|m| e.model(m).ok());
-    let settings: Vec<Value> = e
+    let mut settings: Vec<Value> = e
         .settings
         .iter()
         .map(|s| setting_json(&e, m, s, memory))
         .collect();
+    if let Some(m) = m.filter(|m| m.format == Format::Loom)
+        && let Some(variable) = e.loom_preset_variable()
+        && let Some(presets) = loom::presets(&model::folder_in(&app.env.models, &e, m))
+        && let Some(setting) = settings.iter_mut().find(|s| s["key"] == variable.as_str())
+    {
+        let mut usual = m.env.get(&variable).cloned();
+        usual = usual.or_else(|| m.defaults_for(memory).remove(&variable));
+        offer_presets(setting, &presets, usual.as_deref());
+        // One the package doesn't have isn't what runs, so it isn't shown as chosen.
+        let there = |v: &String| presets.iter().any(|p| &p.name == v);
+        if c.settings.get(&variable).is_some_and(|v| !there(v)) {
+            c.settings.remove(&variable);
+        }
+    }
     let mut modes = vec![
         json!({ "id": "gpu", "name": "Graphics chip only", "npu": false,
         "text": "The whole engine runs on the GPU. Right for most people." }),
@@ -1307,6 +1409,17 @@ pub async fn set_config(
     .await
 }
 
+/// The recommended settings for a model on this machine.
+pub fn fresh_choice(app: &App, e: &Engine, m: &Model, npu_models: Vec<String>) -> Choice {
+    let mut c = Choice {
+        model: Some(m.id.clone()),
+        npu_models,
+        ..Default::default()
+    };
+    fit(app, e, m, &mut c);
+    c
+}
+
 /// The settings that make a model fit this machine, where the usual ones don't.
 pub(crate) fn fit(app: &App, e: &Engine, m: &Model, c: &mut Choice) {
     let est = estimate_here(app, e, Some(m), c);
@@ -1416,7 +1529,11 @@ pub async fn command(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<S
         let e = app.engine(&id).map_err(bad)?;
         let c = saved(&app, &id)?;
         let m = c.model.as_deref().and_then(|m| e.model(m).ok());
-        let env = unit::variables(&e, m, &c, "(kept secret)", app.memory_gib()).map_err(bad)?;
+        let mut env = unit::variables(&e, m, &c, "(kept secret)", app.memory_gib()).map_err(bad)?;
+        if let Some(m) = m {
+            let folder = model::folder_in(&app.env.models, &e, m);
+            loom::name_preset(&mut env, &e, Some(m), &c, &folder);
+        }
         let env: Vec<String> = env
             .iter()
             .map(|(k, v)| format!("--env={k}={}", quoted(v)))
@@ -1485,6 +1602,26 @@ mod tests {
             stopped("Halogen", &later).unwrap(),
             "Halogen stopped. Its last words: loading"
         );
+    }
+
+    #[test]
+    fn a_package_that_cant_be_opened_says_what_to_do() {
+        let says = |line: &str| stopped("Halogen", line).unwrap();
+        let preset = says(
+            "flash_serve-loom: package load failed: card.c:226: INVALID_ARGUMENT; select a preset explicitly (3 choices)",
+        );
+        assert!(preset.contains("pick one under Preset"), "{preset}");
+        assert!(preset.ends_with("(3 choices)"), "{preset}");
+        let memory = says("flash_serve-loom: prepare failed: RESOURCE_EXHAUSTED; out of memory");
+        assert!(memory.contains("Choose a smaller model"), "{memory}");
+        let other = says("loom: Qwen can't run here: UNIMPLEMENTED");
+        assert!(
+            other.contains("go back to the one that ran before"),
+            "{other}"
+        );
+        for plain in ["halogen: no checkpoint", "loom: loom-serve stopped with 1"] {
+            assert!(says(plain).starts_with("Halogen stopped."), "{plain}");
+        }
     }
 
     #[test]

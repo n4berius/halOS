@@ -8,6 +8,8 @@ An engine marked **Experimental** is new and not proven on this hardware. It may
 
 Loom is new in halOS and has had little testing on real hardware. It builds the model's program at each start, which takes a while. Apps can use its OpenAI compatible chat API, not the Anthropic one. A Loom model, from the community or AMD, runs on Halogen or on Loom from the same download, so it is listed once. Halogen is offered first. Music and sound programs don't count: they aren't shared between the two. Start with the small Qwen3 0.6B to see whether it runs on your machine.
 
+Many Loom packages carry several **presets**: setups their maker made ready, such as one for longer conversations or one for another graphics card. halOS picks the recommended one by itself. To try another on Halogen, choose it under **Preset** on the engine's **Loom** tab. If a package still won't start, choose another model, or go back to the one that ran before.
+
 For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects.
 
 Each engine has a link to its own issues on GitHub, for problems with the engine itself. The **Loom** tab links to textiles, where the packages come from. Report problems with halOS with **Report an issue**.
@@ -31,6 +33,16 @@ People use the same model in different ways, so the settings page offers setups 
 ## GPU and NPU
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.
+
+## Switch models on request
+
+Normally the model you chose answers every request, whatever name an app sends. Turn on **Switch models on request** on the Engines page, and an app that names another model on this machine gets that one: halOS loads it, on the engine it needs. The list of models at `/v1/models` then shows everything that can be asked for, so apps such as Open WebUI offer them all. It is off until you turn it on.
+
+Loading takes from seconds to minutes. The request waits for it, and a streamed answer says meanwhile that it is still coming. Some apps give up on a request that isn't streamed; try again a little later. Answers that are being written are finished first.
+
+Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
+
+A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS goes back to the one before. A model is loaded with the settings it last ran with. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
 
 ## Sleep when idle
 
