@@ -1,5 +1,10 @@
 # What's new
 
+## 0.1.7
+
+- A GitHub icon at the foot of the menu opens halOS's code.
+- On a phone, the version and Report an issue show in the menu on days with seasonal decorations too.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.
