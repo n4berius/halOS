@@ -877,7 +877,8 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
-      check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
+      const sections = (await page.locator('nav.tabs a').allInnerTexts()).join()
+      check(sections === 'Chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
       if (!MOCK) {
         const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
         await mark.click()
