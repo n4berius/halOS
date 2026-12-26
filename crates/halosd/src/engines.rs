@@ -636,6 +636,8 @@ pub struct Summary {
     pub model_name: String,
     /// Whether the model reads pictures that are sent along.
     images: bool,
+    /// It doesn't, and the engine has a setting that turns that on.
+    images_off: bool,
     /// The most tokens that one conversation can hold. None while nothing runs, or if it doesn't say.
     context: Option<u64>,
     /// When it was ready, or fell asleep.
@@ -769,6 +771,7 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             None => String::new(),
         },
         images: images.unwrap_or(false),
+        images_off: images == Some(false) && e.memory.as_ref().is_some_and(|m| m.images.is_some()),
         context: match &nap {
             Some(n) => n.context,
             None => live.context.filter(|_| running),
@@ -1337,6 +1340,7 @@ mod tests {
             model: None,
             model_name: String::new(),
             images: false,
+            images_off: false,
             context: None,
             since: None,
             load_seconds: None,

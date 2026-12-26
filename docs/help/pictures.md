@@ -16,7 +16,8 @@ To change a picture, pick one of yours under **Or change a picture of yours**, o
 - While it makes something, FLUX.2 klein takes about 12 GB of memory and Z-Image Turbo about 15 GB. The memory comes back five minutes after the last picture. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
 - One request is made at a time. Others wait.
 - **Stop waiting** takes the page's request back, but a picture that has started is still made.
-- The pictures stay only while the page is open in your browser. Save the ones you want to keep. The files don't carry your description or the settings.
+- Pictures you make on this page are kept under **Chat**, then **Artifacts**. Admins can see them. Pictures an app makes with an API key are not kept.
+- The files don't carry your description or the settings.
 
 ## Use it from an app or a script
 
