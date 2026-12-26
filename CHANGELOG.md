@@ -20,6 +20,8 @@
 - Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
 - Download models from Pirate Face or OpenFace as well as Hugging Face, chosen at the bottom of Get models. They hand out torrents. halOS takes only open-licence models that are still public, keeps a file only if it is exactly the expected one, and stops sharing once it is here. Not yet tried with other torrent users.
 - For those two sites you can add your VPN provider's WireGuard file. Only these downloads use the VPN, and they stop if it drops. Not yet tried with a real VPN.
+- Two more picture models. ERNIE-Image Turbo makes pictures with words in them, such as signs and posters. Qwen-Image-Edit 2511 changes pictures, including the words in them, and is much slower than FLUX.2 klein. Not yet tried on real hardware.
+- The Pictures page takes a width and height of your own for new pictures.
 
 ## 0.1.6
 

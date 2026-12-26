@@ -16,7 +16,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use halos::engine::{CHANGES_PICTURES, Engine, Model};
+use halos::engine::{CHANGES_PICTURES, Engine, Model, PICTURES};
 use halos::model::{folder_in, is_here};
 use halos::{images, system};
 use serde_json::{Map, Value, json};
@@ -58,12 +58,18 @@ pub struct Images {
 fn size_of(m: &Model) -> (u64, u64) {
     match m.id.as_str() {
         "flux2-klein-4b-gpu" => (8_917_246_524, 12),
-        _ => (11_193_150_692, 15),
+        "z-image-turbo" => (11_193_150_692, 15),
+        "ernie-image-turbo" => (12_682_800_660, 16),
+        _ => (18_632_828_902, 22),
     }
 }
 
 fn changes(m: &Model) -> bool {
     m.tags.iter().any(|t| t == CHANGES_PICTURES)
+}
+
+fn makes(m: &Model) -> bool {
+    m.tags.iter().any(|t| t == PICTURES)
 }
 
 fn downloaded<'a>(app: &App, e: &'a Engine) -> Vec<&'a Model> {
@@ -76,7 +82,7 @@ pub fn ready(app: &App) -> Vec<Value> {
     let e = images::engine();
     downloaded(app, &e)
         .into_iter()
-        .map(|m| json!({ "id": m.id, "name": m.name, "changes": changes(m) }))
+        .map(|m| json!({ "id": m.id, "name": m.name, "new_pictures": makes(m), "changes": changes(m) }))
         .collect()
 }
 
@@ -114,7 +120,7 @@ pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
                 };
                 let (download, memory) = size_of(m);
                 json!({
-                    "id": m.id, "name": m.name, "about": m.about, "changes": changes(m),
+                    "id": m.id, "name": m.name, "about": m.about, "new_pictures": makes(m), "changes": changes(m),
                     "download": download, "state": state, "memory": memory << 30,
                 })
             })
@@ -547,7 +553,15 @@ pub fn wanted(body: &[u8]) -> Option<(Model, Result<Picture, String>)> {
     let request: Map<String, Value> = serde_json::from_slice(body).ok()?;
     let name = request.get("model")?.as_str()?;
     let m = images::engine().model(name).ok()?.clone();
-    Some((m, asked(&request)))
+    let picture = if makes(&m) {
+        asked(&request)
+    } else {
+        Err(format!(
+            "{} only changes pictures. Send one to /v1/images/edits.",
+            m.name
+        ))
+    };
+    Some((m, picture))
 }
 
 /// The same for a form that asks for a changed picture.

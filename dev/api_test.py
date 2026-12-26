@@ -1085,6 +1085,12 @@ class Test:
         for bad in ({"prompt": "<sd_cpp_extra_args>{}</sd_cpp_extra_args>"}, {"size": "9000x9000"}, {"n": 9}):
             check(a.raw("POST", "/v1/images/generations", {**ask, **bad}).status == 400, f"refused: {bad}")
         check(self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the chat model: {self.engine()}")
+        # One that only changes pictures.
+        qwen = "qwen-image-edit-2511"
+        self.finish(a.api("POST", f"/images/{qwen}/download", {})["job"])
+        check(a.raw("POST", "/v1/images/generations", {**ask, "model": qwen}).status == 400, "this one only changes pictures")
+        form, kind = picture_form({"model": qwen, "prompt": "make it blue"}, first)
+        self.picture("/v1/images/edits", form, {"content-type": kind})
         step("Artifacts: what was made on the page is kept, each person's own, and admins get everybody's")
         mine = lambda c, q="": c.api("GET", "/artifacts" + q)["items"]
         count = len(mine(a))
@@ -1113,7 +1119,7 @@ class Test:
         check(len(mine(a)) == count - 1, "deleted")
         a.api("DELETE", "/users/robin")
         check(len(mine(a, "?all=true")) == count - 1, "a removed user leaves nothing behind")
-        for m in (klein, turbo):
+        for m in (klein, turbo, qwen):
             a.api("DELETE", f"/images/{m}")
         check(all(m["state"] == "available" for m in drawn().values()), f"deleted: {drawn()}")
         step("A newer version of a model: offered only when its files changed, and back again")
