@@ -1,7 +1,13 @@
 name: Update
 # Installs an older version in a virtual machine, updates it to the build of an Image run, and goes
-# back. For the builds of a release, before it is published.
+# back. For the builds of a release, before it is published. It starts by itself after an Image run on
+# main or a release branch.
+run-name: ${{ github.event_name == 'workflow_run' && format('Update to the build of run {0}', github.event.workflow_run.id) || 'Update' }}
 on:
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [main, "claude/release-*"]
   workflow_dispatch:
     inputs:
       run:
@@ -28,14 +34,31 @@ permissions:
 
 jobs:
   update:
+    # After an Image run of this repository's own branches only. A run for a pull request from a fork
+    # can have a branch named main too.
+    if: >-
+      github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' &&
+      !startsWith(github.event.workflow_run.event, 'pull_request') &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
+          ref: ${{ inputs.commit || github.event.workflow_run.head_sha }}
           persist-credentials: false
+      # Right after a release, main can still have its version. Nothing could tell the two apart.
+      - name: See whether there is a newer version to try
+        id: newer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "v$version" = "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" ]; then
+            echo "$version is released already, so there is nothing to update to." | tee -a "$GITHUB_STEP_SUMMARY"
+          else echo "yes=true" >> "$GITHUB_OUTPUT"; fi
       - name: Install the test tools
+        if: steps.newer.outputs.yes
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -48,22 +71,25 @@ jobs:
           sudo chmod 666 /dev/kvm
       # The USB image carries the system image as a release publishes it.
       - name: Get the new version
+        if: steps.newer.outputs.yes
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ inputs.run }}
+          RUN: ${{ inputs.run || github.event.workflow_run.id }}
         run: |
           gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n halos-usb-image -D usb
           start="$(sfdisk -J usb/halos.img | jq '.partitiontable.partitions[] | select(.name == "halos-image") | .start')"
           unsquashfs -q -n -no-xattrs -o "$((start * 512))" -d image usb/halos.img
           rm -r usb; ls -l image
       - name: Start a registry for the test
+        if: steps.newer.outputs.yes
         run: docker run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
       - name: Install, update and go back
+        if: steps.newer.outputs.yes
         env:
-          FROM: ${{ inputs.from }}
+          FROM: ${{ inputs.from || 'edge' }}
         run: tests/netboot/run.sh image test-output update
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.newer.outputs.yes
         with:
           name: update-test
           path: |
