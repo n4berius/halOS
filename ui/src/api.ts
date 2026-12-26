@@ -587,7 +587,7 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // GET /api/adapters/search?model=&q= -> {base, found: AdapterHit[]}   GET /api/adapters/repo?model=&repo= -> AdapterRepo
 // GET /api/shares/{id}/adapters -> {found: AdapterFound[]}   POST /api/shares/{id}/adapters {model, path} -> {id}
 export interface Adapter { id: string; name: string; repo: string; size: number; on: Record<string, number> /* model id -> strength */; fits: string[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null; problem: string | null }
-export interface Adapters { adapters: Adapter[]; models: { id: string; engine: string; strength: boolean }[]; getting: { id: string; name: string; total: number; done: number; failed: string | null }[] }
+export interface Adapters { adapters: Adapter[]; models: { id: string; engine: string; strength?: boolean; why?: string }[]; getting: { id: string; name: string; total: number; done: number; failed: string | null }[] }
 export interface AdapterHit { repo: string; downloads: number; refusals_removed: boolean }
 export interface AdapterOffer { path: string; size: number; why: string | null }
 export interface AdapterRepo { found: AdapterOffer[]; refusals_removed: boolean; accepted: { by?: string; at: number } | null }

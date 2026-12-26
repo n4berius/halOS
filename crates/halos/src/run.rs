@@ -11,7 +11,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::engine::{self, Engine};
 use crate::remember::{self, Report, Setup};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
-use crate::{adapters, config, fallback, firmware, live, model, power, unit, vault};
+use crate::{adapters, config, fallback, firmware, live, loom, model, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -123,7 +123,10 @@ pub fn start_with(id: &str, once: bool) -> Result<()> {
         conf.api_key = format!("halos-{}", system::random_hex(24)?);
         config::save(&conf)?;
     }
-    let env = unit::variables(&e, m, &choice, &conf.api_key, system::memory_gib())?;
+    let mut env = unit::variables(&e, m, &choice, &conf.api_key, system::memory_gib())?;
+    if let Some(m) = m {
+        loom::name_preset(&mut env, &e, Some(m), &choice, &model::folder(&e, m));
+    }
     let all = adapters::load(Path::new(SECURE))?;
     let on = adapters::on_for(&all, &e, m);
     unit::check_adapters(&e, &env, &on)?;

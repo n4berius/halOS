@@ -8,6 +8,8 @@ An engine marked **Experimental** is new and not proven on this hardware. It may
 
 Loom is new in halOS and has had little testing on real hardware. It builds the model's program at each start, which takes a while. Apps can use its OpenAI compatible chat API, not the Anthropic one. A Loom model, from the community or AMD, runs on Halogen or on Loom from the same download, so it is listed once. Halogen is offered first. Music and sound programs don't count: they aren't shared between the two. Start with the small Qwen3 0.6B to see whether it runs on your machine.
 
+Many Loom packages carry several **presets**: setups their maker made ready, such as one for longer conversations or one for another graphics card. halOS picks the recommended one by itself. To try another on Halogen, choose it under **Preset** on the engine's **Loom** tab. If a package still won't start, choose another model, or go back to the one that ran before.
+
 For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects.
 
 Each engine has a link to its own issues on GitHub, for problems with the engine itself. The **Loom** tab links to textiles, where the packages come from. Report problems with halOS with **Report an issue**.

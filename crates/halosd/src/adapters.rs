@@ -95,19 +95,32 @@ fn target(app: &App, id: &str) -> Answer<(Arc<Engine>, Model)> {
     )
 }
 
+/// Engines that take adapters in some version, so that a model says why it has none.
+const WITH_ADAPTERS: [&str; 2] = ["halogen", "llama"];
+
 /// Whether the engine can put adapters on this model at all.
 fn takes(app: &App, e: &Engine, m: &Model) -> bool {
+    why_not(app, e, m).is_none()
+}
+
+/// Why it can't, in words for the model's details.
+fn why_not(app: &App, e: &Engine, m: &Model) -> Option<String> {
     let Some(spec) = &e.adapters else {
-        return false;
+        return Some(format!(
+            "{} {} takes no adapters. A newer version on the Engines page may.",
+            e.name, e.version
+        ));
     };
-    if m.format != Format::Native || e.is_npu_model(&m.id) || m.makes_audio() {
-        return false;
+    if m.format != Format::Native {
+        return Some(format!("{} can't put adapters on a Loom package.", e.name));
     }
-    let Some((_, file)) = e.checkpoint(m) else {
-        return false;
+    let checkpoint = e.checkpoint(m);
+    let (false, false, Some((_, file))) = (e.is_npu_model(&m.id), m.makes_audio(), checkpoint)
+    else {
+        return Some("Adapters can't be put on this kind of model.".into());
     };
     if spec.checkpoint.is_empty() {
-        return true;
+        return None;
     }
     // A Halogen file carries the model's name in bytes 40 to 104.
     let mut head = [0; 104];
@@ -117,9 +130,20 @@ fn takes(app: &App, e: &Engine, m: &Model) -> bool {
     let inside = match read {
         Ok(()) if head.starts_with(b"HGN1") => String::from_utf8_lossy(&head[40..]).into_owned(),
         _ if app.env.fake_files => m.id.clone(),
-        _ => String::new(),
+        _ => return Some("halOS can't read the model's name from its file.".into()),
     };
-    inside.starts_with(&spec.checkpoint)
+    // Makers write it "qwen3.8-27b-ht4" and "Qwen3.8-27B-p1-d2" alike.
+    let fits = inside
+        .to_ascii_lowercase()
+        .starts_with(&spec.checkpoint.to_ascii_lowercase());
+    (!fits).then(|| {
+        let only = spec.base.first().and_then(|b| b.rsplit('/').next());
+        format!(
+            "{} takes adapters for {} only.",
+            e.name,
+            only.unwrap_or(&spec.checkpoint)
+        )
+    })
 }
 
 /// What the model's GGUF files say, which each adapter is compared with.
@@ -190,10 +214,21 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
         let list = all(&app)?;
         let mut bases = Bases::default();
         let mut able = Vec::new();
+        let mut unable = Vec::new();
         for e in app.engines() {
+            if !WITH_ADAPTERS.contains(&e.id.as_str()) && e.adapters.is_none() {
+                continue;
+            }
             for m in e.all_models() {
-                if models::installed(&app, &e, m) && takes(&app, &e, m) {
-                    able.push((e.clone(), m.clone()));
+                // Helpers on the NPU, sounds and another engine's packages have no part for it.
+                if m.borrowed || e.is_npu_model(&m.id) || m.makes_audio() {
+                    continue;
+                }
+                if models::installed(&app, &e, m) {
+                    match why_not(&app, &e, m) {
+                        None => able.push((e.clone(), m.clone())),
+                        Some(why) => unable.push(json!({ "id": m.id, "engine": e.id, "why": why })),
+                    }
                 }
             }
         }
@@ -212,13 +247,14 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
                 "problem": refused.get(&a.id),
             }));
         }
-        let models: Vec<Value> = able
+        let mut models: Vec<Value> = able
             .iter()
             .map(|(e, m)| {
                 let strength = e.adapters.as_ref().is_some_and(|s| s.flag.is_some());
                 json!({ "id": m.id, "engine": e.id, "strength": strength })
             })
             .collect();
+        models.append(&mut unable);
         let getting: Vec<Value> = lock(&app.adapters.getting)
             .iter()
             .map(|g| {
