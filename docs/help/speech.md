@@ -1,0 +1,71 @@
+# Speech
+
+halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working.
+
+## Set it up
+
+1. Open **Chat**, then **Speech**. Only admins can download.
+2. Download **Supertonic 3** to read text aloud. Its maker asks you to accept its terms first.
+3. Download **Parakeet TDT** or **Qwen3-ASR** to write down recordings. Parakeet is quick and knows 25 European languages. Qwen3-ASR also knows Chinese, Japanese, Korean and Arabic, among others, and is slower.
+
+The first download also brings audio.cpp.
+
+## Read text aloud
+
+Type or paste the text, choose a voice and the language of the text, and press **Read aloud**. You can listen and save it as an MP3 file.
+
+The ten voices are the model's own. halOS offers no way to copy a real person's voice.
+
+## Write down a recording
+
+Press **Choose a file** and pick sound or video, or press **Record** to use your microphone. Then press **Write it down**. You can copy the words or save them as a text file.
+
+A browser gives a page the microphone only over HTTPS. Turn it on under **System**, **Sign-in**, or choose a file instead.
+
+## Good to know
+
+- A long recording takes a while.
+- One piece of speech or sound is made at a time. Others wait.
+- The memory comes back five minutes after the last use. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
+- What is on the page stays only while halOS is open in your browser tab. Save what you want to keep.
+
+## Use it from an app or a script
+
+Apps that work with OpenAI's audio addresses can use halOS. Give them your machine's address, an **API key** and the model's name. You make keys under **Connect an app** or **Credentials**.
+
+Write down a recording:
+
+```
+curl http://halos.local/v1/audio/transcriptions \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -F model=parakeet-tdt-0.6b-v3 \
+  -F file=@meeting.m4a
+```
+
+| Field | What it is |
+| --- | --- |
+| `file` | Sound or video, at most 200 MB and three hours. WAV, MP3, M4A, OGG, FLAC, WebM, MP4 and more |
+| `model` | `parakeet-tdt-0.6b-v3` or `qwen3-asr-1.7b` |
+| `language` | Optional, such as `de`. Parakeet finds the language by itself |
+| `response_format` | `json` (the default), `text` or `verbose_json`, which also says how long the recording is |
+
+Read text aloud:
+
+```
+curl http://halos.local/v1/audio/speech \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "supertonic-3", "input": "Dinner is ready.", "voice": "F1"}' \
+  --output dinner.mp3
+```
+
+| Field | What it is |
+| --- | --- |
+| `model` | `supertonic-3` |
+| `input` | The text, at most 20,000 letters |
+| `voice` | `F1` to `F5` or `M1` to `M5`. OpenAI's names, such as `alloy`, work too and pick one of these |
+| `language` | The language of the text, such as `de`. Without it the text is read as English |
+| `speed` | 0.25 to 4. 1 if you leave it out |
+| `response_format` | `mp3` (the default), `wav`, `opus`, `aac`, `flac` or `pcm` |
+
+Use your machine's own address in place of `halos.local`, and `https://` when HTTPS is on. Times for each word, subtitles and streaming are not there yet.

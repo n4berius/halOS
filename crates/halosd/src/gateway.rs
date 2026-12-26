@@ -19,7 +19,7 @@ use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, costs, engines, idle, images, line, pool, report};
+use crate::{audio, costs, engines, idle, images, line, pool, report, speech};
 
 /// Enough of the start and the end of an answer to find how many tokens it took.
 const HEAD: usize = 8 << 10;
@@ -382,6 +382,31 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                 Err(f) => return Ok(too_many(&f)),
             };
             return Ok(audio::answer(app, who, m, request, patient).await);
+        }
+        req = Request::from_parts(parts, Body::from(body));
+    }
+    // Recordings too. Only with a model for them here is a form read before it is passed on.
+    if req.method() == Method::POST
+        && req.uri().path() == speech::PATH
+        && is_form(req.headers())
+        && audio::transcribes_here(&app)
+    {
+        let patient = req.headers().contains_key("x-halos-patient");
+        let (parts, body) = req.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, speech::LARGEST).await else {
+            return refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "That recording is too large.",
+            );
+        };
+        let kind = parts.headers.get(header::CONTENT_TYPE);
+        let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
+        if let Some((m, asked)) = speech::wanted(kind, body.clone()).await {
+            let _turn = match crate::usage::turn(&app, &who) {
+                Ok(turn) => turn,
+                Err(f) => return Ok(too_many(&f)),
+            };
+            return Ok(speech::answer(app, who, m, asked, patient).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }

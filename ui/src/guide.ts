@@ -3,7 +3,7 @@
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
-  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'engine' }, { id: 'apps', users: true },
+  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'speech', users: true }, { id: 'engine' }, { id: 'apps', users: true },
   { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
@@ -12,6 +12,7 @@ export function helpFor([page, sub]: string[]): string {
   if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' } as Record<string, string>)[sub] ?? 'monitoring'
   if (page === 'chat' && sub === 'pictures') return 'pictures'
   if (page === 'chat' && sub === 'sounds') return 'sounds'
+  if (page === 'chat' && sub === 'speech') return 'speech'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
     connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',

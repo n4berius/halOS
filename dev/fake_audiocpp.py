@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """A stand-in for audio.cpp's server, started by dev/podman with the container's mounts.
 
-It reads the settings file halOS wrote, serves /health, /v1/models, /v1/audio/speech and
-/v1/tasks/unload_all_models as the real one does, and answers with a tone as a WAV file.
+It reads the settings file halOS wrote, serves /health, /v1/models, /v1/audio/speech,
+/v1/audio/transcriptions and /v1/tasks/unload_all_models as the real one does. Sounds and speech are a
+tone as a WAV file, and a recording is written down as what the stand-in got.
 """
 import io
 import json
@@ -32,7 +33,8 @@ for m in MODELS.values():
         raise SystemExit("no model file at " + m["path"])
 LOADED = set()
 OPTIONS = {"ace_music": {"duration_sec", "lyrics", "language", "num_inference_steps"},
-           "moss_soundeffect": {"duration_sec", "negative_prompt", "num_steps", "guidance_scale"}}
+           "moss_soundeffect": {"duration_sec", "negative_prompt", "num_steps", "guidance_scale"},
+           "supertonic": {"voice_id", "speed", "language"}}
 
 
 def tone(seconds):
@@ -66,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/tasks/unload_all_models":
             LOADED.clear()
             return self.send(200, {"unloaded": []})
+        if self.path == "/v1/audio/transcriptions":
+            return self.written(body)
         if self.path != "/v1/audio/speech":
             return self.send(404, {"error": {"message": "no such page"}})
         r = json.loads(body)
@@ -80,6 +84,22 @@ class Handler(BaseHTTPRequestHandler):
         LOADED.add(m["id"])
         time.sleep(float(os.environ.get("FAKE_SOUND_S", "0")))  # as if it took a while
         self.send(200, tone(options.get("duration_sec", 3)), "audio/wav")
+
+    def written(self, body):
+        edge = self.headers.get("content-type", "").partition("boundary=")[2].encode()
+        fields = {}
+        for part in body.split(b"--" + edge)[1:-1]:
+            head, _, value = part.partition(b"\r\n\r\n")
+            fields[head.split(b'name="')[1].split(b'"')[0].decode()] = value[:-2]
+        m = MODELS.get(fields.get("model", b"").decode())
+        if not m or m["task"] != "asr" or not fields.get("file", b"").startswith(b"RIFF"):
+            return self.send(400, {"error": {"message": "no model for this, or no WAV"}})
+        LOADED.clear()
+        LOADED.add(m["id"])
+        heard = f"These are the words {m['id']} heard."
+        if "language" in fields:
+            heard += " Language: " + fields["language"].decode()
+        self.send(200, {"text": heard, "timing": {"wall_ms": 1}})
 
 
 address, _, port = os.environ["FAKE_LISTEN"].split(",")[0].rpartition(":")

@@ -118,7 +118,7 @@ async function main() {
     await page.getByRole('link', { name: 'Help about Models' }).click()
     await heading('Models').last().waitFor()
     await shot('help-article')
-    for (const id of ['first-steps', 'models', 'chat', 'sounds', 'engine', 'apps', 'people', 'sign-in', 'network', 'updates', 'backups', 'monitoring', 'problems']) {
+    for (const id of ['first-steps', 'models', 'chat', 'sounds', 'speech', 'engine', 'apps', 'people', 'sign-in', 'network', 'updates', 'backups', 'monitoring', 'problems']) {
       await page.goto(own.base + '/#/help/' + id)
       await page.locator('article h2').waitFor()
       const text = await page.locator('article').innerText()
@@ -145,7 +145,7 @@ async function main() {
     await page.locator('.toc a').first().waitFor()
     await noCard()
     check(await button('Take the tour').count() === 0, 'The tour is for halos_admin only')
-    check(await page.locator('.toc a').count() === 5, 'A user sees five articles')
+    check(await page.locator('.toc a').count() === 6, 'A user sees six articles')
 
     console.log('A halOS from before the tour only offers it, once')
     await page.close()

@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/recommended', 'models/installed', 'models/find', 'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
@@ -235,6 +235,18 @@ async function main() {
     await page.locator('.msg.bot').last().getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await page.locator('.use summary').click()
     await atEveryWidth('a chat with an answer', (where) => look(page, where))
+    // Speech and words, which stay on their page only until it is left.
+    await api('POST', '/models/accept', { repo: 'terms:Supertone/supertonic-3' })
+    for (const id of ['supertonic-3', 'parakeet-tdt-0.6b-v3', 'qwen3-asr-1.7b']) await api('POST', '/audio/' + id + '/download')
+    await until('the speech models', async () => (await overview()).audio.length === 3)
+    await visit(page, base, 'chat/speech')
+    await page.getByLabel('Text', { exact: true }).fill('Read me huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2')
+    await page.getByRole('button', { name: 'Read aloud' }).click()
+    await page.locator('audio').first().waitFor({ timeout: 60000 })
+    await page.locator('input[type=file]').setInputFiles({ name: 'minutes-of-the-quarterly-meeting-of-the-gardening-society-2026.wav', mimeType: 'audio/wav', buffer: Buffer.from('RIFF\0\0\0\0WAVE') })
+    await page.getByRole('button', { name: 'Write it down' }).click()
+    await page.getByRole('button', { name: 'Copy' }).waitFor({ timeout: 60000 })
+    await atEveryWidth('speech and words', (where) => look(page, where))
 
     const seen = []
     for (const to of PAGES) {

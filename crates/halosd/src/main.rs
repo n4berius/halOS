@@ -48,6 +48,7 @@ mod sends;
 mod setups;
 mod shares;
 mod sounds;
+mod speech;
 mod speed;
 mod ssh;
 mod tries;
