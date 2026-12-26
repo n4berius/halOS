@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.8
+
+- Services no longer fail now and then while halOS starts. At a start from the network, and at the first start after an install, the file that says where accounts are kept was missing for a moment. A service that started just then, such as the one that sets the clock, didn't find its account and stayed off until a restart.
+
 ## 0.1.7
 
 - A GitHub icon at the foot of the menu opens halOS's code.
