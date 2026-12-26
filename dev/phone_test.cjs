@@ -28,8 +28,8 @@ const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A
 const SEARCHED = 'qwen'
 const PAGES = [
   'dashboard', 'chat', 'chat/sounds', 'chat/pictures', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
-  'engines/halogen/version', 'engines/halogen/log', 'models/recommended', 'models/recommended/llama', 'models/installed', 'models/find', 'models/find/llama',
-  'models/find/loom', 'models/find/tessera', 'models/find/pictures', 'models/find/sounds', 'models/share',
+  'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
+  'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/speed', 'reporting/prometheus',
@@ -248,18 +248,29 @@ async function main() {
     }
 
     console.log('A search for models, the menu and what the buttons at the top open')
-    await visit(page, base, 'models/find')
+    await visit(page, base, 'models/get')
     await page.getByRole('searchbox').fill(SEARCHED)
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await page.getByRole('button', { name: /^See versions|^Other versions/ }).first().waitFor()
     await unfold(page)
-    await atEveryWidth('models/find, a search', (where) => look(page, where))
-    // Folding rows have to hold their names on a wide screen too: once, two styles of the same name squeezed them.
-    console.log('Find models on a wide screen')
-    await page.setViewportSize({ width: 2000, height: HEIGHT })
-    await visit(page, base, 'models/find')
+    await atEveryWidth('models/get, a search', (where) => look(page, where))
+    await page.getByRole('button', { name: 'Model', exact: true }).click()
     await unfold(page)
-    await look(page, 'models/find on a wide screen')
+    await atEveryWidth('models/get, a search by model', (where) => look(page, where))
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    // Folding rows have to hold their names on a wide screen too: once, two styles of the same name squeezed them.
+    console.log('The model lists on a wide screen')
+    await page.setViewportSize({ width: 2000, height: HEIGHT })
+    for (const to of ['models/get', 'models/installed']) {
+      await visit(page, base, to)
+      await unfold(page)
+      await look(page, to + ' on a wide screen')
+    }
+    await visit(page, base, 'models/get')
+    await page.getByRole('button', { name: 'Model', exact: true }).click()
+    await unfold(page)
+    await look(page, 'models by model on a wide screen')
     await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT })
     await visit(page, base, 'dashboard')
     await page.getByRole('button', { name: 'Menu' }).click()

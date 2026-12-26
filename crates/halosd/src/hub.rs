@@ -356,21 +356,10 @@ impl Hub {
         let Some(e) = engines.iter().find(|e| e.gguf.is_some()) else {
             return Ok(Vec::new());
         };
-        let fields = [
-            "downloads",
-            "lastModified",
-            "tags",
-            "gated",
-            "gguf",
-            "pipeline_tag",
-        ];
-        let fields: String = fields
-            .iter()
-            .map(|f| format!("&expand%5B%5D={f}"))
-            .collect();
         let url = format!(
-            "{}/api/models?author=ggml-org&sort=downloads&direction=-1&limit=100{fields}",
-            self.base
+            "{}/api/models?author=ggml-org&sort=downloads&direction=-1&limit=100{}",
+            self.base,
+            fields()
         );
         let (found, _) = self.json(&url, "that page")?;
         let hits = found
@@ -393,8 +382,9 @@ impl Hub {
         query: &str,
     ) -> Result<Vec<Value>> {
         let url = format!(
-            "{}/api/models?{query}&sort=downloads&direction=-1&limit=100",
-            self.base
+            "{}/api/models?{query}&sort=downloads&direction=-1&limit=100{}",
+            self.base,
+            fields()
         );
         let (found, _) = self.json(&url, "that page")?;
         let hits: Vec<Value> = found
@@ -758,6 +748,22 @@ impl Hub {
 /// How many popular models are offered.
 const POPULAR: usize = 10;
 
+/// What a list of repositories says about each. Asking for any means naming all.
+fn fields() -> String {
+    let fields = [
+        "downloads",
+        "lastModified",
+        "tags",
+        "gated",
+        "gguf",
+        "pipeline_tag",
+    ];
+    fields
+        .iter()
+        .map(|f| format!("&expand%5B%5D={f}"))
+        .collect()
+}
+
 /// One repository of a list that Hugging Face answered with.
 fn hit(engines: &[std::sync::Arc<Engine>], families: &Families, m: &Value) -> Option<Value> {
     let repo = m["id"].as_str()?;
@@ -771,6 +777,9 @@ fn hit(engines: &[std::sync::Arc<Engine>], families: &Families, m: &Value) -> Op
         "family": families.of_repo(repo, &m["tags"]),
         "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
         "gated": m["gated"] != false && !m["gated"].is_null(),
+        "images": m["pipeline_tag"] == "image-text-to-text",
+        // For crate::facts, which takes it out again.
+        "header": m["gguf"]["total"].as_u64(),
     }))
 }
 

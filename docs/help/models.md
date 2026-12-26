@@ -2,37 +2,43 @@
 
 A model is the file that writes the answers. Larger ones are usually better and slower, and they need more memory. halOS downloads only what you pick, and checks every file.
 
-## Pick one
+## Get models
 
-**Recommended** lists models that suit your machine. The coloured bar shows how the memory would be used:
+**Get models** lists what you can download, grouped by the engine that runs it. Each engine shows a few first: the models halOS recommends for your machine, then the ones people download most. **Show all** shows the rest. Models you already have are not offered again.
+
+**Group by** **Model** puts every version of a model in one row, whoever made it and whichever engine runs it.
+
+Each row says how many parameters the model has, how large the download is, and whether it suits your machine:
 
 - **Fits**: it runs with room to spare.
 - **Tight**: it runs, with little room left.
 - **Too big**: it doesn't run on this machine as set up.
 
-**Find models** searches Hugging Face, a large public collection of models. You can also paste the address of a model's page.
+Open a recommended model's row to see how the memory would be used.
 
-Before you search, **Popular, by engine** shows choices without knowing a name. For Halogen they come from community makers, which halOS hasn't tested. For llama.cpp they are the most downloaded chat models of its own team that should fit your machine. The other engines, **Pictures** and **Music & sounds** show the models halOS knows for them.
+Narrow the list with the buttons for what a model does, and with the filters for engine, parameters, download size, maker and refusals removed. On a phone the filters are behind **Filters**. **Only what fits this machine** is on until you turn it off.
 
- Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
+Type a name and press **Search** to look through Hugging Face, a large public collection of models. You can also paste the address of a model's page. Some makers ask you to accept their terms first, with a token you add under **Credentials**, **Hugging Face**.
+
+halOS hasn't tested what community makers publish. Sizes marked “about” are estimates, and a dash means halOS can't tell.
 
 A model marked **Refusals removed** was changed so that it no longer turns requests down. It can write harmful, illegal or false things. halOS asks an admin to accept that before the model is used. After that, a red warning sign before the model's name takes the place of the banner. Point at it, or tap it, to see when it was accepted.
 
 ## Downloads
 
-**Downloads** shows the progress. You can pause, resume or stop one. A download goes on when you close the page.
+What is downloading shows at the top of **Models**, where you can pause or resume it. **See downloads** shows every download and can stop one. A download goes on when you close the page.
 
-## Models you have
+## My models
 
-**Installed** lists them by what they do: chat, music and sound effects, and NPU helpers. Versions of one model stand together under its name. Tags show the engine that runs a model and what it can do.
+**My models** lists what is on this machine, grouped by engine, or by what they do when you group by **Model**. Versions of one model stand together under its name. Tags show the engine that runs a model and what it can do. NPU helpers have their own part.
 
 Select a model to open it. There you can delete it to make room on the drive, or update it when it has a newer version, and go back afterwards. If the engine can’t start with the newer version of a model you added, halOS goes back to the one before by itself and tells you under the bell.
 
-With four or more models, you can search by name or maker, use **Filter** to show only some, such as those that read images, and choose **Largest** to see what takes the most room.
+With four or more models, you can search and filter them as under **Get models**, and choose **Largest** to see what takes the most room.
 
 ## Copy models to and from another computer
 
-**SMB/NFS/USB** shows the models on this machine beside those on a NAS or another computer on your network. Connect the shared folder once. It is **read only** until you choose **Copy models both ways** for it.
+**Copy to or from a share or USB drive**, under **My models**, shows the models on this machine beside those on a NAS or another computer on your network. Connect the shared folder once. It is **read only** until you choose **Copy models both ways** for it.
 
 Each model says whether the other side has it: a green check mark for yes, a red cross for no, and a yellow triangle while it is being copied. Pick models and press **>>** to copy them to the share, or **<<** to copy them to this machine. On a phone the two sides stand one above the other. halOS checks that it may write there and that there is room, then asks you to confirm. Nothing is ever deleted on either side.
 

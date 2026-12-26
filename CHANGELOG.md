@@ -2,8 +2,10 @@
 
 ## 0.1.7
 
-- Models, Find models shows popular models for each engine, and for pictures and music, so you can choose one without knowing its name.
-- Choose a model on an engine's page opens the models for that engine, with a button to show all again.
+- Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.
+- Filter models by what they do, engine, parameters, download size, maker and refusals removed. Models that don't fit your machine are hidden until you ask for them.
+- Get models shows what people download most as well as what halOS recommends, so you can choose without knowing a name.
+- Choose a model on an engine's page opens the list for that engine.
 
 ## 0.1.6
 

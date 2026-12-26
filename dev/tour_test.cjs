@@ -66,7 +66,7 @@ async function main() {
     await button('Next').click()
     await at(2, STEPS[1])
     await shot('2-model')
-    const best = page.locator('section').filter({ hasText: 'Best match' }).filter({ has: page.getByRole('button', { name: /^Download/ }) })
+    const best = page.locator('.mitem').filter({ hasText: 'Best match' }).filter({ has: page.getByRole('button', { name: /^Download/ }) })
     await best.getByRole('button', { name: /^Download/ }).click()
     await card().getByRole('button', { name: 'Go to this step' }).waitFor() // the download went elsewhere
     await button('Next').click()

@@ -100,7 +100,7 @@ export function Halogen({ sub }: { sub: string[] }) {
           {(estimate.verdict !== 'fits' || estimate.fix) && <div class="r"><p class="grow">{estimate.text}</p>{estimate.fix && <Btn run={() => edit({ values: { ...config.values, ...estimate.fix } })}>Make it fit</Btn>}</div>}
         </section>
       ) : (
-        <section class="pn c"><h2>Choose a model first</h2><p class="mut lead">These settings depend on the model. halOS fills in the recommended ones when you choose it, and you can change them here afterward.</p><a class="b p" href={'#/models/recommended/' + data.id}>Choose a model</a></section>
+        <section class="pn c"><h2>Choose a model first</h2><p class="mut lead">These settings depend on the model. halOS fills in the recommended ones when you choose it, and you can change them here afterward.</p><a class="b p" href={'#/models/get/' + data.id}>Choose a model</a></section>
       )}
       <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', npu ? 'GPU and NPU' : 'GPU'], ...(packages ? [['loom', 'Loom'] as [string, string]] : []), ['version', 'Version'], ['log', 'Log and container']]} />
 
@@ -137,7 +137,7 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
   return (
     <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Model in use</h2>
       <div class="set">
-        <div><b>Main model</b><p class="mut sm">Switching starts the engine again with the recommended settings for that model. <a href={'#/models/recommended/' + detail.id}>Get more models</a></p></div>
+        <div><b>Main model</b><p class="mut sm">Switching starts the engine again with the recommended settings for that model. <a href={'#/models/get/' + detail.id}>Get more models</a></p></div>
         <div class="named">
         {detail.model.accepted && <RemovedMark accepted={detail.model.accepted} />}
         <select ref={select} class="in" aria-label="Main model" value={detail.model.id} onChange={(e) => {
@@ -336,7 +336,7 @@ function Loom({ loom, rows, models, detail }: { loom: boolean; rows: preact.Comp
         {installed.length ? <div class="rows">{installed.map((m) => <div key={m.id} class="r"><b class="grow named">{m.refusals_removed && <RemovedMark accepted={m.accepted} />}<span>{m.name}</span></b>{m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, detail)}>Use this model</Btn>}</div>)}</div>
           : <p class="mut">None yet.</p>}
       </section>
-      {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/recommended')}>See this model</Btn></div>)}</div></section>}
+      {more.length > 0 && <section class="pn"><h2 style={{ paddingBottom: '14px' }}>Loom models you can download</h2><div class="rows">{more.map((c) => <div key={c.id} class="r"><div class="grow"><b>{c.name}</b>{c.refusals_removed && <> <Chip kind="er">Refusals removed</Chip></>}<p class="mut sm">{c.text}</p></div><Btn label={'See ' + c.name} run={() => go('/models/get/halogen')}>See this model</Btn></div>)}</div></section>}
       {loom ? rows.length > 0 && <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Loom settings</h2>{rows}</section>
         : <p class="mut">Loom settings show here while a Loom model is in use.</p>}
       <p class="mut sm">Loom packages come from textiles, a community project. <a href="https://github.com/peonist-ai/textiles/issues" target="_blank" rel="noreferrer">Report a problem with a package</a></p>
