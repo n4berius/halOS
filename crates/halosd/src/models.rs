@@ -352,7 +352,7 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
     blocking(move || {
         only_hugging_face(q.source.as_deref())?;
         let hub = hub(&app);
-        let t = hub.tree(&q.repo.unwrap_or_default(), None).map_err(bad)?;
+        let t = crate::sources::tree(&app, &hub, &q.repo.unwrap_or_default()).map_err(bad)?;
         let files: Vec<Value> = t
             .files
             .iter()

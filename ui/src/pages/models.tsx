@@ -4,6 +4,7 @@ import { use } from '../engine'
 import { bytes, num, plain, web } from '../format'
 import { ModelPrice } from '../money'
 import { FilterBar, GroupBy, NOTHING, Params, matches, narrowed, short, type Facts, type Filter, type Group, under } from './filters'
+import { ModelAdapters, onFor, useAdapters } from './adapters'
 import { Get } from './find'
 import { ask, go, refresh, say, theEngine, useGet, useStore } from '../store'
 import { Links } from './huggingface'
@@ -103,6 +104,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
   const jobs = modelJobs(overview).map((j) => j.id + j.state).join()
   const pictures = useGet<PictureModels>('/images', jobs)
   const audio = useGet<AudioModels>('/audio', jobs)
+  const adapters = useAdapters(jobs)
   const path = (m: InstalledModel) => '/models/' + encodeURIComponent(m.id)
   const check = async () => {
     const { found } = await post<{ found: number }>('/models/check')
@@ -146,6 +148,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
               {can_.filter((t) => t !== 'Chat').map((t) => <Chip key={t}>{t}</Chip>)}
               {m.format === 'loom' && !m.makes && enginesFor(m).length < 2 && <Chip>Loom</Chip>}
               {m.update && !m.updating && <Chip kind="wa">Newer version</Chip>}
+              {onFor(adapters.data, m.id) > 0 && <Chip>{plain(onFor(adapters.data, m.id), 'adapter')} on</Chip>}
             </span>
             {(!!m.params || !!m.price) && <span class="mut sm">{!!m.params && <><Params m={m} /> parameters. </>}{m.price && <ModelPrice price={m.price} />}</span>}
           </div>
@@ -167,6 +170,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           {m.previous !== null && !m.updating && <div class="r sm"><span class="mut">The version before is still here ({bytes(m.previous)}).</span>
             <button type="button" class="b link" aria-label={'Go back to the earlier ' + m.name} onClick={() => ask({ title: 'Go back to the earlier version?', text: `The newer version of ${m.name} is deleted. You can download it again later.${m.in_use ? ' The engine restarts, so replies being written then stop.' : ''}`, ok: 'Go back', run: async () => { await post(path(m) + '/back'); reload(); await refresh() } })}>Go back</button>
             <button type="button" class="b link" aria-label={'Delete the earlier ' + m.name} onClick={() => ask({ title: 'Delete the earlier version?', text: `This frees ${bytes(m.previous ?? 0)}. You can’t go back to it then.`, ok: 'Delete', danger: true, run: async () => { await del(path(m) + '/previous'); reload() } })}>Delete it</button></div>}
+          {adapters.data && <ModelAdapters model={m} all={adapters.data} reload={adapters.reload} />}
           <div class="r">
             {m.kind === 'main' && !m.makes && enginesFor(m).slice(1).map((id) => <Btn key={id} label={'Use ' + m.name + ' on ' + engineName(id)} busy="Starting" run={() => use({ ...m, engine: id }, now)}>Use on {engineName(id)}</Btn>)}
             {m.updating ? <a class="b" href="#/models/downloads">See the download</a> : m.update && <button type="button" class="b p" aria-label={'Update ' + m.name} onClick={() => setUpdating(m)}>Update</button>}
