@@ -217,6 +217,7 @@ function Row({ x, inFamily, all }: RowProps) {
     {catalogued?.format === 'loom' && <Chip>Loom</Chip>}
     {x.removed && !catalogued && <Chip kind="er">Refusals removed</Chip>}
     {hit?.gated && <Chip kind="wa">Needs access</Chip>}
+    {hit?.cant_run && <Chip kind="wa">May not run yet</Chip>}
   </>
   return (
     <div class="mitem">

@@ -146,7 +146,7 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
           if (m) use(m, detail)
         }}>
           {!mine.some((m) => m.id === detail.model!.id) && <option value={detail.model.id}>{detail.model.name}</option>}
-          {mine.map((m) => <option key={m.id} value={m.id}>{m.name}{twins(m, mine) && ' · ' + m.repo.split('/').pop()}</option>)}
+          {mine.map((m) => <option key={m.id} value={m.id}>{m.name}{twins(m, mine) && ' · ' + m.repo.split('/').pop()}{m.cant_run && ' (can’t run yet)'}</option>)}
         </select>
         </div>
       </div>

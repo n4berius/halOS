@@ -84,6 +84,14 @@ class Look(Exception):
     """Somebody has to look before this version can be offered."""
 
 
+def architectures(source):
+    """The types of GGUF model that llama.cpp loads, from its src/llama-arch.cpp."""
+    table = re.search(r"LLM_ARCH_NAMES = \{(.*?)\n\};", source, re.S)
+    names = re.findall(r'\{\s*LLM_ARCH_\w+,\s*"([^"]+)"', table[1] if table else "")
+    # "clip" is a stand-in for the files that read images, which aren't models by themselves.
+    return sorted(set(names) - {"clip", "(unknown)"})
+
+
 def look(name):
     """Puts a newer version into the engine's file, and returns what to say about it."""
     file = Path(f"engines/{name}.json")
@@ -111,6 +119,12 @@ def look(name):
     if (a := start(get, was)) != (b := start(get, digest)):
         raise Look(f"{title} {new} starts in another way than {old}. Check that halOS can still run it.\n{a}\n{b}")
 
+    if engine.get("gguf"):
+        # Said anew for each version, so that halOS can tell which models it can't load yet.
+        types = architectures(text(repo, "src/llama-arch.cpp", commit))
+        if not {"llama", "qwen2"} <= set(types):
+            raise Look(f"The model types of {title} {new} can't be read from its source. Check scripts/engine-news.py.")
+        engine["gguf"]["architectures"] = types
     engine["version"], engine["image"] = new, f"ghcr.io/{repo}@{digest}"
     for link in ("licence_url", "docs_url", "notes_url"):
         engine[link] = engine[link].replace(before, after)

@@ -478,6 +478,7 @@ export interface CatalogModel {
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
+  cant_run?: string | null // why the installed engine can't load it
   price?: Quote | null // per million tokens, in US dollars
   fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
@@ -525,7 +526,7 @@ export interface ShareModels {
   note: string
   more: boolean // there was more than halOS looks through
 }
-export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean; cant_run?: string | null /* why the engine can't load it */ }
 export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
 // POST /api/shares/{id}/send/check {models: id[]} -> {size, free}: may halOS write there, is there room
 // POST /api/shares/{id}/send {model: id} -> {job}
@@ -536,6 +537,7 @@ export interface MissingModel { id: string; name: string; repo: string; refusals
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
 export interface SearchHit {
+  cant_run?: string | null // why the installed engine can't load it
   price?: Quote | null // per million tokens, in US dollars
   repo: string
   downloads: number
@@ -555,7 +557,7 @@ export interface SearchHit {
 export interface RepoInfo {
   repo: string
   files: { path: string; size: number }[]
-  variants: { name: string; files: string[]; size: number; here: boolean /* on this machine */ }[] // choose one; empty when nothing can run it
+  variants: { name: string; files: string[]; size: number; here: boolean /* on this machine */; cant_run?: string | null /* why the installed engine can't load it */ }[] // choose one; empty when nothing can run it
   size: number
   engine: string | null
   note: string

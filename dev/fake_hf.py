@@ -281,6 +281,10 @@ def build():
     gfiles = {"Qwen4-35B-A3B-Q4_K_M.gguf": Big("qwen4-gguf", 40 * MB, b"GGUF\x03\0\0\0"), "mmproj-Qwen4-35B-A3B-Q8_0.gguf": Big("qwen4-mmproj", 4 * MB, b"GGUF\x03\0\0\0"),
               "Qwen4-35B-A3B-Q8_0.gguf": Big("qwen4-gguf-q8", 60 * MB, b"GGUF\x03\0\0\0")}
     repos.append(Repo(gguf, {**gfiles, "README.md": readme(gguf, "apache-2.0", "Qwen/Qwen4-35B-A3B", "GGUF files for llama.cpp.")}, 512007, ["gguf", "text-generation", "conversational", "license:apache-2.0"], gcommit, parameters=55518065792))
+    # A type of model that the llama.cpp of the engine file can't load: the start of its file says so.
+    dory = b"GGUF\x03\0\0\0" + struct.pack("<QQQ", 0, 1, 20) + b"general.architecture" + struct.pack("<IQ", 8, 5) + b"dory2"
+    repos.append(Repo("nvidia/Dory2-4B-GGUF", {"Dory2-4B-BF16.gguf": Big("dory2", 3 * MB, dory)}, 12, ["gguf", "license:other"], parameters=4_000_000_000))
+    repos[-1].architecture = "dory2"
     # What else ggml-org has, for the popular list: two that belong in it, one too large and one that isn't for chat.
     for name, n, billions, kind in (("gpt-oss-120b", 906465, 116.8, "conversational"), ("SmolLM3-3B", 241677, 3.1, "conversational"),
                                     ("Huge-900B", 990000, 900, "conversational"), ("embeddinggemma-300M", 382263, 0.3, "feature-extraction")):
@@ -484,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
         d = {"_id": hashlib.md5(r.id.encode()).hexdigest()[:24], "id": r.id, "modelId": r.id, "author": r.id.split("/")[0], "sha": r.sha, "lastModified": r.modified,
              "createdAt": "2026-10-02T08:00:00.000Z", "private": False, "disabled": False, "gated": r.gated, "downloads": r.downloads, "likes": r.downloads // 300, "tags": r.tags}
         if r.parameters:
-            d["gguf"] = {"total": r.parameters}
+            d["gguf"] = {"total": r.parameters, **({"architecture": r.architecture} if getattr(r, "architecture", None) else {})}
         if full:
             sib = []
             for path, f in r.files.items():

@@ -24,6 +24,8 @@ halOS hasn't tested what community makers publish. Sizes marked “about” are 
 
 A model marked **Refusals removed** was changed so that it no longer turns requests down. It can write harmful, illegal or false things. halOS asks an admin to accept that before the model is used. After that, a red warning sign before the model's name takes the place of the banner. Point at it, or tap it, to see when it was accepted.
 
+If your version of llama.cpp can’t load a type of model yet, halOS says so: with a repository’s versions, on a share, and under **My models**. The note goes away by itself once an engine version that knows the type is installed. A new type can take llama.cpp a while.
+
 ## Downloads
 
 What is downloading shows at the top of **Models**, where you can pause or resume it. **See downloads** shows every download and can stop one. A download goes on when you close the page.

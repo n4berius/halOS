@@ -93,6 +93,9 @@ pub struct Gguf {
     pub images: String,
     /// What apps send as "model".
     pub name: String,
+    /// The model types this version can load, as a GGUF file names its own. Empty: nobody says.
+    #[serde(default)]
+    pub architectures: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -602,6 +605,18 @@ impl Engine {
             "a model is required but none is listed"
         );
         Ok(())
+    }
+
+    /// Why this version can't load a GGUF model of this type, when it can't. None also where the
+    /// engine file doesn't list the types.
+    pub fn cant_run(&self, architecture: &str) -> Option<String> {
+        let known = &self.gguf.as_ref()?.architectures;
+        (!known.is_empty() && !known.iter().any(|a| a == architecture)).then(|| {
+            format!(
+                "{} {} can't run this model yet: it is of the type \"{architecture}\". A newer version may.",
+                self.name, self.version
+            )
+        })
     }
 
     /// The engine with models the user added. One that doesn't pass the same checks, or has a name

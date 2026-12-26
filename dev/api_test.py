@@ -915,6 +915,16 @@ class Test:
         # Which version run.sh's model is depends on --model, so ask what is here.
         mine = [m["repo"] for m in a.api("GET", "/models")["installed"]]
         check(any(v["here"] for v in i["variants"]) == (i["repo"] in mine) and not all(v["here"] for v in i["variants"]), f"which version is here: {i['variants']}, {mine}")
+        step("A type of model that this llama.cpp can't load yet")
+        hit = a.api("GET", "/models/search?source=huggingface&q=dory2")["results"][0]
+        check("dory2" in (hit["cant_run"] or ""), f"the search should say so: {hit}")
+        v = repo("nvidia/Dory2-4B-GGUF")["variants"][0]
+        check("llama.cpp" in (v["cant_run"] or "") and "dory2" in v["cant_run"], f"before the download: {v}")
+        check(all(x["cant_run"] is None for x in repo("ggml-org/Qwen4-35B-A3B-GGUF")["variants"]), "nothing is claimed where the type isn't known")
+        self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "nvidia/Dory2-4B-GGUF"})["job"])
+        here = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == "nvidia/Dory2-4B-GGUF")
+        check("dory2" in (here["cant_run"] or ""), f"and once it is here: {here}")
+        a.api("DELETE", f"/models/{here['id']}")
         step("A gated repository, without and with a token")
         gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
         body = {"source": "huggingface", "repo": gated}

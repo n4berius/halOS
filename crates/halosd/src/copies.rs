@@ -657,6 +657,10 @@ fn on_share(app: &Shared, m: &Arc<Mounted>, index: &Index) -> (Vec<Value>, Strin
                 "path": path, "name": c.name, "label": label, "engine": c.engine.id, "format": c.format,
                 "size": c.size(), "missing": c.missing(&hub).unwrap_or(0), "here": c.here(app),
                 "npu": matches!(c.what, Kind::Npu(_)), "repo": repo, "refusals_removed": removed,
+                "cant_run": match &c.what {
+                    Kind::Files(v, _) => hub.cant_run(&c.engine, &t, v),
+                    Kind::Npu(_) => None,
+                },
             });
             all.insert(main, (rank, value));
         }

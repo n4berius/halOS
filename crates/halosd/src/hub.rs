@@ -369,7 +369,8 @@ impl Hub {
             .filter(|m| chats(m) && should_fit(m["gguf"]["total"].as_u64(), memory_gib))
             .filter(|m| e.all_models().all(|own| m["id"] != own.repo.as_str()))
             .filter_map(|m| hit(engines, families, m))
-            .filter(|h| h["engine"] == e.id.as_str())
+            // Not suggested while the engine can't run it. A search still finds it.
+            .filter(|h| h["engine"] == e.id.as_str() && h["cant_run"].is_null())
             .take(POPULAR)
             .collect();
         Ok(hits)
@@ -494,6 +495,14 @@ impl Hub {
             }
         });
         Ok(variants.collect())
+    }
+
+    /// Why the engine can't load this version of a model, from the start of its file. None also when
+    /// that can't be read: then nothing is claimed.
+    pub fn cant_run(&self, e: &Engine, t: &Tree, v: &Variant) -> Option<String> {
+        e.gguf.as_ref().filter(|g| !g.architectures.is_empty())?;
+        let start = self.read(t, &v.main, TYPE_BYTES).ok()?;
+        e.cant_run(&crate::gguf::architecture(&start)?)
     }
 
     /// A GGUF model, for an engine that runs those.
@@ -764,6 +773,9 @@ fn fields() -> String {
         .collect()
 }
 
+/// How much of a GGUF file says what type of model it is.
+pub const TYPE_BYTES: u64 = 64 << 10;
+
 /// One repository of a list that Hugging Face answered with.
 fn hit(engines: &[std::sync::Arc<Engine>], families: &Families, m: &Value) -> Option<Value> {
     let repo = m["id"].as_str()?;
@@ -774,6 +786,10 @@ fn hit(engines: &[std::sync::Arc<Engine>], families: &Families, m: &Value) -> Op
         "updated": m["lastModified"].as_str().unwrap_or_default(),
         "runs": engine.is_some(),
         "engine": engine,
+        // Hugging Face takes this from one of the repository's files, which may be a helper.
+        "cant_run": m["gguf"]["architecture"].as_str().filter(|a| *a != "clip").and_then(|a| {
+            engines.iter().find(|e| Some(&e.id) == engine.as_ref())?.cant_run(a)
+        }),
         "family": families.of_repo(repo, &m["tags"]),
         "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
         "gated": m["gated"] != false && !m["gated"].is_null(),

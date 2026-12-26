@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.8
+
+- A GGUF model that your llama.cpp can't load yet is marked as such: before you download it, on a share or USB drive, and under My models. The mark goes away once an engine version that knows the model is installed.
+
 ## 0.1.7
 
 - Models has two tabs. Get models lists what you can download for every engine, and pictures and music, grouped by engine or by model. My models lists what you have. What is downloading shows at the top of both.

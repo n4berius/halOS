@@ -145,6 +145,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
               {can_.filter((t) => t !== 'Chat').map((t) => <Chip key={t}>{t}</Chip>)}
               {m.format === 'loom' && !m.makes && <Chip>Loom</Chip>}
               {m.update && !m.updating && <Chip kind="wa">Newer version</Chip>}
+              {m.cant_run && <Chip kind="wa">Can’t run yet</Chip>}
             </span>
             {(!!m.params || !!m.price) && <span class="mut sm">{!!m.params && <><Params m={m} /> parameters. </>}{m.price && <ModelPrice price={m.price} />}</span>}
           </div>
@@ -156,6 +157,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           </div>
         </div>
         {m.refusals_removed && !m.accepted && <div class="mr-more"><RemovedBanner /></div>}
+        {m.cant_run && <div class="mr-more"><p class="note wa">{m.cant_run}</p></div>}
         {is && <div class="mr-more">
           <dl class="facts sm">
             <div><dt>Maker</dt><dd>{m.source === 'local' ? maker(m) : <span class="mono">{m.repo}</span>}</dd></div>
@@ -321,8 +323,9 @@ export function Repo({ repo, free, here }: { repo: string; free: number; here: I
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, padding: '0 0 8px' }}>{data.variants.length > 1 ? 'Choose a version. Smaller ones use less memory and are a little less exact.' : 'Version'}</legend>
           {data.variants.map((x, i) => <label key={x.name} class="radio"><input type="radio" name={'v-' + repo} checked={pick === i} disabled={x.here} onChange={() => setPick(i)} /><span class="fill">{x.name}{x.here && <> <Chip kind="ok">Installed</Chip></>}</span><span class="mut sm">{plain(x.files.length, 'file')}</span><b>{bytes(x.size)}</b></label>)}
         </fieldset>
+        {v.cant_run && <p class="note wa">{v.cant_run}</p>}
         {v.size > free ? <p class="note wa">There is not enough room on the drive. {bytes(free)} is free.</p>
-          : <Btn kind="p" busy="Starting" run={async () => wanted(data.repo.split('/')[1], data.refusals_removed && data.repo, { source: 'huggingface', repo: data.repo, files: v.files })}>Download {bytes(v.size)}</Btn>}
+          : <Btn kind={v.cant_run ? '' : 'p'} busy="Starting" run={async () => wanted(data.repo.split('/')[1], data.refusals_removed && data.repo, { source: 'huggingface', repo: data.repo, files: v.files })}>Download {v.cant_run ? 'anyway, ' : ''}{bytes(v.size)}</Btn>}
       </>}
     </div>
   )
