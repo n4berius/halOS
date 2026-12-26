@@ -3,7 +3,7 @@
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
-  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
+  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'speech', users: true }, { id: 'artifacts', users: true }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
   { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
@@ -12,6 +12,8 @@ export function helpFor([page, sub]: string[]): string {
   if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' } as Record<string, string>)[sub] ?? 'monitoring'
   if (page === 'chat' && sub === 'pictures') return 'pictures'
   if (page === 'chat' && sub === 'sounds') return 'sounds'
+  if (page === 'chat' && sub === 'speech') return 'speech'
+  if (page === 'chat' && sub === 'artifacts') return 'artifacts'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
     benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
@@ -31,7 +33,7 @@ export interface Step {
 /** From an empty machine to a first answer, then what matters next. */
 export const TOUR: Step[] = [
   { id: 'welcome', page: '/dashboard', target: 'status', title: 'Welcome to halOS', help: 'first-steps', text: 'This short tour takes you to a first answer in Chat, then shows what to set up next. It stays at the top while you use the pages, and you can skip it at any time.' },
-  { id: 'model', page: '/models/recommended', target: 'models', title: 'Pick a model', help: 'models', text: 'A model is what answers you. These suit this machine, best match first. Choose Download on one. It can take a while, and you can go on with the tour.' },
+  { id: 'model', page: '/models/get', target: 'models', title: 'Pick a model', help: 'models', text: 'A model is what answers you. These suit this machine, best match first. Choose Download on one. It can take a while, and you can go on with the tour.' },
   { id: 'start', page: '/dashboard', target: 'status', title: 'Start it', help: 'engine', text: 'When the download is finished, choose “Use this model” here. The first start can take several minutes.' },
   { id: 'chat', page: '/chat', target: 'chat', title: 'Ask it something', help: 'chat', text: 'Write a message and press Send. Your chats stay on this machine, and other users don’t see them.' },
   { id: 'recovery', page: '/system/backup', target: 'recovery', title: 'Save your recovery key', help: 'backups', text: 'It opens your settings if this machine can’t. Create it and keep it somewhere else. It is shown only once.' },

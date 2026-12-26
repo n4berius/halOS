@@ -45,9 +45,12 @@ pub struct Chat {
 }
 
 /// Named after a hash: a user's name may hold dots.
+pub fn folder_name(user: &str) -> String {
+    hex(&Sha256::digest(user.as_bytes())[..16])
+}
+
 fn folder(app: &App, user: &str) -> PathBuf {
-    let name = hex(&Sha256::digest(user.as_bytes())[..16]);
-    app.env.secure.join("chats").join(name)
+    app.env.secure.join("chats").join(folder_name(user))
 }
 
 /// The list, newest first.

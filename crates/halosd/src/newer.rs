@@ -172,7 +172,8 @@ fn look_at(app: &Shared, only: Option<&str>) -> Result<()> {
     let mut worked = false;
     for e in app.engines() {
         for m in e.all_models() {
-            if only.is_some_and(|id| id != m.id) {
+            // One that is another engine's is looked at there.
+            if m.borrowed || only.is_some_and(|id| id != m.id) {
                 continue;
             }
             let from_share = m.repo.starts_with(crate::copies::FROM_SHARE);
@@ -399,16 +400,25 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
         add_model(app, &e, m)?;
     }
     lock(&app.newer.found).remove(&m.id);
-    let conf = app.config()?;
-    let used = conf
-        .engines
-        .get(&e.id)
-        .is_some_and(|c| in_use(&e, c, &m.id));
-    if let (true, Some(at)) = (used, plan.restart_at) {
+    let used = used_by(app, &e, &m.id)?;
+    if let (Some(e), Some(at)) = (used, plan.restart_at) {
         // The download may have taken longer than until then.
         updates::restart(app, &e.id, Some(at).filter(|at| *at > now()))?;
     }
     Ok(())
+}
+
+/// Which engine is set to run a model: the one in charge now, when several have it.
+fn used_by(app: &App, own: &Engine, id: &str) -> Result<Option<Arc<Engine>>> {
+    let conf = app.config()?;
+    let uses = |e: &Arc<Engine>| {
+        let current = conf.current().is_none_or(|x| x == e.id) || e.id == own.id;
+        current && conf.engines.get(&e.id).is_some_and(|c| in_use(e, c, id))
+    };
+    let mut all = app.engines();
+    all.retain(|e| e.any_model(id).is_ok() && uses(e));
+    all.sort_by_key(|e| conf.current() != Some(e.id.as_str()));
+    Ok(all.into_iter().next())
 }
 
 fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
@@ -497,7 +507,9 @@ fn revert(app: &Shared, why: String) -> Result<()> {
     let Some((id, swap)) = untried(app, &e) else {
         return Ok(());
     };
-    if !is_added(app, &e, &id) || app.jobs.downloading(&id) || !kept(app, &id).exists() {
+    // It may be another engine's model that this one runs too.
+    let own = owner(app, &id).map_err(|f| anyhow::anyhow!(f.1))?;
+    if !is_added(app, &own, &id) || !kept(app, &id).exists() {
         return Ok(());
     }
     let note = Failed {
@@ -507,7 +519,7 @@ fn revert(app: &Shared, why: String) -> Result<()> {
         name: swap.after.name.clone(),
         why,
     };
-    go_back(app, &e, &id)?;
+    go_back(app, &own, &id)?;
     system::write_file(&failed_file(app, &id), &serde_json::to_vec(&note)?, 0o600)?;
     engines::launch(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
     // The newer one stays on offer.
@@ -608,7 +620,9 @@ pub async fn update(
 }
 
 fn owner(app: &App, id: &str) -> Answer<Arc<Engine>> {
-    let e = app.engines().into_iter().find(|e| e.any_model(id).is_ok());
+    // The engine whose model it is, not one that only runs it too.
+    let own = |e: &Arc<Engine>| e.any_model(id).is_ok_and(|m| !m.borrowed);
+    let e = app.engines().into_iter().find(own);
     if app.jobs.downloading(id) {
         return refuse(
             StatusCode::CONFLICT,
@@ -627,8 +641,9 @@ pub async fn back(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<Stri
         let e = owner(&app, &id)?;
         go_back(&app, &e, &id).map_err(bad)?;
         let conf = app.config()?;
-        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
-        if in_use(&e, &c, &id) && conf.active.as_deref() == Some(&e.id) {
+        if let Some(e) = used_by(&app, &e, &id)?
+            && conf.active.as_deref() == Some(&e.id)
+        {
             engines::launch(&app, &e.id)?;
         }
         // The newer one is on offer again.
@@ -644,14 +659,15 @@ pub async fn back(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<Stri
 pub async fn forget(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
     blocking(move || {
         let e = owner(&app, &id)?;
-        let conf = app.config()?;
-        let c = conf.engines.get(&e.id).cloned().unwrap_or_default();
+        let used = used_by(&app, &e, &id)?;
         let swapped = fs::metadata(swap_file(&app, &id))
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map_or(0, |t| t.as_secs());
-        if in_use(&e, &c, &id) && engines::running_since(&app).is_some_and(|t| t < swapped) {
+        if let Some(e) = used
+            && engines::running_since(&app).is_some_and(|t| t < swapped)
+        {
             return refuse(
                 StatusCode::CONFLICT,
                 format!("{} still runs with it. Restart {0} first.", e.name),

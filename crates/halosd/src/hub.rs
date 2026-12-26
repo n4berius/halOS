@@ -345,6 +345,37 @@ impl Hub {
         Ok(all)
     }
 
+    /// The most downloaded chat models of ggml-org, the team behind llama.cpp, that should fit a
+    /// machine with this much memory. Those the engine file has are under Recommended already.
+    pub fn popular(
+        &self,
+        engines: &[std::sync::Arc<Engine>],
+        families: &Families,
+        memory_gib: u64,
+    ) -> Result<Vec<Value>> {
+        let Some(e) = engines.iter().find(|e| e.gguf.is_some()) else {
+            return Ok(Vec::new());
+        };
+        let url = format!(
+            "{}/api/models?author=ggml-org&sort=downloads&direction=-1&limit=100{}",
+            self.base,
+            fields()
+        );
+        let (found, _) = self.json(&url, "that page")?;
+        let hits = found
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|m| chats(m) && should_fit(m["gguf"]["total"].as_u64(), memory_gib))
+            .filter(|m| e.all_models().all(|own| m["id"] != own.repo.as_str()))
+            .filter_map(|m| hit(engines, families, m))
+            // Not suggested while the engine can't run it. A search still finds it.
+            .filter(|h| h["engine"] == e.id.as_str() && h["cant_run"].is_null())
+            .take(POPULAR)
+            .collect();
+        Ok(hits)
+    }
+
     fn find(
         &self,
         engines: &[std::sync::Arc<Engine>],
@@ -352,29 +383,60 @@ impl Hub {
         query: &str,
     ) -> Result<Vec<Value>> {
         let url = format!(
-            "{}/api/models?{query}&sort=downloads&direction=-1&limit=100",
-            self.base
+            "{}/api/models?{query}&sort=downloads&direction=-1&limit=100{}",
+            self.base,
+            fields()
         );
         let (found, _) = self.json(&url, "that page")?;
         let hits: Vec<Value> = found
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|m| {
-                let repo = m["id"].as_str()?;
-                let engine = looks_right(engines, repo, &m["tags"]);
-                Some(json!({
+            .filter_map(|m| hit(engines, families, m))
+            .collect();
+        Ok(hits)
+    }
+
+    /// The adapters made on a model, the most downloaded first. Those in GGUF are often tagged as
+    /// copies of another adapter, not as made on the model, so they are looked for by its name too.
+    pub fn adapters_of(&self, base: &str, gguf: bool, q: &str) -> Result<Vec<Value>> {
+        let made_on = format!("filter={}", enc(&format!("base_model:adapter:{base}")));
+        let queries = if gguf {
+            let name = base.rsplit('/').next().unwrap_or(base);
+            let named = enc(format!("{name} {q}").trim());
+            vec![
+                format!("{made_on}&filter=gguf&search={}", enc(q)),
+                format!("filter=lora&filter=gguf&search={named}"),
+            ]
+        } else {
+            vec![format!("{made_on}&search={}", enc(q))]
+        };
+        let mut hits: Vec<Value> = Vec::new();
+        for query in queries {
+            let url = format!(
+                "{}/api/models?{query}&sort=downloads&direction=-1&limit=50",
+                self.base
+            );
+            let (found, _) = self.json(&url, "that page")?;
+            for m in found.as_array().into_iter().flatten() {
+                let Some(repo) = m["id"].as_str() else {
+                    continue;
+                };
+                let tags = m["tags"].as_array().into_iter().flatten();
+                // Halogen reads PEFT's folders, not GGUF files.
+                let other = !gguf && tags.into_iter().any(|t| t == "gguf");
+                if other || hits.iter().any(|h| h["repo"] == repo) {
+                    continue;
+                }
+                hits.push(json!({
                     "repo": repo,
                     "downloads": m["downloads"].as_u64().unwrap_or(0),
-                    "updated": m["lastModified"].as_str().unwrap_or_default(),
-                    "runs": engine.is_some(),
-                    "engine": engine,
-                    "family": families.of_repo(repo, &m["tags"]),
                     "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
                     "gated": m["gated"] != false && !m["gated"].is_null(),
-                }))
-            })
-            .collect();
+                }));
+            }
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h["downloads"].as_u64()));
         Ok(hits)
     }
 
@@ -478,6 +540,14 @@ impl Hub {
         Ok(variants.collect())
     }
 
+    /// Why the engine can't load this version of a model, from the start of its file. None also when
+    /// that can't be read: then nothing is claimed.
+    pub fn cant_run(&self, e: &Engine, t: &Tree, v: &Variant) -> Option<String> {
+        e.gguf.as_ref().filter(|g| !g.architectures.is_empty())?;
+        let start = self.read(t, &v.main, TYPE_BYTES).ok()?;
+        e.cant_run(&crate::gguf::architecture(&start)?)
+    }
+
     /// A GGUF model, for an engine that runs those.
     fn gguf_model(
         &self,
@@ -526,6 +596,7 @@ impl Hub {
             tags.push(REFUSALS_REMOVED.into());
         }
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name: format!("{short} · {}", quant(&v.name, short)),
             about: format!("From {} on Hugging Face.", t.repo),
@@ -683,6 +754,7 @@ impl Hub {
         };
         let removed = t.refusals_removed || refusals_removed(&v.name);
         let m = Model {
+            borrowed: false,
             id: id.into(),
             name,
             about: format!("From {} on Hugging Face.", t.repo),
@@ -725,6 +797,72 @@ impl Hub {
                 }
         })
     }
+}
+
+/// How many popular models are offered.
+const POPULAR: usize = 10;
+
+/// What a list of repositories says about each. Asking for any means naming all.
+fn fields() -> String {
+    let fields = [
+        "downloads",
+        "lastModified",
+        "tags",
+        "gated",
+        "gguf",
+        "pipeline_tag",
+    ];
+    fields
+        .iter()
+        .map(|f| format!("&expand%5B%5D={f}"))
+        .collect()
+}
+
+/// How much of a GGUF file says what type of model it is.
+pub const TYPE_BYTES: u64 = 64 << 10;
+
+/// One repository of a list that Hugging Face answered with.
+fn hit(engines: &[std::sync::Arc<Engine>], families: &Families, m: &Value) -> Option<Value> {
+    let repo = m["id"].as_str()?;
+    let engine = looks_right(engines, repo, &m["tags"]);
+    Some(json!({
+        "repo": repo,
+        "downloads": m["downloads"].as_u64().unwrap_or(0),
+        "updated": m["lastModified"].as_str().unwrap_or_default(),
+        "runs": engine.is_some(),
+        "engine": engine,
+        // Hugging Face takes this from one of the repository's files, which may be a helper.
+        "cant_run": m["gguf"]["architecture"].as_str().filter(|a| *a != "clip").and_then(|a| {
+            engines.iter().find(|e| Some(&e.id) == engine.as_ref())?.cant_run(a)
+        }),
+        "family": families.of_repo(repo, &m["tags"]),
+        "refusals_removed": refusals_removed(repo) || refusals_removed(&m["tags"].to_string()),
+        "gated": m["gated"] != false && !m["gated"].is_null(),
+        "images": m["pipeline_tag"] == "image-text-to-text",
+        // For crate::facts, which takes it out again.
+        "header": m["gguf"]["total"].as_u64(),
+    }))
+}
+
+/// Whether it is a model to talk to, not one for speech, search or ranking.
+fn chats(m: &Value) -> bool {
+    let talks = m["tags"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|t| t == "conversational"));
+    let kind = m["pipeline_tag"].as_str();
+    talks
+        && matches!(
+            kind,
+            None | Some("text-generation" | "image-text-to-text" | "any-to-any")
+        )
+}
+
+/// A guess from the number of parameters alone, before any file is chosen: at 4 bits a weight and
+/// a little over, three quarters of the memory is left to the weights. Very small models are for
+/// trying things out, and are left out.
+fn should_fit(parameters: Option<u64>, memory_gib: u64) -> bool {
+    parameters
+        .is_some_and(|p| p >= 3_000_000_000 && p as f64 * 0.6 <= (memory_gib * GIB) as f64 * 0.75)
 }
 
 /// The part of a file's name that says how small its weights are, without the model's name again.
@@ -854,6 +992,24 @@ mod tests {
             ("o/r", "c0", "sub/a.gguf")
         );
         assert!(pinned(&lock, "x", "@other/x").is_err());
+    }
+
+    #[test]
+    fn popular_models_are_for_chat_and_fit() {
+        // gpt-oss 120B, and a model of 750 billion parameters.
+        assert!(should_fit(Some(116_829_156_672), 128));
+        assert!(!should_fit(Some(116_829_156_672), 64));
+        assert!(!should_fit(Some(748_500_000_000), 192));
+        assert!(!should_fit(Some(999_885_952), 128));
+        assert!(!should_fit(None, 128));
+        let m = |tags: &[&str], kind: Option<&str>| json!({ "tags": tags, "pipeline_tag": kind });
+        assert!(chats(&m(&["gguf", "conversational"], None)));
+        assert!(chats(&m(&["conversational"], Some("image-text-to-text"))));
+        assert!(!chats(&m(&["gguf"], Some("feature-extraction"))));
+        assert!(!chats(&m(
+            &["conversational"],
+            Some("automatic-speech-recognition")
+        )));
     }
 
     #[test]

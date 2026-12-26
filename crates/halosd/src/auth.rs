@@ -67,6 +67,9 @@ pub struct Web {
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
+    /// Where models come from, and the VPN file for the sites other than Hugging Face.
+    pub download_from: crate::torrent::Site,
+    pub vpn: String,
     /// Who took responsibility for a model without refusals, by its repository.
     pub accepted: BTreeMap<String, crate::accept::Accepted>,
     /// The most each person may use.
@@ -232,6 +235,8 @@ pub struct Kept {
     usage: BTreeMap<String, Usage>,
     hf_token: String,
     hf_account: Option<crate::hub::Account>,
+    download_from: crate::torrent::Site,
+    vpn: String,
     mail: Option<crate::mail::Account>,
     phone: Option<crate::phone::Settings>,
     hook: Option<crate::webhook::Settings>,
@@ -251,6 +256,8 @@ impl Web {
             usage: self.usage.clone(),
             hf_token: self.hf_token.clone(),
             hf_account: self.hf_account.clone(),
+            download_from: self.download_from,
+            vpn: self.vpn.clone(),
             mail: self.mail.clone(),
             phone: self.phone.clone(),
             hook: self.hook.clone(),
@@ -268,6 +275,8 @@ impl Web {
         self.keys = k.keys;
         self.usage = k.usage;
         self.hf_token = k.hf_token;
+        self.download_from = k.download_from;
+        self.vpn = k.vpn;
         self.hf_account = k.hf_account;
         self.mail = k.mail;
         self.phone = k.phone;
@@ -1125,6 +1134,7 @@ pub async fn add_user(
         })?;
         // Someone else may have had this name before.
         crate::chats::forget(&app, &name);
+        crate::artifacts::forget(&app, &name);
         Ok(Json(json!({})))
     })
     .await
@@ -1225,6 +1235,7 @@ pub async fn remove_user(
         Ok(())
     })?;
     crate::chats::forget(&app, &name);
+    crate::artifacts::forget(&app, &name);
     crate::usage::sweep(&app)?;
     Ok(Json(json!({})))
 }

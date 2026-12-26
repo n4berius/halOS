@@ -44,8 +44,10 @@ const at = {
   tab: (p, name) => p.locator('nav.tabs').getByRole('link', { name }),
   // Models: a card is a section with the model's name as its heading
   card: (p, name) => p.locator('section').filter({ has: p.getByRole('heading', { level: 2, name, exact: true }) }),
-  bestCard: (p) => p.locator('section').filter({ hasText: 'Best match' }).filter({ has: p.getByRole('button', { name: /^Download/ }) }),
-  cardName: (card) => card.getByRole('heading', { level: 2 }),
+  // A row of the list under Get models.
+  row: (p, name) => p.locator('.mitem').filter({ has: p.getByRole('heading', { level: 3, name, exact: true }) }),
+  bestRow: (p) => p.locator('.mitem').filter({ hasText: 'Best match' }).filter({ has: p.getByRole('button', { name: /^Download/ }) }),
+  rowName: (row) => row.getByRole('heading', { level: 3 }),
   download: (card) => card.getByRole('button', { name: /^Download/ }),
   pause: (card) => card.getByRole('button', { name: 'Pause' }),
   resume: (card) => card.getByRole('button', { name: 'Resume' }),
@@ -176,11 +178,11 @@ async function main() {
       await speed(5000000)
       await at.nav(page, 'Models').click()
       await visible(at.title(page, 'Models'))
-      const card = model ? at.card(page, model) : at.bestCard(page)
-      await visible(card)
-      model = (await at.cardName(card).innerText()).trim()
+      const row = model ? at.row(page, model) : at.bestRow(page)
+      await visible(row)
+      model = (await at.rowName(row).innerText()).trim()
       console.log('     ' + model)
-      await at.download(card).click()
+      await at.download(row).click()
       const job = at.card(page, model)
       await visible(at.progress(job))
       const now = async () => Number(await at.progress(job).getAttribute('aria-valuenow'))
@@ -289,15 +291,38 @@ async function main() {
       await page.getByRole('button', { name: 'Make picture' }).click()
       const pictures = page.locator('.gallery img')
       await until('the picture', 60, async () => await pictures.count() === 1)
-      await page.getByRole('button', { name: 'Change', exact: true }).click()
+      // A size of your own: refused while it doesn't fit, made once it does.
+      await page.getByLabel('Shape').selectOption('custom')
+      await page.getByLabel('Width').fill('1000')
+      check(await page.getByRole('button', { name: 'Make picture' }).isDisabled(), 'a width that does not fit can be sent')
+      await page.getByLabel('Width').fill('832')
+      await page.getByLabel('Height').fill('1216')
+      await page.getByRole('button', { name: 'Make picture' }).click()
+      await until('the picture of that size', 60, async () => await pictures.count() === 2)
+      check(await pictures.first().evaluate((i) => i.naturalWidth + 'x' + i.naturalHeight) === '832x1216', 'the size asked for')
+      await page.getByRole('button', { name: 'Change', exact: true }).first().click()
       await page.getByLabel('What should change?').fill('Make it blue')
       await page.getByRole('button', { name: 'Change it' }).click()
-      await until('the changed picture', 60, async () => await pictures.count() === 2)
+      await until('the changed picture', 60, async () => await pictures.count() === 3)
       check(await page.locator('p.err[role=alert]').count() === 0, 'an error is shown')
       // Deleted again: a user would see the section while the model is here.
       await page.getByRole('button', { name: 'Delete FLUX.2 klein 4B' }).click()
       await at.dialogOk(page, 'Delete').click()
       await visible(page.getByRole('button', { name: 'Download FLUX.2 klein 4B' }))
+      // One that only changes pictures asks for the picture first.
+      await page.getByRole('button', { name: 'Download Qwen-Image-Edit 2511' }).click()
+      const source = page.getByLabel('The picture to change')
+      await source.waitFor({ timeout: 90000 })
+      await page.getByLabel('What should change?').fill('Make it green')
+      const change = page.getByRole('button', { name: 'Change it' })
+      check(await change.isDisabled(), 'it can be sent without a picture')
+      const had = await pictures.count()
+      await source.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await change.click()
+      await until('the picture changed by it', 60, async () => await pictures.count() === had + 1)
+      await page.getByRole('button', { name: 'Delete Qwen-Image-Edit 2511' }).click()
+      await at.dialogOk(page, 'Delete').click()
+      await visible(page.getByRole('button', { name: 'Download Qwen-Image-Edit 2511' }))
       await at.tab(page, 'Chat').click()
       await visible(at.replies(page).first())
     })
@@ -363,8 +388,32 @@ async function main() {
       await button(page, 'New chat').click()
     })
 
+    // Makes real files in the browser: a PDF with text, one that is only a picture, and a short video.
+    const madePdf = async (html) => {
+      const other = await page.context().browser().newPage()
+      await other.setContent(html)
+      const buffer = await other.pdf()
+      await other.close()
+      return buffer
+    }
+    const attach = (name, mimeType, buffer) => page.getByLabel('Files to attach').setInputFiles({ name, mimeType, buffer })
+    /** What the page sends to the engine with the next message. */
+    const sends = async (text) => {
+      const request = page.waitForRequest((r) => r.url().endsWith('/v1/chat/completions'))
+      await chat(text)
+      return (await request).postDataJSON().messages.filter((m) => m.role === 'user').at(-1).content
+    }
+
+    await step('Attach a PDF with text, which needs no model that reads pictures', async () => {
+      await attach('report.pdf', 'application/pdf', await madePdf('<p>The secret word is pelican, on page one.</p><p style="break-before: page">The second page speaks of herons.</p>'))
+      await visible(button(page, 'Remove report.pdf'))
+      await visible(page.getByText('2 pages', { exact: true }))
+      const sent = await sends('What is the secret word?')
+      check(typeof sent === 'string' && /Page 1 of "report.pdf"[\s\S]*pelican[\s\S]*Page 2[\s\S]*herons[\s\S]*secret word\?$/.test(sent), 'The text of the PDF was not sent: ' + JSON.stringify(sent))
+    })
+
     await step('Send a picture', async () => {
-      await button(page, 'Picture').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(dialog(page).getByText(/more memory/))
       await at.dialogOk(page, 'Open the settings').click()
       const row = at.setting(page, 'HALOGEN_VISION_TOWER')
@@ -373,10 +422,67 @@ async function main() {
       await visible(at.engineState(page, /^(Installing|Starting)$/))
       await visible(at.engineState(page, 'Running'), 90)
       await at.nav(page, 'Chat').click()
-      await page.getByLabel('Pictures').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: await page.screenshot() })
+      await button(page, 'New chat').click()
+      await attach('a.png', 'image/png', await page.screenshot())
       await visible(button(page, 'Remove picture 1'))
       await chat('What is this?')
       await visible(page.getByRole('img', { name: 'Picture 1' }))
+    })
+
+    await step('Attach a scanned page, a video and a text file', async () => {
+      await button(page, 'New chat').click()
+      const picture = (await page.screenshot()).toString('base64')
+      await attach('scan.pdf', 'application/pdf', await madePdf(`<img style="width: 100%" src="data:image/png;base64,${picture}">`))
+      await visible(page.getByText('1 page, read as a picture'))
+      let sent = await sends('What does the scan say?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 1, 'The scan was not sent as a picture')
+
+      await button(page, 'New chat').click()
+      const video = await page.evaluate(async () => {
+        const c = document.createElement('canvas')
+        c.width = 320; c.height = 240
+        const g = c.getContext('2d'), recorder = new MediaRecorder(c.captureStream(20), { mimeType: 'video/webm' }), bits = []
+        recorder.ondataavailable = (e) => bits.push(e.data)
+        const done = new Promise((r) => { recorder.onstop = r })
+        recorder.start()
+        const began = performance.now()
+        while (performance.now() - began < 3000) {
+          g.fillStyle = performance.now() - began < 1500 ? '#c00' : '#00c'
+          g.fillRect(0, 0, 320, 240)
+          await new Promise((r) => setTimeout(r, 50))
+        }
+        recorder.stop()
+        await done
+        const all = new Uint8Array(await new Blob(bits).arrayBuffer())
+        let s = ''
+        for (const b of all) s += String.fromCharCode(b)
+        return btoa(s)
+      })
+      await attach('clip.webm', 'video/webm', Buffer.from(video, 'base64'))
+      await visible(page.getByText(/^0:0[23] long, seen as 4 still pictures, without sound$/))
+      sent = await sends('What happens?')
+      check(Array.isArray(sent) && sent.filter((p) => p.type === 'image_url').length === 4 && /still pictures/.test(sent[0].text), 'The video was not sent as still pictures')
+      // The first is red, the last is blue: the pictures are from the moments they say.
+      const colour = (url) => page.evaluate(async (u) => {
+        const img = new Image()
+        img.src = u
+        await img.decode()
+        const c = document.createElement('canvas'), g = c.getContext('2d')
+        g.drawImage(img, 0, 0, 1, 1)
+        return [...g.getImageData(0, 0, 1, 1).data]
+      }, url)
+      const frames = sent.filter((p) => p.type === 'image_url').map((p) => p.image_url.url)
+      const [first, last] = [await colour(frames[0]), await colour(frames[3])]
+      check(first[0] > 150 && first[2] < 80 && last[2] > 150 && last[0] < 80, `Wrong moments of the video: ${first} and ${last}`)
+
+      await button(page, 'New chat').click()
+      await attach('notes.md', '', Buffer.from('# Shopping\n\nTwo lemons'))
+      await visible(page.getByText('Text file', { exact: true }))
+      check(/Two lemons/.test(await sends('What is on the list?')), 'The text file was not sent')
+      await attach('a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', Buffer.from('PK'))
+      await visible(page.getByText(/It takes pictures, PDFs, videos and text files/))
+      await page.getByRole('alert').getByRole('button', { name: 'Close' }).click()
+      await button(page, 'New chat').click()
     })
 
     let value
@@ -501,7 +607,7 @@ async function main() {
     if (own) await step('A newer version of a model: update it, then go back', async () => {
       const fake = (body) => fetch(hf + '/_fake', { method: 'POST', body: JSON.stringify(body) })
       const repo = 'loom-examples/Qwen3-4B-loom'
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill(repo)
       await button(page, 'Search').click()
       await button(page, /^Download/).click()
@@ -528,6 +634,28 @@ async function main() {
       await button(page, 'Go back to the earlier Qwen3-4B-loom').click()
       await at.dialogOk(page, 'Go back').click()
       await visible(button(page, 'Update Qwen3-4B-loom'))
+    })
+
+    if (own) await step('An adapter for a model: find it, get it, turn it on and delete it', async () => {
+      await page.goto(base + '/#/models/get')
+      await page.getByRole('searchbox').fill('peonist-ai/halogen-qwen3.8-27b-ht4')
+      await button(page, 'Search').click()
+      await button(page, /^Download/).click()
+      await visible(at.finished(at.card(page, /3\.8-27b/i)), 120)
+      await page.goto(base + '/#/models/installed')
+      await button(page, /^Details of .*3\.8.27B/i).click()
+      await button(page, /^Add an adapter/).click()
+      const repo = 'halos-test/Qwen3.8-27B-pirate-talk-lora'
+      await button(dialog(page), 'Look at ' + repo).click()
+      await button(dialog(page), 'Download ' + repo).click()
+      const use = page.getByRole('switch', { name: 'Use Qwen3.8-27B-pirate-talk-lora' })
+      await visible(use)
+      await use.click()
+      await visible(page.getByText('1 adapter on'))
+      await shot('adapters')
+      await button(page, 'Delete Qwen3.8-27B-pirate-talk-lora').click()
+      await at.dialogOk(page, 'Delete').click()
+      await use.waitFor({ state: 'detached' })
     })
 
     await step('Create an API key', async () => {
@@ -689,7 +817,7 @@ async function main() {
     })
 
     await step('A Hugging Face token: a wrong one is refused, a right one shows its account', async () => {
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('link', { name: 'Add your token' }).click()
       await visible(page.getByRole('heading', { name: 'Hugging Face token' }))
       await page.getByLabel('Token', { exact: true }).fill('hf_wrong')
@@ -701,7 +829,7 @@ async function main() {
       await visible(page.getByText('tester', { exact: true }))
       await visible(page.getByText(/one of the type Read/))
       await shot('hf-saved')
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('johnlockejrr/Qwen3.8-Flash-Next-HGN')
       await button(page, 'Search').click()
       await visible(page.getByRole('link', { name: 'huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN' }))
@@ -713,7 +841,7 @@ async function main() {
     })
 
     if (!MOCK) await step('A search shows what an engine here runs, and the rest on request', async () => {
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('qwen')
       await button(page, 'Search').click()
       const others = page.getByText('No engine for it', { exact: true })
@@ -726,7 +854,33 @@ async function main() {
       await button(page, 'Hide them').click()
       check(await others.count() === 0, 'They should be hidden again')
       await page.getByRole('searchbox').fill('')
-      await visible(page.getByRole('heading', { name: 'From community makers' }))
+      await visible(page.getByText('Recommended first, then the most downloaded.'))
+    })
+
+    if (!MOCK) await step('Models of every engine, one engine’s own, and the filters', async () => {
+      await page.goto(base + '/#/models/get')
+      const section = (name) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
+      await visible(section('llama.cpp'))
+      await visible(section('stable-diffusion.cpp').getByRole('button', { name: 'Download Z-Image Turbo' }))
+      await shot('get-models')
+      await page.goto(base + '/#/models/get/llama')
+      await visible(section('llama.cpp'))
+      check(await section('Halogen Flash').count() + await section('Halogen').count() === 0, 'Another engine’s models show')
+      await visible(button(page, 'See versions of ggml-org/gpt-oss-120b-GGUF'))
+      for (const out of ['Huge-900B', 'embeddinggemma-300M']) check(await button(page, 'See versions of ggml-org/' + out + '-GGUF').count() === 0, out + ' is offered as popular')
+      await shot('engine-models')
+      await page.getByLabel('Parameters').selectOption('Over 100B')
+      await visible(page.getByRole('heading', { level: 3, name: 'gpt-oss-120b-GGUF' }))
+      check(await page.getByRole('heading', { level: 3, name: 'SmolLM3-3B-GGUF' }).count() === 0, 'A small model passes the filter')
+      await button(page, 'Clear filters').click()
+      await visible(section('Halogen'))
+      await button(page, 'Pictures').click()
+      check(await section('llama.cpp').count() === 0, 'A model that makes no pictures passes the filter')
+      await button(page, 'All').click()
+      await button(page, 'Model').click()
+      await button(page, 'Versions of Qwen4-35B-A3B').click()
+      await visible(page.getByText('Runs on').first())
+      await shot('by-model')
     })
 
     if (!MOCK) await step('Every page says so when an update restarts the machine', async () => {
@@ -756,49 +910,28 @@ async function main() {
     })
 
     const WARNING = 'WARNING: This model has had its refusals removed'
-    if (!MOCK) await step('Community models by family: they fold, show five first, and scroll', async () => {
-      await page.goto(base + '/#/models/find')
-      const family = (name) => page.locator('section').filter({ has: page.getByRole('heading', { name: new RegExp('^\\W*' + name) }) })
-      const maker = family('Other models')
-      const rows = maker.getByRole('button', { name: /^See versions/ })
-      await visible(family('Qwen3.8-Flash-Next'))
-      check(await page.getByRole('button', { name: /^See versions/ }).count() === 0, 'They are open at first')
-      await maker.getByRole('button', { name: /Other models/ }).click()
-      await visible(rows.first())
-      check(await rows.count() === 5, 'Not five at first: ' + await rows.count())
-      await shot('makers')
-      await maker.getByRole('button', { name: /^Show \d+ more$/ }).click()
-      check(await rows.count() > 5, 'Show more shows no more')
-      await shot('makers-all')
-      await page.setViewportSize({ width: 390, height: 844 })
-      await shot('makers-phone')
-      await page.setViewportSize({ width: 1280, height: 900 })
-      await maker.getByRole('button', { name: /Other models/ }).click()
-      check(await rows.first().isHidden(), 'It does not fold')
-    })
     if (!MOCK) await step('A model that is here is not offered again, and its other versions are', async () => {
       const repo = 'peonist-ai/halogen-qwen3.8-flash-next'
-      await page.goto(base + '/#/models/find')
+      await page.goto(base + '/#/models/get')
       await page.getByRole('searchbox').fill('flash-next')
       await button(page, 'Search').click()
-      const family = page.locator('section').filter({ has: page.getByRole('heading', { name: /^\W*Qwen3.8-Flash-Next/ }) })
-      await visible(family.getByText('You already have one of these.'))
-      check(await page.getByRole('button', { name: 'See versions of ' + repo, exact: true }).count() === 0, 'It is offered again')
-      await shot('find-family')
-      await family.getByRole('button', { name: /^Show what you have/ }).click()
+      await visible(page.getByText(/You already have/).first())
+      check(await button(page, 'Download ' + 'Qwen3.8-Flash-Next').count() === 0, 'It is offered again')
+      await shot('find-here')
+      await button(page, /^Show what you have/).first().click()
       await button(page, 'Other versions of ' + repo).click()
-      const here = family.locator('label').filter({ hasText: 'Installed' })
+      const here = page.locator('.mitem label').filter({ hasText: 'Installed' })
       await visible(here)
       check(await here.getByRole('radio').isDisabled(), 'The version that is here can be downloaded again')
-      await visible(family.getByRole('button', { name: /^Download/ }))
       await shot('find-versions')
       await page.goto(base + '/#/models/installed')
       await visible(page.getByRole('heading', { name: 'Room for models' }))
       await shot('installed')
     })
     if (!MOCK) await step('A model without refusals: the banner, and a warning to accept', async () => {
-      await page.goto(base + '/#/models/recommended')
-      const card = page.locator('section').filter({ hasText: WARNING })
+      await page.goto(base + '/#/models/get')
+      const card = page.locator('.mitem').filter({ hasText: WARNING })
+      if (!await card.count()) await page.getByRole('button', { name: /^Show all \d+ for Halogen/ }).click()
       await visible(card.getByRole('heading', { name: 'NemoChonk Nano', exact: true }))
       await shot('refusals-card')
       await card.getByRole('button', { name: /^Download/ }).click()
@@ -820,11 +953,9 @@ async function main() {
       // Search and filter narrow the list, and give it all back.
       const rows = page.getByRole('button', { name: /^Details of / })
       const all = await rows.count()
-      await page.getByRole('searchbox', { name: 'Search installed models' }).fill('nemo')
+      await page.getByRole('searchbox', { name: 'Search your models' }).fill('nemo')
       await visible(page.getByText(/^\d+ of \d+ models$/))
       check(await rows.count() > 0 && await rows.count() < all, 'The search narrows nothing: ' + await rows.count() + ' of ' + all)
-      await button(page, /^Filter/).click()
-      await button(page, 'No engine').count().then(async (n) => { if (n) { await button(page, 'No engine').click(); await visible(page.getByText('No installed model matches.')) } })
       await button(page, 'Show all').first().click()
       check(await rows.count() === all, 'Not everything came back')
       await rows.first().click()
@@ -872,7 +1003,8 @@ async function main() {
       const pages = (await at.navAll(page).allInnerTexts()).map((x) => x.trim())
       check(pages.join() === 'Chat,Connect an app,My access,Help', 'A user should see only Chat, Connect an app, My access and Help, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
-      check(await page.locator('nav.tabs').count() === 0, 'A user sees sections of Chat that the chosen model can\'t use')
+      const sections = (await page.locator('nav.tabs a').allInnerTexts()).join()
+      check(sections === 'Chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
       if (!MOCK) {
         const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
         await mark.click()

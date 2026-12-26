@@ -10,6 +10,7 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 aws-lc-rs = "1.20.0"
 axum = "0.8.9"
+base64 = "0.22.1"
 bytes = "1.12.2"
 chacha20poly1305 = "0.11"
 futures-util = "0.3.34"
@@ -33,6 +34,7 @@ sha2 = "0.11.3"
 spake2 = { version = "=0.5.0-pre.0", features = ["getrandom"] }
 tokio = { version = "1.55.0", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs"] }
 ureq = "3.6.0"
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
