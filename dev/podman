@@ -360,10 +360,28 @@ def port_problem(ports):
                 return f"rootlessport listen tcp {ip}:{p['host_port']}: bind: {e.strerror.lower()}"
 
 
+def bench(words):
+    """The two containers of the Benchmarks page. Makes up questions, and calls two in three right."""
+    if words[0].startswith("ghcr.io/generality-labs/"):
+        sys.exit(1 if "raise SystemExit" in sys.stdin.read() else 0)
+    step, test = words[1], words[2]
+    count = int(next(w for w in words if w.startswith("--count=")).split("=")[1])
+    if step == "prepare":
+        for i in range(count):
+            print(json.dumps({"id": f"q{i}", "messages": [{"role": "user", "content": f"Question {i} of {test}."}]}))
+        return
+    for line in sys.stdin:
+        a = json.loads(line)
+        ok = bool(a["text"]) and int(a["id"][1:]) % 3 != 0
+        print(json.dumps({"id": a["id"], "program": "pass" if ok else "raise SystemExit(1)"} if test == "code" else {"id": a["id"], "ok": ok}))
+
+
 def cmd_run(args):
     opts, words = parse(args, RUN_VALUES, RUN_FLAGS, RUN_SHORT, stop_at_word=True)
     if not words:
         die(125, "requires at least 1 arg(s), only received 0")
+    if words[0] == "localhost/halos-bench" or words[0].startswith("ghcr.io/generality-labs/"):
+        return bench(words)
     last = lambda k, d="": opts.get(k, [d])[-1]
     name = last("name") or random.choice(["brave", "calm", "eager", "happy"]) + "_" + random.choice(["bell", "curie", "hopper", "turing"]) + str(random.randrange(100))
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
