@@ -50,6 +50,8 @@ COPY installer/plan installer/setup-data /usr/libexec/halos/
 # The web service brings its own unit file, in crates/halosd/dist/.
 COPY crates/ /tmp/crates/
 RUN set -eu; \
+    : 'The sign-in settings as this authselect writes them. tmpfiles.d/halos.conf relies on it.'; \
+    authselect apply-changes; rm -rf /var/lib/authselect; \
     systemd-sysusers /usr/lib/sysusers.d/halos.conf; \
     echo 'halos-engine:524288:65536' >> /etc/subuid; echo 'halos-engine:524288:65536' >> /etc/subgid; \
     systemctl enable firewalld.service sshd.service halos-storage.service halos-engine.service halos-menu.service; \

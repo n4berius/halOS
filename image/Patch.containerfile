@@ -14,6 +14,8 @@ RUN set -eu; \
     ! cmp -s /tmp/before /tmp/after || { echo 'Fedora has no security fixes for it.' >&2; exit 1; }; \
     echo 'Changed packages:'; diff /tmp/before /tmp/after || true; \
     rm -f /tmp/before /tmp/after; \
+    : 'The sign-in settings as the authselect here writes them, as in the Containerfile.'; \
+    authselect apply-changes; rm -rf /var/lib/authselect; \
     dnf clean all; rm -rf /var/log/dnf5.log /var/lib/dnf /var/cache/libdnf5 /run/dnf /usr/share/doc/* /usr/share/man/* /usr/share/info/*; \
     : 'The start loaders are installed from a list that says which versions there are.'; \
     if [ "$(loaders)" != "$had" ]; then bootupctl backend generate-update-metadata; cat /usr/lib/bootupd/updates/EFI.json; echo; fi; \
