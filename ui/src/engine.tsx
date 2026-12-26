@@ -72,7 +72,10 @@ export function Progress({ e }: { e: EngineSummary }) {
     return (
       <div class="note er" role="alert">
         <b>{e.name} did not start.</b> {e.message}
-        {e.go_back && <p><Btn busy="Starting" run={() => goBack(e)}>Go back to {e.go_back.model}</Btn> <span class="mut sm">on {e.go_back.engine}, as it last ran</span></p>}
+        {e.go_back && <>
+          <p class="sm" style={{ overflowWrap: 'anywhere' }}>{e.go_back.model} on {e.go_back.engine} ran last.</p>
+          <p><Btn busy="Starting" run={() => goBack(e)}>Go back to it</Btn></p>
+        </>}
       </div>
     )
   }
