@@ -1,5 +1,9 @@
 # What's new
 
+## 0.1.7
+
+- Tessera and native Loom can use the GPU. halOS's security rules (SELinux) stopped an engine in a container from mapping the GPU's compute device, so they ended with "Memory critical error ... Memory in use" or "PERMISSION_DENIED" while loading a model. Halogen and llama.cpp were not affected.
+
 ## 0.1.6
 
 - Pictures, under Chat: describe one and halOS makes it, or give it one and say what to change. It uses stable-diffusion.cpp beside your chat model, with FLUX.2 klein 4B or Z-Image Turbo, and apps can ask through OpenAI's images API (/v1/images/generations and /v1/images/edits). Not yet tried on real hardware.

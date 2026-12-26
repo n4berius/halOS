@@ -40,6 +40,7 @@ RUN dnf -y --setopt=install_weak_deps=False install \
     ls -d /usr/lib/firmware/amdgpu /usr/lib64/cryptsetup/libcryptsetup-token-systemd-tpm2.so
 
 COPY image/files/ /
+COPY image/selinux/halos-gpu.cil /tmp/
 COPY --from=build /out/ /usr/bin/
 COPY --from=ui /src/dist /usr/share/halos/ui
 COPY engines/*.json /usr/share/halos/engines/
@@ -53,6 +54,8 @@ RUN set -eu; \
     echo 'halos-engine:524288:65536' >> /etc/subuid; echo 'halos-engine:524288:65536' >> /etc/subgid; \
     systemctl enable firewalld.service sshd.service halos-storage.service halos-engine.service halos-menu.service; \
     systemctl mask getty@tty1.service autovt@tty1.service kmsconvt@tty1.service bootc-fetch-apply-updates.timer; \
+    : 'Engines in containers may use the GPU. -n: there is no running system here to load it into.'; \
+    semodule -n -i /tmp/halos-gpu.cil; rm /tmp/halos-gpu.cil; \
     [ "$(firewall-offline-cmd --get-default-zone)" = public ] || firewall-offline-cmd --set-default-zone=public; \
     if [ -e /usr/bin/halosd ]; then \
       cp /tmp/crates/halosd/dist/*.service /usr/lib/systemd/system/; \
