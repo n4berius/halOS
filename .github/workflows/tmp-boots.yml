@@ -20,10 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { which: old, gap: 3, count: 12 }
-          - { which: old, gap: 0, count: 60 }
-          - { which: new, gap: 3, count: 60 }
-          - { which: new, gap: 0, count: 60 }
+          - { which: old, gap: 3, count: 20 }
+          - { which: new, gap: 3, count: 80 }
+          - { which: new, gap: force3, count: 40 }
+          - { which: new, gap: 0, count: 80 }
     name: ${{ matrix.which }} gap ${{ matrix.gap }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -40,4 +40,4 @@ jobs:
       - run: bash tests/boots/run.sh files ${{ matrix.count }} ${{ matrix.gap }} | tee boots.txt
       - run: |
           echo "starts: $(grep -c 'REPORT failed' boots.txt), with a failed service: $(grep 'REPORT failed' boots.txt | grep -vc 'failed=\[\]')"; grep -E "REPORT failed" boots.txt | grep -oE "failed=\[[^]]*\]" | sort | uniq -c
-          grep -oE "(NOTE|PORT) .*" boots.txt | sed 's/pid=[0-9]*/pid/g' | sort | uniq -c | sort -rn | head -20
+          grep -E "^[0-9]+ (NOTE|PORT)" boots.txt | sed -E 's/^[0-9]+ //; s/pid=[0-9]*/pid/g' | sort | uniq -c | sort -rn | head -20
