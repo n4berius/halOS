@@ -135,6 +135,30 @@ impl Reader<'_> {
     }
 }
 
+/// The type of model a file is, which an engine has to know to load it. It comes first in the file,
+/// so its start is enough.
+pub fn architecture(bytes: &[u8]) -> Option<String> {
+    let mut r = Reader(bytes);
+    if r.take(4)? != b"GGUF" || r.number(4)? < 2 {
+        return None;
+    }
+    let _tensors = r.number(8)?;
+    for _ in 0..r.number(8)? {
+        let key = r.text()?;
+        let kind = r.number(4)?;
+        let value = r.value(kind, 0)?;
+        if key == "general.architecture" {
+            let Value::Text(a) = value else { return None };
+            // It goes into what people read.
+            let plain = a.len() <= 40
+                && a.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+            return (plain && !a.is_empty()).then_some(a);
+        }
+    }
+    None
+}
+
 /// Reads as far as the bytes go: the long list of words comes after what is wanted here.
 pub fn header(bytes: &[u8]) -> Option<Header> {
     let mut r = Reader(bytes);
@@ -264,6 +288,8 @@ mod tests {
         };
         // Also when the list of words is cut off.
         assert_eq!(header(&all), Some(want));
+        assert_eq!(architecture(&all[..80]).as_deref(), Some("llama"));
+        assert_eq!(architecture(b"GGUF\x03\0\0\0"), None);
         all.truncate(40);
         assert_eq!(header(&all), None);
         assert_eq!(header(b"HGN1"), None);

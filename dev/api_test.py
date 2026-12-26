@@ -700,10 +700,10 @@ class Test:
             h = a.api("GET", f"/metrics?range={r}&zone=-18000")
             check(h["points"] and len(h["points"]) == len(h["tops"]) <= 32 and h["now"] and h["step"] >= 3, f"the chart for {r}: {h}")
 
-    def self_test(self, sleep, sound):
+    def self_test(self, sleep, sound, engines=False):
         """Runs the self-test and returns what it found, by title."""
         a = self.admin
-        a.api("POST", "/self-test", {"sleep": sleep, "sound": sound})
+        a.api("POST", "/self-test", {"sleep": sleep, "sound": sound, "engines": engines})
         a.api("POST", "/self-test", {"sleep": False, "sound": False}, expect=409)
         r = wait("the self-test", lambda: (lambda s: s["step"] is None and s)(a.api("GET", "/self-test")), 120)["report"]
         check(r["finished"], f"not finished: {r}")
@@ -917,6 +917,16 @@ class Test:
         # Which version run.sh's model is depends on --model, so ask what is here.
         mine = [m["repo"] for m in a.api("GET", "/models")["installed"]]
         check(any(v["here"] for v in i["variants"]) == (i["repo"] in mine) and not all(v["here"] for v in i["variants"]), f"which version is here: {i['variants']}, {mine}")
+        step("A type of model that this llama.cpp can't load yet")
+        hit = a.api("GET", "/models/search?source=huggingface&q=dory2")["results"][0]
+        check("dory2" in (hit["cant_run"] or ""), f"the search should say so: {hit}")
+        v = repo("nvidia/Dory2-4B-GGUF")["variants"][0]
+        check("llama.cpp" in (v["cant_run"] or "") and "dory2" in v["cant_run"], f"before the download: {v}")
+        check(all(x["cant_run"] is None for x in repo("ggml-org/Qwen4-35B-A3B-GGUF")["variants"]), "nothing is claimed where the type isn't known")
+        self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "nvidia/Dory2-4B-GGUF"})["job"])
+        here = next(x for x in a.api("GET", "/models")["installed"] if x["repo"] == "nvidia/Dory2-4B-GGUF")
+        check("dory2" in (here["cant_run"] or ""), f"and once it is here: {here}")
+        a.api("DELETE", f"/models/{here['id']}")
         step("A gated repository, without and with a token")
         gated = "johnlockejrr/Qwen3.8-Flash-Next-HGN"
         body = {"source": "huggingface", "repo": gated}
@@ -1179,6 +1189,24 @@ class Test:
         check(len(mine(a)) == count - 1, "deleted")
         a.api("DELETE", "/users/robin")
         check(len(mine(a, "?all=true")) == count - 1, "a removed user leaves nothing behind")
+        step("The self-test starts the other engines too, makes a picture, and comes back")
+        self.finish(a.api("POST", "/models/download", {"source": "huggingface", "repo": "ggml-org/Qwen4-35B-A3B-GGUF"})["job"])
+        gguf = next(m["id"] for m in a.api("GET", "/models")["installed"] if m["engine"] == "llama")
+        check("llama.cpp" not in a.api("GET", "/self-test")["other_engines"], "its engine isn't downloaded, and the test downloads nothing")
+        # Using it once downloads it.
+        for engine, model in (("llama", gguf), ("halogen", before)):
+            t = int(time.time())
+            a.api("POST", f"/engines/{engine}/use", {"model": model})
+            wait(f"{engine} to run", lambda: any(x["id"] == engine and x["state"] == "running" for x in a.api("GET", "/overview")["engines"]), 90)
+        check("llama.cpp" in a.api("GET", "/self-test")["other_engines"], "llama.cpp has a model")
+        config = a.api("GET", "/engines/halogen")["config"]
+        found = self.self_test(sleep=False, sound=False, engines=True)
+        llama = next(c for t, c in found.items() if t.startswith("Engine: llama.cpp "))
+        check(llama["result"] == "works" and "tokens a second" in llama["text"], f"llama.cpp: {llama}")
+        check(all(found[t]["result"] == "works" for t in ("Chat", "Pictures", "Back as before")), f"all engines: {found}")
+        check(sum(t == "Back as before" for t in found) == 1 and self.engine()["state"] == "running" and self.engine()["model"]["id"] == before, f"the user's model: {self.engine()}")
+        check(a.api("GET", "/engines/halogen")["config"] == config, "the settings changed")
+        a.api("DELETE", f"/models/{gguf}")
         for m in (klein, turbo, qwen):
             a.api("DELETE", f"/images/{m}")
         check(all(m["state"] == "available" for m in drawn().values()), f"deleted: {drawn()}")
@@ -1293,6 +1321,23 @@ class Test:
         self.running(after=t)
         check(self.engine()["go_back"] is None, "nothing to go back from")
         check(a.api("GET", "/engines/halogen")["config"] == d["config"], "with the settings it ran with")
+        step("The self-test says why it failed, and that the engine works with the usual settings")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", bad)
+        wait("the failure", lambda: self.engine()["state"] == "failed", 60)
+        found = self.self_test(sleep=False, sound=False, engines=True)
+        halogen = next(c for t, c in found.items() if t.startswith("Engine: Halogen "))
+        check(found["Chat"]["result"] == "problem" and any("AGENT_GUARD" in l for l in found["Chat"]["log"]), f"why: {found['Chat']}")
+        check(halogen["result"] == "works" and found["Back as before"]["result"] == "works", f"with the usual settings: {found}")
+        check(a.api("GET", "/engines/halogen")["config"]["extra"] == bad["extra"], "the user's settings are theirs again")
+        # It is started again as it was, and fails again.
+        e = wait("the failure", lambda: (x := self.engine())["state"] == "failed" and x, 60)
+        check(e["go_back"], "what worked before the test is still what to go back to")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", d["config"])
+        if self.engine()["state"] in ("failed", "stopped"):
+            a.api("POST", "/engines/halogen/start")
+        self.running(after=t)
 
 
 def from_the_network(saved):

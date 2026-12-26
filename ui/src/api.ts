@@ -482,6 +482,7 @@ export interface CatalogModel {
   terms: string | null // its maker's terms aren't accepted yet: GET /api/models/terms?repo=, then POST /api/models/accept {repo: 'terms:' + repo}
 }
 export interface InstalledModel {
+  cant_run?: string | null // why the installed engine can't load it
   price?: Quote | null // per million tokens, in US dollars
   fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
@@ -530,7 +531,7 @@ export interface ShareModels {
   note: string
   more: boolean // there was more than halOS looks through
 }
-export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean }
+export interface ShareModel { path: string; name: string; label: string; engine: string; format: 'native' | 'loom'; size: number; missing: number /* bytes the share lacks, from Hugging Face */; here: boolean; npu: boolean; repo: string /* what to accept when refusals were removed */; refusals_removed: boolean; cant_run?: string | null /* why the engine can't load it */ }
 export interface MissingModel { id: string; name: string; repo: string; refusals_removed: boolean } // of a restored backup
 // POST /api/shares/{id}/send/check {models: id[]} -> {size, free}: may halOS write there, is there room
 // POST /api/shares/{id}/send {model: id} -> {job}
@@ -553,6 +554,7 @@ export interface AdapterFound { path: string; format: 'peft' | 'gguf'; size: num
 // DELETE /api/models/{id} -> {}
 // GET /api/models/search?source=huggingface&q=text -> {results: SearchHit[]}
 export interface SearchHit {
+  cant_run?: string | null // why the installed engine can't load it
   price?: Quote | null // per million tokens, in US dollars
   repo: string
   downloads: number
@@ -572,7 +574,7 @@ export interface SearchHit {
 export interface RepoInfo {
   repo: string
   files: { path: string; size: number }[]
-  variants: { name: string; files: string[]; size: number; here: boolean /* on this machine */ }[] // choose one; empty when nothing can run it
+  variants: { name: string; files: string[]; size: number; here: boolean /* on this machine */; cant_run?: string | null /* why the installed engine can't load it */ }[] // choose one; empty when nothing can run it
   size: number
   engine: string | null
   note: string
@@ -817,19 +819,23 @@ export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', 
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = (p: string) => api('DELETE', p)
 
-// GET /api/self-test (admin) -> SelfTest. POST {sleep, sound} starts it, which takes a few minutes.
+// GET /api/self-test (admin) -> SelfTest. POST {sleep, sound, engines} starts it, which takes a few
+// minutes.
 export interface SelfTest {
   step: string | null // what the running test does; null: none runs
   report: SelfTestReport | null // the last one, or the one that grows now
   can_sleep: boolean // a model runs, so it can be put to sleep and woken
   swap_for_sound: string | null // the audio model that would be swapped in for the sound check
+  other_engines: string[] // engines that would be started one after another, besides the running one
+  pictures: boolean // a model for pictures is downloaded
 }
 export interface SelfTestReport {
   at: number
   version: string
   machine: string
   engine: string // with the chosen model, or ''
-  checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string }[]
+  // log: what the engine wrote when it failed, without keys, names and addresses
+  checks: { title: string; result: 'works' | 'problem' | 'skipped'; text: string; log?: string[] }[]
   finished: boolean // false: it still runs, or halOS restarted in the middle
 }
 // ---- Artifacts: what people made in halOS ----
