@@ -41,9 +41,9 @@ The network start gets its own files, so it can be a version behind the latest r
 The first sign-in starts a short tour. The pages have their own help, which you can also read here: [First steps](docs/help/first-steps.md).
 
 1. Open the address from the display in a browser and choose the password for `halos_admin`. It is for the web page and for the machine itself. Do this soon: until then, anyone on your network can.
-2. Create a recovery key on the **System** page and save it somewhere else. You need it if the machine can't unlock its settings by itself.
+2. Create a recovery key under **Settings**, **Backup and recovery**, and save it somewhere else. You need it if the machine can't unlock its settings by itself.
 3. If you installed from the network, put the machine's own drive before the network in the firmware's start order. Otherwise whoever controls your network decides what the machine starts.
-4. If you like, sign in with a passkey or add codes from an authenticator app, on the **System** page. Passkeys need HTTPS first. If you lose the phone or the key, choose **Remove the passkeys and authenticator codes** in the menu on the machine's display.
+4. If you like, sign in with a passkey or add codes from an authenticator app, under **Settings**, **Sign-in**. Passkeys need HTTPS first. If you lose the phone or the key, choose **Remove the passkeys and authenticator codes** in the menu on the machine's display.
 
 The start menu shows for five seconds. After an update it also has the version before, in case the new one doesn't start.
 

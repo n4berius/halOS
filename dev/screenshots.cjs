@@ -37,7 +37,7 @@ const PICTURES = [
   { name: 'keys', page: 'credentials/keys' },
   { name: 'connect', page: 'connect/claudecode' },
   { name: 'reporting', page: 'reporting' },
-  { name: 'system', page: 'system' },
+  { name: 'system', page: 'settings/about', over: 'dashboard' }, // Settings lie over the page you were on
   { name: 'phone', page: 'dashboard', size: PHONE },
   { name: 'phone-chat', page: 'chat', size: PHONE },
 ]
@@ -71,7 +71,9 @@ async function save(blank, name, png) {
   console.log(name)
 }
 
-async function take(browser, base, blank, { name, page: to, dark = false, size = WIDE }) {
+async function take(browser, base, blank, { name, page: to, over, dark = false, size = WIDE }) {
+  // Each picture starts afresh, or the chats of the ones before would be listed.
+  await fetch(base + '/__mock', { method: 'POST', body: JSON.stringify({ scene: 'ready' }) })
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: dark ? 'dark' : 'light', reducedMotion: 'reduce' })
   await context.addInitScript(() => localStorage.setItem('seasonal', 'off')) // the same pictures on every day of the year
   try {
@@ -93,8 +95,9 @@ async function take(browser, base, blank, { name, page: to, dark = false, size =
     await page.getByLabel('Your message').fill(QUESTION)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await page.locator('.msg.bot').getByText(/tokens per second/).waitFor()
-    await page.evaluate((hash) => { location.hash = hash }, '#/' + to)
+    for (const hash of over ? [over, to] : [to]) await page.evaluate((h) => { location.hash = h }, '#/' + hash)
     await page.waitForTimeout(1200) // for the data and charts of the page
+    if (to === 'chat' && size === WIDE) await page.locator('.pastrow').waitFor() // the list of chats is read every few seconds
     await page.evaluate(() => { document.activeElement?.blur(); scrollTo(0, 0); return document.fonts.ready })
     if (await page.getByText('The mock has no answer').count()) throw new Error(`The sample data lacks something that ${to} asks for.`)
     const png = await page.screenshot()
@@ -111,7 +114,6 @@ async function main() {
   const { base, stop } = await serve()
   let browser
   try {
-    await fetch(base + '/__mock', { method: 'POST', body: JSON.stringify({ scene: 'ready' }) })
     browser = await chromium.launch()
     const blank = await browser.newPage()
     for (const p of PICTURES) if (!names.length || names.includes(p.name)) await take(browser, base, blank, p)

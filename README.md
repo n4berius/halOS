@@ -22,7 +22,7 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 <a href="docs/ui.md">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/ui/dashboard-dark.webp">
-    <img src="docs/images/ui/dashboard-light.webp" alt="The halOS dashboard: the running model, its memory use, alerts, the address for apps, and a chat panel">
+    <img src="docs/images/ui/dashboard-light.webp" alt="The halOS Overview page: the running model, its memory use, alerts, the address for apps, and a chat panel">
   </picture>
 </a>
 
