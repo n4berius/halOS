@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type PowerModes, type Update, type Updates } from '../api'
 import { web } from '../format'
 import { ask, refresh, say, useGet } from '../store'
+import { isMain } from '../tour'
 import { Btn, Chip, Dialog, Form, Toggle, Wait } from '../ui'
 
 export const day = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -39,7 +40,7 @@ export function UpdatesPanel({ only }: { only?: string }) {
               </div>
               {web(u.notes_url) && <a href={web(u.notes_url)} target="_blank" rel="noreferrer">{u.patch ? 'What it fixes' : 'What’s new'}</a>}
               {u.restart_at && <Btn label={'Cancel the restart of ' + u.name} run={async () => { await post(`/updates/${u.id}/cancel`); reload() }}>Cancel restart</Btn>}
-              {u.previous && !u.busy && <button type="button" class="b" aria-label={`Go back to ${u.name} ${u.previous}`} onClick={() => ask({
+              {u.previous && !u.busy && (u.id !== 'halos' || isMain()) && <button type="button" class="b" aria-label={`Go back to ${u.name} ${u.previous}`} onClick={() => ask({
                 title: `Go back to ${u.name} ${u.previous}?`,
                 text: u.id === 'halos'
                   ? 'The machine restarts into the earlier version. Models, users and API keys stay. The halos_admin password and the network address go back to what they were before the update.'

@@ -4,7 +4,7 @@ Open **Settings**, **Updates**. Nothing installs by itself unless you say so.
 
 ## New versions
 
-**What's new** says what changed. **Update** downloads it, then restarts now or at a time you pick. The version you had stays on the drive, and **Go back** returns to it.
+**What's new** says what changed. **Update** downloads it, then restarts now or at a time you pick. The version you had stays on the drive, and **Go back** returns to it. Only halos_admin can go back to an earlier halOS, because that also brings back the halos_admin password from before the update.
 
 The start menu of the machine shows for five seconds. After an update it also offers the version before, in case the new one doesn't start.
 

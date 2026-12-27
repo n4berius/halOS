@@ -140,6 +140,11 @@ pub fn has_tpm() -> bool {
 }
 
 /// Recovery keys are 64 letters in 8 groups. People type them with spaces, capitals or no dashes.
+/// Whether what was typed can be a recovery key at all.
+pub fn check_key(typed: &str) -> Result<()> {
+    tidy_key(typed).map(drop)
+}
+
 fn tidy_key(typed: &str) -> Result<String> {
     let letters: String = typed
         .chars()

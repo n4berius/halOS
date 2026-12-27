@@ -11,7 +11,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use halos::engine::Engine;
-use halos::system::{self, run, write_file};
+use halos::system::{self, ADMIN, run, write_file};
 use halos::update::newer;
 use halos::{power, unit, update};
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
-use crate::auth::Admin;
+use crate::auth::{Admin, Role, Someone};
 use crate::{Body, Shared, engines};
 
 /// The public keys that approve updates. See signing/README.md.
@@ -739,7 +739,21 @@ pub async fn set_patches(State(app): State<Shared>, _: Admin, Body(b): Body<Patc
 }
 
 /// To the version before the last update, at once.
-pub async fn back(State(app): State<Shared>, _: Admin, Path(id): Path<String>) -> Json_ {
+pub async fn back(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Path(id): Path<String>,
+) -> Json_ {
+    if me.role != Role::Admin {
+        return refuse(StatusCode::FORBIDDEN, "Only an admin can do this.");
+    }
+    // Going back halOS brings the old halos_admin password back.
+    if id == HALOS && me.name != ADMIN {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only halos_admin can go back to an earlier halOS.",
+        );
+    }
     blocking(move || {
         known(&app, &id)?;
         in_background(app, id, "Going back", |app, id| {

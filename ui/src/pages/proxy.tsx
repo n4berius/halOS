@@ -2,6 +2,7 @@
 import { useState } from 'preact/hooks'
 import { put, type Proxy } from '../api'
 import { say, useGet } from '../store'
+import { isMain } from '../tour'
 import { Chip, Dialog, Field, Form, Wait } from '../ui'
 
 export function ProxyPanel() {
@@ -19,8 +20,9 @@ export function ProxyPanel() {
             ? <p class="mut sm lead">halOS believes what {data.addresses.join(', ')} {data.addresses.length === 1 ? 'says' : 'say'} about visitors.{data.address && ` People open it at ${data.address}.`}</p>
             : <p class="mut sm lead">Only if you run Caddy, nginx, Traefik or another proxy in front of halOS. List it here, so that halOS sees who is really asking. <a href="#/help/proxy">How to set up the proxy</a></p>}
         </div>
-        <button type="button" class="b" onClick={() => setOpen(true)}>{on ? 'Change proxy' : 'Add a proxy'}</button>
+        {isMain() && <button type="button" class="b" onClick={() => setOpen(true)}>{on ? 'Change proxy' : 'Add a proxy'}</button>}
       </div>
+      {!isMain() && <p class="mut sm">Only halos_admin can change this.</p>}
       {seen?.headers && !seen.listed && <p class="note wa sm">This page reached halOS through something at <b>{seen.peer}</b> that isn’t listed. If it is your proxy, add that address.</p>}
       {seen?.listed && <p class="mut sm">This page came through {seen.peer}, and halOS sees you as {seen.visitor}.</p>}
       {open && <Setup now={data} close={() => setOpen(false)} done={() => { setOpen(false); reload(); say('Saved') }} />}
