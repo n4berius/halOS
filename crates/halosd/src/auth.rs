@@ -1502,6 +1502,7 @@ pub async fn remove_key(
             );
         }
         w.keys.retain(|k| k.id != id);
+        w.asks.remove(&format!("key:{id}"));
         w.usage.remove(&format!("key:{id}"));
         Ok(())
     })?;
