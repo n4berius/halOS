@@ -327,6 +327,12 @@ pub fn install_patch(app: &Shared) -> Result<()> {
     // A refusal means that somebody is installing it right now.
     let _ = in_background(app.clone(), HALOS.into(), "Downloading", move |app, id| {
         download_system(app)?;
+        // The download takes the newest there is, which may be a whole new version by now: nobody
+        // on this machine chose that one. It stays downloaded, for an admin to install.
+        let s = system_status(app, false)?;
+        if !s.downloaded.is_some_and(|v| is_patch(&v, &s.version)) {
+            return Ok(());
+        }
         restart(app, id, Some(night))
     });
     Ok(())
