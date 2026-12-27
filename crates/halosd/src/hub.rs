@@ -66,6 +66,23 @@ impl Tree {
     }
 }
 
+/// Which other site gave the list of an added model's files, by what `Tree::about` wrote of it.
+pub fn mirror_of(about: &str) -> Option<&'static str> {
+    let from = |site| {
+        about
+            .strip_prefix("From ")?
+            .strip_prefix(site)?
+            .strip_prefix(',')
+    };
+    if from("OpenFace").is_some() {
+        Some("openface")
+    } else if from("Pirate Face").is_some() {
+        Some("pirateface")
+    } else {
+        None
+    }
+}
+
 /// A file somebody can pick to run, with everything that has to come with it.
 pub struct Variant {
     pub name: String,
@@ -989,6 +1006,23 @@ fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_from_another_site_is_known_by_what_was_written_of_it() {
+        let mut tree = Tree {
+            repo: "maker/model".into(),
+            commit: String::new(),
+            files: BTreeMap::new(),
+            mirror: None,
+            on_share: None,
+            refusals_removed: false,
+        };
+        assert_eq!(mirror_of(&tree.about()), None);
+        for (site, source) in [("OpenFace", "openface"), ("Pirate Face", "pirateface")] {
+            tree.mirror = Some(site);
+            assert_eq!(mirror_of(&tree.about()), Some(source));
+        }
+    }
 
     #[test]
     fn a_loom_package_says_where_its_weights_are() {

@@ -166,7 +166,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
         {is && <div class="mr-more">
           <dl class="facts sm">
             <div><dt>Maker</dt><dd>{m.source === 'local' ? maker(m) : <span class="mono">{m.repo}</span>}</dd></div>
-            {m.source !== 'local' && <div><dt>From</dt><dd>{m.source === 'openface' ? 'OpenFace' : 'Hugging Face'}</dd></div>}
+            {m.source !== 'local' && <div><dt>From</dt><dd>{m.source === 'huggingface' ? 'Hugging Face' : (m.source === 'openface' ? 'OpenFace' : 'Pirate Face') + '. Hugging Face didn’t confirm these files.'}</dd></div>}
             {m.context && <div><dt>Longest conversation</dt><dd>{num(m.context)} tokens</dd></div>}
             {!m.engine && <div><dt>Engine</dt><dd>No engine on this machine can run it.</dd></div>}
           </dl>

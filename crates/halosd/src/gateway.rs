@@ -2,6 +2,7 @@
 //! one of its keys. Answers go through as they come, and their use is counted.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -111,29 +112,72 @@ struct Prompt {
     /// How much of `MARK` the last bytes were.
     at: usize,
     in_picture: bool,
+    /// The last byte of the picture was a backslash.
+    escaped: bool,
+    /// The last of the text, to see what a mark stands in.
+    before: Vec<u8>,
 }
 
 /// What comes before a picture or a file in a request.
 const MARK: &[u8] = b";base64,";
+
+/// Where a request carries one. Written inside a text, these quotes would be escaped.
+const CARRIES: [&[u8]; 4] = [
+    b"\"url\"",
+    b"\"image_url\"",
+    b"\"video_url\"",
+    b"\"file_data\"",
+];
+
+/// Whether the mark at the end stands where a file does, as in `"url": "data:image/png;base64,`.
+/// The same words in a text are text.
+fn carries_a_file(before: &[u8]) -> bool {
+    let Some(rest) = before.strip_suffix(MARK) else {
+        return false;
+    };
+    let Some(at) = rest.windows(6).rposition(|w| w == b"\"data:") else {
+        return false;
+    };
+    let kind = &rest[at + 6..];
+    let kind_fits = |b: &u8| b.is_ascii_alphanumeric() || br"/\+-._;=".contains(b);
+    let key = rest[..at].trim_ascii_end().strip_suffix(b":");
+    kind.iter().all(kind_fits)
+        && key.is_some_and(|k| CARRIES.iter().any(|c| k.trim_ascii_end().ends_with(c)))
+}
 
 impl Prompt {
     fn see(&mut self, part: &[u8]) {
         for &b in part {
             // Only what a picture can be written with, also with its slashes escaped. A space or
             // any other sign, and it is text again.
-            if self.in_picture && (b.is_ascii_alphanumeric() || b"+/=\\".contains(&b)) {
-                self.picture += 1;
-                continue;
+            if self.in_picture {
+                let fits = if std::mem::replace(&mut self.escaped, b == b'\\') {
+                    b == b'/'
+                } else {
+                    b.is_ascii_alphanumeric() || br"+/=\".contains(&b)
+                };
+                if fits {
+                    self.picture += 1;
+                    continue;
+                }
+                self.in_picture = false;
             }
-            self.in_picture = false;
             self.text += 1;
+            self.before.push(b);
+            if self.before.len() > 256 {
+                self.before.drain(..128);
+            }
             self.at = if b == MARK[self.at] {
                 self.at + 1
             } else {
                 usize::from(b == MARK[0])
             };
             if self.at == MARK.len() {
-                (self.at, self.in_picture) = (0, true);
+                self.at = 0;
+                if carries_a_file(&self.before) {
+                    (self.in_picture, self.escaped) = (true, false);
+                    self.before.clear();
+                }
             }
         }
     }
@@ -442,6 +486,13 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|k| k.to_ascii_lowercase().starts_with("application/json"))
 }
 
+/// Where a form carries a file to work on.
+const UPLOADS: [&str; 3] = [
+    "/v1/audio/transcriptions",
+    "/v1/audio/translations",
+    "/v1/images/edits",
+];
+
 fn is_form(headers: &HeaderMap) -> bool {
     let kind = headers.get(header::CONTENT_TYPE);
     kind.and_then(|k| k.to_str().ok())
@@ -564,6 +615,10 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             let (parts, body) = req.into_parts();
             let body = match app.pool.routes.read(&who.share(), body).await {
                 Ok(body) => body,
+                Err((StatusCode::SERVICE_UNAVAILABLE, why)) => {
+                    let fail = Fail(StatusCode::SERVICE_UNAVAILABLE, why.into());
+                    return Ok(([(header::RETRY_AFTER, "5")], fail).into_response());
+                }
                 Err((status, why)) => return refuse(status, why),
             };
             let mine = name_here(app.clone()).await?;
@@ -864,7 +919,9 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         who: who.filter(|_| counts),
         model,
         name: e.name.clone(),
-        sized: !is_form(&parts.headers),
+        // A sound file or a picture to change comes as a form. Anywhere else the engine may read a
+        // request as text whatever it says it is.
+        sized: !(is_form(&parts.headers) && UPLOADS.contains(&parts.uri.path())),
         far: false,
         near,
     };
@@ -1027,12 +1084,21 @@ async fn send(
     }));
     let (tx, rx) = mpsc::channel(1024);
     let room = Arc::new(Semaphore::new(WAITS));
-    tokio::spawn(pump(parts, count, report.take(), held, room, tx));
-    let stream = unfold(rx, |mut rx| async move {
-        // The room that a part took is free again once it is on its way.
-        let (part, _room) = rx.recv().await?;
-        Some((part, rx))
-    });
+    // The caller's turn lasts until it has read the answer: what is still unread waits here, and
+    // only the turns bound how much of that there can be.
+    let mut held = held;
+    let turn = held.0._turn.take();
+    let cut = Arc::new(AtomicBool::new(false));
+    tokio::spawn(pump(
+        parts,
+        count,
+        report.take(),
+        held,
+        room,
+        tx,
+        cut.clone(),
+    ));
+    let stream = handed_on(rx, turn, cut);
     let mut r = Response::new(Body::from_stream(stream));
     *r.status_mut() = status;
     *r.headers_mut() = headers;
@@ -1050,6 +1116,24 @@ async fn send(
     Ok(r)
 }
 
+/// The answer as the client takes it from `pump`, with the turn that lasts until it has.
+fn handed_on(
+    rx: mpsc::Receiver<Part>,
+    turn: Option<Turn>,
+    cut: Arc<AtomicBool>,
+) -> impl futures_util::Stream<Item = Result<Bytes, axum::BoxError>> + Send + 'static {
+    unfold((rx, turn, Some(cut)), |(mut rx, turn, cut)| async move {
+        // The room that a part took is free again once it is on its way.
+        match rx.recv().await {
+            Some((part, _room)) => Some((part.map_err(axum::BoxError::from), (rx, turn, cut))),
+            // Not a whole answer: the connection breaks, so that it doesn't look like one.
+            None => cut
+                .filter(|c| c.load(Ordering::SeqCst))
+                .map(|_| (Err("the answer was cut off".into()), (rx, turn, None))),
+        }
+    })
+}
+
 type Part = (
     Result<Bytes, reqwest::Error>,
     Option<tokio::sync::OwnedSemaphorePermit>,
@@ -1064,14 +1148,19 @@ async fn pump(
     held: (Held, Option<line::Place>),
     room: Arc<Semaphore>,
     tx: mpsc::Sender<Part>,
+    cut: Arc<AtomicBool>,
 ) {
     let send = async |part: Result<Bytes, reqwest::Error>| {
         let size = part.as_ref().map_or(0, Bytes::len).min(WAITS);
         let wait = room.clone().acquire_many_owned(size as u32);
-        let Ok(Ok(taken)) = tokio::time::timeout(STALLED, wait).await else {
-            return false;
+        let sent = match tokio::time::timeout(STALLED, wait).await {
+            Ok(Ok(taken)) => tx.send_timeout((part, Some(taken)), STALLED).await.is_ok(),
+            _ => false,
         };
-        tx.send_timeout((part, Some(taken)), STALLED).await.is_ok()
+        if !sent {
+            cut.store(true, Ordering::SeqCst);
+        }
+        sent
     };
     loop {
         let part = tokio::select! {
@@ -1155,6 +1244,27 @@ mod tests {
         assert_eq!(as_much_as_fits(said, u64::MAX, 0), (u64::MAX, most));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_that_nobody_reads_does_not_end_as_a_whole_one() {
+        let part = || Ok::<_, reqwest::Error>(Bytes::from_static(b"x"));
+        let parts = futures_util::stream::iter([part(), part(), part()]);
+        let held = Held {
+            _turn: None,
+            _inside: None,
+            _going: None,
+            _using: None,
+        };
+        // A client that reads nothing, with room for one part.
+        let (tx, rx) = mpsc::channel(1);
+        let cut = Arc::new(AtomicBool::new(false));
+        let room = Arc::new(Semaphore::new(WAITS));
+        pump(parts, None, None, (held, None), room, tx, cut.clone()).await;
+        let mut body = Box::pin(handed_on(rx, None, cut));
+        assert!(body.next().await.unwrap().is_ok());
+        assert!(body.next().await.unwrap().is_err());
+        assert!(body.next().await.is_none());
+    }
+
     #[test]
     fn only_the_model_api_is_reached() {
         let ok = |p: &str| engine_address(1234, p).is_ok();
@@ -1186,8 +1296,8 @@ mod tests {
         assert_eq!((p.picture, p.text), (256_000, all.len() as u64 - 256_000));
         assert_eq!(p.tokens(), p.text / 4 + 1000);
         let mut p = Prompt::default();
-        p.see(b";;base64,AAAA\";base64");
-        assert_eq!((p.picture, p.text, p.in_picture), (4, 17, false));
+        p.see(br#""url":"data:a/b;base64,AAAA";base64"#);
+        assert_eq!((p.picture, p.text, p.in_picture), (4, 31, false));
     }
 
     #[test]
@@ -1253,5 +1363,23 @@ mod tests {
         let mut p = Prompt::default();
         p.see(br#"{"url":"data:image/png;base64,iVBO\/Rw0+KG=="}"#);
         assert_eq!(p.picture, 14);
+        // As some programs write JSON: spaces around, and slashes escaped.
+        let mut p = Prompt::default();
+        p.see(br#"{ "file_data" : "data:application\/pdf;base64,JVBE" }"#);
+        assert_eq!(p.picture, 4);
+        // Words with the mark in them are words, also when they look like a whole request.
+        for words in [
+            r#"{"content":";base64,all+of+this+is+text"}"#,
+            r#"{"content":"\"url\":\"data:a/b;base64,all+of+this+is+text"}"#,
+            r#"{"text":"data:a/b;base64,all+of+this+is+text"}"#,
+        ] {
+            let mut p = Prompt::default();
+            p.see(words.as_bytes());
+            assert_eq!(p.picture, 0, "{words}");
+        }
+        // Text written as escapes ends the file.
+        let mut p = Prompt::default();
+        p.see(br#"{"url":"data:a/b;base64,AB\u0020more\u0020words"}"#);
+        assert_eq!(p.picture, 3);
     }
 }

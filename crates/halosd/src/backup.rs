@@ -15,12 +15,13 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use halos::config::Config;
 use halos::engine::{Engine, Model};
 use halos::run::{added_models, save_added_models};
+use halos::system::ADMIN;
 use halos::system::{hex, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, now, refuse};
-use crate::auth::{Admin, Kept};
+use crate::auth::{Admin, Kept, Someone};
 use crate::{Body, Shared, engines, https, models, updates};
 
 /// Goes up when an older halOS couldn't read the file any more.
@@ -196,7 +197,7 @@ fn engine_to_start(
 
 /// Puts the settings back. Returns the models they need that aren't on this machine, and the
 /// engine versions that were left out.
-fn put_back(app: &Shared, c: Content) -> Answer<Value> {
+fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
     // Everything is read before anything changes.
     let files = engine_files(&c, &app.engines(), updates::is_approved).map_err(bad)?;
     let skipped: Vec<_> = files
@@ -277,7 +278,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     let mode = conf.power_mode;
     app.change_config(|x| *x = conf)?;
     app.change_web(|w| {
+        let proxy = w.proxy.clone();
         w.put_back(c.web);
+        // Only halos_admin says which proxy is believed, also by way of a backup.
+        if !main {
+            w.proxy = proxy;
+        }
         Ok(())
     })?;
     if let Some(u) = c.usage {
@@ -343,6 +349,7 @@ pub struct Restore {
 pub async fn restore(
     State(app): State<Shared>,
     _: Admin,
+    Someone(me): Someone,
     Body(b): Body<Restore>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
@@ -350,7 +357,7 @@ pub async fn restore(
             return refuse(StatusCode::BAD_REQUEST, "That isn't a halOS backup file.");
         };
         let content = open(&sealed, &b.password).map_err(bad)?;
-        Ok(Json(put_back(&app, content)?))
+        Ok(Json(put_back(&app, content, me.name == ADMIN)?))
     })
     .await
 }

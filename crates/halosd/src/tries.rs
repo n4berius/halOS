@@ -46,6 +46,9 @@ const MOST: usize = 20_000;
 /// Tries from outside the local network that may wait at one account at the same time. Each waits
 /// by itself, so without this, many asked at once would not be slowed.
 const WAITING: u32 = 5;
+/// More places, for a first try at the account from an address. Someone who guesses from a few
+/// addresses can't fill them, so the owner still gets in from elsewhere.
+const FOR_NEW: u32 = 5;
 
 impl Rule {
     /// Seconds to wait after this many wrong tries: 2, 4, 8 and so on.
@@ -73,6 +76,8 @@ pub struct Tries {
 /// many tries at the same moment can't all slip through.
 pub struct Turn {
     keys: [String; 3],
+    /// Nothing was wrong at this account from this address so far.
+    first: bool,
     /// How long to wait before looking at the password.
     pub wait: Duration,
 }
@@ -146,11 +151,13 @@ impl Tries {
             return Err(left);
         }
         let wait = Duration::from_secs(self.left(account, &ACCOUNT, now));
+        let tried = |c: &Count| now.saturating_duration_since(c.last).as_secs() < FORGET_S;
+        let first = !self.counts.get(pair).is_some_and(tried);
         self.make_room(now);
         for k in &keys {
             self.add(k, now);
         }
-        Ok(Turn { keys, wait })
+        Ok(Turn { keys, first, wait })
     }
 }
 
@@ -162,10 +169,10 @@ static IN_LINE: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 pub struct Place(String);
 
 impl Place {
-    fn take(account: &str) -> Answer<Place> {
+    fn take(account: &str, first: bool) -> Answer<Place> {
         let mut all = lock(&IN_LINE);
         let waiting = all.entry(account.to_owned()).or_default();
-        if *waiting >= WAITING {
+        if *waiting >= WAITING + if first { FOR_NEW } else { 0 } {
             return refuse(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many tries at this account right now. Try again in a minute, or sign in from \
@@ -246,7 +253,7 @@ impl Turn {
         if self.wait.is_zero() {
             return Ok(None);
         }
-        Place::take(&self.keys[2]).map(Some)
+        Place::take(&self.keys[2], self.first).map(Some)
     }
 
     /// It was neither right nor wrong: halOS couldn't look.
@@ -390,13 +397,18 @@ mod tests {
     fn only_a_few_tries_wait_at_an_account_at_once() {
         let account = "test line";
         let held: Vec<Place> = (0..WAITING)
-            .map(|_| Place::take(account).ok().unwrap())
+            .map(|_| Place::take(account, false).ok().unwrap())
             .collect();
-        let full = Place::take(account).err().unwrap();
+        let full = Place::take(account, false).err().unwrap();
         assert_eq!(full.0, StatusCode::TOO_MANY_REQUESTS);
-        assert!(Place::take("test other line").is_ok());
-        drop(held);
-        assert!(Place::take(account).is_ok());
+        assert!(Place::take("test other line", false).is_ok());
+        // Somebody new still finds a place, until those are taken too.
+        let new: Vec<Place> = (0..FOR_NEW)
+            .map(|_| Place::take(account, true).ok().unwrap())
+            .collect();
+        assert!(Place::take(account, true).is_err());
+        drop((held, new));
+        assert!(Place::take(account, false).is_ok());
     }
 
     #[test]

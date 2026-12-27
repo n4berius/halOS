@@ -533,7 +533,7 @@ export interface InstalledModel {
   fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
   name: string
-  source: 'huggingface' | 'openface' | 'local'
+  source: 'huggingface' | 'openface' | 'pirateface' | 'local'
   repo: string
   family: string // such as "Qwen4-35B-A3B", whoever made it. Empty: halOS knows none, and for the NPU's
   size: number
