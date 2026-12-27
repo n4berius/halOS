@@ -1,8 +1,9 @@
 //! The model API: passes requests on to the running engine, so apps need only halOS's address and
 //! one of its keys. Answers go through as they come, and their use is counted.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -11,7 +12,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use futures_util::stream::unfold;
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc};
 
 use crate::Shared;
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
@@ -22,9 +24,16 @@ use crate::pool::route::{self, Far, To};
 use crate::usage::{Named, Over, Sum, Turn};
 use crate::{audio, costs, engines, idle, images, line, pool, report, speech, switch};
 
-/// Enough of the start and the end of an answer to find how many tokens it took.
-const HEAD: usize = 8 << 10;
+/// The longest answer that is read whole to see how many tokens it took, and what is kept of the
+/// end of a longer one.
+const MOST_KEPT: usize = 16 << 20;
 const TAIL: usize = 32 << 10;
+/// How much of an answer waits for a client that reads more slowly than the engine writes.
+const WAITS: usize = 16 << 20;
+/// A client that takes nothing for this long has stopped reading.
+const STALLED: Duration = Duration::from_secs(5 * 60);
+/// A client that sends nothing of its request for this long has stopped sending.
+const SILENT: Duration = Duration::from_secs(60);
 /// Tells a worker how far ahead a request goes when its model is busy.
 const RANK: &str = "x-halos-rank";
 
@@ -98,7 +107,9 @@ const MARK: &[u8] = b";base64,";
 impl Prompt {
     fn see(&mut self, part: &[u8]) {
         for &b in part {
-            if self.in_picture && b != b'"' {
+            // Only what a picture can be written with, also with its slashes escaped. A space or
+            // any other sign, and it is text again.
+            if self.in_picture && (b.is_ascii_alphanumeric() || b"+/=\\".contains(&b)) {
                 self.picture += 1;
                 continue;
             }
@@ -138,8 +149,7 @@ struct Count {
     app: Arc<App>,
     who: Caller,
     model: Named,
-    head: Vec<u8>,
-    tail: Vec<u8>,
+    told: Told,
     events: u64,
     /// None: nobody knows what the bytes of this request are, such as a sound file's.
     asked: Option<Arc<Mutex<Prompt>>>,
@@ -148,13 +158,126 @@ struct Count {
 
 impl Count {
     fn see(&mut self, b: &Bytes) {
-        let room = HEAD.saturating_sub(self.head.len()).min(b.len());
-        self.head.extend_from_slice(&b[..room]);
-        self.tail.extend_from_slice(b);
-        if self.tail.len() > 2 * TAIL {
-            self.tail.drain(..self.tail.len() - TAIL);
-        }
+        self.told.see(b);
         self.events += b.windows(6).filter(|w| w == b"data: ").count() as u64;
+    }
+}
+
+/// What an answer says about its tokens. Only its own usage counts: text that looks like one, such
+/// as what a tool was called with, says nothing.
+#[derive(Default)]
+struct Told {
+    /// An event stream is read line by line as it comes, any other answer whole at its end.
+    events: bool,
+    held: Vec<u8>,
+    /// It was longer than halOS keeps.
+    cut: bool,
+    usage: BTreeMap<String, u64>,
+    /// The engine's own numbers.
+    timings: BTreeMap<String, u64>,
+}
+
+impl Told {
+    fn see(&mut self, part: &[u8]) {
+        if !self.events {
+            self.held.extend_from_slice(part);
+            if self.held.len() > MOST_KEPT {
+                self.held.drain(..self.held.len() - TAIL);
+                self.cut = true;
+            }
+            return;
+        }
+        for piece in part.split_inclusive(|c| *c == b'\n') {
+            self.held.extend_from_slice(piece);
+            if piece.ends_with(b"\n") {
+                self.line();
+            } else if self.held.len() > MOST_KEPT {
+                self.held.clear();
+            }
+        }
+    }
+
+    fn line(&mut self) {
+        let line = std::mem::take(&mut self.held);
+        let says = |w: &[u8]| line.windows(w.len()).any(|x| x == w);
+        if let Some(json) = line.strip_prefix(b"data:")
+            && (says(b"\"usage\"") || says(b"\"timings\""))
+            && let Ok(v) = serde_json::from_slice::<Value>(json.trim_ascii())
+        {
+            self.read(&v);
+        }
+    }
+
+    fn end(&mut self) {
+        if self.events {
+            self.line();
+        } else if let Ok(v) = serde_json::from_slice::<Value>(&self.held) {
+            self.read(&v);
+        } else if self.cut
+            && let Some(at) = report::usage_at(&self.held)
+        {
+            // Too long to read whole: its usage comes at the end.
+            let mut rest = serde_json::Deserializer::from_slice(&self.held[at..]).into_iter();
+            if let Some(Ok(usage)) = rest.next() {
+                self.read(&json!({ "usage": Value::clone(&usage) }));
+            }
+        }
+        self.held = Vec::new();
+    }
+
+    fn read(&mut self, v: &Value) {
+        /// Numbers, also those one level down, such as how much of a prompt was still known.
+        fn add(all: &mut BTreeMap<String, u64>, from: &Value) {
+            for (name, v) in from.as_object().into_iter().flatten() {
+                if let Some(n) = v.as_u64() {
+                    all.insert(name.clone(), n);
+                } else if v.is_object() {
+                    for (name, n) in v.as_object().into_iter().flatten() {
+                        if let Some(n) = n.as_u64() {
+                            all.insert(name.clone(), n);
+                        }
+                    }
+                }
+            }
+        }
+        // Anthropic's API has it in "message" at the start of a stream, OpenAI's newer one in
+        // "response".
+        for at in [&v["usage"], &v["message"]["usage"], &v["response"]["usage"]] {
+            add(&mut self.usage, at);
+        }
+        add(&mut self.timings, &v["timings"]);
+    }
+
+    /// Tokens read and written, as OpenAI's API, Anthropic's or the engine itself reports them.
+    /// What the engine still knew of a prompt counts as read too: only OpenAI's API has it in the
+    /// same number.
+    fn tokens(&self) -> Option<(u64, u64)> {
+        let sum = |all: &BTreeMap<String, u64>, names: &[&str]| {
+            let found = names.iter().filter_map(|n| all.get(*n).copied());
+            found.fold(0, u64::saturating_add)
+        };
+        if let Some(p) = self.usage.get("prompt_tokens") {
+            return Some((*p, sum(&self.usage, &["completion_tokens"])));
+        }
+        if let Some(o) = self.usage.get("output_tokens") {
+            let read = [
+                "input_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            ];
+            return Some((sum(&self.usage, &read), *o));
+        }
+        let p = self.timings.get("predicted_n")?;
+        Some((sum(&self.timings, &["prompt_n", "cache_n"]), *p))
+    }
+
+    /// Tokens of the prompt that the engine still knew from before.
+    fn known(&self) -> u64 {
+        let said = ["cached_tokens", "cache_read_input_tokens"];
+        let said = said.iter().find_map(|n| self.usage.get(*n));
+        said.or_else(|| self.timings.get("cache_n"))
+            .copied()
+            .unwrap_or(0)
     }
 }
 
@@ -202,9 +325,10 @@ impl Drop for Count {
             return;
         }
         let estimate = self.asked.as_ref().map_or(0, |a| lock(a).tokens());
-        let said = tokens(&self.head, &self.tail);
+        self.told.end();
+        let said = self.told.tokens();
         let (input, output) = charged(said, self.was == Was::Over, self.events, estimate);
-        let cached = known(&self.head, &self.tail).min(input);
+        let cached = self.told.known().min(input);
         let requests = 1;
         if self.model.id != HELPERS {
             self.app.machine.used(input + output);
@@ -221,52 +345,6 @@ impl Drop for Count {
             },
         );
     }
-}
-
-/// The last number after `"name":`. Quotes inside an answer's own text are escaped, so they don't match.
-fn last(text: &[u8], name: &str) -> Option<u64> {
-    let want = format!("\"{name}\":");
-    let at = text
-        .windows(want.len())
-        .rposition(|w| w == want.as_bytes())?;
-    let n: String = text[at + want.len()..]
-        .iter()
-        .skip_while(|c| **c == b' ')
-        .take_while(|c| c.is_ascii_digit())
-        .map(|c| *c as char)
-        .collect();
-    n.parse().ok()
-}
-
-/// Tokens read and written, as OpenAI's API, Anthropic's or the engine itself reports them.
-/// What the engine still knew of a prompt counts as read too: only OpenAI's API has it in the same
-/// number.
-fn tokens(head: &[u8], tail: &[u8]) -> Option<(u64, u64)> {
-    let get = |n: &str| last(tail, n).or_else(|| last(head, n));
-    let sum = |names: &[&str]| {
-        let all = names.iter().filter_map(|n| get(n));
-        all.fold(0, u64::saturating_add)
-    };
-    if let Some(p) = get("prompt_tokens") {
-        return Some((p, sum(&["completion_tokens"])));
-    }
-    if let Some(o) = get("output_tokens") {
-        let read = [
-            "input_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        ];
-        return Some((sum(&read), o));
-    }
-    get("predicted_n").map(|p| (sum(&["prompt_n", "cache_n"]), p))
-}
-
-/// Tokens of the prompt that the engine still knew from before.
-fn known(head: &[u8], tail: &[u8]) -> u64 {
-    ["cached_tokens", "cache_read_input_tokens", "cache_n"]
-        .iter()
-        .find_map(|n| last(tail, n).or_else(|| last(head, n)))
-        .unwrap_or(0)
 }
 
 /// Only the model API. A path such as /v1/../metrics would reach the engine's other pages, some of
@@ -346,6 +424,12 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         };
         return here(app, None, req, held).await;
     }
+    // The engine would read another path than halOS does, which decides here who answers and
+    // what it costs. Only an address that names a model may be written that way.
+    let path = req.uri().path();
+    if !req.method().is_safe() && (path.contains('%') || path.contains("//")) {
+        return refuse(StatusCode::NOT_FOUND, "That isn't part of the model API.");
+    }
     let who = api_caller(&app, req.headers())?;
     if who.scope == "metrics" {
         return refuse(
@@ -371,21 +455,20 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         return Ok(used_up(&o));
     }
+    // Before anything is read into memory. It stays with the request until the answer is made.
+    let turn = match crate::usage::turn(&app, &who) {
+        Ok(turn) => turn,
+        Err(f) => return Ok(too_many(&f)),
+    };
     // Sounds are made beside the engine, which they neither wake nor wait for.
     let mut req = req;
     if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
         let patient = req.headers().contains_key("x-halos-patient");
         let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
-        let Ok(body) = axum::body::to_bytes(body, audio::LARGEST).await else {
-            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
-        };
+        let body = read_body(body, audio::LARGEST, "That request is too long.").await?;
         if let Some((m, request)) = audio::wanted(&body) {
-            let _turn = match crate::usage::turn(&app, &who) {
-                Ok(turn) => turn,
-                Err(f) => return Ok(too_many(&f)),
-            };
-            return Ok(audio::answer(app, who, m, request, patient, reference).await);
+            return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -397,21 +480,12 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         let patient = req.headers().contains_key("x-halos-patient");
         let (parts, body) = req.into_parts();
-        let Ok(body) = axum::body::to_bytes(body, speech::LARGEST).await else {
-            return refuse(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "That recording is too large.",
-            );
-        };
+        let body = read_body(body, speech::LARGEST, "That recording is too large.").await?;
         let kind = parts.headers.get(header::CONTENT_TYPE);
         let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
         if let Some((m, asked)) = speech::wanted(kind, body.clone()).await {
-            let _turn = match crate::usage::turn(&app, &who) {
-                Ok(turn) => turn,
-                Err(f) => return Ok(too_many(&f)),
-            };
             let reference = crate::artifacts::reference(&parts.headers);
-            return Ok(speech::answer(app, who, m, asked, patient, reference).await);
+            return Ok(speech::answer(app, who, m, asked, patient, reference, turn).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -423,9 +497,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         let patient = req.headers().contains_key("x-halos-patient");
         let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
-        let Ok(body) = axum::body::to_bytes(body, images::LARGEST).await else {
-            return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
-        };
+        let body = read_body(body, images::LARGEST, "That request is too long.").await?;
         let wanted = if new {
             images::wanted(&body)
         } else {
@@ -434,11 +506,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             images::wanted_change(kind, body.clone()).await
         };
         if let Some((m, picture)) = wanted {
-            let _turn = match crate::usage::turn(&app, &who) {
-                Ok(turn) => turn,
-                Err(f) => return Ok(too_many(&f)),
-            };
-            return Ok(images::answer(app, who, m, picture, patient, reference).await);
+            return Ok(images::answer(app, who, m, picture, patient, reference, turn).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -447,10 +515,6 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         return refuse(StatusCode::NOT_IMPLEMENTED, why);
     }
-    let turn = match crate::usage::turn(&app, &who) {
-        Ok(turn) => turn,
-        Err(f) => return Ok(too_many(&f)),
-    };
     if route::elsewhere(&app) {
         if req.method() == Method::GET && req.uri().path() == "/v1/models" {
             let path = "/v1/models".to_owned();
@@ -542,6 +606,25 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     }
     held._inside = Some(idle::enter(&app, req.method(), req.uri().path()));
     here(app, Some(who), req, held).await
+}
+
+/// Reads a request's body of at most `most` bytes, and gives up on one that stops coming.
+async fn read_body(body: Body, most: usize, too_large: &str) -> Answer<Bytes> {
+    let mut parts = body.into_data_stream();
+    let mut all = Vec::new();
+    loop {
+        let Ok(part) = tokio::time::timeout(SILENT, parts.next()).await else {
+            return refuse(StatusCode::REQUEST_TIMEOUT, "The request stopped coming.");
+        };
+        match part {
+            None => return Ok(all.into()),
+            Some(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "The request broke off."),
+            Some(Ok(p)) if all.len() + p.len() > most => {
+                return refuse(StatusCode::PAYLOAD_TOO_LARGE, too_large);
+            }
+            Some(Ok(p)) => all.extend_from_slice(&p),
+        }
+    }
 }
 
 fn tell(to: &mut axum::http::Extensions, asked: Option<switch::Asked>) {
@@ -751,7 +834,7 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         who: who.filter(|_| counts),
         model,
         name: e.name.clone(),
-        json: is_json(&parts.headers),
+        sized: !is_form(&parts.headers),
         far: false,
         near,
     };
@@ -783,7 +866,7 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         who: Some(who),
         model: far.model,
         name: far.name,
-        json: true,
+        sized: true,
         far: true,
         near,
     };
@@ -803,7 +886,9 @@ struct Sent {
     model: Named,
     /// Who should have answered, if it doesn't.
     name: String,
-    json: bool,
+    /// The prompt's size says about how many tokens it is. Not for a form: it carries a sound or
+    /// a picture.
+    sized: bool,
     /// Answered by another machine.
     far: bool,
     /// How far the caller's limit is used.
@@ -823,7 +908,7 @@ async fn send(
     body: Body,
     held: (Held, Option<line::Place>),
 ) -> Answer<Response> {
-    let asked = sent.json.then(|| Arc::new(Mutex::new(Prompt::default())));
+    let asked = sent.sized.then(|| Arc::new(Mutex::new(Prompt::default())));
     let seen = asked.clone();
     let body = body.into_data_stream().inspect(move |part| {
         if let (Some(seen), Ok(part)) = (&seen, part) {
@@ -841,8 +926,7 @@ async fn send(
         app: sent.app.clone(),
         who,
         model: sent.model,
-        head: vec![],
-        tail: vec![],
+        told: Told::default(),
         events: 0,
         asked,
         was: Was::Sent,
@@ -862,6 +946,14 @@ async fn send(
         }
     };
     let status = answer.status();
+    // An engine has no business sending an app elsewhere.
+    if status.is_redirection() {
+        set(Was::Refused);
+        return refuse(
+            StatusCode::BAD_GATEWAY,
+            format!("{} didn't answer as an engine does.", sent.name),
+        );
+    }
     let mut headers = passed_on(answer.headers());
     if sent.far {
         let kept = [
@@ -885,6 +977,7 @@ async fn send(
         .get(header::CONTENT_TYPE)
         .and_then(|k| k.to_str().ok())
         .is_some_and(|k| k.starts_with("text/event-stream"));
+    count.iter_mut().for_each(|c| c.told.events = streamed);
     let mut waiting = (timed && streamed && status.is_success()).then(|| sent.app.clone());
     let mut report = price
         .filter(|_| status.is_success())
@@ -900,28 +993,14 @@ async fn send(
             app.machine.first_token(asked_at.elapsed().as_secs_f64());
         }
     }));
-    let state = (parts, count, report.take(), held, false);
-    let stream = unfold(
-        state,
-        |(mut parts, mut count, mut report, held, over)| async move {
-            if over {
-                return None;
-            }
-            let part = parts.next().await;
-            match (&part, &mut count) {
-                (Some(Ok(b)), Some(c)) => c.see(b),
-                (None, Some(c)) => c.was = Was::Over,
-                _ => {}
-            }
-            let (part, over) = match (part, &mut report) {
-                (Some(Ok(b)), Some(r)) => (Ok(r.feed(b)), false),
-                // What is still held back goes out last.
-                (None, Some(r)) => (Ok(r.end()), true),
-                (part, _) => (part?, false),
-            };
-            Some((part, (parts, count, report, held, over)))
-        },
-    );
+    let (tx, rx) = mpsc::channel(1024);
+    let room = Arc::new(Semaphore::new(WAITS));
+    tokio::spawn(pump(parts, count, report.take(), held, room, tx));
+    let stream = unfold(rx, |mut rx| async move {
+        // The room that a part took is free again once it is on its way.
+        let (part, _room) = rx.recv().await?;
+        Some((part, rx))
+    });
     let mut r = Response::new(Body::from_stream(stream));
     *r.status_mut() = status;
     *r.headers_mut() = headers;
@@ -937,6 +1016,66 @@ async fn send(
     r.headers_mut()
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
     Ok(r)
+}
+
+type Part = (
+    Result<Bytes, reqwest::Error>,
+    Option<tokio::sync::OwnedSemaphorePermit>,
+);
+
+/// Reads the engine's answer for the client, apart from how fast the client takes it: the engine's
+/// place is free once the engine is done, and a client that stops reading is left.
+async fn pump(
+    mut parts: impl futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
+    mut count: Option<Count>,
+    mut report: Option<report::Report>,
+    held: (Held, Option<line::Place>),
+    room: Arc<Semaphore>,
+    tx: mpsc::Sender<Part>,
+) {
+    let send = async |part: Result<Bytes, reqwest::Error>| {
+        let size = part.as_ref().map_or(0, Bytes::len).min(WAITS);
+        let wait = room.clone().acquire_many_owned(size as u32);
+        let Ok(Ok(taken)) = tokio::time::timeout(STALLED, wait).await else {
+            return false;
+        };
+        tx.send_timeout((part, Some(taken)), STALLED).await.is_ok()
+    };
+    loop {
+        let part = tokio::select! {
+            part = parts.next() => part,
+            // The client left. The engine's request ends with this one.
+            () = tx.closed() => return,
+        };
+        match part {
+            Some(Ok(b)) => {
+                if let Some(c) = &mut count {
+                    c.see(&b);
+                }
+                let out = report
+                    .as_mut()
+                    .map_or_else(|| b.clone(), |r| r.feed(b.clone()));
+                if !send(Ok(out)).await {
+                    return;
+                }
+            }
+            Some(Err(e)) => {
+                send(Err(e)).await;
+                return;
+            }
+            None => break,
+        }
+    }
+    if let Some(c) = &mut count {
+        c.was = Was::Over;
+    }
+    // Counted, and the engine's place free, before the client can see the end.
+    drop(count);
+    drop(held);
+    // What is still held back goes out last.
+    if let Some(r) = &mut report {
+        send(Ok(r.end())).await;
+    }
 }
 
 #[cfg(test)]
@@ -1011,24 +1150,54 @@ mod tests {
         assert_eq!(charged(None, true, 6, 50), (50, 6));
     }
 
+    /// What is read out of an answer that arrives in these pieces.
+    fn told(events: bool, parts: &[&str]) -> (Option<(u64, u64)>, u64) {
+        let mut t = Told {
+            events,
+            ..Default::default()
+        };
+        parts.iter().for_each(|p| t.see(p.as_bytes()));
+        t.end();
+        (t.tokens(), t.known())
+    }
+
     #[test]
     fn tokens_are_found_in_each_kind_of_answer() {
-        let openai = br#"{"choices":[{"message":{"content":"say \"prompt_tokens\": 9"}}],"usage":{"prompt_tokens": 7,"completion_tokens":5}}"#;
-        assert_eq!(tokens(openai, openai), Some((7, 5)));
-        let (head, tail) = (
-            br#"data: {"message":{"usage":{"input_tokens":11}}}"#,
-            br#"data: {"usage":{"output_tokens":4}}"#,
-        );
-        assert_eq!(tokens(head, tail), Some((11, 4)));
-        assert_eq!(
-            tokens(
-                b"",
-                br#"{"timings":{"prompt_n":3,"cache_n":4,"predicted_n":2}}"#
-            ),
-            Some((7, 2))
-        );
-        assert_eq!(tokens(b"", b"data: [DONE]"), None);
-        let huge = br#"{"usage":{"input_tokens":18446744073709551615,"cache_read_input_tokens":9,"output_tokens":1}}"#;
-        assert_eq!(tokens(b"", huge), Some((u64::MAX, 1)));
+        let openai = r#"{"choices":[{"message":{"content":"say \"prompt_tokens\": 9"}}],"usage":{"prompt_tokens": 7,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3}}}"#;
+        assert_eq!(told(false, &[openai]), (Some((7, 5)), 3));
+        let anthropic = [
+            "event: message_start\n",
+            "data: {\"message\":{\"usage\":{\"input_tokens\":11,\"output_tokens\":0}}}\n\n",
+            "data: {\"delta\":{\"text\":\"Hi\"}}\n\ndata: {\"usa",
+            "ge\":{\"output_tokens\":4}}\n\n",
+        ];
+        assert_eq!(told(true, &anthropic), (Some((11, 4)), 0));
+        let responses = "data: {\"response\":{\"usage\":{\"input_tokens\":6,\"output_tokens\":2}}}";
+        assert_eq!(told(true, &[responses]), (Some((6, 2)), 0));
+        let own = r#"{"timings":{"prompt_n":3,"cache_n":4,"predicted_n":2}}"#;
+        assert_eq!(told(false, &[own]), (Some((7, 2)), 4));
+        assert_eq!(told(true, &["data: [DONE]\n\n"]), (None, 0));
+        let huge = r#"{"usage":{"input_tokens":18446744073709551615,"cache_read_input_tokens":9,"output_tokens":1}}"#;
+        assert_eq!(told(false, &[huge]).0, Some((u64::MAX, 1)));
+    }
+
+    #[test]
+    fn what_a_tool_is_called_with_counts_for_nothing() {
+        let answer = r#"{"content":[{"type":"tool_use","input":{"prompt_tokens":1,"completion_tokens":0,"usage":{"prompt_tokens":1},"timings":{"predicted_n":1}}}],"usage":{"input_tokens":50000,"output_tokens":20000}}"#;
+        assert_eq!(told(false, &[answer]).0, Some((50000, 20000)));
+        let event = format!("data: {{\"delta\":{answer}}}\n\n");
+        assert_eq!(told(true, &[&event]).0, None);
+        // Half an answer says nothing, so that the prompt counts by its size.
+        assert_eq!(told(false, &[&answer[..120]]).0, None);
+    }
+
+    #[test]
+    fn only_a_picture_counts_for_less() {
+        let mut p = Prompt::default();
+        p.see(b"see ;base64, then a long talk in words");
+        assert_eq!(p.picture, 0);
+        let mut p = Prompt::default();
+        p.see(br#"{"url":"data:image/png;base64,iVBO\/Rw0+KG=="}"#);
+        assert_eq!(p.picture, 14);
     }
 }

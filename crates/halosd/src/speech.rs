@@ -17,7 +17,7 @@ use crate::app::{Answer, App, Fail, refuse};
 use crate::artifacts::Kind;
 use crate::audio::{PATIENCE, in_their_form, keep, ready_for, unanswered};
 use crate::auth::Caller;
-use crate::usage::{Named, Sum};
+use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines};
 
 /// Where apps send a recording.
@@ -443,6 +443,7 @@ pub async fn answer(
     asked: Result<Recording, String>,
     patient: bool,
     reference: String,
+    turn: Turn,
 ) -> Response {
     let r = match asked {
         Ok(r) => r,
@@ -452,7 +453,13 @@ pub async fn answer(
         }
     };
     let (form, language) = (r.form, r.language.clone());
-    let made = counted(app, who, m, r, reference);
+    let work = counted(app, who, m, r, reference);
+    // The caller's place is taken for as long as the work goes on, also when the answer is on
+    // its way before the work is done.
+    let made = async move {
+        let _turn = turn;
+        work.await
+    };
     let guard = [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];
     let shaped = move |out: Answer<(String, f64)>| -> (StatusCode, &'static str, String) {
         let json = "application/json";

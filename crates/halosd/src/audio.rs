@@ -23,7 +23,7 @@ use crate::audio_time::{History, Size};
 use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
 use crate::speech::{self, reads_aloud, transcribes};
-use crate::usage::{Named, Sum};
+use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, installed};
 
 /// Where apps ask for a sound.
@@ -732,6 +732,7 @@ pub async fn answer(
     request: Map<String, Value>,
     patient: bool,
     reference: String,
+    turn: Turn,
 ) -> Response {
     if transcribes(&m) {
         let why = format!(
@@ -754,7 +755,13 @@ pub async fn answer(
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = counted(app, who, m, request, format, reference);
+    let work = counted(app, who, m, request, format, reference);
+    // The caller's place is taken for as long as the work goes on, also when the answer is on
+    // its way before the work is done.
+    let made = async move {
+        let _turn = turn;
+        work.await
+    };
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,
