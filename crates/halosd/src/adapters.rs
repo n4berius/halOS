@@ -19,6 +19,7 @@ use halos::model::{self, bytes_in, folder_in, free_bytes};
 use halos::system::as_owner;
 use halos::unit;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, refuse, sentence};
@@ -927,12 +928,16 @@ pub fn told_per_request(app: &App, e: &Engine) -> Option<Vec<(String, f64)>> {
 /// The request with the adapter's name turned into what llama.cpp takes. `chat` is whether the path
 /// is one where it takes it.
 pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<Vec<u8>>> {
-    let Ok(Value::Object(mut request)) = serde_json::from_slice(body) else {
+    // Each value is kept as it came: a request of many small ones would take far more memory
+    // than it is long.
+    let Ok(mut request) = serde_json::from_slice::<BTreeMap<String, Box<RawValue>>>(body) else {
         return Ok(None);
     };
     // Which adapters answer goes by the name, never by what a request says beside it.
     let had = request.remove("lora").is_some();
-    let named = request.get("model").and_then(Value::as_str).and_then(|m| {
+    let model = request.get("model");
+    let model = model.and_then(|m| serde_json::from_str::<String>(m.get()).ok());
+    let named = model.and_then(|m| {
         let (base, name) = m.rsplit_once(':')?;
         let at = on.iter().position(|a| a.0 == name)?;
         Some((base.to_owned(), at))
@@ -943,8 +948,9 @@ pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<V
     if !chat {
         bail!("With this engine an adapter works with chat completions and completions only");
     }
-    request.insert("model".into(), base.into());
-    request.insert("lora".into(), json!([{ "id": at, "scale": on[at].1 }]));
+    let lora = json!([{ "id": at, "scale": on[at].1 }]);
+    request.insert("model".into(), serde_json::value::to_raw_value(&base)?);
+    request.insert("lora".into(), serde_json::value::to_raw_value(&lora)?);
     Ok(Some(serde_json::to_vec(&request)?))
 }
 

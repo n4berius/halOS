@@ -2,17 +2,23 @@
 //! one that had it before, which still holds it in its cache.
 
 use std::collections::HashMap;
+use std::fmt::Formatter;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::marker::PhantomData;
 use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::http::StatusCode;
 use futures_util::StreamExt;
+use serde::Deserialize;
+use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::{PROTOCOL, client_for, kept, lock};
 use crate::app::App;
+use crate::room::Rooms;
 use crate::usage::Named;
 
 /// The lead itself, among the workers.
@@ -22,54 +28,15 @@ const REMEMBERED: usize = 4000;
 
 /// The largest request that is read to see its model. A larger one goes to the lead's own engine.
 pub const LARGEST: usize = 32 << 20;
-/// What the requests being read may hold together, and those of one caller.
-const TOGETHER: usize = 256 << 20;
-const EACH: usize = 64 << 20;
 const PATIENCE: Duration = Duration::from_secs(60);
-
-/// Bytes held while requests are read, by caller.
-#[derive(Default)]
-struct Held {
-    all: usize,
-    by: HashMap<String, usize>,
-}
-
-struct Room<'a> {
-    held: &'a Mutex<Held>,
-    who: &'a str,
-    bytes: usize,
-}
-
-impl Room<'_> {
-    fn take(&mut self, more: usize) -> bool {
-        let mut h = lock(self.held);
-        let mine = h.by.get(self.who).copied().unwrap_or(0);
-        if self.bytes + more > LARGEST || mine + more > EACH || h.all + more > TOGETHER {
-            return false;
-        }
-        h.all += more;
-        h.by.insert(self.who.into(), mine + more);
-        self.bytes += more;
-        true
-    }
-}
-
-impl Drop for Room<'_> {
-    fn drop(&mut self) {
-        let mut h = lock(self.held);
-        h.all -= self.bytes;
-        if let Some(mine) = h.by.get_mut(self.who) {
-            *mine -= self.bytes;
-            if *mine == 0 {
-                h.by.remove(self.who);
-            }
-        }
-    }
-}
+/// How much of one part of a request tells conversations apart.
+const TELLS: usize = 64 << 10;
+/// The messages looked at, at most, for the first of the user's.
+const BEFORE_THE_USER: usize = 32;
 
 #[derive(Default)]
 pub struct Routes {
-    held: Mutex<Held>,
+    held: Rooms,
     going: Mutex<HashMap<String, usize>>,
     chats: Mutex<HashMap<u64, String>>,
 }
@@ -79,35 +46,31 @@ impl Routes {
         lock(&self.going).get(machine).copied().unwrap_or(0)
     }
 
-    /// The whole request, so that its model can be read. The room is free again once it is here:
-    /// from then on it is only passed on.
+    /// The whole request, so that its model can be read. It keeps its room until it is let go.
     pub async fn read(&self, who: &str, body: Body) -> Result<Bytes, (StatusCode, &'static str)> {
-        let mut room = Room {
-            held: &self.held,
-            who,
-            bytes: 0,
-        };
+        let mut room = self.held.room(Some(who));
         let reading = async {
             let mut parts = body.into_data_stream();
             let mut all = Vec::new();
             while let Some(part) = parts.next().await {
                 let broke = (StatusCode::BAD_REQUEST, "The request didn't arrive whole.");
                 let part = part.map_err(|_| broke)?;
-                if !room.take(part.len()) {
+                if all.len() + part.len() > LARGEST || !room.take(part.len()) {
                     let full = "Too much is being sent at once. Try again.";
                     return Err((StatusCode::PAYLOAD_TOO_LARGE, full));
                 }
                 all.extend_from_slice(&part);
             }
-            Ok(Bytes::from(all))
+            Ok(all)
         };
         let late = (
             StatusCode::REQUEST_TIMEOUT,
             "The request took too long to arrive.",
         );
-        tokio::time::timeout(PATIENCE, reading)
+        let all = tokio::time::timeout(PATIENCE, reading)
             .await
-            .map_err(|_| late)?
+            .map_err(|_| late)??;
+        Ok(room.with(all))
     }
 
     /// The one that had the conversation, else the least busy.
@@ -158,23 +121,84 @@ pub fn elsewhere(app: &App) -> bool {
     super::has_workers(app)
 }
 
-/// How a conversation starts: the same for each of its turns.
-fn start_of(body: &Value) -> u64 {
-    let mut h = DefaultHasher::new();
-    body["model"].as_str().hash(&mut h);
-    body["system"].to_string().hash(&mut h);
-    if let Some(messages) = body["messages"].as_array() {
-        for m in messages {
-            m.to_string().hash(&mut h);
-            if m["role"] == "user" {
-                break;
+/// What of a request says where it goes. The rest is skipped, however much of it there is.
+#[derive(Deserialize)]
+struct Start<'a> {
+    model: Option<String>,
+    #[serde(borrow)]
+    system: Option<&'a RawValue>,
+    #[serde(borrow)]
+    messages: Option<&'a RawValue>,
+    #[serde(borrow)]
+    prompt: Option<&'a RawValue>,
+    #[serde(borrow)]
+    input: Option<&'a RawValue>,
+}
+
+/// The messages up to the first of the user's.
+struct Opening<'a>(Vec<&'a RawValue>);
+
+fn from_the_user(message: &RawValue) -> bool {
+    #[derive(Deserialize)]
+    struct Said {
+        role: Option<String>,
+    }
+    serde_json::from_str::<Said>(message.get()).is_ok_and(|s| s.role.as_deref() == Some("user"))
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Opening<'a> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Look<'a>(PhantomData<&'a ()>);
+        impl<'de: 'a, 'a> Visitor<'de> for Look<'a> {
+            type Value = Opening<'a>;
+
+            fn expecting(&self, f: &mut Formatter) -> std::fmt::Result {
+                f.write_str("messages")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut all: A) -> Result<Self::Value, A::Error> {
+                let mut seen = Vec::new();
+                while let Some(m) = all.next_element::<&'de RawValue>()? {
+                    seen.push(m);
+                    if seen.len() == BEFORE_THE_USER || from_the_user(m) {
+                        break;
+                    }
+                }
+                while all.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Opening(seen))
             }
         }
+        d.deserialize_seq(Look(PhantomData))
+    }
+}
+
+/// A part of a request as JSON always writes it, or as it came if it is long.
+fn written(part: Option<&RawValue>) -> String {
+    let Some(raw) = part.map(RawValue::get) else {
+        return "null".into();
+    };
+    if raw.len() <= TELLS
+        && let Ok(v) = serde_json::from_str::<Value>(raw)
+    {
+        return v.to_string();
+    }
+    raw[..raw.floor_char_boundary(TELLS)].into()
+}
+
+/// How a conversation starts: the same for each of its turns.
+fn start_of(body: &Start) -> u64 {
+    let mut h = DefaultHasher::new();
+    body.model.hash(&mut h);
+    written(body.system).hash(&mut h);
+    let messages = body
+        .messages
+        .and_then(|m| serde_json::from_str::<Opening>(m.get()).ok());
+    if let Some(Opening(messages)) = messages {
+        for m in messages {
+            written(Some(m)).hash(&mut h);
+        }
     } else {
-        let text = match &body["prompt"] {
-            Value::Null => body["input"].to_string(),
-            p => p.to_string(),
-        };
+        let text = written(body.prompt.or(body.input));
         text.chars().take(2000).collect::<String>().hash(&mut h);
     }
     h.finish()
@@ -183,10 +207,10 @@ fn start_of(body: &Value) -> u64 {
 /// Where a request with this body goes. `here` is what apps call the model on this machine, if it
 /// has one that runs or sleeps.
 pub fn choose(app: &crate::Shared, body: &[u8], here: &str) -> To {
-    let Ok(body) = serde_json::from_slice::<Value>(body) else {
+    let Ok(body) = serde_json::from_slice::<Start>(body) else {
         return To::Here;
     };
-    let Some(wanted) = body["model"].as_str().filter(|m| !m.is_empty()) else {
+    let Some(wanted) = body.model.as_deref().filter(|m| !m.is_empty()) else {
         return To::Here;
     };
     let is = |name: &str| name.eq_ignore_ascii_case(wanted);
@@ -278,22 +302,9 @@ mod tests {
         assert_eq!(r.pick(3, &[]), None);
     }
 
-    #[test]
-    fn one_caller_holds_only_so_much() {
-        let held = Mutex::new(Held::default());
-        let room = |who| Room {
-            held: &held,
-            who,
-            bytes: 0,
-        };
-        let (mut a, mut b, mut c) = (room("a"), room("a"), room("a"));
-        assert!(a.take(LARGEST));
-        assert!(!a.take(1));
-        assert!(b.take(LARGEST));
-        assert!(!c.take(1));
-        assert!(room("other").take(1));
-        drop(a);
-        assert!(c.take(1));
+    fn start(body: &Value) -> u64 {
+        let body = body.to_string();
+        start_of(&serde_json::from_str(&body).unwrap())
     }
 
     #[test]
@@ -304,7 +315,7 @@ mod tests {
                 json!({"role": "user", "content": "hi"}),
             ];
             m.extend_from_slice(more);
-            start_of(&json!({ "model": "m", "messages": m }))
+            start(&json!({ "model": "m", "messages": m }))
         };
         assert_eq!(
             turn(&[]),
@@ -312,7 +323,18 @@ mod tests {
         );
         assert_ne!(
             turn(&[]),
-            start_of(&json!({ "model": "m", "messages": [{"role": "user", "content": "other"}] }))
+            start(&json!({ "model": "m", "messages": [{"role": "user", "content": "other"}] }))
         );
+    }
+
+    #[test]
+    fn a_long_request_still_says_where_it_goes() {
+        // Far more than is looked at, and nothing of it is kept.
+        let many = vec![0; 100_000];
+        let long = json!({ "model": "m", "messages": many, "tools": [[[0]]] });
+        assert_eq!(start(&long), start(&long));
+        let said = json!({ "model": "m", "system": "é".repeat(TELLS), "prompt": "p" });
+        assert_eq!(start(&said), start(&said));
+        assert_ne!(start(&said), start(&json!({ "model": "m", "prompt": "p" })));
     }
 }

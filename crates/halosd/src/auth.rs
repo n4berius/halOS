@@ -578,6 +578,17 @@ pub struct Caller {
     pub scope: String,
 }
 
+impl Caller {
+    /// Whose share of the memory its requests take: the account's, so that more keys give no
+    /// more. An app's key belongs to nobody and has a share of its own.
+    pub fn share(&self) -> String {
+        match &self.key {
+            Some(key) if self.kind == "service" => format!("key:{key}"),
+            _ => format!("user:{}", self.name),
+        }
+    }
+}
+
 /// The one from signing in with https goes first. See https::secure_cookie.
 fn cookie(headers: &HeaderMap) -> Option<&str> {
     let find = |start: &str| {

@@ -526,9 +526,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
         if req.method() == Method::POST && is_json(req.headers()) && small {
             // Read whole, to see which model it asks for.
-            let caller = who.key.clone().unwrap_or_else(|| who.name.clone());
             let (parts, body) = req.into_parts();
-            let body = match app.pool.routes.read(&caller, body).await {
+            let body = match app.pool.routes.read(&who.share(), body).await {
                 Ok(body) => body,
                 Err((status, why)) => return refuse(status, why),
             };
@@ -564,7 +563,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
         if req.method() == Method::POST && switch::writes(path) && is_json(req.headers()) && small {
             let (mut parts, body) = req.into_parts();
-            let (body, room) = match idle::whole(&app, body, length(&parts.headers)).await {
+            let (share, said) = (who.share(), length(&parts.headers));
+            let body = match idle::whole(&app, Some(&share), body, said).await {
                 Ok(read) => read,
                 Err(refused) => return Ok(refused),
             };
@@ -591,9 +591,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
                     let then = async move {
                         held._using = Some(switch::wait(app.clone(), ticket).await?);
                         held._inside = Some(idle::enter(&app, req.method(), req.uri().path()));
-                        let answer = here(app, Some(who), req, held).await;
-                        drop(room);
-                        answer
+                        here(app, Some(who), req, held).await
                     };
                     if streamed {
                         return Ok(idle::stream(anthropic, "loading the model", then));
@@ -708,21 +706,18 @@ async fn here(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Ans
     // The start goes on while the request arrives.
     idle::rouse(&app).await?;
     let (parts, body) = req.into_parts();
-    let (body, room) = match idle::whole(&app, body, length(&parts.headers)).await {
+    // A worker knows nobody: the lead keeps the shares.
+    let (share, said) = (who.as_ref().map(Caller::share), length(&parts.headers));
+    let body = match idle::whole(&app, share.as_deref(), body, said).await {
         Ok(read) => read,
         Err(refused) => return Ok(refused),
     };
     let anthropic = parts.uri.path() == "/v1/messages";
     let streamed = parts.method == Method::POST && idle::wants_stream(&body);
     let req = Request::from_parts(parts, Body::from(body));
-    // The request counts as waiting until the engine has it.
     let then = {
         let app = app.clone();
-        async move {
-            let answer = forward(app, who, req, held).await;
-            drop(room);
-            answer
-        }
+        async move { forward(app, who, req, held).await }
     };
     if streamed {
         let app = app.clone();

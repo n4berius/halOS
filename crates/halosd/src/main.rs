@@ -50,6 +50,7 @@ mod pool;
 mod proxy;
 mod recovery;
 mod report;
+mod room;
 mod selftest;
 mod sends;
 mod serve;
