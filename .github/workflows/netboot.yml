@@ -145,13 +145,20 @@ jobs:
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
+          GH_TOKEN: ${{ github.token }}
         run: |
           # GitHub's own mirror is at times too slow to use.
           sudo sed -i 's|azure\.archive\.ubuntu\.com|archive.ubuntu.com|g' /etc/apt/sources.list.d/* /etc/apt/apt-mirrors.txt || true
           sudo apt-get update -q
           sudo -E apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm swtpm-tools sshpass mtools lvm2
           python3 -m venv "$RUNNER_TEMP/virt-firmware"
-          "$RUNNER_TEMP/virt-firmware/bin/pip" install -q --require-hashes --only-binary=:all: -r tests/netboot/requirements.txt
+          # A release up to 0.1.9 doesn't have the list of packages: this run's own commit does.
+          list=tests/netboot/requirements.txt
+          if [ ! -f "$list" ]; then
+            list="$RUNNER_TEMP/requirements.txt"
+            gh api "repos/$GITHUB_REPOSITORY/contents/tests/netboot/requirements.txt?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$list"
+          fi
+          "$RUNNER_TEMP/virt-firmware/bin/pip" install -q --require-hashes --only-binary=:all: -r "$list"
           echo "$RUNNER_TEMP/virt-firmware/bin" >> "$GITHUB_PATH"
           sudo apparmor_parser -R /etc/apparmor.d/usr.bin.swtpm || true
           sudo chmod 666 /dev/kvm
