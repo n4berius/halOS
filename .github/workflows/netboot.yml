@@ -1,8 +1,10 @@
 name: Netboot
 # Makes the files that start halOS from the network, and tries them in a virtual machine. After an
-# Image run on main, it does so with the published system image. It publishes the files only when
-# it is started by hand on main with "publish" on, from main or from a release, and then waits for
-# halOS's maker to press "Approve", as a release does. See signing/README.md.
+# Image run on main, it does so with the published system image, and keeps the files that passed. It
+# publishes files only when it is started by hand on main with "publish" on, from main or from a
+# release, and then waits for halOS's maker to press "Approve", as a release does. For a release it
+# publishes the files kept for that image, without testing them again; if there are none, it makes
+# and tests them first. See signing/README.md.
 on:
   pull_request:
     paths: ["netboot/**", "tests/netboot/**", "installer/plan", "installer/setup-data", "image/**", "crates/halos/src/live.rs", ".github/workflows/netboot.yml"]
@@ -47,8 +49,15 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    permissions:
+      actions: read # for what other runs kept
+      contents: read
+      packages: read
     env:
       RELEASE: ${{ inputs.release }}
+    outputs:
+      # The checksums of the files that can be published.
+      sums: ${{ steps.files.outputs.sums }}
     steps:
       - name: Find the commit of the release
         id: release
@@ -64,11 +73,65 @@ jobs:
         with:
           ref: ${{ steps.release.outputs.commit || github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
+      # By its digest, so that it is exactly the one meant, whatever a tag names by now.
+      - name: See which image it is
+        id: image
+        if: github.event_name == 'workflow_run' || inputs.release
+        env:
+          TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -n "$RELEASE" ]; then
+            # Only what halOS's maker approved as this version. The keys and the check are this
+            # branch's, not those of the release's commit.
+            signing="$RUNNER_TEMP/signing"; mkdir -p "$signing/keys"
+            for f in approval.py keys/main.pem keys/spare.pem; do
+              from="signing/$f"; [ "$f" = approval.py ] || from="image/files/usr/share/halos/$f"
+              gh api "repos/$GITHUB_REPOSITORY/contents/$from?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$signing/$f"
+            done
+            image=ghcr.io/n4berius/halos
+            skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+            digest="$(skopeo inspect --format '{{.Digest}}' "docker://$image:${RELEASE#v}")"
+            skopeo copy -q --preserve-digests "docker://$image:${digest/:/-}.sig" "oci:$signing/signature:signature" \
+              || { echo "$RELEASE has no signature."; exit 1; }
+            KEYS="$signing/keys" python3 -I "$signing/approval.py" verify "${RELEASE#v}" "$digest" "$signing/signature"
+          else
+            gh run download "$IMAGE_RUN" -R "$GITHUB_REPOSITORY" -n image-digest -D "$RUNNER_TEMP/record"
+            digest="$(cat "$RUNNER_TEMP/record/digest")"
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "That is no image."; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "kept=tested-network-files-${digest:7:32}" >> "$GITHUB_OUTPUT"
+      # Only a run that followed an Image run counts: it always runs main's workflow, and keeps files
+      # only once they passed.
+      - name: Take the files that were tested with this image
+        id: tested
+        if: inputs.release && (inputs.publish || inputs.publish_usb) && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEPT: ${{ steps.image.outputs.kept }}
+        run: |
+          for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$KEPT&per_page=30" \
+              --jq '.artifacts[] | select(.expired | not) | .workflow_run.id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e '.path == ".github/workflows/netboot.yml"
+              and .event == "workflow_run" and .head_branch == "main" and .conclusion == "success"
+              and .head_repository.full_name == .repository.full_name' > /dev/null || continue
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$KEPT" -D output/netboot
+            (cd output/netboot && sha256sum -c SHA256SUMS && grep -q "$(sha256sum rootfs.squashfs | cut -d ' ' -f 1)" custom.ipxe)
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "Tested in [run $run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$run)." >> "$GITHUB_STEP_SUMMARY"
+            exit
+          done
+          echo "No tested files are kept for this image, so they are made and tested now."
       - run: shellcheck -x installer/plan installer/setup-data netboot/build.sh netboot/pack netboot/usb tests/netboot/*.sh image/files/usr/libexec/halos/live-disk
+        if: ${{ !steps.tested.outputs.run }}
       # Behind the next steps: there is room for them without it.
       - name: Free disk space
+        if: ${{ !steps.tested.outputs.run }}
         run: sudo sh -c 'nohup rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc > /dev/null 2>&1 &'
       - name: Install the test tools
+        if: ${{ !steps.tested.outputs.run }}
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -84,43 +147,31 @@ jobs:
         if: github.event_name != 'workflow_run' && !inputs.release
         run: sudo -E scripts/build.sh image
       - name: Download the system
-        if: github.event_name == 'workflow_run' || inputs.release
+        if: (github.event_name == 'workflow_run' || inputs.release) && !steps.tested.outputs.run
         env:
           TOKEN: ${{ github.token }}
-          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           # In a file of its own: the usual one would belong to root then, and the tests couldn't read it.
           login=/root/ghcr.json
           sudo podman login --authfile "$login" ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-          image=ghcr.io/n4berius/halos
-          if [ -n "$RELEASE" ]; then
-            # Only what halOS's maker approved as this version: the tag could name anything by now.
-            # The keys and the check are this branch's, not those of the release's commit.
-            signing="$RUNNER_TEMP/signing"; mkdir -p "$signing/keys"
-            for f in approval.py keys/main.pem keys/spare.pem; do
-              from="signing/$f"; [ "$f" = approval.py ] || from="image/files/usr/share/halos/$f"
-              gh api "repos/$GITHUB_REPOSITORY/contents/$from?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw' > "$signing/$f"
-            done
-            skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
-            digest="$(skopeo inspect --format '{{.Digest}}' "docker://$image:${RELEASE#v}")"
-            skopeo copy -q --preserve-digests "docker://$image:${digest/:/-}.sig" "oci:$signing/signature:signature" \
-              || { echo "$RELEASE has no signature."; exit 1; }
-            KEYS="$signing/keys" python3 -I "$signing/approval.py" verify "${RELEASE#v}" "$digest" "$signing/signature"
-            from="$image@$digest"
-          else from="$image:main"; fi
-          sudo podman pull -q --authfile "$login" "$from"
-          sudo podman tag "$from" "$image:edge"
+          sudo podman pull -q --authfile "$login" "ghcr.io/n4berius/halos@$DIGEST"
+          sudo podman tag "ghcr.io/n4berius/halos@$DIGEST" ghcr.io/n4berius/halos:edge
       - name: Make the network files
+        if: ${{ !steps.tested.outputs.run }}
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000
           sudo chown -R "$USER" output
       - name: Put the system in a registry for the test
+        if: ${{ !steps.tested.outputs.run }}
         run: |
           sudo podman run -d --name registry -p 127.0.0.1:5000:5000 docker.io/library/registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
           sudo podman push --tls-verify=false ghcr.io/n4berius/halos:edge localhost:5000/halos:edge
       - name: Start, keep a disk, install, and start with Secure Boot
+        if: ${{ !steps.tested.outputs.run }}
         run: tests/netboot/run.sh output/netboot test-output
       - name: The same from the USB image, with Secure Boot and only the 2023 key
+        if: ${{ !steps.tested.outputs.run }}
         run: |
           rm -f test-output/*.img
           tests/netboot/run.sh output/netboot test-output-usb usb
@@ -135,8 +186,33 @@ jobs:
           retention-days: 14
       # For the job below. The menu again, now for the public address.
       - name: Write the public menu
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'workflow_run' || inputs.publish && github.ref == 'refs/heads/main') && !steps.tested.outputs.run
         run: netboot/build.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/edge" menu
+      # What the approval is for: the job below publishes only files with these checksums.
+      - name: Say what the files are
+        id: files
+        if: github.event_name == 'workflow_run' || (inputs.publish || inputs.publish_usb) && github.ref == 'refs/heads/main'
+        working-directory: output/netboot
+        run: |
+          [ -e SHA256SUMS ] || sha256sum rootfs.squashfs initrd.img vmlinuz shimx64.efi custom.ipxe halos-live.img > SHA256SUMS
+          { echo 'sums<<END'; cat SHA256SUMS; echo END; } >> "$GITHUB_OUTPUT"
+          { echo '## The files'; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the tested files for a release
+        if: github.event_name == 'workflow_run'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.image.outputs.kept }}
+          path: |
+            output/netboot/SHA256SUMS
+            output/netboot/rootfs.squashfs
+            output/netboot/initrd.img
+            output/netboot/vmlinuz
+            output/netboot/shimx64.efi
+            output/netboot/custom.ipxe
+            output/netboot/halos-live.img
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.publish && github.ref == 'refs/heads/main'
         with:
@@ -187,7 +263,8 @@ jobs:
           {
             echo "# Approve to replace $FILES that people start halOS from"
             echo
-            echo "They are built from ${RELEASE:-main, at commit $GITHUB_SHA}, and published only if the test in this run passes."
+            echo "They are built from ${RELEASE:-main, at commit $GITHUB_SHA}. They are published only if they passed the test, in this run"
+            echo "or, for a release, in the Netboot run that followed the Image run of its image."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # It runs nothing of what was built: only this job may change the repository's releases. It waits
@@ -203,10 +280,25 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      SUMS: ${{ needs.netboot.outputs.sums }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.publish
         with:
-          path: files
+          name: network-files
+          path: files/network-files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.publish_usb
+        with:
+          name: usb-image
+          path: files/usb-image
+      - name: Check that these are the files that waited for the approval
+        working-directory: files
+        run: |
+          for f in */*; do
+            (cd "${f%/*}" && grep -qxF "$(sha256sum "${f#*/}")" <<< "$SUMS") || { echo "$f isn't among them."; exit 1; }
+          done
+          [ ! -e network-files ] || grep -q "$(sha256sum network-files/rootfs.squashfs | cut -d ' ' -f 1)" network-files/custom.ipxe
       - name: Publish the network files
         if: inputs.publish
         working-directory: files/network-files
