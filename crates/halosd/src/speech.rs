@@ -16,7 +16,7 @@ use tokio::io::AsyncWriteExt;
 use crate::app::{Answer, App, Fail, refuse};
 use crate::artifacts::Kind;
 use crate::audio::{PATIENCE, in_their_form, keep, ready_for, unanswered};
-use crate::auth::Caller;
+use crate::auth::{Caller, Role};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines};
 
@@ -341,9 +341,14 @@ fn form(model: &str, language: Option<&str>, wav: &[u8]) -> (String, Vec<u8>) {
 }
 
 /// The words, and how long the recording is in seconds.
-async fn written_down(app: &Shared, m: &Model, r: &Recording) -> Answer<(String, f64)> {
+async fn written_down(
+    app: &Shared,
+    m: &Model,
+    r: &Recording,
+    admin: bool,
+) -> Answer<(String, f64)> {
     let _turn = app.audio.turn.lock().await;
-    let port = ready_for(app, m).await?;
+    let port = ready_for(app, m, admin).await?;
     let wav = converted(
         app,
         r.sound.clone(),
@@ -399,7 +404,8 @@ async fn counted(
     r: Recording,
     reference: String,
 ) -> Answer<(String, f64)> {
-    let out = written_down(&app, &m, &r).await?;
+    let admin = who.role == Role::Admin;
+    let out = written_down(&app, &m, &r, admin).await?;
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),

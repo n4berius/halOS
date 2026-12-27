@@ -19,7 +19,7 @@ use halos::{adapters, loom, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
+use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate_here};
 use crate::{Body, Shared, idle, installed, models};
@@ -167,6 +167,17 @@ pub(crate) fn own_words(log: &str, name: &str, lines: usize) -> String {
     let mut own: Vec<&str> = log.lines().filter(|l| !podman(l)).collect();
     own.drain(..own.len().saturating_sub(lines));
     own.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// What to say when the engine of an add-on wouldn't start. Why can hold a line of its log, which
+/// only admins see.
+pub fn wouldnt_start(app: &App, e: &Engine, err: &anyhow::Error, admin: bool) -> Fail {
+    let text = if admin || crate::installed::uninstalled(app, &e.id) {
+        sentence(err)
+    } else {
+        format!("{} didn't start. An admin can see why under Logs.", e.name)
+    };
+    Fail(StatusCode::SERVICE_UNAVAILABLE, text)
 }
 
 /// The line of the log that says why it stopped: the last one that isn't a detail of another or
