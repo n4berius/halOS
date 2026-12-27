@@ -46,6 +46,18 @@ pub struct Autosave {
 }
 
 impl Plan {
+    /// Also for a plan out of a backup. False: it isn't one to keep.
+    pub(crate) fn tidy(&mut self) -> bool {
+        self.folder = self
+            .folder
+            .trim()
+            .replace('\\', "/")
+            .trim_matches('/')
+            .to_owned();
+        self.keep = self.keep.clamp(1, 365);
+        self.password.chars().count() >= 8
+    }
+
     fn start(&self) -> String {
         format!("{}-{}-settings-", machine::hostname(), self.mark)
     }
@@ -178,19 +190,12 @@ pub async fn set(
         {
             p.password = o.password.clone();
         }
-        if p.password.chars().count() < 8 {
+        if !p.tidy() {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 "Use at least 8 characters for the password.",
             );
         }
-        p.folder = p
-            .folder
-            .trim()
-            .replace('\\', "/")
-            .trim_matches('/')
-            .to_owned();
-        p.keep = p.keep.clamp(1, 365);
         p.mark = match &old {
             Some(o) => o.mark.clone(),
             None => random_hex(3)?,

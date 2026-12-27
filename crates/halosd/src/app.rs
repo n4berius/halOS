@@ -245,7 +245,11 @@ impl App {
             audio: Default::default(),
             images: Default::default(),
             installed: Default::default(),
-            http: reqwest::Client::builder().no_proxy().build()?,
+            // For engines and add-ons only, which halOS follows nowhere. See halos::run::to_container.
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
             config_lock: Mutex::new(()),
             engines: Mutex::new(None),
             fake_files: Default::default(),

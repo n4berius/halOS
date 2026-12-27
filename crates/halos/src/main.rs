@@ -3,7 +3,7 @@
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
 use halos::{
-    config, engine, iommu, live, menu, model, power, remember, run, system, update, vault,
+    config, engine, iommu, live, menu, model, parts, power, remember, run, system, update, vault,
 };
 
 use std::path::Path;
@@ -243,6 +243,12 @@ fn command(args: &[&str]) -> Result<()> {
         ["live", "keep", answers] => live::keep(Some(answers))?,
         ["live", "install"] => live::install(None)?,
         ["live", "install", answers] => live::install(Some(answers))?,
+        // For live-disk: where the USB drive's own halOS image is, if it has one.
+        ["live", "stick-image"] => {
+            if let Some(part) = parts::stick_image()? {
+                println!("{}", part.display());
+            }
+        }
         ["boot"] => run::boot()?,
         ["menu"] => menu::show()?,
         _ => bail!("I don't know that command. See: halos help"),

@@ -29,6 +29,8 @@ if [ "${1:-}" = check ]; then
   exit 0
 fi
 secure="$1" models="$2" keep="$3"
+# Both can be named otherwise for the tests.
+tpm="${HALOS_TPM_DEVICE:-/dev/tpmrm0}" console="${HALOS_KEY_CONSOLE:-/dev/tty8}"
 
 if [ "$keep" != yes ] || [ -z "$(blkid -p -s TYPE -o value "$models")" ]; then
   mkfs.xfs -q -f -L halos-models "$models" || fail "The models disk couldn't be made."
@@ -40,9 +42,16 @@ fi
 
 key="$(umask 077; mktemp /run/halos-key.XXXXXX)"
 half_made=""
+shown=""
+# The recovery key doesn't stay on a console that anyone at the keyboard can switch to.
+clear_key() {
+  [ -z "$shown" ] || printf '\033[3J\033c' > "$console"
+  shown=""
+}
 # An encrypted area that stopped half way has no key that anybody knows. It goes again, so that
 # the next try starts new, also one that keeps what is on the disk.
 tidy() {
+  clear_key
   rm -f "$key"
   [ -n "$half_made" ] || return 0
   cryptsetup close halos-secure-new 2> /dev/null
@@ -58,7 +67,7 @@ cryptsetup open --key-file "$key" "$secure" halos-secure-new || fail "The encryp
 mkfs.xfs -q -L halos-secure /dev/mapper/halos-secure-new || fail "The encrypted area couldn't be formatted."
 cryptsetup close halos-secure-new
 
-if [ -e /dev/tpmrm0 ]; then
+if [ -e "$tpm" ]; then
   systemd-cryptenroll --unlock-key-file="$key" --tpm2-device=auto --tpm2-pcrs= "$secure" \
     || fail "The TPM didn't take the key. Check that the TPM is on in the firmware settings."
   # Only once the TPM alone is seen to open it may the other key go.
@@ -70,10 +79,12 @@ else
   # For who started this in a browser: the page shows this line.
   say "This machine has no TPM. Go to the machine's display: it shows the recovery key, and waits until someone presses Enter."
   chvt 8 || true
+  shown=yes
   printf '\n%s\n%s\n\n  %s\n\n%s ' \
     "  This machine has no TPM, so it asks for this recovery key after every restart." \
-    "  Write it down now. It is not shown again." "$recovery" "  Press Enter when you have it." > /dev/tty8
-  read -r _ < /dev/tty8
+    "  Write it down now. It is not shown again." "$recovery" "  Press Enter when you have it." > "$console"
+  read -r _ < "$console"
+  clear_key
   chvt 1 || true
 fi
 systemd-cryptenroll --unlock-key-file="$key" --wipe-slot=password "$secure" || fail "The install's own key couldn't be removed."

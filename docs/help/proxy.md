@@ -4,7 +4,7 @@ You don't need a proxy: halOS can get its own certificate, see [HTTPS and the ne
 
 ## Tell halOS about it
 
-Under **Settings**, **Reverse proxy**, enter the address your proxy connects from. halOS then believes what it says: who the visitor is, whether they used HTTPS and which name they opened. Without this, halOS treats every visitor who comes through the proxy as far away, and counts wrong passwords against the proxy's address.
+Under **Settings**, **Reverse proxy**, halos_admin enters the address your proxy connects from. Only halos_admin can change this. halOS then believes what it says: who the visitor is, whether they used HTTPS and which name they opened. Without this, halOS treats every visitor who comes through the proxy as far away, and counts wrong passwords against the proxy's address.
 
 List only your proxy. Whoever is at a listed address can claim to be anybody. After you save, open that page through the proxy: it says who halOS takes you for.
 

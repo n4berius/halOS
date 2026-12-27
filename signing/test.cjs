@@ -79,6 +79,30 @@ function check(ok, what) { console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`); if 
   fs.appendFileSync(file, '\n')
   check(run('mine', 'engine-missing', file).trim() === file, 'a changed engine file needs a new approval')
 
+  // The approval page shows what changed since the last approval that fits, also if that file changed since.
+  const repo = path.join(dir, 'repo')
+  for (const [from, to] of [['../scripts/engine-diff.sh', 'scripts/engine-diff.sh'], ['approval.py', 'signing/approval.py']]) {
+    fs.mkdirSync(path.join(repo, path.dirname(to)), { recursive: true })
+    fs.copyFileSync(path.join(__dirname, from), path.join(repo, to))
+    fs.chmodSync(path.join(repo, to), 0o755)
+  }
+  fs.mkdirSync(path.join(repo, 'engines'))
+  const engine = path.join(repo, 'engines/some.json')
+  const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' })
+  const diff = () => execFileSync(path.join(repo, 'scripts/engine-diff.sh'), ['engines/some.json'], { env: { ...process.env, KEYS: path.join(dir, 'mine') }, encoding: 'utf8', stdio: 'pipe' })
+  fs.writeFileSync(engine, '{"id": "some", "version": "1"}\n')
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'new')
+  check(diff().includes('no approved version') && diff().includes('"version": "1"'), 'a file never approved is shown whole')
+  run('mine', 'engine', engine, withSecret(mine.main, 'sign', run('mine', 'request', 'engine', engine).trim()))
+  git('add', '.'); git('commit', '-qm', 'approved')
+  fs.writeFileSync(engine, '{"id": "some", "version": "2"}\n')
+  fs.appendFileSync(`${engine}.sig`, '\n')
+  git('commit', '-qam', 'changed')
+  check(diff().includes('-{"id": "some", "version": "1"}') && diff().includes('+{"id": "some", "version": "2"}'), 'a touched approval hides no change')
+  fs.writeFileSync(`${engine}.sig`, 'not an approval')
+  git('commit', '-qam', 'broken')
+  check(diff().includes('+{"id": "some", "version": "2"}'), 'a broken approval counts as none')
+
   for (const bad of ['hello', '[]', '[{"halos":"0.0.7","image":"xyz"}]', '[{"anything":"else"}]', request.slice(0, 40)]) {
     await page.goto(`file://${__dirname}/approve.html`)
     await page.fill('#request', bad); await page.fill('#secret', mine.main)

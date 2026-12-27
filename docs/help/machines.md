@@ -15,4 +15,6 @@ Users, keys, limits and chats are on the lead. The lead can change a worker's mo
 - **Of the lead:** allow it on each worker's page.
 - **Of a worker:** if the lead no longer finds it, open **Machines** on the lead, choose **Manage** and give the new address.
 
+To remove a worker, open **Machines** on the lead, choose **Manage**, then **Remove**. If halOS says the worker didn't confirm, press **Leave** under **Settings**, **Other machines** on the worker too.
+
 This has not yet been tried on two real machines.

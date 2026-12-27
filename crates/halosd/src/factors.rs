@@ -7,12 +7,13 @@
 //!
 //! A code is a second step after the password, and needs no HTTPS. API keys need neither.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::net::IpAddr;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use halos::admin::factors_file;
@@ -29,12 +30,15 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
 use crate::auth::{self, Admin, Someone, confirm_password, same, sha};
+use crate::visitor::Visitor;
 use crate::{Body, Shared, https};
 
 const MOST_PASSKEYS: usize = 20;
 /// How long a browser may take, and how many may be at it.
 const PATIENCE_S: u64 = 300;
 const MOST_STARTED: usize = 1000;
+/// Sign-ins with a passkey that one address has under way.
+const MOST_ASKED_EACH: usize = 10;
 /// After this many wrong codes in a row, none is taken for a while.
 const WRONG_CODES: u32 = 5;
 const WRONG_WAIT_S: u64 = 300;
@@ -76,6 +80,12 @@ impl Factors {
     }
     pub fn has_passkey(&self, id: &str) -> bool {
         self.passkeys.iter().any(|k| k.id == id)
+    }
+    /// What signing in asks for, without what changes with each use.
+    pub fn shape(&self) -> String {
+        let keys: Vec<&str> = self.passkeys.iter().map(|k| k.id.as_str()).collect();
+        let code = self.totp.as_ref().map_or("", |t| t.secret.as_str());
+        format!("{code} {}", keys.join(" "))
     }
     pub fn wants_code(&self) -> bool {
         self.totp.is_some()
@@ -150,7 +160,11 @@ fn change<T>(app: &App, name: &str, f: impl FnOnce(&mut Factors) -> Answer<T>) -
 /// Everybody who has a passkey that works at the name, with their factors.
 fn holders(app: &App, site: &str) -> Answer<Vec<(String, Factors)>> {
     let mut all = app.web(|w| {
-        let users = w.users.iter().filter(|(_, u)| u.factors.works_at(site));
+        // halos_admin's are in their own place, below.
+        let users = w
+            .users
+            .iter()
+            .filter(|(n, u)| n.as_str() != ADMIN && u.factors.works_at(site));
         users
             .map(|(n, u)| (n.clone(), u.factors.clone()))
             .collect::<Vec<_>>()
@@ -196,11 +210,10 @@ pub fn passkey_only(app: &App, name: &str) -> Answer<bool> {
 
 enum Started {
     Passkey(Uuid, Box<PasskeyRegistration>),
-    SignIn(Box<DiscoverableAuthentication>),
     Totp(String),
 }
 
-/// By a random id that the browser sends back: until when, for whom ("" for signing in), and what.
+/// By a random id that the browser sends back: until when, for whom, and what.
 static STARTED: Mutex<BTreeMap<String, (u64, String, Started)>> = Mutex::new(BTreeMap::new());
 
 fn begin(user: &str, what: Started) -> Result<String> {
@@ -226,6 +239,47 @@ fn started(id: &str, user: &str) -> Answer<Started> {
         _ => refuse(StatusCode::CONFLICT, "That took too long. Start again."),
     }
 }
+
+/// Sign-ins with a passkey under way. Anybody may start one, so they are kept apart from what
+/// signed-in people do, and each address keeps only a few.
+struct Asked<T>(BTreeMap<String, (u64, IpAddr, T)>);
+
+impl<T> Asked<T> {
+    fn add(&mut self, id: String, from: IpAddr, what: T, at: u64) {
+        let all = &mut self.0;
+        all.retain(|_, (until, ..)| *until > at);
+        let mut counts: HashMap<IpAddr, usize> = HashMap::new();
+        for (_, a, _) in all.values() {
+            *counts.entry(*a).or_default() += 1;
+        }
+        // Too many from this address: its oldest goes. Too many in all: the oldest of those who
+        // have the most.
+        let crowded = if counts.get(&from).is_some_and(|n| *n >= MOST_ASKED_EACH) {
+            Some(from)
+        } else {
+            None
+        };
+        if crowded.is_some() || all.len() >= MOST_STARTED {
+            let oldest = all
+                .iter()
+                .filter(|(_, (_, a, _))| crowded.is_none_or(|c| c == *a))
+                .min_by_key(|(_, (until, a, _))| (std::cmp::Reverse(counts[a]), *until))
+                .map(|(id, _)| id.clone());
+            if let Some(oldest) = oldest {
+                all.remove(&oldest);
+            }
+        }
+        all.insert(id, (at + PATIENCE_S, from, what));
+    }
+
+    /// Each works once.
+    fn take(&mut self, id: &str, at: u64) -> Option<T> {
+        let (until, _, what) = self.0.remove(id)?;
+        (until > at).then_some(what)
+    }
+}
+
+static ASKED: Mutex<Asked<DiscoverableAuthentication>> = Mutex::new(Asked(BTreeMap::new()));
 
 // ---- Passkeys -----------------------------------------------------------------------------------
 
@@ -394,14 +448,18 @@ pub async fn remove_passkey(
     .await
 }
 
-pub async fn ask_passkey(State(app): State<Shared>) -> Answer<Json<Value>> {
+pub async fn ask_passkey(
+    State(app): State<Shared>,
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+) -> Answer<Json<Value>> {
     blocking(move || {
         let (_, checks) = relying_party(&app)?;
         let (options, state) = checks
             .start_discoverable_authentication()
             .map_err(anyhow::Error::from)?;
         let options = serde_json::to_value(options).map_err(anyhow::Error::from)?;
-        let id = begin("", Started::SignIn(Box::new(state)))?;
+        let id = random_hex(16)?;
+        lock(&ASKED).add(id.clone(), visitor.from, state, now());
         Ok(Json(json!({ "id": id, "options": options["publicKey"] })))
     })
     .await
@@ -416,8 +474,8 @@ pub struct Shown {
 pub async fn passkey_login(State(app): State<Shared>, Body(b): Body<Shown>) -> Answer<Response> {
     blocking(move || {
         let (site, checks) = relying_party(&app)?;
-        let Started::SignIn(state) = started(&b.id, "")? else {
-            return refuse(StatusCode::CONFLICT, "Start again.");
+        let Some(state) = lock(&ASKED).take(&b.id, now()) else {
+            return refuse(StatusCode::CONFLICT, "That took too long. Start again.");
         };
         const UNKNOWN: &str = "halOS doesn't know that passkey. It may have been removed here.";
         let Ok((account, cred)) = checks.identify_discoverable_authentication(&b.credential) else {
@@ -432,7 +490,7 @@ pub async fn passkey_login(State(app): State<Shared>, Body(b): Body<Shown>) -> A
         let Some((name, kept)) = found else {
             return refuse(StatusCode::UNAUTHORIZED, UNKNOWN);
         };
-        let good = checks.finish_discoverable_authentication_v2(&b.credential, *state, &kept.key);
+        let good = checks.finish_discoverable_authentication_v2(&b.credential, state, &kept.key);
         let result = match good {
             Ok(r) => r,
             Err(e) => {
@@ -521,25 +579,41 @@ impl Totp {
 static WRONG: Mutex<BTreeMap<String, (u32, u64)>> = Mutex::new(BTreeMap::new());
 
 pub fn code_is(app: &App, name: &str, code: &str) -> Answer<bool> {
-    let (wrong, when) = lock(&WRONG).get(name).copied().unwrap_or_default();
-    if wrong >= WRONG_CODES && now() < when + WRONG_WAIT_S {
+    count_code(name, now())?;
+    let right = change(app, name, |f| {
+        // Turned off in this moment: then no code is wanted.
+        Ok(f.totp.as_mut().is_none_or(|t| t.takes(code, now())))
+    });
+    let mut all = lock(&WRONG);
+    match right {
+        Ok(true) => {
+            all.remove(name);
+        }
+        Ok(false) => {}
+        // halOS couldn't look, so it doesn't count.
+        Err(_) => {
+            if let Some((wrong, _)) = all.get_mut(name) {
+                *wrong = wrong.saturating_sub(1);
+            }
+        }
+    }
+    right
+}
+
+/// Counts a code as wrong before it is looked at, so that many at the same moment can't share one
+/// try. A right one is taken off again.
+fn count_code(name: &str, at: u64) -> Answer<()> {
+    let mut all = lock(&WRONG);
+    let (wrong, when) = all.get(name).copied().unwrap_or_default();
+    if wrong >= WRONG_CODES && at < when + WRONG_WAIT_S {
         return refuse(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many wrong codes. Wait five minutes, then try again.",
         );
     }
-    let right = change(app, name, |f| {
-        // Turned off in this moment: then no code is wanted.
-        Ok(f.totp.as_mut().is_none_or(|t| t.takes(code, now())))
-    })?;
-    let mut all = lock(&WRONG);
-    if right {
-        all.remove(name);
-    } else {
-        let so_far = if wrong >= WRONG_CODES { 0 } else { wrong };
-        all.insert(name.into(), (so_far + 1, now()));
-    }
-    Ok(right)
+    let so_far = if wrong >= WRONG_CODES { 0 } else { wrong };
+    all.insert(name.into(), (so_far + 1, at));
+    Ok(())
 }
 
 pub async fn begin_totp(
@@ -701,5 +775,36 @@ mod tests {
         assert!(!fresh().takes("", now));
         let mut t = fresh();
         assert!(t.takes("01234-56789", now) && !t.takes("01234-56789", now));
+    }
+
+    #[test]
+    fn one_address_cannot_push_out_the_sign_ins_of_others() {
+        let mut asked: Asked<u32> = Asked(BTreeMap::new());
+        let (owner, flood): (IpAddr, IpAddr) =
+            ("10.0.0.2".parse().unwrap(), "10.0.0.3".parse().unwrap());
+        asked.add("mine".into(), owner, 1, 100);
+        for i in 0..MOST_STARTED * 2 {
+            asked.add(format!("x{i}"), flood, 2, 101);
+        }
+        assert_eq!(asked.0.len(), 1 + MOST_ASKED_EACH);
+        assert_eq!(asked.take("mine", 102), Some(1));
+        assert_eq!(asked.take("mine", 102), None, "each works once");
+        // Also from many addresses, those with several go first.
+        asked.add("mine".into(), owner, 1, 103);
+        for i in 0..MOST_STARTED * 2 {
+            let from = IpAddr::from([10, 1, (i / 8 / 256) as u8, (i / 8) as u8]);
+            asked.add(format!("y{i}"), from, 2, 104);
+        }
+        assert!(asked.0.len() <= MOST_STARTED);
+        assert_eq!(asked.take("mine", 105), Some(1));
+    }
+
+    #[test]
+    fn codes_asked_at_once_are_each_counted() {
+        for _ in 0..WRONG_CODES {
+            count_code("at once", 1000).unwrap();
+        }
+        assert!(count_code("at once", 1000).is_err());
+        assert!(count_code("at once", 1000 + WRONG_WAIT_S).is_ok());
     }
 }

@@ -31,6 +31,10 @@ fn hash() -> Result<Option<String>> {
     Ok(hash_in(&shadow).map(str::to_owned))
 }
 
+pub fn has_password() -> Result<bool> {
+    Ok(hash()?.is_some())
+}
+
 /// Tells one password from the next without giving its hash away. It also changes when the password is
 /// set outside the web UI. None: there is no password.
 pub fn fingerprint() -> Result<Option<String>> {

@@ -112,12 +112,12 @@ fn only_live(app: &App) -> Answer<()> {
     )
 }
 
-/// Four digits are enough because guessing stops here soon.
+/// Six digits, as a restart starts this count and the code anew.
 const MOST_WRONG: u32 = 10;
 
 fn check_code(app: &App, typed: &str) -> Answer<()> {
     let right = if app.env.dev() {
-        Some("1234".to_owned())
+        Some("123456".to_owned())
     } else {
         live::erase_code()
     };

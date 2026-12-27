@@ -612,9 +612,7 @@ fn described(e: &BTreeMap<&str, f64>, slots: Option<usize>) -> Value {
 
 fn ask_engine(app: &App) -> Option<String> {
     let (e, key) = engines::running(app)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(3)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(std::time::Duration::from_secs(3))
         .build()
         .into();
     agent
@@ -1043,6 +1041,8 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "engine_now": if admin { engine_now(&app) } else { Value::Null },
             "restarting": halos::update::restarting(),
+            // Who this answer is for: a page that was left open may be somebody else's by now.
+            "me": me.name,
             "version": halos::version(),
         })))
     })

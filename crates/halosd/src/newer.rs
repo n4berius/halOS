@@ -15,6 +15,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use halos::engine::{Engine, Model};
 use halos::model::{folder_in, is_complete};
+use halos::system::as_owner;
 use halos::{run, system};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -320,13 +321,17 @@ pub fn reuse(app: &App, e: &Engine, m: &Model) -> Result<()> {
         if changed || !plain || new.exists() {
             continue;
         }
-        fs::create_dir_all(new.parent().context("no folder")?)?;
-        if f.convert.is_some() {
-            // Without its note it would be made again.
-            let _ = fs::hard_link(crate::convert::note(&old), crate::convert::note(&new));
-        }
-        // Not across two drives: then the file downloads again.
-        let _ = fs::hard_link(&old, &new);
+        let folder = new.parent().context("no folder")?;
+        as_owner(&app.env.models, || {
+            fs::create_dir_all(folder)?;
+            if f.convert.is_some() {
+                // Without its note it would be made again.
+                let _ = fs::hard_link(crate::convert::note(&old), crate::convert::note(&new));
+            }
+            // Not across two drives: then the file downloads again.
+            let _ = fs::hard_link(&old, &new);
+            std::io::Result::Ok(())
+        })?;
     }
     Ok(())
 }
@@ -354,9 +359,13 @@ pub fn borrow(app: &App, e: &Engine, m: &Model, to: &Path) -> Result<()> {
                     .then_some(old)
             });
         if let Some(old) = twin {
-            fs::create_dir_all(new.parent().context("no folder")?)?;
-            // Not across two drives: then the file downloads again.
-            let _ = fs::hard_link(&old, &new);
+            let folder = new.parent().context("no folder")?;
+            as_owner(&app.env.models, || {
+                fs::create_dir_all(folder)?;
+                // Not across two drives: then the file downloads again.
+                let _ = fs::hard_link(&old, &new);
+                std::io::Result::Ok(())
+            })?;
         }
     }
     Ok(())
@@ -391,10 +400,12 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
                 ran: Some(false),
             };
             write_swap(app, &m.id, &swap)?;
-            fs::create_dir_all(app.env.models.join(OLD))?;
-            fs::rename(&dir, &old)?;
+            as_owner(&app.env.models, || {
+                fs::create_dir_all(app.env.models.join(OLD))?;
+                fs::rename(&dir, &old)
+            })?;
         }
-        fs::rename(staged(app, &m.id), &dir)?;
+        as_owner(&app.env.models, || fs::rename(staged(app, &m.id), &dir))?;
     }
     if plan.added {
         add_model(app, &e, m)?;
@@ -430,9 +441,11 @@ fn go_back(app: &Shared, e: &Engine, id: &str) -> Result<()> {
     if aside.exists() {
         crate::drives::delete(app, &aside)?;
     }
-    fs::create_dir_all(app.env.models.join(NEW))?;
-    fs::rename(&dir, &aside)?;
-    fs::rename(&old, &dir)?;
+    as_owner(&app.env.models, || {
+        fs::create_dir_all(app.env.models.join(NEW))?;
+        fs::rename(&dir, &aside)?;
+        fs::rename(&old, &dir)
+    })?;
     if is_added(app, e, id) {
         swap.before.check(e)?;
         add_model(app, e, &swap.before)?;

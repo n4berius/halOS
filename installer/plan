@@ -44,6 +44,8 @@ disks=()
 declare -A size=() model=()
 while IFS=$'\x1f' read -r name bytes mdl; do
   case "$skip" in *" $name "*) continue ;; esac
+  # Storage soldered onto the board (eMMC) counts, a memory card in a slot doesn't.
+  case "$name" in mmcblk*) [ "$(cat "/sys/block/$name/device/type" 2> /dev/null)" = MMC ] || continue ;; esac
   [ "$bytes" -ge "$MIN_BYTES" ] || continue
   # An installed system offers only disks of which nothing is mounted: never the one it is on.
   case "$what" in spare|extra) ! used "$name" || continue ;; esac

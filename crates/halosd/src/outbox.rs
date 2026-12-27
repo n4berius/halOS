@@ -32,13 +32,22 @@ pub fn id(alert: &Value) -> &str {
     alert["id"].as_str().unwrap_or("")
 }
 
+/// What an alert counts as when it goes out. Those that count as the same are sent once, such as
+/// what one person asks for in an hour.
+fn counts_as(alert: &Value) -> &str {
+    alert["once"].as_str().unwrap_or_else(|| id(alert))
+}
+
 /// Those that are there now, when a way is set up: they were seen on the page.
 pub fn known(alerts: &[Value]) -> Sent {
-    alerts.iter().map(|a| (id(a).to_owned(), now())).collect()
+    alerts
+        .iter()
+        .map(|a| (counts_as(a).to_owned(), now()))
+        .collect()
 }
 
 fn old(alerts: &[Value], sent: &str, at: u64) -> bool {
-    !alerts.iter().any(|a| id(a) == sent) && at + QUIET_S < now()
+    !alerts.iter().any(|a| counts_as(a) == sent) && at + QUIET_S < now()
 }
 
 impl Outbox {
@@ -52,7 +61,7 @@ impl Outbox {
         }
         let new: Vec<&Value> = alerts
             .iter()
-            .filter(|a| before.iter().any(|b| b == id(a)) && !sent.contains_key(id(a)))
+            .filter(|a| before.iter().any(|b| b == id(a)) && !sent.contains_key(counts_as(a)))
             .collect();
         let forget = sent.iter().any(|(i, at)| old(alerts, i, *at));
         (!new.is_empty() || forget).then_some(new)
@@ -61,7 +70,7 @@ impl Outbox {
     /// Keeps what went out, and drops what is long gone.
     pub fn remember(sent: &mut Sent, alerts: &[Value], new: &[&Value]) {
         sent.retain(|i, at| !old(alerts, i, *at));
-        sent.extend(new.iter().map(|a| (id(a).to_owned(), now())));
+        sent.extend(new.iter().map(|a| (counts_as(a).to_owned(), now())));
     }
 
     pub fn failed(&self, e: &Error, dev: bool) {
@@ -105,5 +114,18 @@ mod tests {
         let new = outbox.due(&alerts, &sent).unwrap();
         Outbox::remember(&mut sent, &alerts, &new);
         assert_eq!(sent.keys().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn alerts_that_count_as_the_same_go_out_once() {
+        let outbox = Outbox::default();
+        let mut sent = Sent::new();
+        let alerts = [json!({ "id": "a-1", "once": "a" })];
+        outbox.due(&alerts, &sent);
+        let new = outbox.due(&alerts, &sent).unwrap();
+        Outbox::remember(&mut sent, &alerts, &new);
+        let again = [json!({ "id": "a-2", "once": "a" })];
+        outbox.due(&again, &sent);
+        assert!(outbox.due(&again, &sent).is_none());
     }
 }

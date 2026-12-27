@@ -7,6 +7,9 @@ what="$1"
 # On the display, errors have to be on it too. Its service sends them to the log otherwise.
 [ $# -gt 1 ] || exec 2>&1
 here="$(dirname "$0")"
+# The password as it is when this starts: at the display someone just saw to it. Until there is one,
+# anyone on the network may choose it, also while this runs.
+chosen="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
 grep -qw halos.live /proc/cmdline || { echo "halOS isn't running from the network." >&2; exit 1; }
 # The display and the web UI could both start one.
 exec 9> /run/halos/disk.lock
@@ -26,9 +29,10 @@ trap cleanup EXIT
 
 # The USB drive carries the image, so an install needs no internet. If it was unplugged, the image
 # comes from the network. A network start doesn't use a drive that is plugged in by chance: it may
-# hold an older version.
-carried=/dev/disk/by-partlabel/halos-image
-if [ "$what" = install ] && grep -qw root=live:PARTLABEL=halos-live /proc/cmdline && [ -e "$carried" ]; then
+# hold an older version. Only the image that the drive was made with counts.
+carried=""
+[ "$what" != install ] || carried="$(halos live stick-image)"
+if [ -n "$carried" ]; then
   mkdir "$work/image"
   mount -o ro "$carried" "$work/image"
   source="oci:$work/image:edge"
@@ -87,7 +91,7 @@ if [ "$what" = install ]; then
   # Never with kept settings: they bring their owner's password, and here any visitor may have
   # chosen one.
   hash=""
-  [ "$keep" = yes ] || hash="$(awk -F : '$1 == "halos_admin" && $2 ~ /^[$]/ { print $2 }' /etc/shadow)"
+  [ "$keep" = yes ] || hash="$chosen"
   chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
   # With the name it has here, which someone may have changed.
   name="$(cat /proc/sys/kernel/hostname)"

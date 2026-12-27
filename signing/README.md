@@ -88,5 +88,8 @@ sudo halos update apply
 - **Engines:** halosd checks the approval of a newer engine file, and keeps it beside the file. The file names the engine's image by its hash. A settings backup carries both, and a restore takes an engine file only with an approval that fits it.
 - **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet. Replacing the public ones waits for the maker's approval.
 - **The Release workflow** takes the image from what the Image or Patch run wrote down when it published it, and stops if the run's tag names another image by then.
+- **Security patches** are built only on an image that the maker approved as the version it fixes, named by its hash. The approval page names that image too.
+- **The commit** that built an image is written into it, so the approval covers it. A patch or network start files of a release whose git tag names another commit by then aren't made.
+- **The engine page** shows every change since the last approved file, or the whole file. If that is too long to show, no approval is asked for.
 
 `tests/netboot/run.sh <image> <logs> update` tries all of it in a virtual machine, with keys of its own. `node signing/test.cjs` tries the page.

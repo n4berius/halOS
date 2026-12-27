@@ -329,14 +329,39 @@ fn without_names(text: &str, names: &[(String, &str)]) -> String {
     text
 }
 
-/// This machine's name and the people's, apart from the names every halOS has.
+/// What says whose machine this is, apart from the names every halOS has: its name and its
+/// people's, the name it is reached by from outside, and the servers it takes files from.
 fn names(secure: &Path) -> Vec<(String, &'static str)> {
+    let json = |file| -> Value {
+        let text = fs::read_to_string(secure.join(file)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
     let mut all = vec![(crate::machine::hostname(), "[machine]")];
-    let web = fs::read_to_string(secure.join("web.json")).unwrap_or_default();
-    let web: Value = serde_json::from_str(&web).unwrap_or_default();
-    let users = web["users"].as_array().into_iter().flatten();
-    all.extend(users.filter_map(|u| Some((u["name"].as_str()?.to_owned(), "[user]"))));
+    let web = json("web.json");
+    let users = web["users"].as_object().into_iter().flatten();
+    all.extend(users.map(|(name, _)| (name.clone(), "[user]")));
+    for share in web["shares"].as_array().into_iter().flatten() {
+        let said = |key: &str| share[key].as_str().unwrap_or_default().to_owned();
+        // A folder alone may be a word like any other, such as "models".
+        let folder = format!("{} on {}", said("folder"), said("server"));
+        all.extend([
+            (folder, "[share]"),
+            (said("server"), "[server]"),
+            (said("user"), "[user]"),
+            (said("domain"), "[domain]"),
+        ]);
+    }
+    let https = json("https.json");
+    for name in ["name", "certified"].map(|k| https[k].as_str().unwrap_or_default()) {
+        all.push((name.to_owned(), "[web name]"));
+        // Also what it is a part of, which DNS records and the certificate's trouble name.
+        if let Some((_, parent)) = name.split_once('.').filter(|p| p.1.contains('.')) {
+            all.push((parent.to_owned(), "[web name]"));
+        }
+    }
     all.retain(|(n, _)| n.len() >= 3 && !["halos", "halos_admin"].contains(&n.as_str()));
+    // The longest first, so that one inside another doesn't leave its rest behind.
+    all.sort_by_key(|(n, _)| std::cmp::Reverse(n.len()));
     all
 }
 
@@ -475,6 +500,29 @@ mod tests {
             out,
             "[machine]: [user] <[email]> from [address] and [address], [address]; \
              version 0.24.0 on 127.0.0.1. atlases stay"
+        );
+    }
+
+    #[test]
+    fn the_names_of_this_machine_are_read_from_what_it_keeps() {
+        let dir = std::env::temp_dir().join(format!("halosd-names-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let web = json!({
+            "users": { "maria": { "password": "x" } },
+            "shares": [{ "kind": "smb", "server": "tower.lan", "folder": "my/models", "user": "mm2" }],
+        });
+        fs::write(dir.join("web.json"), web.to_string()).unwrap();
+        let https = json!({ "name": "ai.example.org", "certified": "ai.example.org" });
+        fs::write(dir.join("https.json"), https.to_string()).unwrap();
+        let out = without_names(
+            "maria: my/models on tower.lan as mm2; ping tower.lan; _acme-challenge.ai.example.org, \
+             example.org and models",
+            &names(&dir),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            out,
+            "[user]: [share] as [user]; ping [server]; _acme-challenge.[web name], [web name] and models"
         );
     }
 

@@ -20,11 +20,11 @@ use halos::model::{folder_in, is_here};
 use halos::{images, system};
 use serde_json::{Map, Value, json};
 
-use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::artifacts::{self, Kind, New};
-use crate::auth::{Admin, Caller, Someone};
+use crate::auth::{Admin, Caller, Role, Someone};
 use crate::jobs::What;
-use crate::usage::{Named, Sum};
+use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, installed};
 
 /// Where apps ask for a new picture, and for a changed one.
@@ -295,7 +295,7 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<(), String> {
         .as_object()
         .ok_or_else(String::new)
         .and_then(asked)?;
-    let body = produce(app, m, &picture).await.map_err(|f| f.1)?;
+    let body = produce(app, m, &picture, true).await.map_err(|f| f.1)?;
     let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
     match answer["data"][0]["b64_json"].as_str() {
         Some(file) if file.len() > 100 => Ok(()),
@@ -435,6 +435,11 @@ fn asked(request: &Map<String, Value>) -> Result<Picture, String> {
 fn dimensions(file: &[u8]) -> Option<(u64, u64)> {
     let be = |b: &[u8]| b.iter().fold(0u64, |n, &x| (n << 8) | u64::from(x));
     if file.starts_with(b"\x89PNG\r\n\x1a\n") {
+        // The size is in the first part. Some readers skip a part in front of it, and would go by
+        // another size than this.
+        if file.get(8..16)? != b"\x00\x00\x00\x0dIHDR" {
+            return None;
+        }
         return Some((be(file.get(16..20)?), be(file.get(20..24)?)));
     }
     if !file.starts_with(&[0xff, 0xd8]) {
@@ -620,7 +625,7 @@ fn in_their_form(f: &Fail) -> Value {
     json!({ "error": { "message": f.1, "type": kind, "code": kind } })
 }
 
-async fn produce(app: &Shared, m: &Model, picture: &Picture) -> Answer<Bytes> {
+async fn produce(app: &Shared, m: &Model, picture: &Picture, admin: bool) -> Answer<Bytes> {
     let _turn = app.images.turn.lock().await;
     let (app2, m2) = (app.clone(), m.clone());
     let port = blocking(move || {
@@ -637,7 +642,7 @@ async fn produce(app: &Shared, m: &Model, picture: &Picture) -> Answer<Bytes> {
         room_for(&app2, &m2)?;
         ensure_up(&app2, &e, &m2).map_err(|err| {
             eprintln!("halosd: images: {err:#}");
-            Fail(StatusCode::SERVICE_UNAVAILABLE, sentence(&err))
+            engines::wouldnt_start(&app2, &e, &err, admin)
         })?;
         Ok(e.port)
     })
@@ -694,7 +699,8 @@ async fn counted(
     picture: Picture,
     reference: String,
 ) -> Answer<Bytes> {
-    let made = produce(&app, &m, &picture).await?;
+    let admin = who.role == Role::Admin;
+    let made = produce(&app, &m, &picture, admin).await?;
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -737,6 +743,7 @@ pub async fn answer(
     picture: Result<Picture, String>,
     patient: bool,
     reference: String,
+    turn: Turn,
 ) -> Response {
     let picture = match picture {
         Ok(p) => p,
@@ -745,7 +752,13 @@ pub async fn answer(
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = counted(app, who, m, picture, reference);
+    let work = counted(app, who, m, picture, reference);
+    // The caller's place is taken for as long as the work goes on, also when the answer is on
+    // its way before the work is done.
+    let made = async move {
+        let _turn = turn;
+        work.await
+    };
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,
@@ -829,6 +842,10 @@ mod tests {
         assert_eq!(dimensions(&jpeg), Some((640, 480)));
         assert_eq!(dimensions(&jpeg[..10]), None);
         assert_eq!(dimensions(b"GIF89a"), None);
+        // Another part in front of the one with the size.
+        let mut early = png(64, 64);
+        early.splice(12..16, *b"CgBI");
+        assert_eq!(dimensions(&early), None);
         assert_eq!(same_shape((640, 480)), (640, 480));
         assert_eq!(same_shape((4000, 3000)), (1184, 880));
         assert_eq!(same_shape((10, 10)), (256, 256));

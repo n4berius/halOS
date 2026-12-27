@@ -219,7 +219,8 @@ def main():
 
         step("The lead removes it and turns the feature off")
         lead.api("PUT", "/pool", {"on": False}, expect=409)
-        lead.api("DELETE", f"/pool/workers/{id_}")
+        gone = lead.api("DELETE", f"/pool/workers/{id_}")
+        check(gone["not_told"] == "attic" and not gone["workers"], f"removing a machine that didn't hear it: {gone}")
         lead.api("PUT", "/pool", {"on": False})
         print("passed")
     except Failed as e:

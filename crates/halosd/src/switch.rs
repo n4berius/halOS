@@ -83,6 +83,10 @@ struct Waiter {
     /// The lowest is next: the time of arrival, earlier for higher presets.
     order: u64,
     since: u64,
+    /// Whether its model may be loaded for it. Not for a standard user where only admins load.
+    loads: bool,
+    /// It came while its model was there, and waits so that another gets its turn.
+    held: bool,
 }
 
 #[derive(Default)]
@@ -412,11 +416,18 @@ fn turn_over(app: &App, since: u64, keep: u64, at: u64) -> bool {
 fn head<'a>(n: &'a Now, loaded: &str) -> Option<&'a Waiter> {
     n.waiting
         .iter()
-        .filter(|w| w.key.as_deref().is_some_and(|k| k != loaded))
+        .filter(|w| w.loads && w.key.as_deref().is_some_and(|k| k != loaded))
         .min_by_key(|w| (w.order, w.id))
 }
 
-fn join(app: &Arc<App>, n: &mut Now, key: Option<String>, who: &str, rank: u64) -> Ticket {
+fn join(
+    app: &Arc<App>,
+    n: &mut Now,
+    key: Option<String>,
+    who: &str,
+    rank: u64,
+    (loads, held): (bool, bool),
+) -> Ticket {
     n.last += 1;
     let since = now();
     n.waiting.push(Waiter {
@@ -425,6 +436,8 @@ fn join(app: &Arc<App>, n: &mut Now, key: Option<String>, who: &str, rank: u64) 
         who: who.to_owned(),
         order: since.saturating_sub(rank * 60),
         since,
+        loads,
+        held,
     });
     Ticket {
         app: app.clone(),
@@ -492,6 +505,7 @@ pub fn way(app: &Shared, who: &Caller, rank: u64, body: &[u8]) -> Answer<Way> {
         Vec::new()
     };
     let other = wanted.as_deref().and_then(|w| find(&all, w, running));
+    let loads = !set.admins_only || who.role == Role::Admin;
     let mut n = lock(&app.switch.now);
     // A load began while the models weren't looked up: once more, with them.
     if n.to.is_some() && !switching && wanted.is_some() {
@@ -501,14 +515,18 @@ pub fn way(app: &Shared, who: &Caller, rank: u64, body: &[u8]) -> Answer<Way> {
     if n.to.is_none() {
         // The loaded one, or a name that means nothing here, which the loaded one answers.
         let Some(o) = other.filter(|_| !wanted.as_deref().is_some_and(is_loaded)) else {
-            let key = now_loaded.as_ref().map_or("", |l| &l.key);
-            let waits = wanted.as_deref().is_some_and(is_loaded)
-                && head(&n, key).is_some_and(|h| turn_over(app, h.since, set.keep, now()));
+            // One with no name, or with one that means nothing here, keeps the model busy too.
+            let waits = now_loaded.as_ref().is_some_and(|l| {
+                head(&n, &l.key).is_some_and(|h| turn_over(app, h.since, set.keep, now()))
+            });
+            let asked = asked.filter(|a| is_loaded(&a.0));
             return Ok(if waits {
-                let key = now_loaded.map(|l| l.key);
-                Way::Wait(join(app, &mut n, key, &me, rank), asked)
+                let key = asked
+                    .as_ref()
+                    .and(now_loaded.as_ref())
+                    .map(|l| l.key.clone());
+                Way::Wait(join(app, &mut n, key, &me, rank, (loads, true)), asked)
             } else {
-                let asked = asked.filter(|a| is_loaded(&a.0));
                 Way::Go(Some(take(app, &mut n, &me)), asked)
             });
         };
@@ -518,7 +536,10 @@ pub fn way(app: &Shared, who: &Caller, rank: u64, body: &[u8]) -> Answer<Way> {
         }
     }
     let Some(o) = other else {
-        return Ok(Way::Wait(join(app, &mut n, None, &me, rank), asked));
+        return Ok(Way::Wait(
+            join(app, &mut n, None, &me, rank, (loads, false)),
+            asked,
+        ));
     };
     if let Some(why) = o.why_not {
         let (status, text) = why_refused(&o.model.name, why);
@@ -543,7 +564,7 @@ pub fn way(app: &Shared, who: &Caller, rank: u64, body: &[u8]) -> Answer<Way> {
     }
     n.failed.remove(&o.key);
     Ok(Way::Wait(
-        join(app, &mut n, Some(o.key.clone()), &me, rank),
+        join(app, &mut n, Some(o.key.clone()), &me, rank, (loads, false)),
         asked,
     ))
 }
@@ -583,7 +604,7 @@ fn step(app: &Shared, ticket: &Ticket) -> Answer<Option<Using>> {
     let here = ticket.key.as_ref().is_none_or(|k| *k == l.key);
     if here {
         // Behind the one whose turn has come.
-        let behind = ticket.key.is_some()
+        let behind = n.waiting[me].held
             && first.is_some_and(|(_, _, since)| turn_over(app, since, keep, at));
         return match l.state {
             _ if behind => Ok(None),
@@ -598,6 +619,13 @@ fn step(app: &Shared, ticket: &Ticket) -> Answer<Option<Using>> {
                 "The model couldn't start. An admin can see why in halOS.",
             ),
         };
+    }
+    // It came while its model was there, which only an admin's requests can bring back.
+    if !n.waiting[me].loads {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "That model isn't loaded any more, and only an admin's requests load another model here.",
+        );
     }
     let Some((Some(key), who, since)) = first else {
         return Ok(None);
@@ -655,6 +683,8 @@ fn load(app: &Shared, key_: &str) {
     let mut n = lock(&app.switch.now);
     n.to = None;
     n.used.clear();
+    // Whoever waits for the model that is there now has waited long enough.
+    n.waiting.iter_mut().for_each(|w| w.held = false);
 }
 
 fn swap(app: &Shared, wanted: &str) -> Answer<()> {
@@ -946,11 +976,14 @@ mod tests {
     fn the_first_to_ask_is_next_and_higher_presets_go_ahead() {
         let app = idle::test_app("switch-head");
         let mut n = Now::default();
-        let a = join(&app, &mut n, Some("e/a".into()), "one", 0);
-        let b = join(&app, &mut n, Some("e/b".into()), "two", 2);
-        let any = join(&app, &mut n, None, "three", 9);
+        let loads = (true, false);
+        let a = join(&app, &mut n, Some("e/a".into()), "one", 0, loads);
+        let b = join(&app, &mut n, Some("e/b".into()), "two", 2, loads);
+        let any = join(&app, &mut n, None, "three", 9, loads);
+        // Its model may not be loaded for it, so nobody waits for its turn.
+        let not = join(&app, &mut n, Some("e/d".into()), "four", 9, (false, true));
         assert_eq!(head(&n, "e/c").map(|w| w.id), Some(b.id));
         assert_eq!(head(&n, "e/b").map(|w| w.id), Some(a.id));
-        std::mem::forget((a, b, any));
+        std::mem::forget((a, b, any, not));
     }
 }

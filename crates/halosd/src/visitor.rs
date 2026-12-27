@@ -3,10 +3,6 @@
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 
-use axum::extract::connect_info::Connected;
-use axum::serve::IncomingStream;
-use tokio::net::TcpListener;
-
 #[derive(Debug, Clone, Copy)]
 pub struct Visitor {
     /// In the local network, or this machine itself. Behind a listed proxy this and `from` are about
@@ -32,12 +28,6 @@ impl Visitor {
             address: from.to_canonical(),
             at,
         }
-    }
-}
-
-impl Connected<IncomingStream<'_, TcpListener>> for Visitor {
-    fn connect_info(s: IncomingStream<'_, TcpListener>) -> Visitor {
-        Visitor::new(*s.remote_addr(), s.io().local_addr())
     }
 }
 

@@ -15,12 +15,13 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use halos::config::Config;
 use halos::engine::{Engine, Model};
 use halos::run::{added_models, save_added_models};
+use halos::system::ADMIN;
 use halos::system::{hex, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, now, refuse};
-use crate::auth::{Admin, Kept};
+use crate::auth::{Admin, Kept, Someone};
 use crate::{Body, Shared, engines, https, models, updates};
 
 /// Goes up when an older halOS couldn't read the file any more.
@@ -183,6 +184,12 @@ fn engine_files<'a>(
     Ok(files)
 }
 
+/// The form of the key that halOS makes for the engine.
+fn is_model_key(key: &str) -> bool {
+    key.strip_prefix("halos-")
+        .is_some_and(|k| k.len() == 48 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// The engine to start after a restore: the backup's, or the one that ran here if this machine
 /// doesn't have the backup's.
 fn engine_to_start(
@@ -199,7 +206,7 @@ fn engine_to_start(
 
 /// Puts the settings back. Returns the models they need that aren't on this machine, and the
 /// engine versions that were left out.
-fn put_back(app: &Shared, c: Content) -> Answer<Value> {
+fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
     // Everything is read before anything changes.
     let files = engine_files(&c, &app.engines(), updates::is_approved).map_err(bad)?;
     let skipped: Vec<_> = files
@@ -222,21 +229,31 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         updates::keep_before(app, &e.id, &e.version)?;
         updates::write_with_approval(&updates::added_file(app, &e.id), text, approval)?;
     }
+    // Without the models that people added: theirs don't say what is allowed.
+    let own = halos::engine::load_all(&app.env.engine_dirs);
     for e in app.engines() {
         let Some(from_file) = c.models.get(&e.id) else {
             continue;
         };
+        let may = own.iter().find(|o| o.id == e.id);
+        let may = may.map(|o| o.model_variables()).unwrap_or_default();
         // Models that were added here since then stay too.
         let mut all = added_models(&app.env.secure, &e.id);
         for m in from_file {
             if !all.iter().any(|x| x.id == m.id) {
-                all.push(m.clone());
+                let mut m = m.clone();
+                m.env.retain(|k, _| may.contains(k));
+                all.push(m);
             }
         }
         save_added_models(&app.env.secure, &e.id, &all)?;
     }
 
     let mut conf = c.config;
+    // It goes into a file of variables, a line each.
+    if !is_model_key(&conf.api_key) {
+        conf.api_key = app.config()?.api_key;
+    }
     let mut missing: BTreeMap<String, Model> = BTreeMap::new();
     let mut start = engine_to_start(conf.active.take(), before, &app.engines());
     for e in app.engines() {
@@ -278,7 +295,12 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     let remembered = c.remembered;
     crate::recall::change(app, |r| r.merge(remembered))?;
     app.change_web(|w| {
+        let proxy = w.proxy.clone();
         w.put_back(c.web);
+        // Only halos_admin says which proxy is believed, also by way of a backup.
+        if !main {
+            w.proxy = proxy;
+        }
         Ok(())
     })?;
     if let Some(u) = c.usage {
@@ -344,6 +366,7 @@ pub struct Restore {
 pub async fn restore(
     State(app): State<Shared>,
     _: Admin,
+    Someone(me): Someone,
     Body(b): Body<Restore>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
@@ -351,7 +374,7 @@ pub async fn restore(
             return refuse(StatusCode::BAD_REQUEST, "That isn't a halOS backup file.");
         };
         let content = open(&sealed, &b.password).map_err(bad)?;
-        Ok(Json(put_back(&app, content)?))
+        Ok(Json(put_back(&app, content, me.name == ADMIN)?))
     })
     .await
 }
@@ -388,6 +411,21 @@ mod tests {
             1,
         );
         text.replacen("\"halogen\"", &format!("\"{id}\""), 1)
+    }
+
+    #[test]
+    fn a_restored_model_sets_only_what_halos_writes_for_one() {
+        for (id, model, others) in [
+            ("llama", "LLAMA_ARG_MODEL", ["LD_PRELOAD", "PYTHONPATH"]),
+            ("halogen", "HALOGEN_CHECKPOINT", ["LD_LIBRARY_PATH", "PATH"]),
+        ] {
+            let text = fs::read_to_string(format!("../../engines/{id}.json")).unwrap();
+            let may = Engine::parse(&text).unwrap().model_variables();
+            assert!(may.contains(model), "{id}: {may:?}");
+            assert!(others.iter().all(|v| !may.contains(*v)), "{id}: {may:?}");
+        }
+        assert!(is_model_key(&format!("halos-{}", "0a".repeat(24))));
+        assert!(!is_model_key("halos-abc") && !is_model_key("a\nPYTHONPATH=/x"));
     }
 
     #[test]

@@ -104,7 +104,7 @@ fn list(app: &Shared) -> Answer<Value> {
                 let names = [m.name.as_str(), &m.repo].into_iter().chain(from);
                 let family = if npu { "" } else { families.find(names) };
                 here.push(json!({
-                    "id": m.id, "name": m.name, "source": if m.repo.starts_with(crate::copies::FROM_SHARE) { "local" } else { "huggingface" }, "repo": m.repo, "engine": e.id,
+                    "id": m.id, "name": m.name, "source": source_of(m), "repo": m.repo, "engine": e.id,
                     "size": bytes_in(&folder_in(&app.env.models, &e, m)), "in_use": in_use(m),
                     "family": family, "kind": if npu { "npu" } else { "main" }, "format": m.format, "tags": m.tags,
                     "update": crate::newer::offer(app, &m.id), "updating": app.jobs.downloading(&m.id),
@@ -338,6 +338,14 @@ pub async fn popular(State(app): State<Shared>, _: Admin) -> Json_ {
     .await
 }
 
+/// Where an installed model is from, as far as halOS could check.
+fn source_of(m: &Model) -> &'static str {
+    if m.repo.starts_with(crate::copies::FROM_SHARE) {
+        return "local";
+    }
+    crate::hub::mirror_of(&m.about).unwrap_or("huggingface")
+}
+
 /// Makers of models for Halogen that halOS points to.
 const MAKERS: [&str; 2] = ["johnlockejrr", "Quat3rnion"];
 
@@ -391,8 +399,10 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) 
                             json!({ "name": v.name, "files": v.files(), "size": v.size, "here": here.is_some(), "cant_run": cant_run })
                         })
                         .collect();
+                    // Said before the download, when Hugging Face couldn't be asked.
+                    let note = t.mirror.map(|_| t.about()).unwrap_or_default();
                     return Ok(Json(json!({ "repo": t.repo, "files": files, "variants": found,
-                        "size": size, "engine": e.id, "note": "", "refusals_removed": t.refusals_removed })));
+                        "size": size, "engine": e.id, "note": note, "refusals_removed": t.refusals_removed })));
                 }
                 Ok(_) => {}
                 Err(e) => problem = Some(e),

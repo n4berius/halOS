@@ -45,16 +45,8 @@ jobs:
           [ "${#files[@]}" -gt 0 ] || { echo "Every engine file has its approval."; exit; }
           request="$(signing/approval.py request engine "${files[@]}")"
           name="engines-$(sha256sum <<< "$request" | cut -c 1-16)"
-          # Another run may wait for the click already: with the same files, that one is enough. With
-          # others, this one takes its place.
-          for run in $(gh api "repos/$GH_REPO/actions/workflows/engines.yml/runs?status=waiting&branch=main&per_page=100" \
-              --jq '.workflow_runs[] | select(.head_repository.full_name == .repository.full_name) | .id'); do
-            if [ "$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=$name" --jq .total_count)" != 0 ]; then
-              echo "Run $run waits for the approval of these files already."; exit
-            fi
-            gh api -X POST "repos/$GH_REPO/actions/runs/$run/cancel" > /dev/null
-          done
-          { echo "files=${files[*]}"; echo "request=$request"; echo "name=$name"; } >> "$GITHUB_OUTPUT"
+          # The page, before anything else: GitHub drops one over a megabyte, and then the click
+          # would be asked for with nothing to read.
           {
             echo "# Approve to offer these to every machine with halOS"
             for f in "${files[@]}"; do
@@ -72,9 +64,24 @@ jobs:
               echo "---"
               echo "**Below: notes about the new versions, with the engine makers' own words. halOS doesn't check them.**"
               echo
-              sed 's/</\&lt;/g' /tmp/notes.md
+              sed 's/</\&lt;/g' /tmp/notes.md > /tmp/said.md
+              head -c 200000 /tmp/said.md
+              if [ "$(wc -c < /tmp/said.md)" -gt 200000 ]; then printf '\n\n**The notes are cut off here: they are too long.**\n'; fi
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > /tmp/page.md
+          [ "$(wc -c < /tmp/page.md)" -le 1000000 ] \
+            || { echo "The changes are too long to show on the page, so no approval is asked for. See the files' history."; exit 1; }
+          # Another run may wait for the click already: with the same files, that one is enough. With
+          # others, this one takes its place.
+          for run in $(gh api "repos/$GH_REPO/actions/workflows/engines.yml/runs?status=waiting&branch=main&per_page=100" \
+              --jq '.workflow_runs[] | select(.head_repository.full_name == .repository.full_name) | .id'); do
+            if [ "$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?name=$name" --jq .total_count)" != 0 ]; then
+              echo "Run $run waits for the approval of these files already."; exit
+            fi
+            gh api -X POST "repos/$GH_REPO/actions/runs/$run/cancel" > /dev/null
+          done
+          cat /tmp/page.md >> "$GITHUB_STEP_SUMMARY"
+          { echo "files=${files[*]}"; echo "request=$request"; echo "name=$name"; } >> "$GITHUB_OUTPUT"
       - name: Check that halOS can read them
         if: steps.look.outputs.files
         run: cargo test --locked -p halos engine

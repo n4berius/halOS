@@ -11,11 +11,11 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
+use crate::parts;
 use crate::system::run;
 
 const VARIABLES: &str = "/sys/firmware/efi/efivars";
 const GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
-const EFI_PART: &str = "/dev/disk/by-partlabel/halos-efi";
 /// The kernel puts the variable's own attributes before its content.
 const BEFORE: usize = 4;
 /// The entry's attributes and the length of its path.
@@ -23,10 +23,13 @@ const HEAD: usize = BEFORE + 4 + 2;
 
 /// Renames the entry that starts this system, if it still says Fedora.
 pub fn name_entry() -> Result<()> {
-    if !Path::new(VARIABLES).exists() || !Path::new(EFI_PART).exists() {
+    if !Path::new(VARIABLES).exists() {
         return Ok(());
     }
-    let id = run(Command::new("lsblk").args(["-ndo", "PARTUUID", EFI_PART]))?;
+    let Some(efi) = parts::find("halos-efi")? else {
+        return Ok(());
+    };
+    let id = run(Command::new("lsblk").args(["-ndo", "PARTUUID"]).arg(efi))?;
     let part = guid(id.trim()).context("the EFI partition has no usable number")?;
     for f in fs::read_dir(VARIABLES)?.flatten() {
         if !is_entry(&f.file_name().to_string_lossy()) {

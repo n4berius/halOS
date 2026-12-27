@@ -13,19 +13,20 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
+use crate::parts;
 use crate::system::{self, ENGINE_ID, run};
 
 /// Where the drives are mounted, each in a folder with its id.
 pub const DRIVES: &str = "/var/lib/halos/drives";
-const LABEL: &str = "halos-extra-";
-const LABELS: &str = "/dev/disk/by-partlabel";
 
 /// Mounts every drive for models that is in the machine, and finds its models. One that fails
 /// doesn't hold up the others.
 pub fn mount_all(models: &Path) -> Result<()> {
     let mut all = Ok(());
-    for id in present(Path::new(LABELS)) {
-        let one = mount(&id).and_then(|at| adopt(models, &at));
+    for (id, part) in parts::extras()? {
+        let one = part
+            .and_then(|part| mount(&id, &part))
+            .and_then(|at| adopt(models, &at));
         if let Err(e) = one {
             all = Err(e.context(format!("the drive for models {id} isn't ready")));
         }
@@ -33,27 +34,14 @@ pub fn mount_all(models: &Path) -> Result<()> {
     all
 }
 
-/// The ids of the drives for models that the machine has now.
-fn present(labels: &Path) -> Vec<String> {
-    let mut all: Vec<String> = fs::read_dir(labels)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| Some(e.file_name().to_str()?.strip_prefix(LABEL)?.to_owned()))
-        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()))
-        .collect();
-    all.sort();
-    all
-}
-
-fn mount(id: &str) -> Result<PathBuf> {
+fn mount(id: &str, part: &Path) -> Result<PathBuf> {
     let at = Path::new(DRIVES).join(id);
     let place = at.to_str().context("no path")?;
     if !system::is_mounted(place) {
         fs::create_dir_all(&at)?;
         run(Command::new("mount")
             .args(["-o", "nodev,nosuid,noexec"])
-            .arg(Path::new(LABELS).join(format!("{LABEL}{id}")))
+            .arg(part)
             .arg(&at))?;
     }
     chown(&at, Some(ENGINE_ID), Some(ENGINE_ID))?;
@@ -63,7 +51,8 @@ fn mount(id: &str) -> Result<PathBuf> {
 
 /// The partition of a drive for models, such as /dev/nvme1n1p1.
 pub fn device(id: &str) -> Option<PathBuf> {
-    fs::canonicalize(Path::new(LABELS).join(format!("{LABEL}{id}"))).ok()
+    let all = parts::extras().ok()?;
+    all.into_iter().find(|(i, _)| i == id)?.1.ok()
 }
 
 /// The drives that are mounted, by id.
@@ -123,19 +112,17 @@ pub fn forget_missing(dir: &Path) -> Result<()> {
 pub fn place(dir: &Path, drive: &Path) -> Result<()> {
     let name = dir.file_name().context("no name")?;
     let there = drive.join(name);
-    fs::create_dir_all(&there)?;
-    fs::create_dir_all(dir.parent().context("no folder")?)?;
-    symlink(&there, dir)?;
-    if fs::metadata(&there).is_ok() {
-        // Fails where tests run without root, and then nothing needs it.
-        let _ = chown(&there, Some(ENGINE_ID), Some(ENGINE_ID));
-    }
+    // Both as the account that the folders belong to: that account can write in them too.
+    system::as_owner(drive, || fs::create_dir_all(&there))?;
+    let models = dir.parent().context("no folder")?;
+    fs::create_dir_all(models)?;
+    system::as_owner(models, || symlink(&there, dir))?;
     Ok(())
 }
 
 /// The folder a model's link leads to, when it is one that halOS made: a model's folder right on a
 /// drive.
-fn target(dir: &Path, drives: &Path) -> Option<PathBuf> {
+pub fn target(dir: &Path, drives: &Path) -> Option<PathBuf> {
     let to = fs::read_link(dir).ok()?;
     let name = to.file_name()?;
     (Some(name) == dir.file_name() && to.parent()?.parent() == Some(drives) && !to.is_symlink())
@@ -203,21 +190,5 @@ mod tests {
         delete(&models.join("two"), &drives).unwrap();
         assert!(other.is_dir());
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn only_halos_own_names_count() {
-        let dir = std::env::temp_dir().join(format!("halos-l-{}", system::random_hex(6).unwrap()));
-        fs::create_dir_all(&dir).unwrap();
-        for name in [
-            "halos-extra-0a1b",
-            "halos-extra-",
-            "halos-extra-../x",
-            "halos-models",
-        ] {
-            let _ = fs::write(dir.join(name.replace('/', "_")), "");
-        }
-        assert_eq!(present(&dir), ["0a1b"]);
-        fs::remove_dir_all(dir).unwrap();
     }
 }

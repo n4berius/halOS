@@ -92,10 +92,14 @@ jobs:
               # What scripts/patch-look.sh wrote.
               gh run download "$RUN" -n patch -D patch
               about() { sed -n "s/^$1=//p" patch/about; }
-              commit="$(about commit)" version="$(about version)" fixes="$(about from)"
+              commit="$(about commit)" version="$(about version)" fixes="$(about from)" base="$(about base)"
               [[ "$commit $version" =~ ^[0-9a-f]{40}\ [0-9]+(\.[0-9]+){3}$ ]] || { echo "The patch doesn't say what it is."; exit 1; }
               [ "$last" = "v$fixes" ] || { echo "It is for $fixes, but the newest version is $last."; exit 1; }
               built "$version-$RUN"
+              # What it was made from, once more: only an image approved as the version it fixes.
+              [[ "$base" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "The patch doesn't say what it was made from."; exit 1; }
+              skopeo copy -q --preserve-digests "docker://ghcr.io/n4berius/halos:${base/:/-}.sig" "oci:$RUNNER_TEMP/base:signature"
+              python3 -I signing/approval.py verify "$fixes" "$base" "$RUNNER_TEMP/base"
               {
                 echo "# Security patch $version"
                 echo
@@ -103,6 +107,7 @@ jobs:
                 echo
                 echo "- Built and tested in [run $RUN](https://github.com/$GH_REPO/actions/runs/$RUN): install, update and the way back"
                 echo "- Image \`$digest\`"
+                echo "- Made from the image you approved as $fixes, \`$base\`, with [its commit](https://github.com/$GH_REPO/commit/$commit)"
                 echo
                 cat patch/notes.md
               } >> "$GITHUB_STEP_SUMMARY"
@@ -115,13 +120,16 @@ jobs:
               version="$(sed -n 's/^version = "\(.*\)"/\1/p' built.toml)"
               [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Cargo.toml has no version."; exit 1; }
               built "$version-${commit::7}"
+              # As the last release was made: its tag may have been moved since.
+              since="$(gh api "repos/$GH_REPO/releases/latest" --jq .target_commitish)"
+              [[ "$since" =~ ^[0-9a-f]{40}$ ]] || since="$last"
               {
                 echo "# halOS $version"
                 echo
                 echo "Approve this to send it to every machine with halOS."
                 echo
                 echo "- Built and tested in [run $RUN](https://github.com/$GH_REPO/actions/runs/$RUN)"
-                echo "- [Every change since $last](https://github.com/$GH_REPO/compare/$last...$commit)"
+                echo "- [Every change since $last](https://github.com/$GH_REPO/compare/$since...$commit)"
                 echo "- Image \`$digest\`"
                 echo
                 echo "## What's new"

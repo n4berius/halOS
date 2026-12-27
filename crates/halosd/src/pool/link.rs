@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio_rustls::server::TlsStream;
 
 use super::{
@@ -28,6 +28,7 @@ use super::{
     tls,
 };
 use crate::app::{Answer, App, Fail, blocking, refuse};
+use crate::serve::{Most, Open, Place};
 use crate::{Body, Shared};
 
 /// Marks a request as the lead's. Only this listener can add it.
@@ -40,13 +41,14 @@ struct Peer {
     address: IpAddr,
 }
 
-/// Connections open at once, so that nobody can use up what the rest of halOS needs.
-const OPEN: usize = 128;
+/// Connections open at once, so that nobody can use up what the rest of halOS needs, and so that
+/// one machine can't keep the lead out.
+const OPEN: Most = Most { each: 16, all: 128 };
 
 /// A connection, which gives its place back when it closes.
 struct Held {
     io: TlsStream<TcpStream>,
-    _place: OwnedSemaphorePermit,
+    _place: Place,
 }
 
 impl AsyncRead for Held {
@@ -159,14 +161,16 @@ async fn accept(
     send: mpsc::Sender<(Held, std::net::SocketAddr)>,
     stopped: impl Future<Output = ()>,
 ) {
-    let places = Arc::new(Semaphore::new(OPEN));
+    let places = Open::new(OPEN);
     let taking = async {
         loop {
             let Ok((c, from)) = l.accept().await else {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
-            let Ok(place) = places.clone().try_acquire_owned() else {
+            // The lead needs a connection for each request it passes on, so only the limit for
+            // all counts for it.
+            let Some(place) = places.place(from.ip(), || from_lead(&app, from.ip())) else {
                 continue;
             };
             let (app, acceptor, send) = (app.clone(), acceptor.clone(), send.clone());
@@ -263,6 +267,12 @@ fn same_place(a: IpAddr, b: IpAddr) -> bool {
     }
 }
 
+fn from_lead(app: &App, from: IpAddr) -> bool {
+    let kept = lock(&app.pool.kept);
+    let lead = kept.lead.as_ref();
+    lead.is_some_and(|l| same_place(l.address, from.to_canonical()))
+}
+
 /// Both must hold: the lead's certificate, and the lead's address.
 async fn only_lead(
     State(app): State<Shared>,
@@ -286,9 +296,11 @@ async fn only_lead(
         );
     }
     *lock(&app.pool.moved) = None;
+    // Only halOS itself asks this. What an app sends comes along with the requests for a model.
     let name = req
         .headers()
         .get(NAME_HEADER)
+        .filter(|_| req.uri().path() == "/link/status")
         .and_then(|v| v.to_str().ok())
         .map(tidy_name)
         .filter(|n| !n.is_empty() && *n != lead.name);

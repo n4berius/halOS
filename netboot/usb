@@ -10,18 +10,22 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mib() { echo $((($(stat -c %s "$1") + 1048575) / 1048576)); }
 
-# Whole MiB, because the first system hashes the whole partition.
+# Whole MiB, because a partition is hashed as a whole: the system by the first system, and the
+# image by an install.
+padded_hash() { # file
+  (cat "$1"; head -c $(($(mib "$1") * 1048576 - $(stat -c %s "$1"))) /dev/zero) | sha256sum | cut -d ' ' -f 1
+}
 system=/out/rootfs.squashfs
 size="$(mib "$system")"
-hash="$( (cat "$system"; head -c $((size * 1048576 - $(stat -c %s "$system"))) /dev/zero) | sha256sum | cut -d ' ' -f 1)"
-sed -e "s|@VERSION@|$1|g" -e "s|@SHA256@|$hash|g" "$here/grub.cfg" > "$work/grub.cfg"
+# Its layers are compressed already.
+mksquashfs /oci "$work/image" -noI -noD -noF -noX -noappend -no-progress > /dev/null
+carried="$(mib "$work/image")"
+sed -e "s|@VERSION@|$1|g" -e "s|@SHA256@|$(padded_hash "$system")|g" \
+  -e "s|@IMAGE_SHA256@|$(padded_hash "$work/image")|g" "$here/grub.cfg" > "$work/grub.cfg"
 
 # FAT32 needs some size, and the files need some room around them.
 efi=$(($(mib /out/vmlinuz) + $(mib /out/initrd.img) + 64))
 rm -f "$image"
-# Its layers are compressed already.
-mksquashfs /oci "$work/image" -noI -noD -noF -noX -noappend -no-progress > /dev/null
-carried="$(mib "$work/image")"
 truncate -s "$((1 + efi + size + carried + 1))M" "$image"
 sfdisk -q "$image" <<T
 label: gpt

@@ -269,7 +269,20 @@ impl Remembered {
     /// started here counts over what started where the backup was made. All saves are kept, even
     /// more than can be saved by hand.
     pub fn merge(&mut self, backup: Remembered) {
-        for (key, theirs) in backup.models {
+        for (key, mut theirs) in backup.models {
+            // A backup is a file that can be changed by hand: only what is for this model is taken,
+            // with strengths that an adapter can have.
+            let Some((_, model)) = key.split_once('/') else {
+                continue;
+            };
+            let own = |c: &Choice| c.model.as_deref() == Some(model);
+            theirs.choice = theirs.choice.filter(own);
+            theirs.failed = theirs.failed.filter(own);
+            theirs.worked = theirs.worked.filter(|w| own(&w.choice));
+            theirs.saves.retain(|s| own(&s.choice));
+            if let Some(on) = theirs.worked.as_mut().and_then(|w| w.adapters.as_mut()) {
+                on.retain(|_, strength| (0.0..=2.0).contains(strength));
+            }
             let mine = self.models.entry(key).or_default();
             mine.choice = theirs.choice.or(mine.choice.take());
             mine.failed = mine.failed.take().or(theirs.failed);
@@ -557,6 +570,35 @@ mod tests {
             .collect();
         here.merge(many);
         assert_eq!(here.of("halogen", "a").unwrap().saves.len(), MOST_SAVES + 2);
+    }
+
+    #[test]
+    fn a_backup_changed_by_hand_cannot_put_one_model_in_the_place_of_another() {
+        let other = choice("b", "1");
+        let mut backup = Remembered::default();
+        backup.entry("halogen", "a").choice = Some(other.clone());
+        backup.entry("halogen", "a").saves = vec![Save {
+            id: "x".into(),
+            name: "x".into(),
+            choice: other.clone(),
+            at: 0,
+            by_halos: false,
+        }];
+        backup.entry("halogen", "a").worked = Some(Worked {
+            choice: other,
+            ..Default::default()
+        });
+        backup.entry("halogen", "c").worked = Some(Worked {
+            choice: choice("c", "1"),
+            adapters: Some(BTreeMap::from([("fine".into(), 1.0), ("far".into(), 9.0)])),
+            ..Default::default()
+        });
+        let mut here = Remembered::default();
+        here.merge(backup);
+        let a = here.of("halogen", "a").unwrap();
+        assert_eq!((&a.choice, &a.worked, a.saves.len()), (&None, &None, 0));
+        let c = here.of("halogen", "c").unwrap().worked.as_ref().unwrap();
+        assert_eq!(c.adapters, Some(BTreeMap::from([("fine".into(), 1.0)])));
     }
 
     #[test]

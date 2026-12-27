@@ -68,7 +68,7 @@ impl Share {
     }
 
     /// Takes what people have at hand, such as \\nas\models, and refuses what mount could misread.
-    fn tidy(&mut self) -> Result<()> {
+    pub(crate) fn tidy(&mut self) -> Result<()> {
         ensure!(self.kind != Kind::Usb, "a USB drive needs no connecting");
         let clean = |s: &str| s.trim().replace('\\', "/");
         self.server = clean(&self.server);

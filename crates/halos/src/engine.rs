@@ -838,6 +838,26 @@ impl Engine {
         Some((folder, preset))
     }
 
+    /// The variables that a model added to this engine may set: the ones that halOS writes for one,
+    /// and those of the models in the engine's own file.
+    pub fn model_variables(&self) -> BTreeSet<String> {
+        let small = self.npu.iter().flat_map(|n| &n.models);
+        let mut all: BTreeSet<String> = self
+            .models
+            .iter()
+            .chain(small)
+            .flat_map(|m| m.env.keys().cloned())
+            .collect();
+        if let Some(g) = &self.gguf {
+            all.extend([g.model.clone(), g.name.clone(), g.images.clone()]);
+        }
+        if let Some((folder, preset)) = self.loom_variables() {
+            all.insert(folder);
+            all.extend(preset);
+        }
+        all
+    }
+
     /// The variable that names the preset of a Loom package, for an engine that runs them.
     pub fn loom_preset_variable(&self) -> Option<String> {
         self.loom_variables()?.1
@@ -879,6 +899,14 @@ impl Model {
         for f in &self.files {
             ensure!(
                 f.path.split('/').all(is_repo_part),
+                "bad file name {:?}",
+                f.path
+            );
+            // halOS's own notes beside a file have these names.
+            ensure!(
+                ![".part", ".source", ".making", ".made-from"]
+                    .iter()
+                    .any(|own| f.path.ends_with(own)),
                 "bad file name {:?}",
                 f.path
             );

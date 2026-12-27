@@ -24,7 +24,7 @@ pub struct Recovery {
 
 /// Not while everything is in memory, after a start from the network.
 fn encrypted(app: &App) -> bool {
-    std::path::Path::new(vault::DEVICE).exists() && !crate::live::in_memory(app)
+    !matches!(vault::state(), vault::State::Missing) && !crate::live::in_memory(app)
 }
 
 /// None where there are no encrypted settings, or when halOS can't tell.
