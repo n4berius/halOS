@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate_here};
-use crate::{Body, Shared, idle, models};
+use crate::{Body, Shared, idle, installed, models};
 
 /// What the watcher last saw of the container.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -109,6 +109,11 @@ fn is_up(app: &App) -> Seen {
     } else {
         Seen::Nothing
     }
+}
+
+/// Whether an engine is being started, by this service or by halOS at power-on or at a set time.
+pub fn start_under_way(app: &App) -> bool {
+    lock(&app.engine.op).is_some() || starting_elsewhere(app)
 }
 
 /// halOS's own starts: at power-on, and at the time picked for an update.
@@ -299,6 +304,8 @@ pub fn watch(app: &App) {
     let engine = conf.active.as_deref().and_then(|id| app.engine(id).ok());
     let Some(e) = engine else {
         *lock(&app.engine.live) = Live::default();
+        // Stopped: no version runs, and the next start takes the one in use.
+        *lock(&app.engine.version) = None;
         return;
     };
     let before = lock(&app.engine.live).clone();
@@ -352,6 +359,9 @@ pub fn watch(app: &App) {
         if !same {
             *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
             remember(app, &e);
+            if runs_the_file(app, &e) {
+                crate::updates::note_ran(app, &e.id);
+            }
         }
     } else if live.seen == Seen::Nothing {
         *lock(&app.engine.version) = None;
@@ -409,6 +419,19 @@ pub fn down_for_good(app: &App) -> Option<String> {
     (live.seen == Seen::Ended).then(|| live.why.clone())
 }
 
+/// Whether the container runs the program the engine file in use names, and not one from before.
+fn runs_the_file(app: &App, e: &Engine) -> bool {
+    let id = |what: [&str; 4], of: &str| {
+        let out = run(podman(app).args(what).arg(of)).ok()?;
+        Some(out.trim().to_owned()).filter(|id| !id.is_empty())
+    };
+    let held = id(
+        ["container", "inspect", "--format", "{{.Image}}"],
+        unit::NAME,
+    );
+    held.is_some() && held == id(["image", "inspect", "--format", "{{.Id}}"], &e.image)
+}
+
 /// Tells by the image which version runs: the newest file, or the one it came with.
 fn image_version(app: &App, e: &Engine) -> String {
     let digest = run(podman(app).args(["inspect", "--format", "{{.ImageDigest}}", unit::NAME]));
@@ -454,6 +477,30 @@ fn take_turn<'a>(app: &'a App, op: Option<&Op>) -> Option<std::sync::MutexGuard<
     }
 }
 
+/// Keeps anybody from starting or stopping the container, if nobody is doing so now.
+pub fn hold(app: &App) -> Option<std::sync::MutexGuard<'_, ()>> {
+    app.engine.turn.try_lock().ok()
+}
+
+/// Whether a start of this engine goes on.
+pub fn has_op(app: &App, id: &str) -> bool {
+    lock(&app.engine.op)
+        .as_ref()
+        .is_some_and(|o| o.engine == id)
+}
+
+/// Whether a start of another engine goes on. Its download or load holds the container.
+pub fn starting_another(app: &App, id: &str) -> bool {
+    lock(&app.engine.op)
+        .as_ref()
+        .is_some_and(|o| o.engine != id)
+}
+
+/// Drops what was said about its last start.
+pub fn forget_failure(app: &App, id: &str) {
+    lock(&app.engine.failed).take_if(|f| f.0 == id);
+}
+
 impl Op {
     /// The start has ended, well or not.
     pub fn over(&self) -> bool {
@@ -468,16 +515,24 @@ impl Op {
 
 /// Starts the engine, or starts it again with its newest settings. Returns at once.
 pub fn launch(app: &Shared, id: &str) -> Answer<()> {
-    begin(app, id).map(|_| ())
+    begin_as(app, id, true).map(|_| ())
 }
 
-/// The same, with the start to follow.
+/// The same, with the start to follow, for what starts an engine by itself: that downloads nothing
+/// that was uninstalled.
 pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
+    begin_as(app, id, false)
+}
+
+fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
     let e = app.engine(id).map_err(bad)?;
     let conf = app.config()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
     if choice.model.is_none() && e.model_required {
         return refuse(StatusCode::BAD_REQUEST, "Choose a model first.");
+    }
+    if asked {
+        installed::wanted(app, id)?;
     }
     let op = Arc::new(Op {
         engine: id.into(),
@@ -535,6 +590,12 @@ pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
 
 fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
     let e = app.engine(id)?;
+    // Asked for by an app's request, say: that brings back nothing somebody uninstalled.
+    ensure!(
+        !installed::uninstalled(app, id),
+        "{} was uninstalled. An admin can install it again under Engines",
+        e.name
+    );
     // The chat model gets the memory first.
     crate::audio::release(app);
     crate::images::release(app);
@@ -578,7 +639,7 @@ pub fn has_image(app: &App, e: &Engine) -> bool {
 
 /// Downloads the container image, shown among the downloads.
 pub fn pull(app: &Shared, e: &Engine, cancelled: &AtomicBool) -> Result<()> {
-    let job = app.jobs.image(&format!("{} {}", e.name, e.version));
+    let job = app.jobs.image(&e.id, &format!("{} {}", e.name, e.version));
     let result = (|| {
         let mut child = podman(app)
             .args(["pull", &e.image])
@@ -616,6 +677,7 @@ pub fn pull(app: &Shared, e: &Engine, cancelled: &AtomicBool) -> Result<()> {
     })();
     app.jobs
         .image_done(&job, &result, cancelled.load(Ordering::Relaxed));
+    installed::pulled(app, &e.id, result.is_ok());
     result
 }
 
@@ -774,6 +836,14 @@ pub struct Summary {
     since: Option<u64>,
     /// How long this model's last start took.
     load_seconds: Option<u64>,
+    /// Its container is on the drive.
+    installed: bool,
+    /// What its versions take on the system drive, at most.
+    disk: u64,
+    /// An install goes on.
+    installing: bool,
+    /// Why the last install failed.
+    install_error: String,
 }
 
 impl Summary {
@@ -787,6 +857,7 @@ impl Summary {
                 self.name
             );
         }
+        self.install_error = String::new();
         // Who accepted a model's removed refusals is for admins too. When stays.
         if let Some(a) = self
             .model
@@ -910,6 +981,8 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
     };
     let running = state == "running";
     let nap = nap.filter(|_| state == "asleep");
+    let on_drive = installed::presence(app, &e.id);
+    let (installing, install_error) = installed::progress(app, &e.id);
     let images = model
         .zip(choice)
         .map(|(m, c)| crate::estimate::reads_images(e, m, c, app.memory_gib()));
@@ -947,6 +1020,10 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
             None => live.since.filter(|_| running),
         },
         load_seconds: load_seconds(app, &e.id),
+        installed: on_drive.installed,
+        disk: on_drive.disk,
+        installing,
+        install_error,
     }
 }
 
@@ -1489,7 +1566,7 @@ pub async fn act(
 ) -> Json_ {
     blocking(move || {
         let e = app.engine(&id).map_err(bad)?;
-        if action != "stop"
+        if matches!(action.as_str(), "start" | "restart")
             && let Some(m) = saved(&app, &id)?.model
             && let Ok(m) = e.model(&m)
         {
@@ -1644,6 +1721,10 @@ mod tests {
             context: None,
             since: None,
             load_seconds: None,
+            installed: true,
+            disk: 0,
+            installing: false,
+            install_error: String::new(),
             go_back: None,
         };
         let shown = failed("failed").for_everyone().message;

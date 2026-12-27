@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
-use crate::{Body, Shared, engines};
+use crate::{Body, Shared, engines, installed};
 
 /// The public keys that approve updates. See signing/README.md.
 const KEYS: &str = "/usr/share/halos/keys";
@@ -291,6 +291,7 @@ fn fetch_version(id: &str, version: &str) -> Result<Offer> {
 
 /// (id, name, version) of what has something newer, for the bell.
 pub fn news(app: &App) -> Vec<(String, String, String)> {
+    let gone = app.config().unwrap_or_default().uninstalled;
     let system = lock(&app.updates.system).clone();
     let found = lock(&app.updates.found);
     system
@@ -300,6 +301,7 @@ pub fn news(app: &App) -> Vec<(String, String, String)> {
             found
                 .values()
                 .filter_map(|o| Engine::parse(&o.text).ok())
+                .filter(move |e| !gone.contains(&e.id))
                 .map(|e| (e.id, e.name, e.version)),
         )
         .collect()
@@ -393,6 +395,8 @@ fn list(app: &App) -> Value {
         let running = engines::running_version(app, &e.id);
         let version = running.clone().unwrap_or_else(|| e.version.clone());
         let mut r = row(app, &e.id, &e.name, &version);
+        r["uninstalled"] =
+            json!(installed::uninstalled(app, &e.id) && !installed::presence(app, &e.id).installed);
         r["notes_url"] = json!(e.notes_url);
         r["versions"] = json!(
             lock(&app.updates.versions)
@@ -438,12 +442,62 @@ fn download_engine(app: &Shared, id: &str) -> Result<()> {
 fn change_to(app: &Shared, id: &str, new: &Offer) -> Result<()> {
     let engine = Engine::parse(&new.text)?;
     fits(app, &engine)?;
+    installed::wanted(app, id)?;
+    let changing = installed::changing(app);
     engines::pull(app, &engine, &AtomicBool::new(false))?;
-    if let Some(old) = file_in_use(app, id) {
-        std::fs::create_dir_all(app.env.secure.join("engines/previous"))?;
-        write_with_approval(&previous_file(app, id), &old.text, old.approval.as_deref())?;
+    keep_before(app, id, &engine.version)?;
+    use_file(app, id, new)?;
+    drop(changing);
+    if let Err(e) = installed::trim(app, id) {
+        eprintln!("halosd: {id}: old versions stay: {e:#}");
     }
-    use_file(app, id, new)
+    Ok(())
+}
+
+/// The engine file of the version that last ran.
+fn ran_file(app: &App, id: &str) -> std::path::PathBuf {
+    app.env
+        .secure
+        .join("engines/ran")
+        .join(format!("{id}.json"))
+}
+
+/// An engine file in one of halOS's own folders, with the approval beside it.
+fn saved_file(file: &std::path::Path) -> Option<(Engine, Offer)> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let approval = std::fs::read_to_string(beside(file)).ok();
+    Some((Engine::parse(&text).ok()?, Offer { text, approval }))
+}
+
+fn save_file(file: &std::path::Path, offer: &Offer) -> Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    write_with_approval(file, &offer.text, offer.approval.as_deref())
+}
+
+/// The engine file in use runs: keeps it, so that a later change knows which version worked.
+pub fn note_ran(app: &App, id: &str) {
+    let Some(now) = file_in_use(app, id) else {
+        return;
+    };
+    let file = ran_file(app, id);
+    if std::fs::read_to_string(&file).is_ok_and(|t| t == now.text) {
+        return;
+    }
+    if let Err(e) = save_file(&file, &now) {
+        eprintln!("halosd: {e:#}");
+    }
+}
+
+/// Keeps the version to go back to, before `new` is taken into use: the one that last ran, also
+/// when others were chosen since and never did. Otherwise the one in use.
+pub fn keep_before(app: &App, id: &str, new: &str) -> Result<()> {
+    let ran = saved_file(&ran_file(app, id)).filter(|(e, _)| e.version != new);
+    let Some(old) = ran.map(|r| r.1).or_else(|| file_in_use(app, id)) else {
+        return Ok(());
+    };
+    save_file(&previous_file(app, id), &old)
 }
 
 /// Writes an engine file with its approval beside it, so that a backup can show later that halOS's
@@ -501,17 +555,26 @@ fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
         .join(format!("{id}.json"))
 }
 
+/// The container of the version before the last update.
+pub fn previous_image(app: &App, id: &str) -> Option<String> {
+    Some(previous(app, id)?.0.image)
+}
+
+/// Whether an update of it is going on.
+pub fn busy(app: &App, id: &str) -> bool {
+    lock(&app.updates.busy).get(id).is_some_and(|b| b.0)
+}
+
 /// The version before the last update.
 fn previous(app: &App, id: &str) -> Option<(Engine, Offer)> {
-    let file = previous_file(app, id);
-    let text = std::fs::read_to_string(&file).ok()?;
-    let approval = std::fs::read_to_string(beside(&file)).ok();
-    Some((Engine::parse(&text).ok()?, Offer { text, approval }))
+    saved_file(&previous_file(app, id))
 }
 
 fn engine_back(app: &Shared, id: &str) -> Result<()> {
     let (old, file) = previous(app, id).context("there is no earlier version on this machine")?;
     fits(app, &old)?;
+    installed::wanted(app, id)?;
+    let changing = installed::changing(app);
     // It is mostly still here, so this works without the internet too.
     if !engines::has_image(app, &old) {
         engines::pull(app, &old, &AtomicBool::new(false))?;
@@ -523,6 +586,7 @@ fn engine_back(app: &Shared, id: &str) -> Result<()> {
     if let Some(f) = newer_file {
         lock(&app.updates.found).insert(id.into(), f);
     }
+    drop(changing);
     restart(app, id, None)
 }
 

@@ -521,7 +521,10 @@ fn revert(app: &Shared, why: String) -> Result<()> {
     };
     go_back(app, &own, &id)?;
     system::write_file(&failed_file(app, &id), &serde_json::to_vec(&note)?, 0o600)?;
-    engines::launch(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
+    // halOS does this by itself, so it brings back no engine that was uninstalled meanwhile.
+    if !crate::installed::uninstalled(app, &e.id) {
+        engines::begin(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
+    }
     // The newer one stays on offer.
     look_at(app, Some(&id))
 }

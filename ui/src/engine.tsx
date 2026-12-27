@@ -1,7 +1,7 @@
 // Engine actions and the status panel, shared by the dashboard, the engine pages and the chat.
-import { post, type EngineSummary, type InstalledModel } from './api'
+import { del, get, post, type EngineSummary, type InstalledModel, type UninstallPreview } from './api'
 import { bytes, duration } from './format'
-import { activeJobs, ask, go, refresh, useStore } from './store'
+import { activeJobs, ask, go, isAdmin, refresh, say, useStore } from './store'
 import { Bar, Btn, left, part } from './ui'
 
 const unread = (m: { repo: string; refusals_removed: boolean; accepted: unknown } | null) => (m?.refusals_removed && !m.accepted ? m.repo : undefined)
@@ -46,11 +46,68 @@ export const StartStop = ({ e, primary }: { e: EngineSummary; primary?: boolean 
       : e.state === 'asleep' ? <><Btn busy="Waking" run={() => start(e)}>Wake up</Btn><Btn run={() => stop(e)}>Stop</Btn></>
       : <Btn run={() => stop(e)}>{e.state === 'running' ? 'Stop' : 'Cancel start'}</Btn>
 
-// What is happening while an engine starts, or why it did not.
+// ---- Installing and uninstalling ----
+export const install = async (id: string) => { await post(`/engines/${id}/install`); await refresh() }
+
+/** Says what would happen, then takes it off the drive. `done` reloads what only the page holds. */
+export async function uninstall(id: string, name: string, done?: () => void) {
+  const p = await get<UninstallPreview>(`/engines/${id}/uninstall`)
+  if (p.blocked) return say(p.blocked, true)
+  const tools = id === 'bench'
+  ask({
+    title: tools ? 'Uninstall the benchmark tools?' : `Uninstall ${name}?`,
+    text: [
+      p.disk ? `This frees up to ${bytes(p.disk)} on the system drive${p.versions > 1 ? `, with the ${p.versions} versions on it` : ''}.` : '',
+      tools ? 'The next benchmark downloads them again.' : 'Its models and settings stay, and you can install it again here.',
+      p.models.length ? `No other installed engine runs ${p.models.join(', ')}. ${p.models.length > 1 ? 'They stay' : 'It stays'} on the drive, unused.` : '',
+    ].filter(Boolean).join(' '),
+    ok: 'Uninstall', danger: true,
+    run: async () => {
+      const { freed } = await post<{ freed: number }>(`/engines/${id}/uninstall`)
+      say(freed > 1e8 ? `Uninstalled. That freed ${bytes(freed)}.` : 'Uninstalled.')
+      await refresh()
+      done?.()
+    },
+  })
+}
+
+/** An install on its way, with a way to call it off, or why it failed. */
+export function Installing({ id, name, installing, error }: { id: string; name: string; installing: boolean; error: string }) {
+  const { overview } = useStore()
+  if (installing) {
+    const j = activeJobs(overview).find((x) => x.kind === 'image' && x.engine === id)
+    return (
+      <div class="c tight" role="status">
+        <b>Getting {name}</b>
+        <Bar part={j ? part(j) : null} label={name + ' download'} />
+        <p class="mut sm">{j?.total ? `${bytes(j.done)} of ${bytes(j.total)}. ${left(j)}` : 'This can take a few minutes.'}</p>
+        {isAdmin() && <Btn label={'Cancel installing ' + name} run={async () => { await del(`/engines/${id}/install`); await refresh() }}>Cancel</Btn>}
+      </div>
+    )
+  }
+  return error ? <div class="note er" role="alert"><b>{name} didn’t install.</b> {error}</div> : null
+}
+
+/** On the page of an add-on whose program an admin uninstalled: nothing is made until it is back. */
+export function Gone({ id }: { id: 'audio' | 'images' }) {
+  const { overview } = useStore()
+  const e = id === 'audio' ? overview?.sound_engine : overview?.picture_engine
+  if (e?.installing) return <Installing id={id} name={e.name} installing error="" />
+  if (!e?.uninstalled) return null
+  return <>
+    <div class="note wa" role="note">
+      <b>{e.name}, the program that does this, was uninstalled.</b>
+      {isAdmin() ? <div class="r"><Btn busy="Installing" run={() => install(id)}>Install it again</Btn></div> : ' An admin can install it again.'}
+    </div>
+    <Installing id={id} name={e.name} installing={false} error={isAdmin() ? e.install_error : ''} />
+  </>
+}
+
+// What is happening while an engine installs or starts, or why it did not.
 export function Progress({ e }: { e: EngineSummary }) {
   const { overview } = useStore()
   if (e.state === 'installing') {
-    const j = activeJobs(overview).find((x) => x.kind === 'image')
+    const j = activeJobs(overview).find((x) => x.kind === 'image' && x.engine === e.id)
     return (
       <div class="c tight" role="status">
         <b>Step 1 of 2: getting the {e.name} engine</b>
@@ -59,6 +116,7 @@ export function Progress({ e }: { e: EngineSummary }) {
       </div>
     )
   }
+  if (e.installing || e.install_error) return <Installing id={e.id} name={e.name} installing={e.installing} error={e.install_error} />
   if (e.state === 'starting') {
     return (
       <div class="c tight" role="status">

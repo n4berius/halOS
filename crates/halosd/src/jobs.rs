@@ -103,6 +103,8 @@ struct Job {
 }
 
 struct Info {
+    /// For an engine's container: the engine or add-on it is for.
+    engine: Option<String>,
     title: String,
     state: &'static str,
     message: String,
@@ -127,6 +129,7 @@ impl Job {
             kind,
             what,
             info: Mutex::new(Info {
+                engine: None,
                 title,
                 state: "running",
                 message: String::new(),
@@ -168,7 +171,7 @@ impl Job {
             _ => (None, None, None),
         };
         let fetches = fetches.map(|(path, name)| json!({ "path": path, "name": name }));
-        json!({ "id": self.id, "kind": self.kind, "copy": share.is_some(), "share": share, "sends": sends, "fetches": fetches, "title": i.title, "state": i.state, "done": done,
+        json!({ "id": self.id, "kind": self.kind, "engine": i.engine, "copy": share.is_some(), "share": share, "sends": sends, "fetches": fetches, "title": i.title, "state": i.state, "done": done,
                 "total": total, "rate": rate, "message": i.message, "model": i.model, "repo": repo, "updated": i.updated })
     }
 
@@ -241,13 +244,14 @@ impl Jobs {
         lock(&self.all).iter().find(|j| j.id == id).cloned()
     }
 
-    pub fn image(&self, title: &str) -> String {
+    pub fn image(&self, engine: &str, title: &str) -> String {
         let j = Job::new(
             random_hex(6).unwrap_or_default(),
             "image",
             None,
             title.into(),
         );
+        lock(&j.info).engine = Some(engine.into());
         j.set(
             "running",
             "Downloading the engine. This is several gigabytes, once for each version.",
@@ -849,7 +853,12 @@ pub async fn act(
         let state = j.state();
         match (action.as_str(), state) {
             ("pause", "running") => j.order.store(PAUSE, Ordering::Relaxed),
-            ("resume", "paused" | "failed") => go_on(&app, &j),
+            ("resume", "paused" | "failed") => {
+                if let Some(What::Known { engine, .. }) = &j.what {
+                    crate::installed::with_model(&app, engine)?;
+                }
+                go_on(&app, &j)
+            }
             ("cancel", "running") => j.order.store(CANCEL, Ordering::Relaxed),
             ("cancel", "paused" | "failed") => {
                 clean(&app, &j);

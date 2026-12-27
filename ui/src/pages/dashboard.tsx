@@ -104,7 +104,10 @@ function NextStep({ e }: { e: EngineSummary }) {
   const { overview } = useStore()
   const job = activeJobs(overview).find((j) => j.kind === 'model')
   const models = useGet<Models>('/models', job?.id)
-  const ready = models.data?.installed.find((m) => m.kind === 'main' && m.engine)
+  // One whose engine is installed first. It can be another engine than the one shown here.
+  const engineOf = (m?: InstalledModel) => overview?.engines.find((x) => x.id === m?.engine)
+  const mains = models.data?.installed.filter((m) => m.kind === 'main' && m.engine) ?? []
+  const ready = mains.find((m) => engineOf(m)?.installed) ?? mains[0]
   const best = models.data?.recommended.find((m) => m.best) ?? models.data?.recommended[0]
   if (job) return (
     <section class="pn c first" data-tour="status">
@@ -116,7 +119,7 @@ function NextStep({ e }: { e: EngineSummary }) {
       <a class="b" href="#/models/downloads">See downloads</a>
     </section>
   )
-  if (ready) return <Ready m={ready} e={e} />
+  if (ready) return <Ready m={ready} now={e} its={engineOf(ready) ?? e} />
   return (
     <section class="pn c first" data-tour="status">
       <h2>Next step</h2>
@@ -127,11 +130,11 @@ function NextStep({ e }: { e: EngineSummary }) {
     </section>
   )
 }
-const Ready = ({ m, e }: { m: InstalledModel; e: EngineSummary }) => (
+const Ready = ({ m, now, its }: { m: InstalledModel; now: EngineSummary; its: EngineSummary }) => (
   <section class="pn c first" data-tour="status">
     <h2>Next step</h2>
     <div class="big">Start {m.name}</div>
-    <p class="mut lead">It is on this machine and ready to use. halOS sets up {e.name} with the recommended settings. The first start can take several minutes.</p>
-    <div class="r"><Btn kind="p" busy="Starting" run={() => use(m, e)}>Use this model</Btn><Btn run={() => go('/models')}>Look at other models</Btn></div>
+    <p class="mut lead">It is on this machine and ready to use. halOS {its.installed ? 'sets up ' + its.name : 'installs ' + its.name + ' and sets it up'} with the recommended settings. The first start can take several minutes.</p>
+    <div class="r"><Btn kind="p" busy="Starting" run={() => use(m, now)}>Use this model</Btn><Btn run={() => go('/models')}>Look at other models</Btn></div>
   </section>
 )
