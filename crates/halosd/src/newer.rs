@@ -475,7 +475,8 @@ pub fn seen(app: &App, e: &Engine, was: Seen, now: Seen) {
         return;
     }
     match now {
-        Seen::Ended => app.newer.failing.store(true, Ordering::Relaxed),
+        // A start that failed before the container ran didn't try the new files.
+        Seen::Ended if !engines::never_ran(app) => app.newer.failing.store(true, Ordering::Relaxed),
         Seen::Running => {
             app.newer.failing.store(false, Ordering::Relaxed);
             if let Some((id, mut swap)) = untried(app, e) {
@@ -710,4 +711,23 @@ pub async fn forget(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<St
         Ok(Json(json!({})))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_the_engine_never_ran_is_not_called_failing() {
+        let app = crate::idle::test_app("never-ran");
+        let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../engines");
+        let engine = halos::engine::load_all(&[shipped]).remove(0);
+        let failing = |app: &App| app.newer.failing.load(Ordering::Relaxed);
+        app.engine.unstarted.store(true, Ordering::Relaxed);
+        seen(&app, &engine, Seen::Loading, Seen::Ended);
+        assert!(!failing(&app));
+        app.engine.unstarted.store(false, Ordering::Relaxed);
+        seen(&app, &engine, Seen::Loading, Seen::Ended);
+        assert!(failing(&app));
+    }
 }

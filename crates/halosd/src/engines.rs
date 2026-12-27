@@ -81,6 +81,8 @@ pub struct Runtime {
     version: Mutex<Option<(String, String)>>,
     /// Held by whoever starts or stops the container.
     turn: Mutex<()>,
+    /// The last start here failed, or still is, before its container ran.
+    pub(crate) unstarted: AtomicBool,
 }
 
 // ---- The container --------------------------------------------------------------------------------
@@ -593,8 +595,15 @@ pub(crate) fn still_loading(app: &App) -> bool {
     is_up(app) == Seen::Loading
 }
 
+/// Whether the engine's container never ran in the last start, by this service or by halOS at
+/// power-on. Then its being down is not the fault of the engine or the model.
+pub fn never_ran(app: &App) -> bool {
+    app.engine.unstarted.load(Ordering::Relaxed) || (!app.env.dev() && engine_run::never_ran())
+}
+
 /// `once`: a crash ends it, because there is something else to try.
 pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
+    app.engine.unstarted.store(true, Ordering::Relaxed);
     let e = app.engine(id)?;
     // Asked for by an app's request, say: that brings back nothing somebody uninstalled.
     ensure!(
@@ -630,6 +639,9 @@ pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
         return start_here(app, &e, op);
     }
     let started = engine_run::start_with(id, once, &op.ran);
+    if op.ran.load(Ordering::Relaxed) {
+        app.engine.unstarted.store(false, Ordering::Relaxed);
+    }
     if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
         // Only then is what the log ends with about this start.
         if op.ran.load(Ordering::Relaxed)
@@ -727,6 +739,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     args.extend(unit::command(e, m, &env, &on)?);
     run(podman(app).args(args))?;
     op.ran.store(true, Ordering::Relaxed);
+    app.engine.unstarted.store(false, Ordering::Relaxed);
     let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
     while std::time::Instant::now() < end {
         if engine_run::healthy(e) {
