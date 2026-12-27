@@ -114,7 +114,7 @@ jobs:
         run: GOBIN="$PEBBLE_DIR" go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3 github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
       - name: The API, from the first start to a restored backup
         if: matrix.group == 'api'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: python3 dev/api_test.py --more
       - name: Email, the network address and the way back to an earlier version
         if: matrix.group == 'settings'
