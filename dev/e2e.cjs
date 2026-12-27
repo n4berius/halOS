@@ -1081,6 +1081,33 @@ async function main() {
       check(await page.locator('.msg').count() === 0, 'The admin sees what Sam wrote')
     })
 
+    if (!MOCK) await step('An answer that comes late, from before signing out, doesn\'t load the next person\'s page again', async () => {
+      // halos_admin is signed in. One answer to the page's question is held back until Sam is.
+      let late, held
+      const got = new Promise((resolve) => (held = resolve))
+      await page.route('**/api/overview', async (route) => {
+        if (late) return route.continue()
+        late = { route, response: await route.fetch() }
+        held()
+      })
+      await got
+      const as = async (name, password) => {
+        await at.account(page).click()
+        await at.signOut(page).click()
+        await at.name(page).fill(name)
+        await at.password(page).fill(password)
+        await at.signIn(page).click()
+        await at.password(page).waitFor({ state: 'hidden' }) // the sign-in page is gone
+      }
+      await as(USER.name, USER.password)
+      await page.evaluate(() => { window.stayed = true })
+      await late.route.fulfill({ response: late.response })
+      await sleep(1500)
+      check(await page.evaluate(() => window.stayed === true), 'The page loaded again for an answer from before the sign-out')
+      await page.unroute('**/api/overview')
+      await as('halos_admin', PASSWORD)
+    })
+
     if (own) {
       const panel = (name) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
       const system = async () => {
