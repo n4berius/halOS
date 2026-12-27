@@ -1131,9 +1131,9 @@ class Test:
         kim.api("POST", "/me/password", {"current": "kims other password", "password": "another password"}, expect=429)
         check(Client(self.base).api("POST", "/login", {"name": "kim", "password": "kims other password"})["state"] == "ready", "signing in has its own count")
 
-        step("A recovery key is tried once in two seconds")
+        step("Where the settings are open already, no recovery key is tried")
         codes = [nobody.raw("POST", "/api/unlock", {"key": "x"}).status for _ in range(4)]
-        check(codes[0] == 200 and set(codes[1:]) == {429}, f"unlock answered {codes}")
+        check(codes == [200] * 4, f"unlock answered {codes}")
         for name in ("kim", "ada"):
             a.api("DELETE", "/users/" + name)
 
