@@ -70,6 +70,14 @@ fn change<T>(app: &App, f: impl FnOnce(&mut Vec<Adapter>) -> Answer<T>) -> Answe
     Ok(out)
 }
 
+/// Changes which adapters are on, from elsewhere in halOS.
+pub(crate) fn change_all<T>(
+    app: &App,
+    f: impl FnOnce(&mut Vec<Adapter>) -> Answer<T>,
+) -> Answer<T> {
+    change(app, f)
+}
+
 /// The engine and the model on this machine by the model's name.
 fn target(app: &App, id: &str) -> Answer<(Arc<Engine>, Model)> {
     for e in app.engines() {

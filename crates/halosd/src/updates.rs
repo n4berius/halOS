@@ -13,6 +13,8 @@ use axum::http::StatusCode;
 use halos::engine::Engine;
 use halos::system::{self, run, write_file};
 use halos::update::newer;
+use halos::versions::{self, EngineFile as Offer};
+pub use halos::versions::{Tried, beside, write_with_approval};
 use halos::{power, unit, update};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,14 +45,6 @@ pub struct Updates {
     /// While developing there is no systemd to wait for the time.
     later: Mutex<BTreeMap<String, u64>>,
     pretend_downloaded: Mutex<bool>,
-}
-
-/// An engine file and its maker's approval. One that was on this machine before halOS kept
-/// approvals has none.
-#[derive(Clone)]
-struct Offer {
-    text: String,
-    approval: Option<String>,
 }
 
 /// Whether `new` is `here` with security fixes only. Such a version has a fourth number.
@@ -144,13 +138,6 @@ pub(crate) fn approved(keys: &[String], file: &str, approval: &str) -> Result<()
 /// Whether halOS's maker approved exactly this engine file, by the keys of this machine.
 pub fn is_approved(file: &str, approval: &str) -> bool {
     approved(&keys(), file, approval).is_ok()
-}
-
-/// The approval kept beside an engine file.
-pub fn beside(file: &std::path::Path) -> std::path::PathBuf {
-    let mut name = file.as_os_str().to_owned();
-    name.push(".sig");
-    name.into()
 }
 
 /// What is at an address of the feed. Its host answers now and then that it is busy, or the line
@@ -500,25 +487,9 @@ pub fn keep_before(app: &App, id: &str, new: &str) -> Result<()> {
     save_file(&previous_file(app, id), &old)
 }
 
-/// Writes an engine file with its approval beside it, so that a backup can show later that halOS's
-/// maker approved the file. An approval of another file doesn't stay.
-pub fn write_with_approval(
-    file: &std::path::Path,
-    text: &str,
-    approval: Option<&str>,
-) -> Result<()> {
-    let sig = beside(file);
-    let _ = std::fs::remove_file(&sig);
-    write_file(file, text.as_bytes(), 0o644)?;
-    match approval {
-        Some(a) => write_file(&sig, a.as_bytes(), 0o644),
-        None => Ok(()),
-    }
-}
-
 /// Where an engine file that came after the system image is.
 pub fn added_file(app: &App, id: &str) -> std::path::PathBuf {
-    app.env.secure.join("engines").join(format!("{id}.json"))
+    versions::added_file(&app.env.secure, id)
 }
 
 fn use_file(app: &App, id: &str, new: &Offer) -> Result<()> {
@@ -527,17 +498,7 @@ fn use_file(app: &App, id: &str, new: &Offer) -> Result<()> {
 
 /// The engine file in use, as it is on the disk, with the approval beside it.
 fn file_in_use(app: &App, id: &str) -> Option<Offer> {
-    app.env
-        .engine_dirs
-        .iter()
-        .filter_map(|d| std::fs::read_dir(d).ok())
-        .flat_map(|d| d.flatten())
-        .filter_map(|f| Some((std::fs::read_to_string(f.path()).ok()?, f.path())))
-        .find(|(t, _)| Engine::parse(t).is_ok_and(|e| e.id == id))
-        .map(|(text, file)| Offer {
-            text,
-            approval: std::fs::read_to_string(beside(&file)).ok(),
-        })
+    versions::in_use(&app.env.engine_dirs, id)
 }
 
 /// The file of an engine that was updated before halOS kept approvals, if it is `text`. Then the
@@ -549,10 +510,7 @@ fn lacks_approval(app: &App, id: &str, text: &str) -> Option<std::path::PathBuf>
 }
 
 fn previous_file(app: &App, id: &str) -> std::path::PathBuf {
-    app.env
-        .secure
-        .join("engines/previous")
-        .join(format!("{id}.json"))
+    versions::previous_file(&app.env.secure, id)
 }
 
 /// The container of the version before the last update.
@@ -567,7 +525,7 @@ pub fn busy(app: &App, id: &str) -> bool {
 
 /// The version before the last update.
 fn previous(app: &App, id: &str) -> Option<(Engine, Offer)> {
-    saved_file(&previous_file(app, id))
+    versions::previous(&app.env.secure, id)
 }
 
 fn engine_back(app: &Shared, id: &str) -> Result<()> {
@@ -588,6 +546,39 @@ fn engine_back(app: &Shared, id: &str) -> Result<()> {
     }
     drop(changing);
     restart(app, id, None)
+}
+
+/// The version before the last update, to look at.
+pub fn previous_engine(app: &App, id: &str) -> Option<Engine> {
+    let (old, _) = previous(app, id)?;
+    let added = halos::run::added_models(&app.env.secure, id);
+    Some(old.with_models(added))
+}
+
+/// Whether the version before is this one and is still on this machine.
+pub fn previous_is(app: &App, id: &str, version: &str) -> bool {
+    previous(app, id)
+        .is_some_and(|(old, _)| old.version == version && engines::has_image(app, &old))
+}
+
+/// Takes the version before into use, so that [`keep_previous`] or [`undo_previous`] can follow.
+pub fn try_previous(app: &App, id: &str) -> Result<Tried> {
+    versions::try_previous(&app.env.secure, &app.env.engine_dirs, id)
+}
+
+/// The version before works: it stays in use, as when somebody goes back to it.
+pub fn keep_previous(app: &App, id: &str, tried: Tried) {
+    versions::keep_previous(&app.env.secure, id);
+    if let Some(newer) = tried.newer {
+        lock(&app.updates.found).insert(id.into(), newer);
+    }
+}
+
+/// The version before didn't work either: the newer one is in use again.
+pub fn undo_previous(app: &App, id: &str, tried: Tried) {
+    if let Err(e) = versions::undo_previous(&app.env.secure, id, tried) {
+        eprintln!("halosd: {id}: {e:#}");
+    }
 }
 
 /// The user's settings must mean something to the other version too.

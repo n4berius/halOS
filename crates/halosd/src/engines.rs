@@ -14,6 +14,8 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use halos::config::{Choice, Worked};
 use halos::engine::{Engine, Format, Kind, Model};
+use halos::said::stopped;
+pub(crate) use halos::said::{own_words, reason};
 use halos::system::{self, as_engine_user, random_hex, run};
 use halos::{adapters, loom, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate_here};
+use crate::recall::{self, Fallback};
 use crate::{Body, Shared, idle, installed, models};
 
 /// What the watcher last saw of the container.
@@ -53,10 +56,17 @@ pub struct Op {
     done: AtomicBool,
     /// The container from before is gone, so what the watcher sees is this start's.
     own: AtomicBool,
+    /// The engine's container was started. A start that fails before that says nothing about the
+    /// settings or the files.
+    ran: AtomicBool,
     /// "installing" or "starting"
     phase: Mutex<(&'static str, String)>,
     /// When the model began to load.
     began: Mutex<Option<Instant>>,
+    /// If it doesn't work, something else is tried: a crash isn't the end of this start.
+    guarded: AtomicBool,
+    /// What is tried since it didn't work: the engine, and what to tell.
+    trying: Mutex<Option<(String, String)>>,
 }
 
 #[derive(Default)]
@@ -147,74 +157,6 @@ pub fn container_log(app: &App, name: &str, lines: usize) -> String {
         run(Command::new("journalctl").args(["--no-pager", "-o", "cat", "-n", &far, &service]))
             .unwrap_or_default();
     own_words(&log, name, lines)
-}
-
-/// The last lines the engine wrote itself, without what podman says about its container: the events
-/// for it and its volumes, and the names and ids its commands print.
-pub(crate) fn own_words(log: &str, name: &str, lines: usize) -> String {
-    let hex = |w: &str| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit());
-    let podman = |l: &str| {
-        let mut words = l.split_whitespace();
-        let (first, second, third) = (words.next(), words.next(), words.next());
-        let thing = matches!(
-            first,
-            Some("container" | "volume" | "image" | "network" | "pod")
-        );
-        // Such as "container died 1e62... (image=...)" and "image pull 3533... ghcr.io/...".
-        let event = thing && second.is_some() && third.is_some_and(hex);
-        event || l == name || hex(l)
-    };
-    let mut own: Vec<&str> = log.lines().filter(|l| !podman(l)).collect();
-    own.drain(..own.len().saturating_sub(lines));
-    own.iter().map(|l| format!("{l}\n")).collect()
-}
-
-/// The line of the log that says why it stopped: the last one that isn't a detail of another or
-/// only says that it ended.
-pub fn reason(log: &str) -> Option<String> {
-    let dull = |l: &str| {
-        l.is_empty()
-            || l.starts_with(char::is_whitespace)
-            || l.contains("exited after")
-            || l.contains("not starting")
-            || l.starts_with("Error: ")
-    };
-    let line = log.lines().rev().find(|l| !dull(l))?;
-    Some(line.chars().take(300).collect())
-}
-
-/// Why the engine stopped, from the last lines of its log: in plain words where halOS knows them,
-/// else the engine's own.
-fn stopped(name: &str, log: &str) -> Option<String> {
-    // Only the last lines: older ones can be from the model tried before.
-    let end = log.lines().rev().take(8);
-    let kind = end
-        .filter_map(|l| l.split_once("unknown model architecture: '"))
-        .find_map(|(_, rest)| Some(rest.split_once('\'')?.0));
-    if let Some(kind) = kind {
-        return Some(format!(
-            "This version of {name} can't run this kind of model ({kind}). Choose another model, or \
-             try again after an engine update."
-        ));
-    }
-    let said = reason(log)?;
-    // What Loom says when it can't open a package means little by itself.
-    let unopened = said.starts_with("flash_serve-loom: ") && said.contains("failed")
-        || said.starts_with("loom: ") && said.contains("can't run here");
-    if unopened {
-        let help = if said.contains("RESOURCE_EXHAUSTED") {
-            "ran out of memory opening this Loom package. Choose a smaller model, or make \
-             conversations shorter in the engine's settings"
-        } else if said.contains("select a preset") {
-            "needs to be told which preset of this Loom package to use. Open the engine's page, \
-             then Loom, and pick one under Preset"
-        } else {
-            "can't open this Loom package. Choose another model, or go back to the one that ran \
-             before. To get it fixed, send the report from System, Logs to the package's maker"
-        };
-        return Some(format!("{name} {help}. Its last words: {said}"));
-    }
-    Some(format!("{name} stopped. Its last words: {said}"))
 }
 
 fn why(app: &App, e: &Engine) -> String {
@@ -357,8 +299,9 @@ pub fn watch(app: &App) {
     if live.seen == Seen::Running {
         *lock(&app.engine.failed) = None;
         if !same {
-            *lock(&app.engine.version) = Some((e.id.clone(), image_version(app, &e)));
-            remember(app, &e);
+            let version = image_version(app, &e);
+            *lock(&app.engine.version) = Some((e.id.clone(), version.clone()));
+            remember(app, &e, &version);
             if runs_the_file(app, &e) {
                 crate::updates::note_ran(app, &e.id);
             }
@@ -369,7 +312,7 @@ pub fn watch(app: &App) {
 }
 
 /// The engine runs: keeps what it runs with.
-fn remember(app: &App, e: &Engine) {
+fn remember(app: &App, e: &Engine, version: &str) {
     if crate::selftest::holds_the_engine(app) {
         return;
     }
@@ -386,6 +329,7 @@ fn remember(app: &App, e: &Engine) {
     {
         eprintln!("halosd: {e:#}");
     }
+    recall::worked(app, e, version);
 }
 
 /// What to offer in place of a start that failed: what ran last, unless that is what failed.
@@ -499,6 +443,7 @@ pub fn starting_another(app: &App, id: &str) -> bool {
 /// Drops what was said about its last start.
 pub fn forget_failure(app: &App, id: &str) {
     lock(&app.engine.failed).take_if(|f| f.0 == id);
+    recall::forget_report(app, id);
 }
 
 impl Op {
@@ -511,20 +456,35 @@ impl Op {
     pub fn was_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
+
+    /// It didn't work, and now `engine` is tried.
+    pub fn tries(&self, engine: &str, note: String) {
+        *lock(&self.trying) = Some((engine.into(), note));
+    }
+
+    /// Whether this start is of that engine, or now tries it.
+    fn concerns(&self, engine: &str) -> bool {
+        self.engine == engine || lock(&self.trying).as_ref().is_some_and(|t| t.0 == engine)
+    }
 }
 
 /// Starts the engine, or starts it again with its newest settings. Returns at once.
 pub fn launch(app: &Shared, id: &str) -> Answer<()> {
-    begin_as(app, id, true).map(|_| ())
+    begin_as(app, id, true, Fallback::Full).map(|_| ())
 }
 
 /// The same, with the start to follow, for what starts an engine by itself: that downloads nothing
 /// that was uninstalled.
 pub fn begin(app: &Shared, id: &str) -> Answer<Arc<Op>> {
-    begin_as(app, id, false)
+    begin_as(app, id, false, Fallback::Full)
 }
 
-fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
+/// The same as [`begin`], where `fallback` says what else is tried if it doesn't work.
+pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>> {
+    begin_as(app, id, false, fallback)
+}
+
+fn begin_as(app: &Shared, id: &str, asked: bool, fallback: Fallback) -> Answer<Arc<Op>> {
     let e = app.engine(id).map_err(bad)?;
     let conf = app.config()?;
     let choice = conf.engines.get(id).cloned().unwrap_or_default();
@@ -539,10 +499,20 @@ fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
         cancelled: AtomicBool::new(false),
         done: AtomicBool::new(false),
         own: AtomicBool::new(false),
+        ran: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
         began: Mutex::new(None),
+        guarded: AtomicBool::new(false),
+        trying: Mutex::new(None),
     });
+    // Whether something ran, or had failed: not one that somebody stopped on purpose.
+    let up = lock(&app.engine.live).seen != Seen::Nothing
+        || idle::asleep(app)
+        // A request just woke it.
+        || idle::waking(app)
+        || lock(&app.engine.failed).is_some();
     let old = lock(&app.engine.op).replace(op.clone());
+    let up = up || old.is_some();
     *lock(&app.engine.failed) = None;
     idle::over(app, true);
     let app = app.clone();
@@ -556,18 +526,41 @@ fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
             let Some(_turn) = take_turn(&app, Some(&op)) else {
                 return Ok(());
             };
-            let r = start(&app, &id, &op);
+            // Worked out now, before anything is stopped or changed.
+            let plan = recall::plan(&app, &id, fallback, up).filter(recall::Plan::any);
+            op.guarded.store(plan.is_some(), Ordering::Relaxed);
+            let mut r = start(&app, &id, &op, plan.is_some());
+            // What ran and didn't come up isn't loaded by a request by itself again.
+            if r.is_err()
+                && !op.cancelled.load(Ordering::Relaxed)
+                && op.ran.load(Ordering::Relaxed)
+                && !still_loading(&app)
+            {
+                recall::did_not_start(&app, &id);
+            }
+            // Slow is not failed: one that still loads is left alone.
+            if let (Err(why), Some(plan)) = (&r, plan)
+                && !op.cancelled.load(Ordering::Relaxed)
+                && op.ran.load(Ordering::Relaxed)
+                && !still_loading(&app)
+            {
+                let why = anyhow::anyhow!("{why:#}");
+                r = recall::recover(&app, &op, plan, why);
+            }
             if op.cancelled.load(Ordering::Relaxed) {
                 if op.own.load(Ordering::Relaxed) {
                     let _ = stop_container(&app);
                 }
             } else if r.is_ok()
-                && let Some(model) = &choice.model
+                && let Some(model) = app.config().ok().and_then(|mut c| {
+                    let active = c.active.take()?;
+                    c.engines.remove(&active)?.model
+                })
                 && let Some(began) = *lock(&op.began)
             {
                 let took = began.elapsed().as_secs().max(1);
                 let _ = app.change_web(|w| {
-                    w.load_seconds.insert(model.clone(), took);
+                    w.load_seconds.insert(model, took);
                     Ok(())
                 });
             }
@@ -588,7 +581,13 @@ fn begin_as(app: &Shared, id: &str, asked: bool) -> Answer<Arc<Op>> {
     Ok(followed)
 }
 
-fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
+/// Whether the container is there and still at work: then a start that takes long isn't a failed one.
+pub(crate) fn still_loading(app: &App) -> bool {
+    is_up(app) == Seen::Loading
+}
+
+/// `once`: a crash ends it, because there is something else to try.
+pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
     let e = app.engine(id)?;
     // Asked for by an app's request, say: that brings back nothing somebody uninstalled.
     ensure!(
@@ -618,14 +617,17 @@ fn start(app: &Shared, id: &str, op: &Op) -> Result<()> {
         live.seen = Seen::Loading;
     }
     op.own.store(true, Ordering::Relaxed);
+    op.ran.store(false, Ordering::Relaxed);
     *lock(&op.began) = Some(Instant::now());
     if app.env.dev() {
         return start_here(app, &e, op);
     }
-    let started = engine_run::start(id);
+    let started = engine_run::start_with(id, once, &op.ran);
     if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
-        let ran = app.config().is_ok_and(|c| c.active.as_deref() == Some(id));
-        if ran && let Some(said) = stopped(&e.name, &log_text(app, 40)) {
+        // Only then is what the log ends with about this start.
+        if op.ran.load(Ordering::Relaxed)
+            && let Some(said) = stopped(&e.name, &log_text(app, 40))
+        {
             bail!("{said}");
         }
     }
@@ -717,6 +719,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     let mut args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
     args.extend(unit::command(e, m, &env, &on)?);
     run(podman(app).args(args))?;
+    op.ran.store(true, Ordering::Relaxed);
     let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
     while std::time::Instant::now() < end {
         if engine_run::healthy(e) {
@@ -781,7 +784,7 @@ fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String>
 pub fn stop_now(app: &App, id: &str) -> Answer<()> {
     let other = app.config()?.active.is_some_and(|a| a != id);
     let mut own = false;
-    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.engine == id) {
+    if let Some(op) = lock(&app.engine.op).take_if(|op| !other || op.concerns(id)) {
         op.cancelled.store(true, Ordering::Relaxed);
         own = op.own.load(Ordering::Relaxed);
     }
@@ -950,14 +953,20 @@ pub fn summary(app: &App, e: &Engine) -> Summary {
         .and_then(|id| e.model(id).ok());
     let live = lock(&app.engine.live).clone();
     let nap = idle::nap(app, &e.id);
-    let op = lock(&app.engine.op).clone().filter(|o| o.engine == e.id);
+    let op = lock(&app.engine.op).clone().filter(|o| o.concerns(&e.id));
     let failed = lock(&app.engine.failed).clone().filter(|f| f.0 == e.id);
     let active = conf.active.as_deref() == Some(e.id.as_str());
     let current = conf.current() == Some(e.id.as_str());
     let (state, message) = if let Some(op) = op {
+        let guarded = op.guarded.load(Ordering::Relaxed);
+        let trying = lock(&op.trying).clone();
         match &*lock(&op.phase) {
+            // Something else is tried since it didn't work.
+            _ if trying.is_some() => ("starting", trying.map(|t| t.1).unwrap_or_default()),
             // It crashed, and systemd will try again.
-            ("starting", _) if op.own.load(Ordering::Relaxed) && live.seen == Seen::Ended => {
+            ("starting", _)
+                if !guarded && op.own.load(Ordering::Relaxed) && live.seen == Seen::Ended =>
+            {
                 ("failed", live.why.clone())
             }
             (state, text) => (*state, text.clone()),
@@ -1138,7 +1147,7 @@ fn to_web(e: &Engine, env: &str, v: &str) -> String {
     }
 }
 
-fn web_config(e: &Engine, c: &Choice) -> WebConfig {
+pub(crate) fn web_config(e: &Engine, c: &Choice) -> WebConfig {
     let values = c
         .settings
         .iter()
@@ -1159,7 +1168,7 @@ fn web_config(e: &Engine, c: &Choice) -> WebConfig {
 }
 
 /// Checks everything the browser sent.
-fn choice(e: &Engine, w: WebConfig) -> Result<Choice> {
+pub(crate) fn choice(e: &Engine, w: WebConfig) -> Result<Choice> {
     if let Some(m) = &w.model {
         e.model(m)?;
     }
@@ -1332,7 +1341,7 @@ fn setups_json(e: &Engine, m: &Model, c: &Choice, memory: u64) -> Vec<Value> {
         .collect()
 }
 
-fn with_commas(n: &str) -> String {
+pub(crate) fn with_commas(n: &str) -> String {
     let mut out = String::new();
     for (i, c) in n.chars().enumerate() {
         if i > 0 && (n.len() - i).is_multiple_of(3) {
@@ -1407,6 +1416,8 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     }));
     out["model_repo"] = json!(m.map(|m| &m.repo));
     out["memory_gib"] = json!(crate::estimate::installed_gib(memory));
+    out["recommended"] = json!(m.map(|m| recall::recommended(app, &e, m, &c)));
+    out["remembered"] = recall::remembered(app, &e, m);
     Ok(out)
 }
 
@@ -1433,7 +1444,7 @@ pub async fn estimate_route(
     .await
 }
 
-fn must_be_here(app: &App, e: &Engine, c: &Choice) -> Answer<()> {
+pub(crate) fn must_be_here(app: &App, e: &Engine, c: &Choice) -> Answer<()> {
     let main = c.model.as_deref().and_then(|m| e.model(m).ok());
     let npu = e.npu_files_for(&c.npu_models).map_err(bad)?;
     for m in main.into_iter().chain(npu) {
@@ -1467,6 +1478,11 @@ pub async fn set_config(
             must_be_able(&app, &e, m)?;
             crate::accept::check(&app, m)?;
         }
+        let current = saved(&app, &id)?;
+        if current.model != c.model {
+            recall::keep(&app, &id, &current);
+        }
+        recall::dismiss(&app);
         let active = app.change_config(|conf| {
             conf.engines.insert(id.clone(), c);
             conf.active.as_deref() == Some(id.as_str())
@@ -1525,15 +1541,13 @@ pub async fn use_model(
         let e = app.engine(&id).map_err(bad)?;
         let m = e.model(&b.model).map_err(bad)?;
         must_be_able(&app, &e, m)?;
-        let npu_models = saved(&app, &id)?.npu_models;
-        let mut c = Choice {
-            model: Some(m.id.clone()),
-            npu_models,
-            ..Default::default()
-        };
+        let current = saved(&app, &id)?;
+        // The settings this model had, else the recommended ones.
+        let c = recall::picked(&app, &e, m, &current)?;
         must_be_here(&app, &e, &c)?;
         crate::accept::check(&app, m)?;
-        fit(&app, &e, m, &mut c);
+        recall::keep(&app, &id, &current);
+        recall::dismiss(&app);
         app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
         launch(&app, &id)?;
         Ok(Json(json!({})))
@@ -1552,6 +1566,8 @@ pub async fn go_back(State(app): State<Shared>, _: Admin, UrlPath(_id): UrlPath<
         if let Some(m) = last.choice.model.as_deref().and_then(|m| e.model(m).ok()) {
             crate::accept::check(&app, m)?;
         }
+        recall::keep(&app, &e.id, &saved(&app, &e.id)?);
+        recall::dismiss(&app);
         app.change_config(|conf| conf.engines.insert(e.id.clone(), last.choice))?;
         launch(&app, &e.id)?;
         Ok(Json(json!({})))
@@ -1573,7 +1589,10 @@ pub async fn act(
             crate::accept::check(&app, m)?;
         }
         match action.as_str() {
-            "start" | "restart" => launch(&app, &id)?,
+            "start" | "restart" => {
+                recall::dismiss(&app);
+                launch(&app, &id)?;
+            }
             "stop" => stop_now(&app, &id)?,
             _ => return refuse(StatusCode::NOT_FOUND, "halOS doesn't know that action."),
         }

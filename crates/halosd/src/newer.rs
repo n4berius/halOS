@@ -504,29 +504,46 @@ pub fn revert_failed(app: &Shared) {
 fn revert(app: &Shared, why: String) -> Result<()> {
     let conf = app.config()?;
     let e = app.engine(conf.active.as_deref().context("no engine")?)?;
-    let Some((id, swap)) = untried(app, &e) else {
-        return Ok(());
-    };
-    // It may be another engine's model that this one runs too.
-    let own = owner(app, &id).map_err(|f| anyhow::anyhow!(f.1))?;
-    if !is_added(app, &own, &id) || !kept(app, &id).exists() {
-        return Ok(());
+    // halOS does this by itself, so it brings back no engine that was uninstalled meanwhile.
+    if take_back(app, &e, &why)? && !crate::installed::uninstalled(app, &e.id) {
+        engines::begin(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
     }
+    Ok(())
+}
+
+/// Whether an update of `model` that never ran can be taken back.
+pub fn can_take_back(app: &App, e: &Engine, model: &str) -> bool {
+    untried(app, e).is_some_and(|(id, _)| {
+        // It may be another engine's model that this one runs too.
+        let added = owner(app, &id).is_ok_and(|own| is_added(app, &own, &id));
+        id == model && added && kept(app, &id).exists()
+    })
+}
+
+/// Puts the version before in place of an update that the engine didn't start with. False: there is
+/// none to take back.
+pub fn take_back(app: &Shared, e: &Engine, why: &str) -> Result<bool> {
+    let Some((id, swap)) = untried(app, e) else {
+        return Ok(false);
+    };
+    if !can_take_back(app, e, &id) {
+        return Ok(false);
+    }
+    let own = owner(app, &id).map_err(|f| anyhow::anyhow!(f.1))?;
     let note = Failed {
         version: version(&swap.after),
         engine: e.version.clone(),
         engine_id: e.id.clone(),
         name: swap.after.name.clone(),
-        why,
+        why: why.into(),
     };
     go_back(app, &own, &id)?;
     system::write_file(&failed_file(app, &id), &serde_json::to_vec(&note)?, 0o600)?;
-    // halOS does this by itself, so it brings back no engine that was uninstalled meanwhile.
-    if !crate::installed::uninstalled(app, &e.id) {
-        engines::begin(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
-    }
     // The newer one stays on offer.
-    look_at(app, Some(&id))
+    if let Err(e) = look_at(app, Some(&id)) {
+        eprintln!("halosd: {e:#}");
+    }
+    Ok(true)
 }
 
 /// Updates that were taken back, for the bell: an id, the model's name, and why.

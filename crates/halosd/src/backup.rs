@@ -52,6 +52,9 @@ struct Content {
     https: Option<https::Saved>,
     #[serde(default)]
     usage: Option<crate::usage::Totals>,
+    /// Each model's own settings and saved setups.
+    #[serde(default)]
+    remembered: halos::remember::Remembered,
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
@@ -138,6 +141,12 @@ fn collect(app: &App) -> Answer<Content> {
         approvals,
         https: https::read(app)?,
         usage: Some(crate::usage::to_keep(app)?),
+        // What happened here and hasn't been seen yet stays here.
+        remembered: halos::remember::Remembered {
+            report: None,
+            last_seen: None,
+            ..crate::recall::read(app)
+        },
     })
 }
 
@@ -259,7 +268,15 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         conf.uninstall(id);
     }
     let mode = conf.power_mode;
+    // What the engines are set to now stays with its models.
+    for (engine, choice) in &app.config()?.engines {
+        crate::recall::keep(app, engine, choice);
+    }
+    // What ran last here stays that: the backup's may never have run on this machine.
+    conf.last_worked = app.config()?.last_worked;
     app.change_config(|x| *x = conf)?;
+    let remembered = c.remembered;
+    crate::recall::change(app, |r| r.merge(remembered))?;
     app.change_web(|w| {
         w.put_back(c.web);
         Ok(())
@@ -357,6 +374,7 @@ mod tests {
             approvals: map(approvals),
             https: None,
             usage: None,
+            remembered: Default::default(),
         }
     }
 
@@ -449,6 +467,7 @@ mod tests {
         let mut old =
             serde_json::to_value(content(&[("halogen", "{}")], &[("halogen", "x")])).unwrap();
         old.as_object_mut().unwrap().remove("approvals").unwrap();
+        old.as_object_mut().unwrap().remove("remembered").unwrap();
         let c: Content = serde_json::from_value(old).unwrap();
         assert!(c.approvals.is_empty() && c.engines.len() == 1);
     }
@@ -466,6 +485,7 @@ mod tests {
             approvals: BTreeMap::new(),
             https: None,
             usage: None,
+            remembered: Default::default(),
         };
         let mut s = seal(&content, "a password").unwrap();
         assert!(!serde_json::to_string(&s).unwrap().contains("secret"));

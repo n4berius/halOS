@@ -87,6 +87,23 @@ pub fn on_for<'a>(all: &'a [Adapter], engine: &Engine, model: Option<&Model>) ->
     on
 }
 
+/// The adapters that are on for a model, by id, with their strength.
+pub fn strengths(all: &[Adapter], model: &str) -> BTreeMap<String, f64> {
+    all.iter()
+        .filter_map(|a| Some((a.id.clone(), *a.on.get(model)?)))
+        .collect()
+}
+
+/// Turns on for a model exactly these adapters, as far as they are still here.
+pub fn set_strengths(all: &mut [Adapter], model: &str, on: &BTreeMap<String, f64>) {
+    for a in all {
+        match on.get(&a.id) {
+            Some(strength) => a.on.insert(model.into(), *strength),
+            None => a.on.remove(model),
+        };
+    }
+}
+
 /// What an adapter can be called: Halogen's rule, which also suits a folder and an app.
 pub fn id_for(repo: &str, taken: &[Adapter]) -> String {
     let last = repo.rsplit(['/', '\\']).next().unwrap_or(repo);

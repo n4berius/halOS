@@ -38,8 +38,9 @@ const PAGES = [
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]
 const USER_PAGES = ['chat', 'connect', 'access', 'help']
-// Buttons that are not pressed in the search for dialogs: they leave the page, or take the sign-in away.
-const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Install )/
+// Buttons that are not pressed in the search for dialogs: they leave the page, take the sign-in away, or
+// put away what the other pages should show.
+const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Install )/
 
 /** Runs in the page: what is wrong with how it is laid out now. */
 function faults() {
@@ -235,6 +236,13 @@ async function main() {
     // A second engine that is installed and not running, so that it can be uninstalled.
     await api('POST', '/engines/llama/install', {})
     await until('the second engine', async () => (await overview()).engines.find((e) => e.id === 'llama').installed)
+    // Settings saved under a long name, with a variable whose value has no place to break. And a start
+    // with such a value that doesn't work, so that the pages show what halOS did about it.
+    const config = (await api('GET', '/engines/halogen')).config
+    const unbroken = 'token_embd.weight=CPU,blk.' + 'x'.repeat(60)
+    await api('POST', '/engines/halogen/saves', { name: 'Long conversations on the living room computer, for the kids', config: { ...config, extra: { HALOGEN_ROPE_YARN: unbroken } } })
+    await api('PUT', '/engines/halogen/config', { ...config, extra: { HALOGEN_AGENT_GUARD: unbroken } })
+    await until('the way back', async () => { const o = await overview(); return o.failed_start && o.engines.find((e) => e.id === 'halogen').state === 'running' })
     await api('POST', '/users', { ...USER, role: 'user' })
     await api('POST', '/keys', { name: 'Open WebUI on the living room computer', kind: 'user', limit: { tokens: 20000000, every: 'month' } })
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })

@@ -4,7 +4,7 @@ import { explain, say, useGet } from '../store'
 import { Chip, Toggle } from '../ui'
 
 const KEEP = [0, 1, 5, 15, 30, 60]
-const WHY = { accept: 'Accept its warning or terms under Models first.', engine: 'Start it once, to install its engine.', too_big: 'Too big for this machine with its recommended settings.' }
+const WHY = { accept: 'Accept its warning or terms under Models first.', engine: 'Start it once, to install its engine.', too_big: 'Too big for this machine with its settings.' }
 
 export function SwitchModels() {
   const { data, reload } = useGet<Switching>('/switching', '', 3000)
