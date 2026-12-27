@@ -151,7 +151,7 @@ ${markdown(intro, 'README.md', page)}
 ${markdown(warning, 'README.md', page)}
 <picture class="big">
 <source media="(prefers-color-scheme: dark)" srcset="images/ui/dashboard-dark.webp">
-<img src="images/ui/dashboard-light.webp" alt="The halOS dashboard: the running model, its memory use, alerts, the address for apps, and a chat panel" width="3360" height="2000">
+<img src="images/ui/dashboard-light.webp" alt="The halOS Overview page: the running model, its memory use, alerts, the address for apps, and a chat panel" width="3360" height="2000">
 </picture>
 <p class="small center">Sample data. <a href="screenshots.html">See the other pages</a>.</p>
 
@@ -179,7 +179,7 @@ ${markdown(needs, 'INSTALL.md', page)}
 ${shot('models', 'The Models page, with memory bars for each model', 'Models that fit your machine')}
 ${shot('chat', 'The Chat page with an answer from a model', 'Chat in the browser')}
 ${shot('reporting', 'Charts of speed, memory and temperatures', 'Speed, memory and temperatures')}
-${shot('system', 'The System page with hardware and performance modes', 'Hardware, updates and backups')}
+${shot('system', 'The Settings window, showing the hardware', 'Hardware, updates and backups')}
 </div>
 <p class="center"><a class="button" href="screenshots.html">All screenshots</a></p>
 

@@ -4,11 +4,11 @@ A tour of the pages. These are the real pages with sample data: the names, keys,
 
 [Back to the README](../README.md)
 
-## Dashboard
+## Overview
 
-What runs, how much memory it takes, what needs your attention, and the address for your apps. On a wide screen, the chat stays open beside every page.
+What runs, how much memory it takes, what needs your attention, and the address for your apps. The menu on the left holds every page, and the search button or Ctrl K finds a page or a setting. On a wide screen, the chat stays open beside the server's pages.
 
-![The Dashboard page](images/ui/dashboard-light.webp)
+![The Overview page](images/ui/dashboard-light.webp)
 
 ## Models
 
@@ -30,15 +30,15 @@ Every setting explained, with the name of its variable below. The memory estimat
 
 ## Chat
 
-Talk to the running model. What you write stays on the machine, encrypted, and only you can open it again. The line above the message box shows how full the model's context is, how fast it writes, and the tokens in and out.
+Talk to the running model. What you write stays on the machine, encrypted, and only you can open it again. The line under the message box shows how full the model's context is and how fast it writes. Select it for the tokens in and out. Your past chats are listed on the left.
 
 ![The Chat page](images/ui/chat.webp)
 
-## Credentials
+## Users and keys
 
 Users, a key for each app, service tokens for a proxy, and your Hugging Face token.
 
-![The Credentials page](images/ui/keys.webp)
+![The Users and keys page](images/ui/keys.webp)
 
 ## Connect an app
 
@@ -52,11 +52,11 @@ Speed, waiting requests, memory and temperatures from live to the last 30 days, 
 
 ![The Reporting page](images/ui/reporting.webp)
 
-## System
+## Settings
 
-The hardware and performance modes, with tabs for updates, the network and HTTPS, alerts, and backups.
+One window for the machine itself: its hardware, updates and power, the network and HTTPS, signing in, backups and alerts. A search box finds a setting.
 
-![The System page](images/ui/system.webp)
+![The Settings window](images/ui/system.webp)
 
 ## Help
 
@@ -64,12 +64,12 @@ Every page has a Help link, and the help works without internet. It holds the sa
 
 ## Dark theme
 
-The Dark button at the top switches the theme. Until you use it, halOS follows your system.
+Under **Settings**, **Appearance**, you choose a light or a dark theme. Until you do, halOS follows your system.
 
-![The Dashboard page in the dark theme](images/ui/dashboard-dark.webp)
+![The Overview page in the dark theme](images/ui/dashboard-dark.webp)
 
 ## On a phone
 
 Every page also fits a small screen. In Chat, the message box stays above the keyboard.
 
-<img src="images/ui/phone.webp" alt="The Dashboard page on a phone" width="320"> <img src="images/ui/phone-chat.webp" alt="The Chat page on a phone" width="320">
+<img src="images/ui/phone.webp" alt="The Overview page on a phone" width="320"> <img src="images/ui/phone-chat.webp" alt="The Chat page on a phone" width="320">
