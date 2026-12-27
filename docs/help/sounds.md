@@ -71,4 +71,4 @@ Use your machine's own address in place of `halos.local`, and `https://` when HT
 
 Other fields and options are turned down or left aside. Answers come in one piece, never as a stream.
 
-When Halogen is set to a sound package, send the same request with the name that `/v1/models` gives as `model`, and with `options`. A request without `options` goes to Halogen as it is, in the words of [its own documentation](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/loom.md).
+When Halogen is set to a sound package, send the same request with the name that `/v1/models` gives as `model`, and with `options`. A request without `options` goes to Halogen as it is, in the words of Halogen's own documentation, such as `seconds` for the length.
