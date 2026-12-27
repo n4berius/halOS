@@ -378,10 +378,17 @@ pub fn gguf_index(file: impl Read) -> Result<GgufIndex> {
         "the file is damaged"
     );
     let mut index = GgufIndex::default();
+    // Names and texts are kept, and a real file has far less of them than this.
+    let mut room = 16 << 20;
+    let mut keep = |bytes: usize| -> Result<()> {
+        room = usize::checked_sub(room, bytes).context("the file is damaged")?;
+        Ok(())
+    };
     for _ in 0..entries {
         let key = r.text()?;
         let kind = r.number(4)?;
         if let Some(v) = r.value(kind, 0)? {
+            keep(key.len() + v.len())?;
             index.text.insert(key, v);
         }
     }
@@ -394,6 +401,7 @@ pub fn gguf_index(file: impl Read) -> Result<GgufIndex> {
             *d = r.number(8)?;
         }
         r.skip(4 + 8)?;
+        keep(name.len())?;
         index.tensors.insert(name, (size[0], size[1]));
     }
     Ok(index)
@@ -561,6 +569,15 @@ mod tests {
             out.extend(0u64.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn a_file_cannot_fill_the_memory_with_texts() {
+        let long = "x".repeat(1 << 20);
+        let keys: Vec<String> = (0..17).map(|n| format!("k{n}")).collect();
+        let text: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), long.as_str())).collect();
+        assert!(gguf_index(&gguf(&text[..15], &[])[..]).is_ok());
+        assert!(gguf_index(&gguf(&text, &[])[..]).is_err());
     }
 
     #[test]

@@ -455,7 +455,14 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
             t.commit = commit(&t);
             t.refusals_removed |= removed;
             let id = crate::jobs::new_id(&t.repo, &v.name, crate::jobs::taken(app));
-            let card = |p: &str| fs::read(stage.join(p)).map_err(Into::into);
+            // Only the start says what matters, and a model file can be bigger than the memory.
+            let card = |p: &str| -> Result<Vec<u8>> {
+                let mut start = Vec::new();
+                File::open(stage.join(p))?
+                    .take(4 << 20)
+                    .read_to_end(&mut start)?;
+                Ok(start)
+            };
             let mut m = hub.model_with(e, &t, v, &id, &card)?;
             m.about = "Copied from a share.".into();
             if let Some(n) = note.as_ref().filter(|n| !n.name.is_empty()) {

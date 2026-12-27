@@ -285,6 +285,17 @@ fn fetch(app: &Shared, t: &Test) -> Result<()> {
     Ok(())
 }
 
+/// Reads to the end and keeps the last of it, for a program that may write without end.
+fn tail(mut from: impl Read, keep: usize) -> Vec<u8> {
+    let mut last = Vec::new();
+    let mut part = [0; 8192];
+    while let Ok(n @ 1..) = from.read(&mut part) {
+        last.extend_from_slice(&part[..n]);
+        last.drain(..last.len().saturating_sub(keep));
+    }
+    last
+}
+
 /// Runs a program with this on its input, and gives what it printed.
 fn piped(mut c: Command, input: &[u8]) -> Result<std::process::Output> {
     let mut child = c
@@ -298,14 +309,10 @@ fn piped(mut c: Command, input: &[u8]) -> Result<std::process::Output> {
     // Beside the reading, so that neither side waits for the other with a full pipe.
     let writer = std::thread::spawn(move || stdin.write_all(&input));
     let mut out = Vec::new();
-    let mut err = String::new();
-    let errors = child.stderr.take().map(|mut e| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = e.read_to_string(&mut s);
-            s
-        })
-    });
+    let errors = child
+        .stderr
+        .take()
+        .map(|e| std::thread::spawn(move || tail(e, 4096)));
     if let Some(mut o) = child.stdout.take() {
         // Code from a model may print without end.
         std::io::Read::by_ref(&mut o)
@@ -314,13 +321,11 @@ fn piped(mut c: Command, input: &[u8]) -> Result<std::process::Output> {
     }
     let status = child.wait()?;
     let _ = writer.join();
-    if let Some(e) = errors {
-        err = e.join().unwrap_or_default();
-    }
+    let err = errors.and_then(|e| e.join().ok()).unwrap_or_default();
     Ok(std::process::Output {
         status,
         stdout: out,
-        stderr: err.into_bytes(),
+        stderr: err,
     })
 }
 
@@ -332,6 +337,8 @@ fn locked(app: &App, memory: &str) -> Command {
         "--rm",
         "--interactive",
         "--network=none",
+        // Nothing a model's code prints goes into the machine's log.
+        "--log-driver=none",
         "--read-only",
         "--tmpfs=/tmp",
         "--cap-drop=all",
@@ -775,6 +782,14 @@ pub async fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_end_of_what_a_program_complains_about_is_kept() {
+        let long = std::io::repeat(b'a').take(1 << 20);
+        let kept = tail(long.chain(&b"the last line"[..]), 4096);
+        assert_eq!(kept.len(), 4096);
+        assert!(kept.ends_with(b"aaathe last line"));
+    }
 
     #[test]
     fn every_test_has_questions_to_fetch_and_a_sample_that_fits() {
