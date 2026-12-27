@@ -456,7 +456,7 @@ function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; la
       {m.stopped && <p class="mut sm">You stopped this reply.</p>}
       {m.cut && <p class="mut sm">The reply reached its length limit. Ask the model to continue.</p>}
       {!live && <div class="acts">
-        {m.text && <button type="button" class="cbtn icon" aria-label="Copy" title="Copy" onClick={(ev) => copyText(m.text, ev.currentTarget).catch((e) => say(explain(e), true))}><Ico d={P.copy} /></button>}
+        {m.text && <button type="button" class="cbtn icon" aria-label="Copy" title="Copy" onClick={(ev) => copyText(m.text, ev.currentTarget).then(() => say('Copied'), (e) => say(explain(e), true))}><Ico d={P.copy} /></button>}
         {m.text && !m.error && <button type="button" class="cbtn icon" aria-label="Save to Artifacts" title="Save to Artifacts" onClick={() => post('/artifacts', { text: m.text }).then(() => say('Saved in Artifacts' + (isAdmin() ? '' : '. The admins of this machine can see it there.')), (e) => say(explain(e), true))}><Ico d={P.save} /></button>}
         {last && again && <button type="button" class="cbtn icon" aria-label="Try again" title="Try again" onClick={again}><Ico d={P.again} /></button>}
         {m.speed && <span class="mut sm">{num(m.speed, m.speed < 10 ? 1 : 0)} tokens per second</span>}

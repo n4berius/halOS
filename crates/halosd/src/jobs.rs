@@ -224,6 +224,17 @@ impl Jobs {
         })
     }
 
+    /// The names of the models that downloads which aren't over are for.
+    fn planned(&self) -> Vec<String> {
+        let all = lock(&self.all);
+        let plans = all.iter().filter_map(|j| {
+            let i = lock(&j.info);
+            let under_way = matches!(i.state, "running" | "paused" | "failed");
+            i.plan.clone().filter(|_| under_way)
+        });
+        plans.flat_map(|p| p.models).map(|m| m.id).collect()
+    }
+
     /// Notes how far each one is. Called every second.
     pub fn measure(&self) {
         for j in lock(&self.all).iter() {
@@ -435,7 +446,7 @@ fn clean(app: &Shared, j: &Job) {
     };
     for m in &p.models {
         let dir = p.folder(app, &e, m);
-        if p.update || !is_complete(&dir, m) {
+        if (p.update || !is_complete(&dir, m)) && !anothers(app, &dir, &m.repo) {
             let _ = crate::drives::delete(app, &dir);
         }
     }
@@ -455,6 +466,18 @@ fn ids<'a>(engines: impl Iterator<Item = &'a Engine>) -> HashSet<String> {
         .collect()
 }
 
+/// Whether a model of this folder's name is listed there that comes from somewhere else: its files
+/// are not this download's to delete.
+pub fn anothers(app: &App, dir: &Path, repo: &str) -> bool {
+    let engines = app.engines();
+    let beside = [halos::audio::engine(), halos::images::engine()];
+    engines.iter().map(|e| &**e).chain(&beside).any(|e| {
+        let small = e.npu.iter().flat_map(|n| &n.models);
+        let mut all = e.models.iter().chain(small);
+        all.any(|m| m.repo != repo && halos::model::folder_in(&app.env.models, e, m) == dir)
+    })
+}
+
 /// Whether another model has this id. All engines and add-ons keep their models side by side, so
 /// a name that one of them uses is taken for all, and so is one in the Loom catalog.
 pub fn taken(app: &App) -> impl Fn(&str) -> bool {
@@ -462,6 +485,8 @@ pub fn taken(app: &App) -> impl Fn(&str) -> bool {
     let beside = [halos::audio::engine(), halos::images::engine()];
     let mut all = ids(engines.iter().map(|e| &**e).chain(&beside));
     all.extend(app.programs.all().into_iter().map(|p| p.model.id));
+    // A download that isn't over holds its names too: its model is listed only at its end.
+    all.extend(app.jobs.planned());
     move |id| all.contains(id)
 }
 
@@ -699,11 +724,15 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         lock(&j.info).model = Some(id);
         return Ok(());
     }
+    // One at a time from choosing the names to holding them, so that two can't choose the same.
+    static PLANNING: Mutex<()> = Mutex::new(());
     let ready = lock(&j.info).plan.clone();
     let plan = match ready {
         Some(p) => p,
         None => {
             j.set("running", "Reading the list of files");
+            let _one = lock(&PLANNING);
+            ensure!(!j.stop(), "stopped");
             let p = make_plan(app, what)?;
             for m in &p.models {
                 crate::accept::check(app, m).map_err(|f| anyhow::anyhow!(f.1))?;
@@ -964,6 +993,35 @@ mod tests {
         assert_eq!(new_id("x/...", "model", used), "model");
         assert_eq!(new_id("x/npu", "ht4", used), "npu-ht4");
         assert_eq!(new_id("x/Loom-Thing", "model", used), "repo-loom-thing");
+    }
+
+    #[test]
+    fn a_download_that_is_not_over_holds_its_names_and_no_other_models_folder() {
+        let app = crate::idle::test_app("names");
+        let audio = halos::audio::engine();
+        let listed = &audio.models[0];
+        let dir = halos::model::folder_in(&app.env.models, &audio, listed);
+        assert!(anothers(&app, &dir, "x/y"));
+        assert!(!anothers(&app, &dir, &listed.repo));
+        assert!(!anothers(&app, &app.env.models.join("free"), "x/y"));
+
+        let mut m = listed.clone();
+        m.id = "not-there-yet".into();
+        let j = Arc::new(Job::new("1".into(), "model", None, "x".into()));
+        lock(&j.info).plan = Some(Plan {
+            engine: audio.id.clone(),
+            models: vec![m],
+            added: true,
+            total: 0,
+            update: false,
+            restart_at: None,
+        });
+        lock(&app.jobs.all).push(j.clone());
+        assert!(taken(&app)("not-there-yet"));
+        for over in ["done", "cancelled"] {
+            lock(&j.info).state = over;
+            assert!(!taken(&app)("not-there-yet"));
+        }
     }
 
     #[test]

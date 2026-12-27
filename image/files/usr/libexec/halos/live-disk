@@ -92,7 +92,13 @@ if [ "$what" = install ]; then
   # chosen one.
   hash=""
   [ "$keep" = yes ] || hash="$chosen"
-  chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
+  chroot "$system" useradd --create-home --groups wheel halos_admin
+  # Written here: a command line can be read by everything on this machine, and chpasswd may not
+  # open these files before they are labelled.
+  if [ -n "$hash" ]; then
+    shadow="$(HASH="$hash" awk -F : -v OFS=: '$1 == "halos_admin" { $2 = ENVIRON["HASH"] } 1' "$system/etc/shadow")"
+    printf '%s\n' "$shadow" > "$system/etc/shadow"
+  fi
   # With the name it has here, which someone may have changed.
   name="$(cat /proc/sys/kernel/hostname)"
   echo "${name:-halos}" > "$system/etc/hostname"

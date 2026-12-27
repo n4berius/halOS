@@ -181,6 +181,11 @@ jobs:
         run: |
           sudo -E netboot/build.sh http://10.0.2.2:8000
           sudo chown -R "$USER" output
+      # The menu is written again after the tests, for the public address.
+      - name: Sum the files before anything tries them
+        if: ${{ !steps.tested.outputs.run }}
+        working-directory: output/netboot
+        run: sha256sum rootfs.squashfs initrd.img vmlinuz shimx64.efi halos-live.img > "$RUNNER_TEMP/made"
       - name: Put the system in a registry for the test
         if: ${{ !steps.tested.outputs.run }}
         run: |
@@ -194,6 +199,10 @@ jobs:
         run: |
           rm -f test-output/*.img
           tests/netboot/run.sh output/netboot test-output-usb usb
+      - name: The files are still as they were made
+        if: ${{ !steps.tested.outputs.run }}
+        working-directory: output/netboot
+        run: sha256sum --check "$RUNNER_TEMP/made"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

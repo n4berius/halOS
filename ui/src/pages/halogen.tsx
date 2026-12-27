@@ -3,13 +3,14 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type Updates } from '../api'
 import { Progress, StartStop, WentBack, restart, use, wakeTime } from '../engine'
 import { gib, num } from '../format'
-import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore } from '../store'
+import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore, signingOut } from '../store'
 import { Bar, Btn, Chip, Copy, Dialog, EngineChip, Fit, Form, MemoryMap, RemovedBanner, RemovedMark, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch, twins } from './models'
 import { Setups } from './setups'
 import { UpdatesPanel, WhenFields, day, seconds } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
+signingOut.add(() => { kept = null })
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function changes(a: Config, b: Config): string[] {

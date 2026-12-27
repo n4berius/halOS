@@ -3,6 +3,7 @@
 //! OpenAI's images API is asked: POST /v1/images/generations or /v1/images/edits with one of these
 //! models. Any other model there is the engine's business.
 
+use std::fmt;
 use std::fs;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use halos::engine::{CHANGES_PICTURES, Engine, Model, PICTURES};
 use halos::model::{folder_in, is_here};
 use halos::{images, system};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
@@ -580,9 +583,105 @@ fn for_the_server(p: &Picture) -> (&'static str, Vec<u8>, String) {
     )
 }
 
+/// The fields of a request for a new picture that halOS reads.
+const NAMED: [&str; 8] = [
+    "model",
+    "prompt",
+    "n",
+    "size",
+    "seed",
+    "stream",
+    "response_format",
+    "output_format",
+];
+
+/// Those fields, and of a list or an object in one only that it is there. A request can be 32 MiB,
+/// and all of it as values would take a hundred times that.
+fn named(body: &[u8]) -> Option<Map<String, Value>> {
+    struct Named;
+    impl<'de> Visitor<'de> for Named {
+        type Value = Map<String, Value>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut all: A) -> Result<Self::Value, A::Error> {
+            let mut kept = Map::new();
+            while let Some(key) = all.next_key::<String>()? {
+                if NAMED.contains(&key.as_str()) {
+                    kept.insert(key, all.next_value::<Shallow>()?.0);
+                } else {
+                    all.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(kept)
+        }
+    }
+    let mut from = serde_json::Deserializer::from_slice(body);
+    let kept = from.deserialize_map(Named).ok()?;
+    from.end().ok()?;
+    Some(kept)
+}
+
+/// A value without what is inside it.
+struct Shallow(Value);
+
+impl<'de> Deserialize<'de> for Shallow {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Any;
+        impl<'de> Visitor<'de> for Any {
+            type Value = Value;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a value")
+            }
+
+            fn visit_unit<E>(self) -> Result<Value, E> {
+                Ok(Value::Null)
+            }
+
+            fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_string<E>(self, v: String) -> Result<Value, E> {
+                Ok(v.into())
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut all: A) -> Result<Value, A::Error> {
+                while all.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Value::Array(Vec::new()))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut all: A) -> Result<Value, A::Error> {
+                while all.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(Value::Object(Map::new()))
+            }
+        }
+        from.deserialize_any(Any).map(Shallow)
+    }
+}
+
 /// The picture model a request for a new picture is for, if it is for one.
 pub fn wanted(body: &[u8]) -> Option<(Model, Result<Picture, String>)> {
-    let request: Map<String, Value> = serde_json::from_slice(body).ok()?;
+    let request = named(body)?;
     let name = request.get("model")?.as_str()?;
     let m = images::engine().model(name).ok()?.clone();
     let picture = if makes(&m) {
@@ -743,7 +842,8 @@ pub async fn answer(
     picture: Result<Picture, String>,
     patient: bool,
     reference: String,
-    turn: Turn,
+    // The caller's turn, and what was sent, which takes room until the picture is made.
+    held: (Turn, Bytes),
 ) -> Response {
     let picture = match picture {
         Ok(p) => p,
@@ -756,7 +856,7 @@ pub async fn answer(
     // The caller's place is taken for as long as the work goes on, also when the answer is on
     // its way before the work is done.
     let made = async move {
-        let _turn = turn;
+        let _held = held;
         work.await
     };
     let guard = [
@@ -789,6 +889,16 @@ mod tests {
 
     fn of(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_request_is_kept_only_as_far_as_halos_reads_it() {
+        let body =
+            br#"{"model":"x","prompt":"a cat","n":[{"":0},{"":0}],"a":[{"":0}],"stream":false}"#;
+        let got = Value::Object(named(body).unwrap());
+        let kept = json!({ "model": "x", "prompt": "a cat", "n": [], "stream": false });
+        assert_eq!(got, kept);
+        assert!(named(b"[1]").is_none() && named(br#"{"model":"x"} more"#).is_none());
     }
 
     #[test]

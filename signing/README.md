@@ -33,7 +33,7 @@ A file changed by hand on main waits for the click too. Until its approval fits,
 
 ## Approve new network start files
 
-The **Netboot** workflow replaces the files that start halOS from the network, and the USB image beside them, only when it is started by hand with **publish** on. After its test it waits for the same click. For a release it takes the files that the Netboot run after the Image run already tested with that very image, so there is no second test. The page of the run lists their checksums, and only files with those are published. It doesn't use the key: machines can't check these files yet, so the click is what keeps others from replacing them.
+The **Netboot** workflow replaces the files that start halOS from the network, and the USB image beside them, only when it is started by hand with **publish** on. After its test it waits for the same click. For a release it takes the files that the Netboot run after the Image run already tested with that very image, so there is no second test. The page of the run lists their checksums, and only files with those are published. It doesn't use the key: machines can't check these files yet, so the click is what keeps the workflows from publishing other files. Whoever may write to the repository can still change the files of a release by hand.
 
 ## Set up GitHub
 
@@ -86,7 +86,7 @@ sudo halos update apply
 
 - **halOS:** `/etc/containers/policy.json` asks for a signature on `ghcr.io/n4berius/halos`, and bootc refuses to download anything else. `halos update` refuses a version that isn't newer. An install from the network checks the image too.
 - **Engines:** halosd checks the approval of a newer engine file, and keeps it beside the file. The file names the engine's image by its hash. A settings backup carries both, and a restore takes an engine file only with an approval that fits it.
-- **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet. Replacing the public ones waits for the maker's approval.
+- **Not checked:** the USB image and the network start files themselves, since nothing on the machine can do it yet. The workflows replace the public ones only after the maker's approval.
 - **The Release workflow** takes the image from what the Image or Patch run wrote down when it published it, and stops if the run's tag names another image by then.
 - **Security patches** are built only on an image that the maker approved as the version it fixes, named by its hash. The approval page names that image too.
 - **The commit** that built an image is written into it, so the approval covers it. A patch or network start files of a release whose git tag names another commit by then aren't made.

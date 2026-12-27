@@ -307,7 +307,10 @@ fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
         crate::usage::put_back(app, u)?;
     }
     crate::usage::sweep(app)?;
-    if let Some(h) = c.https {
+    // Nor HTTPS, which says where halos_admin's passkey works.
+    if let Some(h) = c.https
+        && (main || https::may_change(app, "")?)
+    {
         https::write(app, &h)?;
         https::load(app)?;
     }

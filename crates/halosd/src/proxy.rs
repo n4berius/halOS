@@ -56,6 +56,13 @@ pub struct Seen {
     listed: bool,
 }
 
+impl Seen {
+    /// Passed on by a proxy that isn't listed, so that its address stands for all behind it.
+    pub fn behind_another(&self) -> bool {
+        self.headers && !self.listed
+    }
+}
+
 struct Range {
     start: IpAddr,
     length: u32,

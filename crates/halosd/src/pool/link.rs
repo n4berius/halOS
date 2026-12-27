@@ -1,34 +1,35 @@
 //! What a worker answers on the link: pairing while it shows a code, and after that only its lead.
 
-use std::net::IpAddr;
-use std::pin::Pin;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::task::{self, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use axum::extract::connect_info::{ConnectInfo, Connected};
+use axum::extract::connect_info::ConnectInfo;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{any, delete, get, post};
-use axum::serve::IncomingStream;
 use axum::{Json, Router};
 use halos::system::hex;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tokio_rustls::server::TlsStream;
+use tower::ServiceExt as _;
 
 use super::{
     Lead, NAME_HEADER, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock, tidy_name,
     tls,
 };
 use crate::app::{Answer, App, Fail, blocking, refuse};
-use crate::serve::{Most, Open, Place};
+use crate::serve::{Most, Open};
 use crate::{Body, Shared};
 
 /// Marks a request as the lead's. Only this listener can add it.
@@ -45,102 +46,52 @@ struct Peer {
 /// one machine can't keep the lead out.
 const OPEN: Most = Most { each: 16, all: 128 };
 
-/// A connection, which gives its place back when it closes.
-struct Held {
-    io: TlsStream<TcpStream>,
-    _place: Place,
-}
+/// How long a connection may take to say what it asks for, also between two requests. Longer
+/// than a lead keeps a connection that has nothing to do.
+const ASKS_WITHIN: Duration = Duration::from_secs(150);
+/// What pairing sends is a few names and numbers.
+const PAIR_LARGEST: usize = 16 << 10;
 
-impl AsyncRead for Held {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        c: &mut task::Context<'_>,
-        b: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_read(c, b)
-    }
-}
-
-impl AsyncWrite for Held {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        c: &mut task::Context<'_>,
-        b: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.io).poll_write(c, b)
-    }
-
-    fn poll_flush(
-        mut self: Pin<&mut Self>,
-        c: &mut task::Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_flush(c)
-    }
-
-    fn poll_shutdown(
-        mut self: Pin<&mut Self>,
-        c: &mut task::Context<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.io).poll_shutdown(c)
-    }
-}
-
-struct Listener {
-    ready: mpsc::Receiver<(Held, std::net::SocketAddr)>,
-    address: std::net::SocketAddr,
-}
-
-impl axum::serve::Listener for Listener {
-    type Io = Held;
-    type Addr = std::net::SocketAddr;
-
-    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.ready.recv().await {
-            Some(c) => c,
-            None => std::future::pending().await,
-        }
-    }
-
-    fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.address)
-    }
-}
-
-impl Connected<IncomingStream<'_, Listener>> for Peer {
-    fn connect_info(s: IncomingStream<'_, Listener>) -> Peer {
-        let shown = s.io().io.get_ref().1.peer_certificates();
-        Peer {
-            cert: shown.and_then(|c| c.first()).map(|c| tls::fingerprint(c)),
-            address: s.remote_addr().ip().to_canonical(),
-        }
-    }
-}
-
-pub async fn listen(app: Shared, mut stopped: watch::Receiver<()>) -> Result<()> {
+pub async fn listen(app: Shared, stopped: watch::Receiver<()>) -> Result<()> {
     let me = kept(&app).identity.context("no certificate")?;
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls::server(&me)?));
     let l = crate::listen("HALOS_LISTEN_LINK", super::PORT).await?;
-    let address = l.local_addr()?;
-    let (send, ready) = mpsc::channel(64);
-    let mut over = stopped.clone();
-    tokio::spawn(accept(app.clone(), l, acceptor, send, async move {
-        // Ends when whoever holds the other end drops it.
-        let _ = over.changed().await;
-    }));
-    let routes = routes(app).into_make_service_with_connect_info::<Peer>();
-    tokio::spawn(async move {
-        let done = async move {
-            let _ = stopped.changed().await;
-        };
-        // Connections that are open end with their requests; every request asks again who it is.
-        if let Err(e) = axum::serve(Listener { ready, address }, routes)
-            .with_graceful_shutdown(done)
-            .await
-        {
-            eprintln!("halosd: the link stopped: {e}");
-        }
-    });
+    let routes = routes(app.clone());
+    tokio::spawn(accept(app, l, acceptor, routes, stopped));
     Ok(())
+}
+
+/// Answers one connection. HTTP/1 only, and one that doesn't ask in time is closed.
+async fn answer(
+    io: TlsStream<TcpStream>,
+    from: SocketAddr,
+    routes: Router,
+    mut stopped: watch::Receiver<()>,
+) {
+    let shown = io.get_ref().1.peer_certificates();
+    let peer = ConnectInfo(Peer {
+        cert: shown.and_then(|c| c.first()).map(|c| tls::fingerprint(c)),
+        address: from.ip().to_canonical(),
+    });
+    let service = tower::service_fn(move |mut r: hyper::Request<Incoming>| {
+        r.extensions_mut().insert(peer.clone());
+        routes.clone().oneshot(r.map(axum::body::Body::new))
+    });
+    let serving = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(ASKS_WITHIN)
+        .serve_connection(TokioIo::new(io), TowerToHyperService::new(service))
+        .with_upgrades();
+    let mut serving = std::pin::pin!(serving);
+    // An error is the other side going away, or not asking in time.
+    tokio::select! {
+        _ = serving.as_mut() => {}
+        // Connections that are open end with their requests.
+        _ = stopped.changed() => {
+            serving.as_mut().graceful_shutdown();
+            let _ = serving.await;
+        }
+    }
 }
 
 /// Once it has a lead, a machine that shows no code talks to nobody else.
@@ -158,10 +109,11 @@ async fn accept(
     app: Shared,
     l: TcpListener,
     acceptor: tokio_rustls::TlsAcceptor,
-    send: mpsc::Sender<(Held, std::net::SocketAddr)>,
-    stopped: impl Future<Output = ()>,
+    routes: Router,
+    mut stopped: watch::Receiver<()>,
 ) {
     let places = Open::new(OPEN);
+    let over = stopped.clone();
     let taking = async {
         loop {
             let Ok((c, from)) = l.accept().await else {
@@ -173,20 +125,23 @@ async fn accept(
             let Some(place) = places.place(from.ip(), || from_lead(&app, from.ip())) else {
                 continue;
             };
-            let (app, acceptor, send) = (app.clone(), acceptor.clone(), send.clone());
+            let (app, acceptor) = (app.clone(), acceptor.clone());
+            let (routes, over) = (routes.clone(), over.clone());
             tokio::spawn(async move {
+                let _place = place;
                 let hello = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(c));
                 if let Ok(Ok(io)) = hello.await
                     && wanted(&app, &io)
                 {
-                    let _ = send.send((Held { io, _place: place }, from)).await;
+                    answer(io, from, routes, over).await;
                 }
             });
         }
     };
     tokio::select! {
         _ = taking => {}
-        _ = stopped => {}
+        // Also when whoever holds the other end drops it.
+        _ = stopped.changed() => {}
     }
 }
 
@@ -253,6 +208,7 @@ fn routes(app: Shared) -> Router {
     Router::new()
         .route("/pair/start", post(start))
         .route("/pair/finish", post(finish))
+        .layer(DefaultBodyLimit::max(PAIR_LARGEST))
         .merge(lead)
         .with_state(app)
 }
