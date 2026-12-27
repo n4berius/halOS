@@ -62,7 +62,16 @@ def start(get, name):
         ours = [m for m in manifest["manifests"] if m.get("platform", {}).get("architecture") == "amd64"]
         manifest = get(f"manifests/{ours[0]['digest']}")[1]
     config = get(f"blobs/{manifest['config']['digest']}")[1].get("config", {})
-    return {k: config.get(k) or None for k in START}
+    return starting(config)
+
+
+def starting(config):
+    """What an image says about how its container starts."""
+    found = {k: config.get(k) or None for k in START}
+    # "/" is where a container works when its image names no folder, so naming it changes nothing.
+    if found["WorkingDir"] == "/":
+        found["WorkingDir"] = None
+    return found
 
 
 def github(repo, path):

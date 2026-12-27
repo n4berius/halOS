@@ -104,11 +104,9 @@ pub fn start(id: &str) -> Result<()> {
 /// `once`: give up when it crashes the first time, because there is something else to start.
 pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     // One who waits for an earlier start to be over leaves it alone from now on.
-    let _ = system::write_file(
-        &starter_file(),
-        std::process::id().to_string().as_bytes(),
-        0o600,
-    );
+    note_starter(&starter_file(), &me());
+    // Until the container runs, this start says nothing about the engine's files. See never_ran.
+    let _ = system::write_file(&unstarted_file(), b"", 0o600);
     let e = find(id)?;
     let mut conf = config::load()?;
     still_wanted(&conf, &e)?;
@@ -155,6 +153,8 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     install(&e)?;
     // The download can take long, and it may have been uninstalled meanwhile.
     still_wanted(&config::load()?, &e)?;
+    // Before the engine that runs is stopped: it may be a newer start's.
+    goes_on(&starter_file(), &me())?;
     stop_running()?;
     model::prepare_cache(Path::new(MODELS), id, unit::keeps_cache(&e, &choice))?;
     let npu_on = !choice.npu_models.is_empty();
@@ -182,6 +182,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     // block the next one. This start was asked for, so count from zero. A unit systemd doesn't
     // know yet has nothing to forget, and says so.
     let _ = run(as_engine_user("systemctl").args(["--user", "reset-failed", &service()]));
+    goes_on(&starter_file(), &me())?;
     if let Err(why) = run(as_engine_user("systemctl").args(["--user", "start", &service()])) {
         eprintln!("halos: {why:#}");
         bail!(
@@ -189,7 +190,14 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
             e.name
         );
     }
+    // Stopped while the container was coming up: that stop may have found nothing to stop yet.
+    if stopped(&starter_file()) {
+        stop_running()?;
+        bail!(STOPPED);
+    }
+    goes_on(&starter_file(), &me())?;
     ran.store(true, Ordering::Relaxed);
+    let _ = fs::remove_file(unstarted_file());
     // Read again: an admin may have changed something while this start went on, and saving what
     // was read before it would undo that.
     let mut conf = config::load()?;
@@ -339,7 +347,10 @@ pub fn stop_running() -> Result<()> {
 
 /// Stops the engine, and keeps it stopped after a restart.
 pub fn stop() -> Result<()> {
-    // Noted first: one who waits for this start reads it as soon as the container is gone.
+    // Noted first: a start that still downloads or loads, such as the one at power-on, ends
+    // without starting anything.
+    note_starter(&starter_file(), STOP);
+    // And the settings: one who waits for this start reads them as soon as the container is gone.
     let before = config::load()?;
     let mut conf = before.clone();
     conf.stop();
@@ -477,6 +488,11 @@ fn start_or_fall_back(id: &str) -> Result<()> {
     let Err(why) = start_with(id, !steps.is_empty(), &ran) else {
         return Ok(());
     };
+    // Somebody stopped it or started another meanwhile: nothing went wrong here.
+    if started_by_another() {
+        println!("The engine was stopped or started anew meanwhile");
+        return Ok(());
+    }
     // Only an engine that ran says something about its settings and files: what halOS found
     // before that, such as a missing device, stays for its owner to put right. Slow is not
     // failed: one that still loads is left alone. And what somebody stopped or chose meanwhile
@@ -633,9 +649,46 @@ fn starter_file() -> PathBuf {
     Path::new(RUN).join("starter")
 }
 
+/// What the starter file says after a stop.
+const STOP: &str = "stopped";
+const STOPPED: &str = "The engine was stopped while it was starting";
+
+fn me() -> String {
+    std::process::id().to_string()
+}
+
+/// Notes who started the engine last, or that it was stopped since.
+fn note_starter(file: &Path, who: &str) {
+    let _ = system::write_file(file, who.as_bytes(), 0o600);
+}
+
+fn stopped(file: &Path) -> bool {
+    fs::read_to_string(file).is_ok_and(|by| by == STOP)
+}
+
+/// Ends a start that was overtaken by a stop, or by a start in another process.
+fn goes_on(file: &Path, me: &str) -> Result<()> {
+    ensure!(!stopped(file), STOPPED);
+    ensure!(
+        fs::read_to_string(file).map_or(true, |by| by == me),
+        "The engine was started anew meanwhile"
+    );
+    Ok(())
+}
+
 /// Who started the engine last: this process, or another one since.
 fn started_by_another() -> bool {
-    fs::read_to_string(starter_file()).is_ok_and(|p| p != std::process::id().to_string())
+    fs::read_to_string(starter_file()).is_ok_and(|by| by != me())
+}
+
+fn unstarted_file() -> PathBuf {
+    Path::new(RUN).join("unstarted")
+}
+
+/// Whether the last start on this machine ended, or still is, before its container ran. An engine
+/// that is down then says nothing about an update that it never tried.
+pub fn never_ran() -> bool {
+    unstarted_file().exists()
 }
 
 /// Whether the engine is still set up as this run left it, so that it may go on.
@@ -669,6 +722,20 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_ends_a_start_that_is_under_way() {
+        let file = std::env::temp_dir().join(format!("halos-starter-{}", std::process::id()));
+        note_starter(&file, "1");
+        assert!(goes_on(&file, "1").is_ok());
+        note_starter(&file, STOP);
+        assert_eq!(goes_on(&file, "1").unwrap_err().to_string(), STOPPED);
+        // A start after the stop is its own again, and the one before stays ended.
+        note_starter(&file, "2");
+        assert!(goes_on(&file, "2").is_ok());
+        assert!(goes_on(&file, "1").is_err());
+        fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn what_to_type_at_a_terminal_is_left_out_on_the_web() {

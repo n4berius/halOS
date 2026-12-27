@@ -1,5 +1,11 @@
 # What's new
 
+## 0.2.1
+
+- Engine updates are offered again. A small change in how Halogen's newest version is packaged made halOS's safety check stop.
+- Fixed: an update to a model could be thrown away when the engine didn't get as far as starting, such as when a device was missing. It then had to be downloaded again.
+- Fixed: choosing Stop while halOS was still starting the engine by itself, such as after turning the machine on, now stops it. Before, the engine started anyway. Not yet tried on real hardware.
+
 ## 0.2.0
 
 - Every model keeps its own settings. Switch to another model and back, and it is as you left it, instead of back at the recommended settings. Adapters and models on the NPU are part of it.
