@@ -108,6 +108,7 @@ fn tree(m: &Arc<Mounted>, path: &str) -> Result<Tree> {
         ),
         commit: String::new(),
         files,
+        mirror: None,
         on_share: Some((m.clone(), path.trim_matches('/').to_owned())),
         refusals_removed: removed,
     })
@@ -213,10 +214,14 @@ impl Candidate {
 
 // ---- Copying ---------------------------------------------------------------------------------------
 
-/// Copies one file, or the rest of it, and returns its hash.
-fn copy(from: &Mounted, there: &str, to: &Path, watch: &dyn Watch) -> Result<String> {
+/// Copies one file, or the rest of it, and returns its hash. No more than the size that the free
+/// space was checked for.
+fn copy(from: &Mounted, there: &str, to: &Path, size: u64, watch: &dyn Watch) -> Result<String> {
     let mut f = from.open(there)?;
-    let size = f.metadata()?.len();
+    ensure!(
+        f.metadata()?.len() == size,
+        "the file changed. Look at the share again"
+    );
     fs::create_dir_all(to.parent().context("no folder")?)?;
     let name = to.file_name().context("no name")?.to_string_lossy();
     let part = to.with_file_name(format!("{name}.part"));
@@ -245,6 +250,7 @@ fn copy(from: &Mounted, there: &str, to: &Path, watch: &dyn Watch) -> Result<Str
     }
     use std::io::{Seek, SeekFrom};
     f.seek(SeekFrom::Start(done))?;
+    let mut f = f.take(size.saturating_sub(done));
     loop {
         let n = f
             .read(&mut buf)
@@ -326,9 +332,11 @@ fn original(
     if let Some(m) = e.models.iter().filter(at).find(|m| same(m)) {
         return Some((m.clone(), false));
     }
-    let id = |variant: &str| match e.any_model(&note.id) {
-        Err(_) if is_plain(&note.id) => note.id.clone(),
-        _ => crate::jobs::new_id(e, repo, variant),
+    let taken = crate::jobs::taken(app);
+    let free = is_plain(&note.id) && !taken(&note.id);
+    let id = |variant: &str| match free {
+        true => note.id.clone(),
+        false => crate::jobs::new_id(repo, variant, &taken),
     };
     let program = app
         .programs
@@ -361,7 +369,7 @@ fn is_plain(id: &str) -> bool {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        && id != "npu"
+        && !crate::jobs::RESERVED.contains(&id)
 }
 
 /// What the job that copies tells along the way.
@@ -396,7 +404,7 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         (need + (2 << 30)) / 1_000_000_000,
         free / 1_000_000_000
     );
-    for (n, (file, _)) in c.own.iter().enumerate() {
+    for (n, (file, listed)) in c.own.iter().enumerate() {
         ensure!(
             file.split('/')
                 .all(|p| !p.is_empty() && p != "." && p != ".."),
@@ -404,7 +412,7 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         );
         (job.say)(format!("Copying file {} of {}", n + 1, c.own.len()));
         let there = format!("{path}/{file}");
-        let sha = copy(&from, &there, &stage.join(file), job.watch)
+        let sha = copy(&from, &there, &stage.join(file), *listed, job.watch)
             .with_context(|| format!("{file} couldn't be copied"))?;
         if let Some(f) = t.files.get_mut(file) {
             f.sha256 = Some(sha);
@@ -440,7 +448,7 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
             t.on_share = None;
             t.commit = commit(&t);
             t.refusals_removed |= removed;
-            let id = crate::jobs::new_id(e, &t.repo, &v.name);
+            let id = crate::jobs::new_id(&t.repo, &v.name, crate::jobs::taken(app));
             let card = |p: &str| fs::read(stage.join(p)).map_err(Into::into);
             let mut m = hub.model_with(e, &t, v, &id, &card)?;
             m.about = "Copied from a share.".into();
@@ -479,16 +487,9 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
     let token = crate::auth::token(app);
     for f in m.files.iter().filter(|f| sha(f).is_none()) {
         (job.say)(format!("Downloading {}, which the share lacks", f.path));
-        let url = model::url(&app.env.hugging_face, &m, f);
-        fetch(
-            &agent,
-            &url,
-            token.as_deref(),
-            f,
-            &stage.join(&f.path),
-            job.watch,
-        )
-        .with_context(|| f.path.clone())?;
+        let (url, token) = crate::jobs::source_of(app, &m, f, token.as_deref());
+        fetch(&agent, &url, token, f, &stage.join(&f.path), job.watch)
+            .with_context(|| f.path.clone())?;
     }
     let dir = folder_in(&app.env.models, e, &m);
     if dir.exists() {
@@ -769,11 +770,16 @@ mod tests {
         fs::write(dir.join("share/model"), &data).unwrap();
         let from = Mounted::of_folder(&dir.join("share"));
         let (to, part) = (dir.join("to/model"), dir.join("to/model.part"));
-        assert!(copy(&from, "model", &to, &Until(0.into(), 1)).is_err());
+        let size = data.len() as u64;
+        // A file that isn't the size that was listed is left alone.
+        let all = Until(0.into(), i64::MAX);
+        assert!(copy(&from, "model", &to, size - 1, &all).is_err());
+        assert!(!to.exists() && !part.exists());
+        assert!(copy(&from, "model", &to, size, &Until(0.into(), 1)).is_err());
         assert_eq!(fs::metadata(&part).unwrap().len(), 1 << 20);
         for _ in 0..2 {
             let all = Until(0.into(), i64::MAX);
-            let hash = copy(&from, "model", &to, &all).unwrap();
+            let hash = copy(&from, "model", &to, size, &all).unwrap();
             assert_eq!(hash, hex(&Sha256::digest(&data)));
             assert_eq!(all.0.into_inner(), data.len() as i64);
         }

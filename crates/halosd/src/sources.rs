@@ -51,7 +51,10 @@ fn ask(app: &App, repo: &str) -> Result<Option<(Net, Listing)>> {
 /// The files of a repository: from Hugging Face, or from the chosen site when that fails.
 pub fn tree(app: &App, hub: &Hub, repo: &str) -> Result<Tree> {
     hub.tree(repo, None).or_else(|e| match ask(app, repo)? {
-        Some((_, listing)) => Ok(listing.tree()),
+        Some((_, listing)) => Ok(Tree {
+            mirror: Some(listing.site.name()),
+            ..listing.tree()
+        }),
         None => Err(e),
     })
 }
@@ -105,26 +108,44 @@ impl Torrents {
     /// Brings the model's files that aren't here yet. Answers with those it brought.
     pub fn fetch(
         &mut self,
-        app: &App,
+        app: &Shared,
         m: &Model,
         dir: &Path,
         watch: &dyn Watch,
     ) -> Result<HashSet<String>> {
         let mut done = HashSet::new();
         for (repo, files) in by_repo(m) {
-            let wanted: Vec<Wanted> = files
+            let files: Vec<_> = files
                 .into_iter()
                 .filter(|f| !sha256_of(&dir.join(&f.1)).is_ok_and(|h| h == f.2))
-                .map(|(path, to, sha256)| Wanted {
-                    path,
-                    sha256,
-                    to: dir.join(to),
-                })
                 .collect();
-            if wanted.is_empty() {
+            if files.is_empty() {
                 continue;
             }
             let listing = torrent::listing(&app.env, &self.net, self.site, &repo)?;
+            // Hugging Face's sizes, or the site's own when it can't be asked. The free space was
+            // checked against the same.
+            let sizes = crate::jobs::sizes(&crate::models::hub(app), m).ok();
+            let wanted = files
+                .into_iter()
+                .map(|(path, to, sha256)| {
+                    let size = match &sizes {
+                        Some(all) => all.get(&to).copied(),
+                        None => listing.files.get(&path).map(|f| f.size),
+                    };
+                    Ok(Wanted {
+                        size: size.with_context(|| {
+                            format!(
+                                "{} doesn't have {path}. Set Download from to Hugging Face",
+                                self.site.name()
+                            )
+                        })?,
+                        path,
+                        sha256,
+                        to: dir.join(to),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
             let t = listing.torrent(&self.net)?;
             torrent::fetch(&self.net, self.site, &t, &wanted, dir, watch)?;
             for w in wanted {

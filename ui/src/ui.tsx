@@ -113,7 +113,7 @@ export function AskHost() {
     <Dialog key={ask.title} title={ask.title} close={close}>
       {ask.text && <p class="mut">{ask.text}</p>}
       {ask.removed && <RemovedBanner />}
-      <Form ok={ask.ok} danger={ask.danger} disabled={!!ask.removed && !yes} onCancel={close} run={async () => { if (ask.removed) await post('/models/accept', { repo: ask.removed }); await ask.run(); close() }}>
+      <Form ok={ask.ok} danger={ask.danger} disabled={!!ask.removed && !yes} onCancel={close} run={async () => { if (ask.removed && !ask.elsewhere) await post('/models/accept', { repo: ask.removed }); await ask.run(); close() }}>
         {ask.removed && <>
           <p>Its maker changed it so that it no longer turns requests down. It can write harmful, illegal, offensive or false things, and halOS doesn’t filter them. Everyone who can chat here or has an API key can use it while it runs.</p>
           <label class="radio"><input type="checkbox" checked={yes} onChange={(e) => setYes(e.currentTarget.checked)} /><span>I understand this and accept responsibility for how this model is used.</span></label>

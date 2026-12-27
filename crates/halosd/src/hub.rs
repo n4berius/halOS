@@ -44,10 +44,26 @@ pub struct Tree {
     pub repo: String,
     pub commit: String,
     pub files: BTreeMap<String, Entry>,
+    /// The other site that gave this list, when Hugging Face couldn't be asked.
+    pub mirror: Option<&'static str>,
     /// A folder of a share instead.
     pub on_share: Option<(std::sync::Arc<crate::shares::Mounted>, String)>,
     /// Its name, its tags or its model card's title say that it no longer refuses.
     pub refusals_removed: bool,
+}
+
+impl Tree {
+    /// What to say about where a model with these files is from.
+    pub fn about(&self) -> String {
+        match self.mirror {
+            Some(site) => format!(
+                "From {site}, which lists it as {}. Hugging Face couldn't confirm that these are \
+                 its files.",
+                self.repo
+            ),
+            None => format!("From {} on Hugging Face.", self.repo),
+        }
+    }
 }
 
 /// A file somebody can pick to run, with everything that has to come with it.
@@ -263,6 +279,7 @@ impl Hub {
             repo: repo.into(),
             commit,
             files,
+            mirror: None,
             on_share: None,
             refusals_removed: removed,
         };
@@ -599,7 +616,7 @@ impl Hub {
             borrowed: false,
             id: id.into(),
             name: format!("{short} · {}", quant(&v.name, short)),
-            about: format!("From {} on Hugging Face.", t.repo),
+            about: t.about(),
             min_memory_gib: 0,
             download_gib: v.size.div_ceil(GIB),
             repo: t.repo.clone(),
@@ -757,7 +774,7 @@ impl Hub {
             borrowed: false,
             id: id.into(),
             name,
-            about: format!("From {} on Hugging Face.", t.repo),
+            about: t.about(),
             min_memory_gib: 0,
             download_gib: v.size.div_ceil(GIB),
             repo: t.repo.clone(),

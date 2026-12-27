@@ -174,6 +174,12 @@ fn engine_files<'a>(
     Ok(files)
 }
 
+/// The form of the key that halOS makes for the engine.
+fn is_model_key(key: &str) -> bool {
+    key.strip_prefix("halos-")
+        .is_some_and(|k| k.len() == 48 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// The engine to start after a restore: the backup's, or the one that ran here if this machine
 /// doesn't have the backup's.
 fn engine_to_start(
@@ -211,21 +217,31 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         let approval = c.approvals.get(&e.id).map(String::as_str);
         updates::write_with_approval(&updates::added_file(app, &e.id), text, approval)?;
     }
+    // Without the models that people added: theirs don't say what is allowed.
+    let own = halos::engine::load_all(&app.env.engine_dirs);
     for e in app.engines() {
         let Some(from_file) = c.models.get(&e.id) else {
             continue;
         };
+        let may = own.iter().find(|o| o.id == e.id);
+        let may = may.map(|o| o.model_variables()).unwrap_or_default();
         // Models that were added here since then stay too.
         let mut all = added_models(&app.env.secure, &e.id);
         for m in from_file {
             if !all.iter().any(|x| x.id == m.id) {
-                all.push(m.clone());
+                let mut m = m.clone();
+                m.env.retain(|k, _| may.contains(k));
+                all.push(m);
             }
         }
         save_added_models(&app.env.secure, &e.id, &all)?;
     }
 
     let mut conf = c.config;
+    // It goes into a file of variables, a line each.
+    if !is_model_key(&conf.api_key) {
+        conf.api_key = app.config()?.api_key;
+    }
     let mut missing: BTreeMap<String, Model> = BTreeMap::new();
     let mut start = engine_to_start(conf.active.take(), before, &app.engines());
     for e in app.engines() {
@@ -360,6 +376,21 @@ mod tests {
             1,
         );
         text.replacen("\"halogen\"", &format!("\"{id}\""), 1)
+    }
+
+    #[test]
+    fn a_restored_model_sets_only_what_halos_writes_for_one() {
+        for (id, model, others) in [
+            ("llama", "LLAMA_ARG_MODEL", ["LD_PRELOAD", "PYTHONPATH"]),
+            ("halogen", "HALOGEN_CHECKPOINT", ["LD_LIBRARY_PATH", "PATH"]),
+        ] {
+            let text = fs::read_to_string(format!("../../engines/{id}.json")).unwrap();
+            let may = Engine::parse(&text).unwrap().model_variables();
+            assert!(may.contains(model), "{id}: {may:?}");
+            assert!(others.iter().all(|v| !may.contains(*v)), "{id}: {may:?}");
+        }
+        assert!(is_model_key(&format!("halos-{}", "0a".repeat(24))));
+        assert!(!is_model_key("halos-abc") && !is_model_key("a\nPYTHONPATH=/x"));
     }
 
     #[test]

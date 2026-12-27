@@ -1,8 +1,8 @@
 //! Downloads: each in its own thread, to follow, pause, resume and cancel. Unfinished ones go on
 //! after a restart.
 
-use std::collections::BTreeMap;
 use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::os::unix::fs::lchown;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
-use halos::engine::{Engine, Model};
+use halos::engine::{Engine, Model, ModelFile};
 use halos::model::{self, Watch, fetch, folder_in, free_bytes, is_complete, is_here, marker};
 use halos::run;
 use halos::system::{ENGINE_ID, random_hex};
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::Shared;
-use crate::app::{Answer, blocking, lock, now, refuse, sentence};
+use crate::app::{Answer, App, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::convert;
 use crate::hub::Hub;
@@ -437,11 +437,32 @@ fn clean(app: &Shared, j: &Job) {
     }
 }
 
-/// Folders in the models area that aren't a model's own: the NPU's models are in this one.
-const RESERVED: [&str; 1] = ["npu"];
+/// Folders in the models area that aren't a model's own: the NPU's models are in one, and the
+/// benchmarks keep theirs in another.
+pub const RESERVED: [&str; 2] = ["npu", "benchmarks"];
+
+/// The ids of these engines' models.
+fn ids<'a>(engines: impl Iterator<Item = &'a Engine>) -> HashSet<String> {
+    engines
+        .flat_map(|e| {
+            let small = e.npu.iter().flat_map(|n| &n.models);
+            e.models.iter().chain(small).map(|m| m.id.clone())
+        })
+        .collect()
+}
+
+/// Whether another model has this id. All engines and add-ons keep their models side by side, so
+/// a name that one of them uses is taken for all, and so is one in the Loom catalog.
+pub fn taken(app: &App) -> impl Fn(&str) -> bool {
+    let engines = app.engines();
+    let beside = [halos::audio::engine(), halos::images::engine()];
+    let mut all = ids(engines.iter().map(|e| &**e).chain(&beside));
+    all.extend(app.programs.all().into_iter().map(|p| p.model.id));
+    move |id| all.contains(id)
+}
 
 /// A name for the model's folder that nothing else has.
-pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
+pub fn new_id(repo: &str, variant: &str, taken: impl Fn(&str) -> bool) -> String {
     let short = repo.split('/').next_back().unwrap_or(repo);
     let text = if variant == "model" || variant.contains(' ') {
         short.to_owned()
@@ -462,6 +483,8 @@ pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
         .collect();
     let id = match id.trim_matches(['-', '.']) {
         "" => "model".to_owned(),
+        // Names that start like this are the Loom catalog's.
+        id if id.starts_with("loom-") => format!("repo-{id}"),
         id => id.to_owned(),
     };
     (1..)
@@ -472,8 +495,25 @@ pub fn new_id(e: &Engine, repo: &str, variant: &str) -> String {
                 format!("{id}-{n}")
             }
         })
-        .find(|i| !RESERVED.contains(&i.as_str()) && e.any_model(i).is_err())
+        .find(|i| !RESERVED.contains(&i.as_str()) && !taken(i))
         .unwrap_or(id)
+}
+
+/// Where a file of a model comes from, and the token to send there. The Hugging Face token is
+/// only for Hugging Face.
+pub fn source_of<'a>(
+    app: &App,
+    m: &Model,
+    f: &ModelFile,
+    token: Option<&'a str>,
+) -> (String, Option<&'a str>) {
+    match &f.from {
+        Some(s) if s.github => {
+            let raw = &app.env.github_raw;
+            (format!("{raw}/{}/{}/{}", s.repo, s.revision, s.path), None)
+        }
+        _ => (model::url(&app.env.hugging_face, m, f), token),
+    }
 }
 
 fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
@@ -554,7 +594,7 @@ fn make_plan(app: &Shared, what: &What) -> Result<Plan> {
                     )
                 }
                 None => {
-                    let id = new_id(&e, repo, &v.name);
+                    let id = new_id(repo, &v.name, taken(app));
                     (e.id.clone(), vec![hub.model(&e, &t, &v, &id)?], true)
                 }
             }
@@ -764,17 +804,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
                 continue;
             }
             j.set("running", format!("File {} of {}", n + 1, m.files.len()));
-            // The Hugging Face token is only for Hugging Face.
-            let (url, token) = match &f.from {
-                Some(s) if s.github => (
-                    format!(
-                        "{}/{}/{}/{}",
-                        app.env.github_raw, s.repo, s.revision, s.path
-                    ),
-                    None,
-                ),
-                _ => (model::url(&app.env.hugging_face, m, f), token.as_deref()),
-            };
+            let (url, token) = source_of(app, m, f, token.as_deref());
             let to = dir.join(&f.path);
             let got = match &f.convert {
                 None => fetch(&agent, &url, token, f, &to, j),
@@ -895,13 +925,30 @@ mod tests {
     #[test]
     fn folder_names_are_plain_and_free() {
         let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
-        assert_eq!(new_id(&e, "Some_One/My Model_HGN", "model"), "my-model-hgn");
-        assert_eq!(new_id(&e, "a/B", "x-ht4"), "b-x-ht4");
-        assert_eq!(new_id(&e, "a/qwen3.8-27b", "model"), "qwen3.8-27b-2");
-        // Never the folder of the NPU's models, or the models area itself.
-        assert_eq!(new_id(&e, "x/npu", "model"), "npu-2");
-        assert_eq!(new_id(&e, "x/NPU.", "model"), "npu-2");
-        assert_eq!(new_id(&e, "x/...", "model"), "model");
-        assert_eq!(new_id(&e, "x/npu", "ht4"), "npu-ht4");
+        let used = |id: &str| e.any_model(id).is_ok();
+        assert_eq!(
+            new_id("Some_One/My Model_HGN", "model", used),
+            "my-model-hgn"
+        );
+        assert_eq!(new_id("a/B", "x-ht4", used), "b-x-ht4");
+        assert_eq!(new_id("a/qwen3.8-27b", "model", used), "qwen3.8-27b-2");
+        // Never the folder of the NPU's models, the benchmarks' or the models area itself.
+        assert_eq!(new_id("x/npu", "model", used), "npu-2");
+        assert_eq!(new_id("x/NPU.", "model", used), "npu-2");
+        assert_eq!(new_id("x/Benchmarks", "model", used), "benchmarks-2");
+        assert_eq!(new_id("x/...", "model", used), "model");
+        assert_eq!(new_id("x/npu", "ht4", used), "npu-ht4");
+        assert_eq!(new_id("x/Loom-Thing", "model", used), "repo-loom-thing");
+    }
+
+    #[test]
+    fn a_folder_name_of_one_engine_is_taken_for_all() {
+        let halogen = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let all = ids([&halogen, &llama, &halos::audio::engine()].into_iter());
+        for m in llama.models.iter().chain(&halos::audio::engine().models) {
+            let id = new_id(&format!("x/{}", m.id), "Loom package", |i| all.contains(i));
+            assert_ne!(id, m.id);
+        }
     }
 }

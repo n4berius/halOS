@@ -296,8 +296,10 @@ impl Web {
         self.mail = k.mail;
         self.phone = k.phone;
         self.hook = k.hook;
+        // What a backup says is checked as if it were typed in.
         self.shares = k.shares;
-        self.autosave = k.autosave;
+        self.shares.retain_mut(|s| s.tidy().is_ok());
+        self.autosave = k.autosave.and_then(|mut p| p.tidy().then_some(p));
         self.limits = k.limits;
         self.plans = k.plans;
         self.costs = k.costs;
@@ -1702,5 +1704,27 @@ mod tests {
         }
         web.put_back(kept);
         assert_eq!(web.users.keys().collect::<Vec<_>>(), ["sam"]);
+    }
+
+    #[test]
+    fn a_backup_brings_shares_as_if_they_were_typed_in() {
+        let share = |user: &str, kind: &str| -> crate::shares::Share {
+            let value = json!({ "kind": kind, "server": "nas", "folder": "models", "user": user });
+            serde_json::from_value(value).unwrap()
+        };
+        let plan = json!({ "share": "x", "weekly": false, "keep": 0, "password": "short" });
+        let mut web = Web::default();
+        let kept = Kept {
+            shares: vec![
+                share("sam", "smb"),
+                share("sam,uid=0", "smb"),
+                share("", "usb"),
+            ],
+            autosave: Some(serde_json::from_value(plan).unwrap()),
+            ..Kept::default()
+        };
+        web.put_back(kept);
+        assert_eq!(web.shares.len(), 1);
+        assert!(web.autosave.is_none());
     }
 }

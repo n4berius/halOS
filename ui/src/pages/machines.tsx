@@ -70,7 +70,8 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
       await reload()
     }
     if (!removed) return run()
-    ask({ title: 'Download to ' + p.w.name + '?', text: '', ok: 'Accept and download', removed: repo, run })
+    // The worker names the model. It is accepted there, not here.
+    ask({ title: 'Download to ' + p.w.name + '?', text: `${repo} on Hugging Face.`, ok: 'Accept and download', removed: repo, elsewhere: true, run })
   }
   const [address, setAddress] = useState(p.w.address)
   const update = updates?.items.find((u) => u.id === 'halos' && u.available)

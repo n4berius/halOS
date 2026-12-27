@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
+use std::net::IpAddr;
 use std::os::unix::fs::{MetadataExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -96,6 +97,11 @@ impl Net {
 
     /// A page of one of the sites. None when it isn't there.
     fn get(&self, site: Site, url: &str) -> Result<Option<Vec<u8>>> {
+        self.get_unless(site, url, &["404"])
+    }
+
+    /// The same, with all the answers that mean it isn't there.
+    fn get_unless(&self, site: Site, url: &str, gone: &[&str]) -> Result<Option<Vec<u8>>> {
         let mut child = self
             .command("curl")
             .args(["--silent", "--location", "--max-time", "60", "--retry", "2"])
@@ -121,7 +127,7 @@ impl Net {
         let code = String::from_utf8_lossy(&done.stderr);
         match code.trim() {
             "200" if done.status.success() => Ok(Some(body)),
-            "404" => Ok(None),
+            c if gone.contains(&c) => Ok(None),
             "000" => bail!(
                 "{} can't be reached. Check the internet connection{}",
                 site.name(),
@@ -153,6 +159,7 @@ impl Listing {
             repo: self.repo.clone(),
             commit: self.revision.clone(),
             files: self.files.clone(),
+            mirror: None,
             on_share: None,
             refusals_removed: self.refusals_removed,
         }
@@ -171,6 +178,35 @@ impl Listing {
             )
         })
     }
+}
+
+/// Whether a torrent may send this machine there: not to itself, and not into the home network.
+fn public(url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if let Ok(a) = host.parse::<IpAddr>() {
+        return match a.to_canonical() {
+            IpAddr::V4(a) => {
+                !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_unspecified())
+            }
+            IpAddr::V6(a) => {
+                !(a.is_loopback() || a.is_unique_local() || a.is_unspecified())
+                    && !a.is_unicast_link_local()
+            }
+        };
+    }
+    // A name without a dot is one of this network, and so are these endings. Other ways to write
+    // an address, such as 0x7f000001 or 127.1, have no real ending either.
+    let last = host.rsplit('.').next().unwrap_or_default();
+    host.contains('.')
+        && !["localhost", "local", "lan", "home", "internal", "arpa"].contains(&last)
+        && last.starts_with(|c: char| c.is_ascii_alphabetic())
 }
 
 fn sha(v: &Value) -> Option<String> {
@@ -198,7 +234,9 @@ pub fn listing(env: &Env, net: &Net, site: Site, repo: &str) -> Result<Listing> 
     // OpenFace also carries models that need terms accepted, and doesn't say which. Hugging Face
     // does, asked the same way as everything here. When it can't be reached, nothing is known.
     if site == Site::OpenFace {
-        match net.get(site, &format!("{}/api/models/{repo}", env.hugging_face)) {
+        let there = format!("{}/api/models/{repo}", env.hugging_face);
+        // Without a token, Hugging Face answers 401 for what it doesn't show to everyone.
+        match net.get_unless(site, &there, &["401", "403", "404"]) {
             Ok(Some(b)) if gated(&b) => {
                 return Err(not_open(
                     site,
@@ -439,11 +477,14 @@ impl Torrent {
         ensure!(!files.is_empty() && files.len() < 20000, "too many files");
 
         // A torrent can name any address: only the web and the usual trackers are kept.
-        let web = |u: &str| u.starts_with("https://") || (dev && u.starts_with("http://"));
+        let web = |u: &str| {
+            (u.starts_with("https://") && (dev || public(u))) || (dev && u.starts_with("http://"))
+        };
         let tracker = |u: &str| {
             ["udp://", "http://", "https://"]
                 .iter()
                 .any(|s| u.starts_with(s))
+                && (dev || public(u))
         };
         let mut out = b"d".to_vec();
         let tiers = top.get("announce-list").map(Item::list).unwrap_or_default();
@@ -494,6 +535,8 @@ pub struct Wanted {
     /// Its path in the repository.
     pub path: String,
     pub sha256: String,
+    /// What the free space was checked for. A torrent that says otherwise isn't started.
+    pub size: u64,
     pub to: PathBuf,
 }
 
@@ -517,6 +560,12 @@ pub fn fetch(
                 w.path
             )
         })?;
+        ensure!(
+            torrent.files[at].1 == w.size,
+            "{}'s torrent has {} in another size. Set Download from to Hugging Face",
+            site.name(),
+            w.path
+        );
         picked.push(at);
     }
     let staging = dir.join(format!(".torrent-{}", torrent.hash));
@@ -634,6 +683,54 @@ mod tests {
     const TORRENT: &[u8] = b"d8:announce11:ftp://x/abc13:announce-listll20:udp://t.example:6969ee\
 4:infod5:filesld6:lengthi3e4:pathl2:..6:passwdeed6:lengthi4e4:pathl5:a.hgneee4:name1:ne\
 8:url-listl17:http://10.0.0.1/a19:https://web.exampleee";
+
+    #[test]
+    fn a_refusal_can_mean_that_a_model_is_gone() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/x", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut c in server.incoming().flatten().take(2) {
+                let _ = c.read(&mut [0; 4096]);
+                let answer = b"HTTP/1.1 401 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = std::io::Write::write_all(&mut c, answer);
+            }
+        });
+        let net = Net {
+            tunnel: None,
+            dev: true,
+        };
+        assert!(net.get(Site::OpenFace, &url).is_err());
+        let gone = net.get_unless(Site::OpenFace, &url, &["401", "403", "404"]);
+        assert!(gone.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_torrent_cant_point_into_this_machine_or_network() {
+        for yes in [
+            "udp://tracker.example.org:6969/announce",
+            "https://web.example.com/a",
+            "http://203.0.113.9/announce",
+            "udp://[2001:db8::1]:80",
+        ] {
+            assert!(public(yes), "{yes}");
+        }
+        for no in [
+            "http://127.0.0.1:8000/x",
+            "http://localhost/x",
+            "udp://0x7f000001:1",
+            "http://127.1/x",
+            "http://2130706433/x",
+            "udp://192.168.1.1:1900",
+            "http://169.254.169.254/x",
+            "http://[::1]/x",
+            "http://[::ffff:10.0.0.1]/x",
+            "udp://router:80",
+            "http://nas.local/x",
+            "not an address",
+        ] {
+            assert!(!public(no), "{no}");
+        }
+    }
 
     #[test]
     fn a_torrent_keeps_its_files_and_only_web_addresses() {
