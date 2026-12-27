@@ -40,7 +40,7 @@ const PAGES = [
 const USER_PAGES = ['chat', 'connect', 'access', 'help']
 // Buttons that are not pressed in the search for dialogs: they leave the page, take the sign-in away, or
 // put away what the other pages should show.
-const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss)/
+const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Install )/
 
 /** Runs in the page: what is wrong with how it is laid out now. */
 function faults() {
@@ -233,6 +233,9 @@ async function main() {
     await api('PUT', '/adapters/' + encodeURIComponent(adapter.id), { model: takes, on: true })
     await api('POST', '/engines/halogen/use', { model: installed.find((m) => m.kind === 'main').id })
     await until('the engine', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
+    // A second engine that is installed and not running, so that it can be uninstalled.
+    await api('POST', '/engines/llama/install', {})
+    await until('the second engine', async () => (await overview()).engines.find((e) => e.id === 'llama').installed)
     // Settings saved under a long name, with a variable whose value has no place to break. And a start
     // with such a value that doesn't work, so that the pages show what halOS did about it.
     const config = (await api('GET', '/engines/halogen')).config

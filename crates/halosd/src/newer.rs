@@ -504,8 +504,9 @@ pub fn revert_failed(app: &Shared) {
 fn revert(app: &Shared, why: String) -> Result<()> {
     let conf = app.config()?;
     let e = app.engine(conf.active.as_deref().context("no engine")?)?;
-    if take_back(app, &e, &why)? {
-        engines::launch(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
+    // halOS does this by itself, so it brings back no engine that was uninstalled meanwhile.
+    if take_back(app, &e, &why)? && !crate::installed::uninstalled(app, &e.id) {
+        engines::begin(app, &e.id).map_err(|f| anyhow::anyhow!(f.1))?;
     }
     Ok(())
 }

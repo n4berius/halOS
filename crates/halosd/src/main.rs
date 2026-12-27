@@ -30,6 +30,7 @@ mod https;
 mod hub;
 mod idle;
 mod images;
+mod installed;
 mod iommu;
 mod jobs;
 mod limits;
@@ -294,6 +295,14 @@ fn routes(app: Shared) -> Router {
         .route("/failed-start/retry", post(recall::retry))
         .route("/engines/{id}/logs", get(engines::logs))
         .route("/engines/{id}/command", get(engines::command))
+        .route(
+            "/engines/{id}/install",
+            post(installed::install_route).delete(installed::cancel_route),
+        )
+        .route(
+            "/engines/{id}/uninstall",
+            get(installed::preview).post(installed::uninstall_route),
+        )
         .route("/engines/{id}/{action}", post(engines::act))
         .layer(middleware::from_fn(same_page))
         .fallback(|| async {
@@ -466,6 +475,8 @@ async fn main() -> Result<()> {
     // Not waited for: bringing the old network settings back can take a while.
     let start = app.clone();
     std::thread::spawn(move || network::at_start(&start));
+    // At once, and then now and then: old versions of the engines go.
+    every(&app, Duration::from_secs(3600), installed::tidy);
     every(&app, Duration::from_secs(2), |a| {
         engines::watch(a);
         newer::revert_failed(a);

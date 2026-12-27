@@ -30,6 +30,8 @@ export function UpdatesPanel({ only }: { only?: string }) {
       <div class="rows">
         {items.map((u) => {
           const next = u.available ?? u.downloaded
+          // Nothing to update until it is installed again, under Engines.
+          if (u.uninstalled) return <div key={u.id} class="r"><div class="grow r"><b>{u.name}</b><Chip>Uninstalled</Chip></div></div>
           return (
             <div key={u.id} class="r">
               <div class="grow">

@@ -114,6 +114,8 @@ export interface Overview {
   own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
+  system_drive?: { total: number; free: number } | null // admin: the drive the engines are on
+  bench_tools?: { disk: number } | null // admin: the benchmarks' programs, while they are on the drive
 }
 export type EngineState =
   | 'not_set_up' // no model chosen yet
@@ -132,6 +134,11 @@ export interface SoundEngine {
   version: string
   issues_url: string
   state: 'no_model' | 'downloading' | 'ready' | 'busy' // busy: a sound is being made
+  installed: boolean // its program is on the system drive
+  uninstalled: boolean // an admin took it off: nothing downloads it by itself
+  disk: number // bytes its versions take, at most
+  installing: boolean // Install was pressed and it is on its way
+  install_error: string // why the last install failed, or empty
 }
 // GET /api/audio: the models that make audio. They run beside the chat model, in audio.cpp.
 export interface AudioModel {
@@ -184,10 +191,15 @@ export interface EngineSummary {
   context: number | null // the most tokens one conversation can hold; null while nothing runs
   since: number | null // running or asleep
   load_seconds: number | null // how long this model's last start took
+  installed: boolean // its container is on the system drive
+  disk: number // bytes its versions take, at most (they can share parts)
+  installing: boolean // Install was pressed and it is on its way
+  install_error: string // why the last install failed, or empty
 }
 export interface Job {
   id: string
   kind: 'model' | 'image'
+  engine?: string | null // for an "image": the engine or add-on it is for
   title: string
   state: 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
   done: number
@@ -251,10 +263,21 @@ export interface Drive {
 // PUT  /api/engines/{id}/config    Config -> {restarted}   saves; restarts the engine if it was running
 // POST /api/engines/{id}/use {model}      -> {}            picks an installed model with recommended settings and starts it
 // POST /api/engines/{id}/start | stop | restart -> {}
+// Installing and uninstalling. {id} is an engine's, or "audio", "images" or "bench" (the benchmarks' programs).
+// POST /api/engines/{id}/install          -> {}            downloads it, unless it is here. Not for "bench"
+// DELETE /api/engines/{id}/install        -> {}            calls that off
+// GET  /api/engines/{id}/uninstall        -> UninstallPreview
+// POST /api/engines/{id}/uninstall        -> {freed}       removes every version of it. Models and settings stay
 // GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], text}  admins; keys taken out
 // GET  /api/logs/report                     -> a text file to pass on: also without addresses and names
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only
+export interface UninstallPreview {
+  blocked: string | null // why not right now, in plain words
+  disk: number // bytes, at most
+  versions: number
+  models: string[] // downloaded ones that no other installed engine runs
+}
 export interface Config {
   model: string | null // InstalledModel.id
   values: Record<string, string> // by Setting.key; a key left out means "default"
@@ -475,6 +498,7 @@ export interface Update {
   restart_at: number | null
   busy: boolean
   message: string
+  uninstalled?: boolean // an engine an admin took off the drive: updating it would install it again
 }
 // GET /api/sleep -> {minutes}      PUT /api/sleep {minutes} -> {}   how long nobody uses the engine before it sleeps. 0: never
 // GET /api/power -> PowerModes     PUT /api/power {mode} -> {}   at once, without a restart

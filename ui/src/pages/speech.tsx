@@ -1,6 +1,7 @@
 // Speech: read text aloud, and write down what a recording says. audio.cpp does both beside the model
 // that chats, so chat goes on meanwhile.
 import { useEffect, useReducer, useRef } from 'preact/hooks'
+import { Gone } from '../engine'
 import { keptOf, newRef } from '../kept'
 import { isAdmin, say, signedOut, useStore } from '../store'
 import { Wait } from '../ui'
@@ -169,6 +170,7 @@ export function Speech() {
   return (
     <>
       {!voice && !writer && <p class="mut lead">Have text read aloud, or a recording written down, by a model on this machine. It runs beside your chat model.</p>}
+      {(voice || writer) && <Gone id="audio" />}
       {voice && <section class="pn c">
         <div class="r"><h2 class="grow">Read text aloud</h2><span class="mut sm">{voice.name}</span></div>
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); speak(voice.id) }}>

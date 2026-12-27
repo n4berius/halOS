@@ -194,6 +194,11 @@ struct Offer {
     why_not: Option<&'static str>,
 }
 
+/// An engine came or went: looks at the drive again next time.
+pub fn forget_images(app: &App) {
+    lock(&app.switch.images).clear();
+}
+
 fn has_image(app: &App, e: &Engine) -> bool {
     let mut kept = lock(&app.switch.images);
     match kept.get(&e.image) {
@@ -693,17 +698,18 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
         }
         Err(f) => f,
     };
-    // Back to how it was.
-    app.change_config(|c| {
+    // Back to how it was. Not to an engine that was uninstalled meanwhile.
+    let back = app.change_config(|c| {
         match mine {
             Some(mine) => c.engines.insert(e.id.clone(), mine),
             None => c.engines.remove(&e.id),
         };
         c.engines.insert(before.clone(), old);
-        c.active = Some(before.clone());
+        c.choose(&before)
     })?;
     // Still the request's doing: it changes no files or adapters.
-    if let Ok(op) = engines::begin_with(app, &before, Fallback::Own)
+    if back
+        && let Ok(op) = engines::begin_with(app, &before, Fallback::Own)
         && follow(&op)
         && engines::running(app).is_some()
     {

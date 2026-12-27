@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::Admin;
 use crate::engines::{Op, WebConfig};
-use crate::{Body, Shared, accept, engines, models, newer, selftest, switch, updates};
+use crate::{Body, Shared, accept, engines, installed, models, newer, selftest, switch, updates};
 
 /// What is tried when a start doesn't work.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -148,6 +148,13 @@ pub fn dismiss(app: &App) {
     note(app, |r| r.report = None);
 }
 
+/// What halOS said about a start of `engine` that didn't work is old news.
+pub fn forget_report(app: &App, engine: &str) {
+    note(app, |r| {
+        r.report.take_if(|report| report.failed.engine == engine);
+    });
+}
+
 // ---- When a start doesn't work ----------------------------------------------------------------------
 
 /// What to try if a start doesn't work, worked out before it begins.
@@ -211,6 +218,10 @@ pub fn plan(app: &App, id: &str, fallback: Fallback, was_up: bool) -> Option<Pla
 
 /// Whether a setup can be started now, without downloading anything.
 fn usable(app: &App, e: &Engine, s: &Setup) -> bool {
+    // What an admin uninstalled doesn't come back by itself.
+    if installed::uninstalled(app, &e.id) {
+        return false;
+    }
     let Ok(Some(m)) = unit::chosen_model(e, &s.choice) else {
         return false;
     };
@@ -296,6 +307,8 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
         // Other files for the same model: the update or the engine version before.
         let mut swapped = None;
         let mut taken_back = false;
+        // No version is removed from the drive while another one is being tried.
+        let _changing = back_to.as_ref().map(|_| installed::changing(app));
         if step.own && files {
             if let Ok(e) = app.engine(&tried.engine) {
                 match newer::take_back(app, &e, &report.why) {

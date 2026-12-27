@@ -10,11 +10,21 @@ Loom is new in halOS and has had little testing on real hardware. It builds the 
 
 Many Loom packages carry several **presets**: setups their maker made ready, such as one for longer conversations or one for another graphics card. halOS picks the recommended one by itself. To try another on Halogen, choose it under **Preset** on the engine's **Loom** tab. If a package still won't start, choose another model, or go back to the one that ran before.
 
-For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects.
+For **music and sound effects**, it has **audio.cpp**. It runs beside your chat model, starts by itself when a sound is asked for, and has no settings. See the article on music and sound effects. **Pictures** are made the same way, by **stable-diffusion.cpp**.
 
 Each engine has a link to its own issues on GitHub, for problems with the engine itself. The **Loom** tab links to textiles, where the packages come from. Report problems with halOS with **Report an issue**.
 
 **Check for updates** on the Engines page looks for newer versions, and **Update** asks whether to restart now or later. **Choose version** runs another version that halOS's maker has approved, an older one too. It stays until you choose another. audio.cpp is updated with halOS.
+
+## Install and uninstall
+
+You don't need every engine on your machine. halOS comes with none of them: each is downloaded to the system drive the first time you use it, or when you choose **Install**. The Engines page shows which are installed and what each takes.
+
+**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
+
+An uninstalled engine stays away. The self-test, switching models on request, apps and restoring a backup don't bring it back. It comes back when you choose **Install**, start it or one of its models, choose a version of it, or download a model for it (for music, speech and pictures).
+
+## Settings
 
 Open **Engines** and choose **Settings**.
 

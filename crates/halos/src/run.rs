@@ -86,6 +86,16 @@ pub fn install(e: &Engine) -> Result<()> {
     Ok(())
 }
 
+/// An admin uninstalled it: halOS's own starts, such as at power-on, don't bring it back.
+fn still_wanted(conf: &config::Config, e: &Engine) -> Result<()> {
+    ensure!(
+        !conf.uninstalled.contains(&e.id),
+        "{} was uninstalled. An admin can install it again under Engines",
+        e.name
+    );
+    Ok(())
+}
+
 pub fn start(id: &str) -> Result<()> {
     start_with(id, false, &AtomicBool::new(false))
 }
@@ -100,6 +110,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     );
     let e = find(id)?;
     let mut conf = config::load()?;
+    still_wanted(&conf, &e)?;
     let mut choice = conf.engines.get(id).cloned().unwrap_or_default();
     // Gone while the IOMMU is off. The main model works without it.
     if let Some(npu) = &e.npu
@@ -141,6 +152,8 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     unit::check_adapters(&e, &env, &on)?;
 
     install(&e)?;
+    // The download can take long, and it may have been uninstalled meanwhile.
+    still_wanted(&config::load()?, &e)?;
     stop_running()?;
     let cache = unit::keeps_cache(&e, &choice);
     model::prepare_cache(Path::new(MODELS), id, cache)?;
@@ -186,6 +199,9 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
         );
     }
     ran.store(true, Ordering::Relaxed);
+    // Read again: an admin may have changed something while this start went on, and saving what
+    // was read before it would undo that.
+    let mut conf = config::load()?;
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e, once)
@@ -326,13 +342,20 @@ pub fn stop_running() -> Result<()> {
 
 /// Stops the engine, and keeps it stopped after a restart.
 pub fn stop() -> Result<()> {
-    let before = config::load()?;
     // Noted first: one who waits for this start reads it as soon as the container is gone.
+    let before = config::load()?;
     let mut conf = before.clone();
     conf.stop();
     config::save(&conf)?;
     if let Err(why) = stop_running() {
-        config::save(&before)?;
+        // It still runs, so it is set to run as it was. Read again, so that what an admin changed
+        // meanwhile stays.
+        let mut conf = config::load()?;
+        if conf.active.is_none() {
+            conf.active = before.active;
+            conf.last = before.last;
+        }
+        config::save(&conf)?;
         return Err(why);
     }
     Ok(())
@@ -568,12 +591,16 @@ fn plan(conf: &config::Config, tried: &Setup) -> Result<(Option<String>, Vec<fal
             .and_then(|m| fallback::back_to(r, &e.id, m, &e.version))
             .filter(|v| old.as_ref().is_some_and(|o| o.version == *v));
         let old = back_to.as_ref().and(old.as_ref());
-        let steps = fallback::plan(r, tried, &e.version, back_to.is_some(), |s| match old {
-            // The same model is started with the version before.
-            Some(old) if s.engine == e.id && s.choice.model == tried.choice.model => {
-                startable_on(old, s)
-            }
-            _ => find(&s.engine).is_ok_and(|e| startable_on(&e, s)),
+        let steps = fallback::plan(r, tried, &e.version, back_to.is_some(), |s| {
+            // What an admin uninstalled doesn't come back by itself.
+            !conf.uninstalled.contains(&s.engine)
+                && match old {
+                    // The same model is started with the version before.
+                    Some(old) if s.engine == e.id && s.choice.model == tried.choice.model => {
+                        startable_on(old, s)
+                    }
+                    _ => find(&s.engine).is_ok_and(|e| startable_on(&e, s)),
+                }
         });
         (back_to, steps)
     })

@@ -115,9 +115,10 @@ export async function refresh() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })
 
-// The one that is starting, or else the one set to run. Only one runs at a time.
+// The one that is starting, or else the one set to run. Only one runs at a time. With neither, one that is installed.
 export const theEngine = (o = state.overview): EngineSummary | null =>
-  o?.engines.find((e) => e.state === 'starting' || e.state === 'installing') ?? o?.engines.find((e) => e.active) ?? o?.engines[0] ?? null
+  o?.engines.find((e) => e.state === 'starting' || e.state === 'installing') ?? o?.engines.find((e) => e.active)
+    ?? o?.engines.find((e) => e.installed && e.model) ?? o?.engines.find((e) => e.installed) ?? o?.engines[0] ?? null
 export const activeJobs = (o = state.overview): Job[] => (o?.jobs ?? []).filter((j) => j.state === 'running' || j.state === 'paused')
 export const isAdmin = () => state.session?.user?.role === 'admin'
 

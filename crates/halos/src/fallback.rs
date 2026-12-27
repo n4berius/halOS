@@ -39,7 +39,9 @@ struct Changed {
 
 /// Sets the engine up to start with `setup`.
 pub fn apply(conf: &mut Config, all: &mut [Adapter], setup: &Setup) -> Undo {
-    let active = conf.active.replace(setup.engine.clone());
+    let active = conf.active.clone();
+    // Never one that was uninstalled: `plan` leaves those out.
+    conf.choose(&setup.engine);
     let before = conf
         .engines
         .insert(setup.engine.clone(), setup.choice.clone());

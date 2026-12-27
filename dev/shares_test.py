@@ -236,7 +236,8 @@ def usb_drives(a, models, usb, installed):
     finish(a, a.api("POST", "/models/download", {"source": "huggingface", "repo": repo})["job"])
     (m,) = installed(a, repo=repo)
     side = lambda: a.api("GET", f"/shares/{d['id']}/models")
-    check(side() == {**side(), "write": True, "models": [], "present": []}, f"empty: {side()}")
+    empty = side()  # asked once: the free space it carries changes as the machine writes
+    check((empty["write"], empty["models"], empty["present"]) == (True, [], []), f"empty: {empty}")
     a.api("POST", f"/shares/{d['id']}/send/check", {"models": [m["id"]]})
     finish(a, a.api("POST", f"/shares/{d['id']}/send", {"model": m["id"]})["job"])
     there = side()

@@ -16,4 +16,4 @@ Between versions there can be a patch, with a number such as 0.0.7.1. It brings 
 
 ## Engines and models
 
-Engines update on the same page. Models update under **Models**, **My models**.
+Engines update on the same page. halOS keeps two versions of an engine on the system drive: the one in use and the one before. It removes older ones, and downloads one again if you choose it. Models update under **Models**, **My models**.
