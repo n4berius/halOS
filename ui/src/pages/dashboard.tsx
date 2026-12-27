@@ -1,7 +1,7 @@
 import type { EngineDetail, EngineNow, EngineSummary, History, InstalledModel, Models } from '../api'
 import { Alerts } from '../app'
 import { CHARTS, Chart, historyOf, seconds } from '../charts'
-import { Progress, StartStop, use, wakeTime } from '../engine'
+import { Progress, StartStop, WentBack, use, wakeTime } from '../engine'
 import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
@@ -84,6 +84,7 @@ function Status({ e }: { e: EngineSummary }) {
       </div>
       {e.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       <Progress e={e} />
+      <WentBack />
       <div class="r">
         {(e.state === 'running' || e.state === 'asleep') && <a class="b p" href="#/chat">Open chat</a>}
         <StartStop e={e} primary />
@@ -134,7 +135,7 @@ const Ready = ({ m, now, its }: { m: InstalledModel; now: EngineSummary; its: En
   <section class="pn c first" data-tour="status">
     <h2>Next step</h2>
     <div class="big">Start {m.name}</div>
-    <p class="mut lead">It is on this machine and ready to use. halOS {its.installed ? 'sets up ' + its.name : 'installs ' + its.name + ' and sets it up'} with the recommended settings. The first start can take several minutes.</p>
+    <p class="mut lead">It is on this machine and ready to use. halOS {its.installed ? 'sets up ' + its.name : 'installs ' + its.name + ' and sets it up'} with the recommended settings, or those this model had before. The first start can take several minutes.</p>
     <div class="r"><Btn kind="p" busy="Starting" run={() => use(m, now)}>Use this model</Btn><Btn run={() => go('/models')}>Look at other models</Btn></div>
   </section>
 )

@@ -2,8 +2,11 @@
 //!
 //! The web UI will do all of this from a browser. Until then it is also the command line.
 
-use halos::{config, engine, iommu, live, menu, model, parts, power, run, system, update, vault};
+use halos::{
+    config, engine, iommu, live, menu, model, parts, power, remember, run, system, update, vault,
+};
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -73,7 +76,35 @@ fn command(args: &[&str]) -> Result<()> {
             let e = run::find(id)?;
             let m = e.model(model)?;
             let mut c = config::load()?;
-            c.engines.entry(e.id.clone()).or_default().model = Some(m.id.clone());
+            let was = c.engines.get(&e.id).cloned().unwrap_or_default();
+            let next = remember::change(Path::new(system::SECURE), |r| {
+                r.stash(&e.id, &was);
+                r.settings(&c, &e.id, &m.id)
+            })?;
+            // What was set before a model was chosen is meant for the one chosen now.
+            let next = next.or_else(|| {
+                was.model.is_none().then(|| config::Choice {
+                    model: Some(m.id.clone()),
+                    ..was.clone()
+                })
+            });
+            // The settings the model had, or else the engine's defaults.
+            let next = next.map_or_else(
+                || config::Choice {
+                    model: Some(m.id.clone()),
+                    npu_models: was.npu_models.clone(),
+                    ..Default::default()
+                },
+                |mut next| {
+                    next = remember::still_good(&e, next);
+                    next.npu_models.retain(|id| {
+                        e.npu_model(id)
+                            .is_ok_and(|m| halos::model::is_downloaded(&e, m))
+                    });
+                    next
+                },
+            );
+            c.engines.insert(e.id.clone(), next);
             config::save(&c)?;
             println!("{} will run {} the next time it starts", e.name, m.name);
         }
@@ -138,7 +169,7 @@ fn command(args: &[&str]) -> Result<()> {
             run::start(id)?;
         }
         ["engine", "add", file] => {
-            let e = run::add(std::path::Path::new(file))?;
+            let e = run::add(Path::new(file))?;
             println!(
                 "Added {} {}. It is used the next time it starts",
                 e.name, e.version

@@ -2,6 +2,9 @@
 
 ## 0.2.0
 
+- Every model keeps its own settings. Switch to another model and back, and it is as you left it, instead of back at the recommended settings. Adapters and models on the NPU are part of it.
+- When a model doesn't start, halOS gets you running again by itself. It tries the model the way it last worked, going back a version of the model or engine if an update broke it, and otherwise starts the model you had before. It says what happened and which settings differ. The same happens after a restart of the machine. Not yet tried on real hardware.
+- Save the settings of a model under a name, and pick them again under Setups. Setups also has the last working settings, which halOS keeps by itself.
 - A new layout for the web page. The menu on the left has Chat and Server, and the server's pages are grouped. Chats you had, Artifacts, Pictures, Music & sounds and Speech are under Chat.
 - System is now Settings, a window with a search box. Logs and Self-test are pages of their own. Old links still open the right place.
 - Press Ctrl and K to find a page or a setting.

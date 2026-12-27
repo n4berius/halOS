@@ -1,5 +1,5 @@
 // Engine actions and the status panel, shared by the dashboard, the engine pages and the chat.
-import { del, get, post, type EngineSummary, type InstalledModel, type UninstallPreview } from './api'
+import { del, get, post, type EngineSummary, type FailedStart, type InstalledModel, type UninstallPreview } from './api'
 import { bytes, duration } from './format'
 import { activeJobs, ask, go, isAdmin, refresh, say, useStore } from './store'
 import { Bar, Btn, left, part } from './ui'
@@ -32,7 +32,9 @@ export async function use(m: Pick<InstalledModel, 'id' | 'name' | 'engine' | 're
   if (!now?.model && !removed) return switchTo(m)
   ask({
     title: (now?.model ? 'Switch to ' : 'Start ') + m.name + '?',
-    text: !now?.model ? '' : (now.state === 'running' || now.state === 'starting' ? (m.engine && m.engine !== now.id ? now.name + ' stops and another engine takes over' : now.name + ' restarts') + ', so replies being written now stop. ' : '') + 'halOS uses the recommended settings for the new model.',
+    text: !now?.model ? '' : (now.state === 'running' || now.state === 'starting' ? (m.engine && m.engine !== now.id ? now.name + ' stops and another engine takes over' : now.name + ' restarts') + ', so replies being written now stop. ' : '') + 'The model comes back with the settings it had, or gets the recommended ones.'
+      // One that somebody stopped on purpose isn’t replaced by another model.
+      + (['running', 'starting', 'asleep', 'failed'].includes(now.state) ? ' If it doesn’t start, halOS goes back.' : ''),
     ok: now?.model ? 'Switch' : 'Start', removed, run: () => switchTo(m),
   })
 }
@@ -138,4 +140,37 @@ export function Progress({ e }: { e: EngineSummary }) {
     )
   }
   return null
+}
+
+/** What halOS did after a start that didn't work, on the dashboard and the engine's page, until an
+ *  admin has seen it. `engine` leaves out what is about another one. */
+export function WentBack({ engine }: { engine?: string }) {
+  const { overview } = useStore()
+  const f = overview?.failed_start
+  if (!f || (engine && engine !== f.engine && engine !== f.running?.engine)) return null
+  return <Note f={f} />
+}
+function Note({ f }: { f: FailedStart }) {
+  const again = () => ask({
+    title: 'Try ' + f.model_name + ' again?',
+    text: (f.changes.length ? 'It is started with the settings that didn’t work. ' : '') + 'The model that runs now stops. If it doesn’t start, halOS goes back again.',
+    ok: 'Try again',
+    run: async () => { await post('/failed-start/retry'); await refresh() },
+  })
+  return (
+    <div class="note wa c" role="status" style={{ overflowWrap: 'anywhere' }}>
+      <p><b>{f.model_name} didn’t start.</b> {f.outcome === 'same_model'
+        ? 'halOS started it the way it last worked' + (f.went_back_to ? ', on ' + f.engine_name + ' ' + f.went_back_to : '') + '.'
+        : f.outcome === 'model_before' ? 'halOS went back to ' + f.running!.model_name + (f.running!.engine !== f.engine ? ' on ' + f.running!.engine_name : '') + '.'
+          : 'Nothing else could be started either.'}</p>
+      {f.changes.length > 0 && <div><p class="sm">What differs from the settings it last worked with:</p>
+        <ul class="sm changes">{f.changes.map((c) => <li key={c.label}><b>{c.label}:</b> {c.tried} when it didn’t start, {c.worked} when it last worked</li>)}</ul></div>}
+      <details class="sm"><summary>What the engine said</summary><p class="mono">{f.why}</p></details>
+      {f.went_back_to && <p class="sm">To try the newer version again, <a href={'#/engines/' + f.engine + '/version'}>install it under Version</a>.</p>}
+      <div class="r">
+        {!f.went_back_to && <button type="button" class="b" onClick={again}>Try again</button>}
+        <Btn run={async () => { await post('/failed-start/dismiss'); await refresh() }}>Dismiss</Btn>
+      </div>
+    </div>
+  )
 }

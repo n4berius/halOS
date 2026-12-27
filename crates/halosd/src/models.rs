@@ -534,6 +534,10 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         crate::drives::delete(&app, &dir).map_err(anyhow::Error::from)?;
         for e in &all {
             if uses(e) {
+                // Its settings stay, for when it is downloaded again.
+                if let Some(c) = app.config()?.engines.get(&e.id) {
+                    crate::recall::keep(&app, &e.id, c);
+                }
                 app.change_config(|conf| {
                     if let Some(c) = conf.engines.get_mut(&e.id) {
                         c.model = c.model.take().filter(|m| *m != id);

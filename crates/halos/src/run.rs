@@ -2,15 +2,20 @@
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, chown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
+use crate::remember::{self, Report, Setup};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
-use crate::{adapters, config, firmware, live, loom, model, parts, power, unit, vault};
+use crate::{
+    adapters, config, fallback, firmware, live, loom, model, parts, power, said, unit, vault,
+    versions,
+};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -93,6 +98,17 @@ fn still_wanted(conf: &config::Config, e: &Engine) -> Result<()> {
 }
 
 pub fn start(id: &str) -> Result<()> {
+    start_with(id, false, &AtomicBool::new(false))
+}
+
+/// `once`: give up when it crashes the first time, because there is something else to start.
+pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
+    // One who waits for an earlier start to be over leaves it alone from now on.
+    let _ = system::write_file(
+        &starter_file(),
+        std::process::id().to_string().as_bytes(),
+        0o600,
+    );
     let e = find(id)?;
     let mut conf = config::load()?;
     still_wanted(&conf, &e)?;
@@ -173,12 +189,13 @@ pub fn start(id: &str) -> Result<()> {
             e.name
         );
     }
+    ran.store(true, Ordering::Relaxed);
     // Read again: an admin may have changed something while this start went on, and saving what
     // was read before it would undo that.
     let mut conf = config::load()?;
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
-    wait_until_healthy(&e)
+    wait_until_healthy(&e, once)
 }
 
 /// How halOS asks an engine or an add-on something. Their network has no way out, so what they
@@ -211,7 +228,22 @@ pub fn is_running() -> bool {
     })
 }
 
-fn wait_until_healthy(e: &Engine) -> Result<()> {
+/// It crashed, and systemd starts it again. The count starts anew with each start that was asked for.
+fn restarted() -> bool {
+    let shown = as_engine_user("systemctl")
+        .args(["--user", "show", &service(), "-p", "SubState,NRestarts"])
+        .output();
+    shown.is_ok_and(|o| {
+        let text = String::from_utf8_lossy(&o.stdout);
+        text.lines().any(|l| {
+            l == "SubState=auto-restart"
+                || l.strip_prefix("NRestarts=")
+                    .is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0))
+        })
+    })
+}
+
+fn wait_until_healthy(e: &Engine, once: bool) -> Result<()> {
     println!(
         "Starting {}. Loading a large model takes a few minutes.",
         e.name
@@ -222,7 +254,7 @@ fn wait_until_healthy(e: &Engine) -> Result<()> {
             println!("{} is running on port {}", e.name, e.port);
             return Ok(());
         }
-        if !is_running() {
+        if !is_running() || (once && restarted()) {
             bail!("{} stopped. See why with: sudo halos engine logs", e.name);
         }
         std::thread::sleep(Duration::from_secs(2));
@@ -307,10 +339,23 @@ pub fn stop_running() -> Result<()> {
 
 /// Stops the engine, and keeps it stopped after a restart.
 pub fn stop() -> Result<()> {
-    stop_running()?;
-    let mut conf = config::load()?;
+    // Noted first: one who waits for this start reads it as soon as the container is gone.
+    let before = config::load()?;
+    let mut conf = before.clone();
     conf.stop();
-    config::save(&conf)
+    config::save(&conf)?;
+    if let Err(why) = stop_running() {
+        // It still runs, so it is set to run as it was. Read again, so that what an admin changed
+        // meanwhile stays.
+        let mut conf = config::load()?;
+        if conf.active.is_none() {
+            conf.active = before.active;
+            conf.last = before.last;
+        }
+        config::save(&conf)?;
+        return Err(why);
+    }
+    Ok(())
 }
 
 pub fn status() -> Result<String> {
@@ -403,38 +448,240 @@ pub fn mount_models() -> Result<()> {
 pub fn restart() -> Result<()> {
     crate::update::cancel(crate::update::Job::Engine)?;
     let active = config::load()?.active.context("no engine is running")?;
-    start(&active)
+    start_or_fall_back(&active)
 }
 
 /// Later at every start: starts the engine the user had running.
-/// If it can't, the one that last worked starts instead: else the machine would come up with a model
-/// that doesn't load at every start.
 pub fn autostart() -> Result<()> {
     let conf = config::load()?;
     let Some(id) = conf.active else {
         println!("No engine is set to start");
         return Ok(());
     };
-    let tried = conf.engines.get(&id);
-    let Err(why) = start(&id) else {
+    start_or_fall_back(&id)
+}
+
+/// Starts the engine. If it can't, something that worked before starts instead: else the machine
+/// would come up with a model that doesn't load at every start.
+fn start_or_fall_back(id: &str) -> Result<()> {
+    let secure = Path::new(SECURE);
+    let conf = config::load()?;
+    let tried = fallback::current(&conf, &adapters::load(secure)?, id);
+    // Going back is a help, never a reason not to start.
+    let (back_to, steps) = plan(&conf, &tried).unwrap_or_else(|why| {
+        eprintln!("halos: {why:#}");
+        (None, Vec::new())
+    });
+    let since = now();
+    let ran = AtomicBool::new(false);
+    let Err(why) = start_with(id, !steps.is_empty(), &ran) else {
         return Ok(());
     };
-    // Slow is not failed: one that still loads is left alone.
-    if is_running() {
+    // Only an engine that ran says something about its settings and files: what halOS found
+    // before that, such as a missing device, stays for its owner to put right. Slow is not
+    // failed: one that still loads is left alone. And what somebody stopped or chose meanwhile
+    // stays as they have it.
+    if !ran.load(Ordering::Relaxed) || (is_running() && !restarted()) || !still_ours(&tried) {
         return Err(why);
     }
-    let mut conf = config::load()?;
-    let Some(back) = conf.go_back(&id, tried) else {
+    // An app's request doesn't load these settings by itself from here on.
+    if let Err(e) = remember::change(secure, |r| r.did_not_start(id, &tried.choice)) {
+        eprintln!("halos: {e:#}");
+    }
+    if steps.is_empty() {
         return Err(why);
+    }
+    let mut report = Report {
+        at: now(),
+        failed: tried.clone(),
+        // Read now, before anything else writes to the log.
+        why: said(id, since, &why),
+        running: None,
+        went_back_to: None,
     };
-    config::save(&conf)?;
-    eprintln!("{why:#}. Starting what last worked instead.");
-    start(&back)
+    stop_running()?;
+    let count = steps.len();
+    for (n, step) in steps.into_iter().enumerate() {
+        if !still_ours(&tried) {
+            remember::change(secure, |r| r.report = None)?;
+            return Err(why);
+        }
+        eprintln!("{why:#}. Starting what worked before instead.");
+        let mut conf = config::load()?;
+        let mut all = adapters::load(secure)?;
+        // Noted before it is tried: a machine that is turned off meanwhile still knows.
+        let aside = system::random_hex(6)?;
+        remember::change(secure, |r| {
+            r.stash(id, &tried.choice);
+            if let Some(c) = conf.engines.get(&step.setup.engine) {
+                r.stash(&step.setup.engine, c);
+            }
+            if !step.own {
+                r.set_aside(&conf, &step.setup.engine, &step.setup.choice, aside, now());
+            }
+            r.report = Some(Report {
+                running: Some(step.setup.clone()),
+                ..report.clone()
+            });
+        })?;
+        let swapped = back_to.as_ref().filter(|_| step.own).and_then(|version| {
+            versions::try_previous(secure, &system::engine_dirs(), id)
+                .map(|tried| (tried, version.clone()))
+                .map_err(|e| eprintln!("halos: {e:#}"))
+                .ok()
+        });
+        let undo = fallback::apply(&mut conf, &mut all, &step.setup);
+        config::save(&conf)?;
+        adapters::save(secure, &all)?;
+        let once = n + 1 < count;
+        let failed = start_with(&step.setup.engine, once, &AtomicBool::new(false)).err();
+        let Some(failed) = failed else {
+            if let Some((_, version)) = swapped {
+                versions::keep_previous(secure, id);
+                report.went_back_to = Some(version);
+            }
+            report.running = Some(step.setup);
+            break;
+        };
+        eprintln!("{failed:#}");
+        // Somebody else started the engine meanwhile: everything is theirs now.
+        if started_by_another() {
+            remember::change(secure, |r| r.report = None)?;
+            return Err(why);
+        }
+        let ours = still_ours(&step.setup);
+        if ours {
+            stop_running()?;
+        }
+        if let Some((tried_version, _)) = swapped {
+            versions::undo_previous(secure, id, tried_version)?;
+        }
+        let mut conf = config::load()?;
+        let mut all = adapters::load(secure)?;
+        fallback::undo(&mut conf, &mut all, undo);
+        config::save(&conf)?;
+        adapters::save(secure, &all)?;
+        if !ours {
+            remember::change(secure, |r| r.report = None)?;
+            return Err(why);
+        }
+    }
+    let ran = report.running.is_some();
+    remember::change(secure, |r| r.report = Some(report))?;
+    if ran { Ok(()) } else { Err(why) }
+}
+
+/// What to try if a start of `tried` doesn't work, and the earlier engine version it goes with.
+fn plan(conf: &config::Config, tried: &Setup) -> Result<(Option<String>, Vec<fallback::Step>)> {
+    let secure = Path::new(SECURE);
+    let e = find(&tried.engine)?;
+    let old = versions::previous(secure, &e.id)
+        .map(|(old, _)| old.with_models(added_models(secure, &e.id)))
+        .filter(has_image);
+    remember::change(secure, |r| {
+        r.sync(conf, now());
+        let back_to = tried
+            .choice
+            .model
+            .as_deref()
+            .and_then(|m| fallback::back_to(r, &e.id, m, &e.version))
+            .filter(|v| old.as_ref().is_some_and(|o| o.version == *v));
+        let old = back_to.as_ref().and(old.as_ref());
+        let steps = fallback::plan(r, tried, &e.version, back_to.is_some(), |s| {
+            // What an admin uninstalled doesn't come back by itself.
+            !conf.uninstalled.contains(&s.engine)
+                && match old {
+                    // The same model is started with the version before.
+                    Some(old) if s.engine == e.id && s.choice.model == tried.choice.model => {
+                        startable_on(old, s)
+                    }
+                    _ => find(&s.engine).is_ok_and(|e| startable_on(&e, s)),
+                }
+        });
+        (back_to, steps)
+    })
+}
+
+/// Why the engine didn't start, in words for the web page: what its log says, else what halOS found.
+fn said(id: &str, since: u64, why: &anyhow::Error) -> String {
+    let log = Command::new("journalctl")
+        .args(["--no-pager", "-n", "200", "-o", "cat", "--since"])
+        .arg(format!("@{since}"))
+        .arg(format!("_SYSTEMD_USER_UNIT={}", service()))
+        .output();
+    let log = log.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let own = said::own_words(&log.unwrap_or_default(), unit::NAME, 40);
+    find(id)
+        .ok()
+        .and_then(|e| said::stopped(&e.name, &own))
+        .unwrap_or_else(|| without_commands(&format!("{why:#}")))
+}
+
+/// Without what to type at a terminal, which means nothing on a web page.
+fn without_commands(why: &str) -> String {
+    let cut = [
+        ". See why with:",
+        " See why with:",
+        ". Download it with:",
+        ". See:",
+    ];
+    let end = cut.iter().filter_map(|c| why.find(c)).min();
+    end.map_or_else(|| why.to_owned(), |end| format!("{}.", &why[..end]))
+}
+
+fn starter_file() -> PathBuf {
+    Path::new(RUN).join("starter")
+}
+
+/// Who started the engine last: this process, or another one since.
+fn started_by_another() -> bool {
+    fs::read_to_string(starter_file()).is_ok_and(|p| p != std::process::id().to_string())
+}
+
+/// Whether the engine is still set up as this run left it, so that it may go on.
+fn still_ours(setup: &Setup) -> bool {
+    !started_by_another() && config::load().is_ok_and(|c| fallback::in_place(&c, setup))
+}
+
+/// Whether a setup can be started now on this version of its engine, without downloading anything.
+fn startable_on(e: &Engine, s: &Setup) -> bool {
+    let check = || -> Result<()> {
+        let m = unit::chosen_model(e, &s.choice)?;
+        for m in m.into_iter().chain(e.npu_files_for(&s.choice.npu_models)?) {
+            ensure!(model::is_downloaded(e, m), "not downloaded");
+        }
+        let there = unit::devices(e, &s.choice)
+            .iter()
+            .all(|d| Path::new(d).exists());
+        ensure!(there && has_image(e), "not installed");
+        unit::variables(e, m, &s.choice, "", system::memory_gib())?;
+        Ok(())
+    };
+    check().is_ok()
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_to_type_at_a_terminal_is_left_out_on_the_web() {
+        assert_eq!(
+            without_commands("Halogen stopped. See why with: sudo halos engine logs"),
+            "Halogen stopped."
+        );
+        assert_eq!(
+            without_commands("X isn't downloaded yet. Download it with: sudo halos model pull a b"),
+            "X isn't downloaded yet."
+        );
+        assert_eq!(without_commands("no memory"), "no memory");
+    }
 
     #[test]
     fn the_top_speed_is_the_last_one() {

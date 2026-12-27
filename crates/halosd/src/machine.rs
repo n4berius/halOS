@@ -838,6 +838,25 @@ pub fn alerts(app: &App) -> Vec<Value> {
             );
         }
     }
+    let failed = crate::recall::failed_start(app);
+    if let (Some(at), Some(name)) = (failed["at"].as_u64(), failed["model_name"].as_str()) {
+        let engine = failed["engine"].as_str().unwrap_or_default();
+        let runs = match (
+            failed["outcome"].as_str(),
+            failed["running"]["model_name"].as_str(),
+        ) {
+            (Some("same_model"), _) => "It runs again the way it last worked.".into(),
+            (_, Some(other)) => format!("{other} runs instead."),
+            _ => "Nothing else could be started.".into(),
+        };
+        add(
+            format!("failed-start-{at}"),
+            "warning",
+            format!("{name} didn't start"),
+            runs,
+            &format!("/engines/{engine}"),
+        );
+    }
     for (id, name, version) in updates::news(app) {
         let patch = id == "halos" && updates::is_patch(&version, halos::version());
         add(
@@ -1017,6 +1036,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "system_drive": if admin { crate::installed::drive_json(&app) } else { Value::Null },
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
+            "failed_start": if admin { crate::recall::failed_start(&app) } else { Value::Null },
             "now": now,
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "engine_now": if admin { engine_now(&app) } else { Value::Null },

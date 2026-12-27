@@ -15,11 +15,13 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::config::Choice;
 use halos::engine::{Engine, Model};
+use halos::remember::{self, Remembered, Setup};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::{Admin, Caller, Role};
+use crate::recall::{self, Fallback};
 use crate::{Body, Shared, accept, engines, estimate, idle, machine, models, selftest, speed};
 
 /// How long a loaded model keeps its place while others use it, unless the admin says otherwise.
@@ -63,8 +65,14 @@ impl Default for Settings {
 pub struct Known {
     /// What the engine called it.
     name: String,
-    /// The settings it last ran with.
+    /// The settings it last ran with. Kept for an older halOS, which reads them from here.
     choice: Choice,
+}
+
+impl Known {
+    pub fn choice(&self) -> &Choice {
+        &self.choice
+    }
 }
 
 struct Waiter {
@@ -212,18 +220,20 @@ fn told_name<'a>(e: &Engine, m: &'a Model) -> Option<&'a String> {
     m.env.get(&e.gguf.as_ref()?.name)
 }
 
-/// The settings a model is loaded with: the ones it has now, else the ones it last ran with, else
-/// the recommended ones.
-fn choice_for(app: &App, e: &Engine, m: &Model) -> Answer<Choice> {
-    let saved = app.config()?.engines.remove(&e.id).unwrap_or_default();
-    if saved.model.as_deref() == Some(m.id.as_str()) {
+/// The settings a model is loaded with: the ones its engine is set to, else the ones it last
+/// worked with, else the recommended ones. Never ones that didn't start. The NPU stays as it is:
+/// apps that use its models didn't ask for a change.
+fn choice_for(app: &App, r: &Remembered, e: &Engine, m: &Model) -> Answer<Choice> {
+    let conf = app.config()?;
+    let saved = conf.engines.get(&e.id).cloned().unwrap_or_default();
+    let known = r.for_request(&conf, &e.id, &m.id);
+    if known.as_ref() == Some(&saved) {
         return Ok(saved);
     }
-    let known = app.web(|w| w.known_models.get(&key(&e.id, &m.id)).cloned())?;
     Ok(match known {
-        Some(k) => Choice {
+        Some(c) => Choice {
             npu_models: saved.npu_models,
-            ..k.choice
+            ..remember::still_good(e, c)
         },
         None => engines::fresh_choice(app, e, m, saved.npu_models),
     })
@@ -231,6 +241,7 @@ fn choice_for(app: &App, e: &Engine, m: &Model) -> Answer<Choice> {
 
 fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
     let known = app.web(|w| w.known_models.clone())?;
+    let remembered = recall::read(app);
     let mut all = Vec::new();
     for e in app.engines() {
         for m in &e.models {
@@ -249,7 +260,12 @@ fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
             } else if !has_image(app, &e) {
                 Some("engine")
             } else if !known.contains_key(&key)
-                && estimate::verdict(&e, m, &choice_for(app, &e, m)?, app.memory_gib()) == "too_big"
+                && estimate::verdict(
+                    &e,
+                    m,
+                    &choice_for(app, &remembered, &e, m)?,
+                    app.memory_gib(),
+                ) == "too_big"
             {
                 Some("too_big")
             } else {
@@ -452,7 +468,7 @@ fn why_refused(name: &str, why: &str) -> (StatusCode, String) {
         ),
         "too_big" => (
             StatusCode::FORBIDDEN,
-            format!("{name} doesn't fit this machine with its recommended settings."),
+            format!("{name} doesn't fit this machine with its settings."),
         ),
         _ => (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -686,10 +702,16 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
         return Ok(());
     }
     let mine = conf.engines.get(&e.id).cloned();
-    let choice = choice_for(app, &e, m)?;
+    let choice = choice_for(app, &recall::read(app), &e, m)?;
+    if let Some(mine) = &mine {
+        recall::keep(app, &e.id, mine);
+    }
+    recall::set_aside(app, &e.id, &choice);
     app.change_config(|c| c.engines.insert(e.id.clone(), choice.clone()))?;
     println!("halosd: a request loads {} on {}", m.id, e.id);
-    let started = engines::begin(app, &e.id);
+    // The model that was asked for may be tried the way it last worked. Which one runs instead is
+    // decided here: the one that was there.
+    let started = engines::begin_with(app, &e.id, Fallback::Own);
     let why = match started {
         Ok(op) => {
             if !follow(&op) {
@@ -715,10 +737,35 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
         c.engines.insert(before.clone(), old);
         c.choose(&before)
     })?;
-    if back && let Ok(op) = engines::begin(app, &before) {
-        follow(&op);
+    // Still the request's doing: it changes no files or adapters.
+    if back
+        && let Ok(op) = engines::begin_with(app, &before, Fallback::Own)
+        && follow(&op)
+        && engines::running(app).is_some()
+    {
+        recall::the_one_before_runs(app, &e.id, &m.id);
     }
     Err(why)
+}
+
+/// A start of `tried` didn't work and another model runs. If a request for that model would load
+/// just what failed, requests for it are held off for a while, as after a load that one of them
+/// caused.
+pub fn hold_off(app: &App, tried: &Setup) {
+    let Ok(e) = app.engine(&tried.engine) else {
+        return;
+    };
+    let Some(Ok(m)) = tried.choice.model.as_deref().map(|m| e.model(m)) else {
+        return;
+    };
+    let Ok(again) = choice_for(app, &recall::read(app), &e, m) else {
+        return;
+    };
+    if again.settings == tried.choice.settings && again.extra == tried.choice.extra {
+        lock(&app.switch.now)
+            .failed
+            .insert(key(&e.id, &m.id), now());
+    }
 }
 
 /// The engine runs: keeps what it calls its model, and the settings, for the next request that

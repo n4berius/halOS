@@ -27,6 +27,7 @@ use tokio::runtime::Handle;
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
 use crate::auth::Admin;
+use crate::recall::Fallback;
 use crate::{Shared, engines, health, idle, images, logs, machine, models, own, speed};
 
 /// Enough words for the power reading to follow.
@@ -483,6 +484,12 @@ pub fn holds_the_engine(app: &App) -> bool {
     load::<Note>(note_file(app)).is_some_and(|n| n.set.is_some())
 }
 
+/// Whether `choice` is what the test put there for a moment.
+pub fn sets(app: &App, engine: &str, choice: &Choice) -> bool {
+    load::<Note>(note_file(app))
+        .is_some_and(|n| n.before.engine == engine && n.set.as_ref() == Some(choice))
+}
+
 /// Brings the engine back to what it did before. It doesn't wait for a start to end. False:
 /// somebody else changed it meanwhile, so it stays as they have it.
 fn put_back(app: &Shared, note: &Note) -> Result<bool> {
@@ -508,7 +515,8 @@ fn put_back(app: &Shared, note: &Note) -> Result<bool> {
     match &before.active {
         Some(was) => {
             if set.is_some() || (idle::asleep(app) && !before.asleep) {
-                engines::launch(app, was).map_err(|e| anyhow!(e.1))?;
+                // As it was, also where that didn't start.
+                engines::begin_with(app, was, Fallback::Off).map_err(|e| anyhow!(e.1))?;
             }
         }
         None if set.is_some() => {
@@ -946,7 +954,7 @@ impl Run<'_> {
         save(note_file(app), &note)?;
         self.step(step);
         app.change_config(|c| c.engines.insert(e.id.clone(), set))?;
-        engines::launch(app, &e.id).map_err(|e| anyhow!(e.1))?;
+        engines::begin_with(app, &e.id, Fallback::Off).map_err(|e| anyhow!(e.1))?;
         ready(app, e)
     }
 
