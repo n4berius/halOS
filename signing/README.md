@@ -33,7 +33,7 @@ A file changed by hand on main waits for the click too. Until its approval fits,
 
 ## Approve new network start files
 
-The **Netboot** workflow replaces the files that start halOS from the network, and the USB image beside them, only when it is started by hand with **publish** on. After its test it waits for the same click. It doesn't use the key: machines can't check these files yet, so the click is what keeps others from replacing them.
+The **Netboot** workflow replaces the files that start halOS from the network, and the USB image beside them, only when it is started by hand with **publish** on. After its test it waits for the same click. For a release it takes the files that the Netboot run after the Image run already tested with that very image, so there is no second test. The page of the run lists their checksums, and only files with those are published. It doesn't use the key: machines can't check these files yet, so the click is what keeps others from replacing them.
 
 ## Set up GitHub
 
