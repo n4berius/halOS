@@ -1,6 +1,7 @@
 // The other machines of a lead, and what a worker shows.
 import { useState } from 'preact/hooks'
 import { del, get, post, put, type Machine, type Models, type Pool, type Session, type Updates } from '../api'
+import { Boundary } from '../boundary'
 import { bytes } from '../format'
 import { ask, say, setSession, useGet, useStore } from '../store'
 import { Btn, Chip, Dialog, Field, Form, Toggle, Wait } from '../ui'
@@ -59,7 +60,26 @@ function Add(p: { close: () => void; added: () => unknown }) {
 /** What a lead may do on a worker, through /api/pool/workers/{id}/do/. */
 function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
   const at = '/pool/workers/' + p.w.id
-  const on = (path: string) => at + '/do/' + path
+  const [address, setAddress] = useState(p.w.address)
+  return (
+    <Dialog title={p.w.name} close={p.close}>
+      {!p.w.online && <p class="mut">It doesn't answer. You can still remove it.</p>}
+      {/* The worker's own answers. One that can't be read must not take Remove with it. */}
+      {p.w.online && <Boundary fallback={<p class="err" role="alert">{p.w.name} answers in a way this page can't read. You can still remove it.</p>}><Theirs w={p.w} /></Boundary>}
+      {!p.w.online && <Form ok="Change address" run={async () => { await put(at, { address }); say('Found ' + p.w.name) }}>
+        <Field label="Address" value={address} set={setAddress} help="Change it if your router gave the worker a new one. If the lead's own address changed, allow it on the worker's page instead." />
+      </Form>}
+      <div class="r end">
+        <button type="button" class="b d" onClick={() => ask({ title: 'Remove ' + p.w.name + '?', text: 'It works on its own again, with its own users and keys.', ok: 'Remove', danger: true, run: async () => { await del(at); await p.removed() } })}>Remove</button>
+        <button type="button" class="b" onClick={p.close}>Close</button>
+      </div>
+    </Dialog>
+  )
+}
+
+/** The worker's models, engine and halOS, as it tells them. */
+function Theirs(p: { w: Machine }) {
+  const on = (path: string) => '/pool/workers/' + p.w.id + '/do/' + path
   const { data: models, error, reload } = useGet<Models>(on('models'), p.w.state, 3000)
   const { data: updates, reload: checked } = useGet<Updates>(on('updates'), p.w.version, 10000)
   const use = async (engine: string, model: string) => { await post(on(`engines/${engine}/use`), { model }); say('Starting on ' + p.w.name) }
@@ -73,12 +93,10 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
     // The worker names the model. It is accepted there, not here.
     ask({ title: 'Download to ' + p.w.name + '?', text: `${repo} on Hugging Face.`, ok: 'Accept and download', removed: repo, elsewhere: true, run })
   }
-  const [address, setAddress] = useState(p.w.address)
   const update = updates?.items.find((u) => u.id === 'halos' && u.available)
   return (
-    <Dialog title={p.w.name} close={p.close}>
-      {!p.w.online && <p class="mut">It doesn't answer. You can still remove it.</p>}
-      {p.w.online && (!models ? <Wait error={error} retry={reload} /> : <>
+    <>
+      {!models ? <Wait error={error} retry={reload} /> : <>
         <h3>Models on {p.w.name}</h3>
         {!models.installed.some((m) => m.kind === 'main') && <p class="mut">None yet.</p>}
         <div class="rows">
@@ -100,24 +118,15 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
             ? <Btn run={() => post(on(`engines/${p.w.engine}/start`))}>Start the engine</Btn>
             : <Btn run={() => post(on(`engines/${p.w.engine}/stop`))}>Stop the engine</Btn>}
         </div>}
-      </>)}
-      {p.w.online && <>
-        <h3>halOS</h3>
-        <div class="r">
-          <span class="fill">Version {p.w.version}{update && ', ' + update.available + ' is out'}</span>
-          {update ? <Btn run={async () => { await post(on('updates/halos/install')); say(p.w.name + ' is updating') }}>Update</Btn>
-            : <Btn run={async () => { await post(on('updates/check')); await checked() }}>Check for updates</Btn>}
-          <button type="button" class="b" onClick={() => ask({ title: 'Restart ' + p.w.name + '?', text: 'Its models stop for a few minutes.', ok: 'Restart', run: () => post(on('system/power'), { action: 'restart' }) })}>Restart</button>
-        </div>
       </>}
-      {!p.w.online && <Form ok="Change address" run={async () => { await put(at, { address }); say('Found ' + p.w.name) }}>
-        <Field label="Address" value={address} set={setAddress} help="Change it if your router gave the worker a new one. If the lead's own address changed, allow it on the worker's page instead." />
-      </Form>}
-      <div class="r end">
-        <button type="button" class="b d" onClick={() => ask({ title: 'Remove ' + p.w.name + '?', text: 'It works on its own again, with its own users and keys.', ok: 'Remove', danger: true, run: async () => { await del(at); await p.removed() } })}>Remove</button>
-        <button type="button" class="b" onClick={p.close}>Close</button>
+      <h3>halOS</h3>
+      <div class="r">
+        <span class="fill">Version {p.w.version}{update && ', ' + update.available + ' is out'}</span>
+        {update ? <Btn run={async () => { await post(on('updates/halos/install')); say(p.w.name + ' is updating') }}>Update</Btn>
+          : <Btn run={async () => { await post(on('updates/check')); await checked() }}>Check for updates</Btn>}
+        <button type="button" class="b" onClick={() => ask({ title: 'Restart ' + p.w.name + '?', text: 'Its models stop for a few minutes.', ok: 'Restart', run: () => post(on('system/power'), { action: 'restart' }) })}>Restart</button>
       </div>
-    </Dialog>
+    </>
   )
 }
 

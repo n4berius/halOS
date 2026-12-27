@@ -168,7 +168,8 @@ export function Wait(p: { error?: string; retry?: () => void }) {
 }
 
 // navigator.clipboard is missing on plain http, so fall back to a selected text field.
-export async function copyText(text: string) {
+/** `by`: what was clicked. */
+export async function copyText(text: string, by?: Element) {
   try {
     if (navigator.clipboard && isSecureContext) return await navigator.clipboard.writeText(text)
   } catch { /* use the fallback */ }
@@ -176,8 +177,9 @@ export async function copyText(text: string) {
   t.value = text
   t.readOnly = true
   t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-  // Inside an open dialog everything outside it is inert, so the field has to be in there.
-  const host = document.querySelector('dialog[open]') ?? document.body
+  // With a dialog open everything outside it is inert, so the field goes where the button is: one dialog may lie over
+  // another.
+  const host = by?.closest('dialog') ?? document.body
   const had = document.activeElement as HTMLElement | null
   host.append(t)
   t.select()
@@ -189,7 +191,7 @@ export async function copyText(text: string) {
 export function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [done, setDone] = useState(false)
   return (
-    <button type="button" class="b" onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2000) }, (e) => say(explain(e), true))}>
+    <button type="button" class="b" onClick={(ev) => copyText(text, ev.currentTarget).then(() => { setDone(true); setTimeout(() => setDone(false), 2000) }, (e) => say(explain(e), true))}>
       <span aria-live="polite">{done ? 'Copied' : label}</span>
     </button>
   )

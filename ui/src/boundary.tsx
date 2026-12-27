@@ -1,12 +1,13 @@
-// What shows when the page itself fails, in place of an empty window.
+// What shows when the page, or with `fallback` a part of it, fails: in place of an empty window.
 import { Component, type ComponentChildren } from 'preact'
 
-export class Boundary extends Component<{ children: ComponentChildren }, { failed: boolean }> {
+export class Boundary extends Component<{ children: ComponentChildren; fallback?: ComponentChildren }, { failed: boolean }> {
   state = { failed: false }
   static getDerivedStateFromError() { return { failed: true } }
   componentDidCatch(e: unknown) { console.error(e) }
   render() {
     if (!this.state.failed) return this.props.children
+    if (this.props.fallback !== undefined) return this.props.fallback
     // Without what follows the #: an address that the page can't read would fail again.
     const again = () => location.replace(location.pathname)
     return (

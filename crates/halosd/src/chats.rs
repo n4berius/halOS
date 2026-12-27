@@ -42,6 +42,9 @@ struct Entry {
 pub struct Chat {
     title: String,
     messages: Vec<Value>,
+    /// Whose chat the page takes it to be. A tab that was left open may be behind.
+    #[serde(default)]
+    owner: Option<String>,
 }
 
 /// Named after a hash: a user's name may hold dots.
@@ -143,6 +146,12 @@ pub async fn put(
     Body(c): Body<Chat>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
+        if c.owner.as_ref().is_some_and(|o| *o != me.name) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Someone else is signed in here now. Load the page again.",
+            );
+        }
         let path = file(&app, &me.name, &id)?;
         let _one = lock(&app.chats.0);
         let title: String = c.title.chars().take(80).collect();

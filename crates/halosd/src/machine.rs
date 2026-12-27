@@ -1021,6 +1021,8 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "engine_now": if admin { engine_now(&app) } else { Value::Null },
             "restarting": halos::update::restarting(),
+            // Who this answer is for: a page that was left open may be somebody else's by now.
+            "me": me.name,
             "version": halos::version(),
         })))
     })

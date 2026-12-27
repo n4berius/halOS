@@ -113,6 +113,7 @@ export interface Overview {
   own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
+  me: string // who is signed in. Another than the page's: someone else signed in since, in another tab
   system_drive?: { total: number; free: number } | null // admin: the drive the engines are on
   bench_tools?: { disk: number } | null // admin: the benchmarks' programs, while they are on the drive
 }
