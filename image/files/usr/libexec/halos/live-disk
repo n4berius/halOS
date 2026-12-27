@@ -92,7 +92,9 @@ if [ "$what" = install ]; then
   # chosen one.
   hash=""
   [ "$keep" = yes ] || hash="$chosen"
-  chroot "$system" useradd --create-home --groups wheel ${hash:+--password "$hash"} halos_admin
+  chroot "$system" useradd --create-home --groups wheel halos_admin
+  # On its way in, not on the command line, which everything on this machine can read.
+  [ -z "$hash" ] || printf 'halos_admin:%s\n' "$hash" | chroot "$system" chpasswd --encrypted
   # With the name it has here, which someone may have changed.
   name="$(cat /proc/sys/kernel/hostname)"
   echo "${name:-halos}" > "$system/etc/hostname"

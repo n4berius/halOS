@@ -19,8 +19,22 @@ struct Held {
     by: HashMap<String, usize>,
 }
 
-#[derive(Default, Clone)]
-pub struct Rooms(Arc<Mutex<Held>>);
+/// The files that requests to work on carry: recordings are large, so they have room of their own.
+pub const UPLOADS_TOGETHER: usize = 512 << 20;
+pub const UPLOADS_EACH: usize = 256 << 20;
+
+#[derive(Clone)]
+pub struct Rooms {
+    held: Arc<Mutex<Held>>,
+    together: usize,
+    each: usize,
+}
+
+impl Default for Rooms {
+    fn default() -> Rooms {
+        Rooms::new(TOGETHER, EACH)
+    }
+}
 
 /// What one request holds. It is free again when this goes.
 pub struct Room {
@@ -34,8 +48,16 @@ fn counted(bytes: usize) -> usize {
 }
 
 impl Rooms {
+    pub fn new(together: usize, each: usize) -> Rooms {
+        Rooms {
+            held: Default::default(),
+            together,
+            each,
+        }
+    }
+
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// For one request. `who` is whose share it takes of: None on a worker, where the lead keeps
@@ -65,12 +87,12 @@ impl Room {
         let add = counted(self.bytes.saturating_add(more)) - counted(self.bytes);
         if add > 0 {
             let mut held = self.rooms.held();
-            if held.all.saturating_add(add) > TOGETHER {
+            if held.all.saturating_add(add) > self.rooms.together {
                 return false;
             }
             if let Some(who) = &self.who {
                 let mine = held.by.get(who).copied().unwrap_or(0);
-                if mine.saturating_add(add) > EACH {
+                if mine.saturating_add(add) > self.rooms.each {
                     return false;
                 }
                 held.by.insert(who.clone(), mine + add);

@@ -449,7 +449,8 @@ pub async fn answer(
     asked: Result<Recording, String>,
     patient: bool,
     reference: String,
-    turn: Turn,
+    // The caller's turn, and what was sent, which takes room until it is written down.
+    held: (Turn, Bytes),
 ) -> Response {
     let r = match asked {
         Ok(r) => r,
@@ -463,7 +464,7 @@ pub async fn answer(
     // The caller's place is taken for as long as the work goes on, also when the answer is on
     // its way before the work is done.
     let made = async move {
-        let _turn = turn;
+        let _held = held;
         work.await
     };
     let guard = [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))];

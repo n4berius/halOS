@@ -195,6 +195,8 @@ pub struct App {
     pub network: crate::network::Network,
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
+    /// What the files that requests carry to be worked on hold.
+    pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
@@ -244,6 +246,10 @@ impl App {
             network: Default::default(),
             audio: Default::default(),
             images: Default::default(),
+            uploads: crate::room::Rooms::new(
+                crate::room::UPLOADS_TOGETHER,
+                crate::room::UPLOADS_EACH,
+            ),
             installed: Default::default(),
             // For engines and add-ons only, which halOS follows nowhere. See halos::run::to_container.
             http: reqwest::Client::builder()

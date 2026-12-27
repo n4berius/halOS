@@ -291,11 +291,33 @@ fn email(s: &str) -> bool {
         .is_some_and(|(a, b)| !a.is_empty() && b.contains('.'))
 }
 
+/// The text with each of the names that stands alone replaced.
+fn replaced<'a>(mut text: String, names: impl Iterator<Item = &'a (String, &'a str)>) -> String {
+    let word = |c: char| c.is_alphanumeric() || "-_".contains(c);
+    for (name, with) in names {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find(name.as_str()) {
+            let after = &rest[i + name.len()..];
+            let alone = !rest[..i].chars().next_back().is_some_and(word)
+                && !after.chars().next().is_some_and(word);
+            out.push_str(&rest[..i]);
+            out.push_str(if alone { with } else { name });
+            rest = after;
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
+}
+
 /// Without what says whose machine this is.
 fn without_names(text: &str, names: &[(String, &str)]) -> String {
-    let word = |c: char| c.is_alphanumeric() || "-_".contains(c);
+    // A share's folder is told by the server after it, which may be an address: first, while
+    // that is still there.
+    let shares = names.iter().filter(|n| n.1 == "[share]");
     let mut text = each_run(
-        text,
+        &replaced(text.to_owned(), shares),
         |c| c.is_alphanumeric() || "._%+-@".contains(c),
         email,
         "[email]",
@@ -312,21 +334,7 @@ fn without_names(text: &str, names: &[(String, &str)]) -> String {
         colons,
         "[address]",
     );
-    for (name, with) in names {
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text.as_str();
-        while let Some(i) = rest.find(name.as_str()) {
-            let after = &rest[i + name.len()..];
-            let alone = !rest[..i].chars().next_back().is_some_and(word)
-                && !after.chars().next().is_some_and(word);
-            out.push_str(&rest[..i]);
-            out.push_str(if alone { with } else { name });
-            rest = after;
-        }
-        out.push_str(rest);
-        text = out;
-    }
-    text
+    replaced(text, names.iter())
 }
 
 /// What says whose machine this is, apart from the names every halOS has: its name and its
@@ -509,20 +517,22 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let web = json!({
             "users": { "maria": { "password": "x" } },
-            "shares": [{ "kind": "smb", "server": "tower.lan", "folder": "my/models", "user": "mm2" }],
+            "shares": [{ "kind": "smb", "server": "tower.lan", "folder": "my/models", "user": "mm2" },
+                       { "kind": "nfs", "server": "192.168.1.5", "folder": "srv/anna" }],
         });
         fs::write(dir.join("web.json"), web.to_string()).unwrap();
         let https = json!({ "name": "ai.example.org", "certified": "ai.example.org" });
         fs::write(dir.join("https.json"), https.to_string()).unwrap();
         let out = without_names(
             "maria: my/models on tower.lan as mm2; ping tower.lan; _acme-challenge.ai.example.org, \
-             example.org and models",
+             example.org and models; srv/anna on 192.168.1.5: timed out",
             &names(&dir),
         );
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
             out,
-            "[user]: [share] as [user]; ping [server]; _acme-challenge.[web name], [web name] and models"
+            "[user]: [share] as [user]; ping [server]; _acme-challenge.[web name], [web name] and models; \
+             [share]: timed out"
         );
     }
 

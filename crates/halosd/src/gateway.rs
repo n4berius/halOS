@@ -13,6 +13,8 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header}
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use futures_util::stream::unfold;
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
 
@@ -22,6 +24,7 @@ use crate::artifacts;
 use crate::auth::{Caller, api_caller};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
+use crate::room::Room;
 use crate::usage::{Named, Over, Sum, Turn};
 use crate::{audio, costs, engines, idle, images, line, pool, report, speech, switch};
 
@@ -35,6 +38,8 @@ const WAITS: usize = 16 << 20;
 const STALLED: Duration = Duration::from_secs(5 * 60);
 /// A client that sends nothing of its request for this long has stopped sending.
 const SILENT: Duration = Duration::from_secs(60);
+/// A file to work on has this long to arrive.
+const UPLOAD: Duration = Duration::from_secs(15 * 60);
 /// Tells a worker how far ahead a request goes when its model is busy.
 const RANK: &str = "x-halos-rank";
 
@@ -252,6 +257,8 @@ struct Told {
     held: Vec<u8>,
     /// It was longer than halOS keeps.
     cut: bool,
+    /// The answer says it is JSON.
+    json: bool,
     usage: BTreeMap<String, u64>,
     /// The engine's own numbers.
     timings: BTreeMap<String, u64>,
@@ -282,7 +289,7 @@ impl Told {
         let says = |w: &[u8]| line.windows(w.len()).any(|x| x == w);
         if let Some(json) = line.strip_prefix(b"data:")
             && (says(b"\"usage\"") || says(b"\"timings\""))
-            && let Ok(v) = serde_json::from_slice::<Value>(json.trim_ascii())
+            && let Some(v) = about_tokens(json.trim_ascii())
         {
             self.read(&v);
         }
@@ -291,7 +298,7 @@ impl Told {
     fn end(&mut self) {
         if self.events {
             self.line();
-        } else if let Ok(v) = serde_json::from_slice::<Value>(&self.held) {
+        } else if let Some(v) = about_tokens(&self.held) {
             self.read(&v);
         } else if self.cut
             && let Some(at) = report::usage_at(&self.held)
@@ -361,6 +368,42 @@ impl Told {
     }
 }
 
+/// What an answer says about its tokens, without the rest of it. That is skipped unread: what a tool
+/// was called with can nest more deeply than a whole answer can be read.
+fn about_tokens(answer: &[u8]) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct Top<'a> {
+        #[serde(borrow, default)]
+        usage: Option<&'a RawValue>,
+        #[serde(borrow, default)]
+        message: Option<&'a RawValue>,
+        #[serde(borrow, default)]
+        response: Option<&'a RawValue>,
+        #[serde(borrow, default)]
+        timings: Option<&'a RawValue>,
+    }
+    #[derive(Deserialize)]
+    struct Within<'a> {
+        #[serde(borrow, default)]
+        usage: Option<&'a RawValue>,
+    }
+    fn value(raw: Option<&RawValue>) -> Value {
+        let read = raw.and_then(|r| serde_json::from_str(r.get()).ok());
+        read.unwrap_or_default()
+    }
+    fn within(raw: Option<&RawValue>) -> Value {
+        let inner = raw.and_then(|r| serde_json::from_str::<Within>(r.get()).ok());
+        json!({ "usage": value(inner.and_then(|i| i.usage)) })
+    }
+    let top: Top = serde_json::from_slice(answer).ok()?;
+    Some(json!({
+        "usage": value(top.usage),
+        "message": within(top.message),
+        "response": within(top.response),
+        "timings": value(top.timings),
+    }))
+}
+
 /// Whether a part of a streamed answer holds some of the reply itself, in any of the APIs' forms.
 /// An engine may send other parts first, such as who speaks or how far it is with the prompt.
 fn replies(part: &[u8]) -> bool {
@@ -417,6 +460,10 @@ impl Drop for Count {
         self.told.end();
         let said = self.told.tokens();
         let mut counted = charged(said, self.was == Was::Over, self.events, estimate);
+        let written = self.was != Was::Sent && self.model.id != HELPERS;
+        if said.is_none() && written && !self.told.events && self.told.json {
+            counted.1 = counted.1.max(self.heard / 4);
+        }
         if self.far {
             let asked = self.asked.as_ref().map_or(0, |a| lock(a).bytes());
             counted = as_much_as_fits(counted, asked, self.heard);
@@ -567,7 +614,9 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         let patient = req.headers().contains_key("x-halos-patient");
         let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
-        let body = read_body(body, audio::LARGEST, "That request is too long.").await?;
+        let body: Bytes = read_body(body, audio::LARGEST, "That request is too long.", None)
+            .await?
+            .into();
         if let Some((m, request)) = audio::wanted(&body) {
             return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
         }
@@ -581,12 +630,20 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     {
         let patient = req.headers().contains_key("x-halos-patient");
         let (parts, body) = req.into_parts();
-        let body = read_body(body, speech::LARGEST, "That recording is too large.").await?;
+        let body = read_upload(
+            &app,
+            &who,
+            body,
+            speech::LARGEST,
+            "That recording is too large.",
+        );
+        let body = body.await?;
         let kind = parts.headers.get(header::CONTENT_TYPE);
         let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
         if let Some((m, asked)) = speech::wanted(kind, body.clone()).await {
             let reference = crate::artifacts::reference(&parts.headers);
-            return Ok(speech::answer(app, who, m, asked, patient, reference, turn).await);
+            let held = (turn, body.clone());
+            return Ok(speech::answer(app, who, m, asked, patient, reference, held).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -598,7 +655,14 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         let patient = req.headers().contains_key("x-halos-patient");
         let reference = artifacts::reference(req.headers());
         let (parts, body) = req.into_parts();
-        let body = read_body(body, images::LARGEST, "That request is too long.").await?;
+        let body = read_upload(
+            &app,
+            &who,
+            body,
+            images::LARGEST,
+            "That request is too long.",
+        );
+        let body = body.await?;
         let wanted = if new {
             images::wanted(&body)
         } else {
@@ -607,7 +671,8 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
             images::wanted_change(kind, body.clone()).await
         };
         if let Some((m, picture)) = wanted {
-            return Ok(images::answer(app, who, m, picture, patient, reference, turn).await);
+            let held = (turn, body.clone());
+            return Ok(images::answer(app, who, m, picture, patient, reference, held).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -711,8 +776,33 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     here(app, Some(who), req, held).await
 }
 
+/// A file to work on, or a request that may carry one. It takes room of its account's share until
+/// the last of it is let go.
+async fn read_upload(
+    app: &App,
+    who: &Caller,
+    body: Body,
+    most: usize,
+    too_large: &str,
+) -> Answer<Bytes> {
+    let mut room = app.uploads.room(Some(&who.share()));
+    let reading = read_body(body, most, too_large, Some(&mut room));
+    let Ok(all) = tokio::time::timeout(UPLOAD, reading).await else {
+        return refuse(
+            StatusCode::REQUEST_TIMEOUT,
+            "The request took too long to arrive.",
+        );
+    };
+    Ok(room.with(all?))
+}
+
 /// Reads a request's body of at most `most` bytes, and gives up on one that stops coming.
-async fn read_body(body: Body, most: usize, too_large: &str) -> Answer<Bytes> {
+async fn read_body(
+    body: Body,
+    most: usize,
+    too_large: &str,
+    mut room: Option<&mut Room>,
+) -> Answer<Vec<u8>> {
     let mut parts = body.into_data_stream();
     let mut all = Vec::new();
     loop {
@@ -720,12 +810,18 @@ async fn read_body(body: Body, most: usize, too_large: &str) -> Answer<Bytes> {
             return refuse(StatusCode::REQUEST_TIMEOUT, "The request stopped coming.");
         };
         match part {
-            None => return Ok(all.into()),
+            None => return Ok(all),
             Some(Err(_)) => return refuse(StatusCode::BAD_REQUEST, "The request broke off."),
             Some(Ok(p)) if all.len() + p.len() > most => {
                 return refuse(StatusCode::PAYLOAD_TOO_LARGE, too_large);
             }
-            Some(Ok(p)) => all.extend_from_slice(&p),
+            Some(Ok(p)) => {
+                if room.as_mut().is_some_and(|r| !r.take(p.len())) {
+                    let full = "Too much is being sent at once. Try again.";
+                    return refuse(StatusCode::SERVICE_UNAVAILABLE, full);
+                }
+                all.extend_from_slice(&p);
+            }
         }
     }
 }
@@ -1058,18 +1154,22 @@ async fn send(
             format!("{} didn't answer as an engine does.", sent.name),
         );
     }
-    let mut headers = passed_on(answer.headers());
-    if sent.far {
-        let kept = [
-            header::CONTENT_TYPE,
-            header::CACHE_CONTROL,
-            header::RETRY_AFTER,
-        ];
-        headers = kept
-            .into_iter()
-            .filter_map(|k| Some((k.clone(), headers.get(&k)?.clone())))
-            .collect();
-    }
+    // Only what an answer needs: an engine or another machine has no say over what else a browser
+    // does at halOS's address.
+    let headers_kept = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_DISPOSITION,
+        header::CACHE_CONTROL,
+        header::RETRY_AFTER,
+        header::DATE,
+        HeaderName::from_static("x-request-id"),
+    ];
+    let mut headers: HeaderMap = headers_kept
+        .into_iter()
+        .filter(|k| !(sent.far && *k == header::CONTENT_LENGTH))
+        .filter_map(|k| Some((k.clone(), answer.headers().get(&k)?.clone())))
+        .collect();
     set(if status.is_success() {
         Was::Answering
     } else {
@@ -1081,7 +1181,14 @@ async fn send(
         .get(header::CONTENT_TYPE)
         .and_then(|k| k.to_str().ok())
         .is_some_and(|k| k.starts_with("text/event-stream"));
-    count.iter_mut().for_each(|c| c.told.events = streamed);
+    let in_json = answer
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|k| k.to_str().ok())
+        .is_some_and(|k| k.starts_with("application/json"));
+    count.iter_mut().for_each(|c| {
+        (c.told.events, c.told.json) = (streamed, in_json);
+    });
     let mut waiting = (timed && streamed && status.is_success()).then(|| sent.app.clone());
     let mut report = price
         .filter(|_| status.is_success())
@@ -1097,7 +1204,9 @@ async fn send(
             app.machine.first_token(asked_at.elapsed().as_secs_f64());
         }
     }));
-    let (tx, rx) = mpsc::channel(1024);
+    // By its bytes, not by its parts: a long answer in small parts would else hold the engine for
+    // as long as a slow reader takes.
+    let (tx, rx) = mpsc::channel(1 << 16);
     let room = Arc::new(Semaphore::new(WAITS));
     // The caller's turn lasts until it has read the answer: what is still unread waits here, and
     // only the turns bound how much of that there can be.
@@ -1109,9 +1218,9 @@ async fn send(
         count,
         report.take(),
         held,
-        room,
-        tx,
+        (room, tx),
         cut.clone(),
+        !streamed,
     ));
     let stream = handed_on(rx, turn, cut);
     let mut r = Response::new(Body::from_stream(stream));
@@ -1155,15 +1264,17 @@ type Part = (
 );
 
 /// Reads the engine's answer for the client, apart from how fast the client takes it: the engine's
-/// place is free once the engine is done, and a client that stops reading is left.
+/// place is free once the engine is done, and a client that stops reading is left. An answer in one
+/// piece (`whole`) was written before it began to arrive, so it is read and counted to its end also
+/// for a client that has left. A streamed one ends with its client: the engine stops writing.
 async fn pump(
     mut parts: impl futures_util::Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
     mut count: Option<Count>,
     mut report: Option<report::Report>,
     held: (Held, Option<line::Place>),
-    room: Arc<Semaphore>,
-    tx: mpsc::Sender<Part>,
+    (room, tx): (Arc<Semaphore>, mpsc::Sender<Part>),
     cut: Arc<AtomicBool>,
+    whole: bool,
 ) {
     let send = async |part: Result<Bytes, reqwest::Error>| {
         let size = part.as_ref().map_or(0, Bytes::len).min(WAITS);
@@ -1177,26 +1288,43 @@ async fn pump(
         }
         sent
     };
+    let mut gone = false;
     loop {
         let part = tokio::select! {
             part = parts.next() => part,
-            // The client left. The engine's request ends with this one.
-            () = tx.closed() => return,
+            // The client left. The engine's request ends with this one, unless it wrote it already.
+            () = tx.closed(), if !gone => {
+                if !whole {
+                    return;
+                }
+                gone = true;
+                continue;
+            }
+            // Nobody waits for it: an engine that stops halfway is not waited for either.
+            () = tokio::time::sleep(SILENT), if gone => return,
         };
         match part {
             Some(Ok(b)) => {
                 if let Some(c) = &mut count {
                     c.see(&b);
                 }
+                if gone {
+                    continue;
+                }
                 let out = report
                     .as_mut()
                     .map_or_else(|| b.clone(), |r| r.feed(b.clone()));
                 if !send(Ok(out)).await {
-                    return;
+                    if !whole {
+                        return;
+                    }
+                    gone = true;
                 }
             }
             Some(Err(e)) => {
-                send(Err(e)).await;
+                if !gone {
+                    send(Err(e)).await;
+                }
                 return;
             }
             None => break,
@@ -1209,7 +1337,9 @@ async fn pump(
     drop(count);
     drop(held);
     // What is still held back goes out last.
-    if let Some(r) = &mut report {
+    if let Some(r) = &mut report
+        && !gone
+    {
         send(Ok(r.end())).await;
     }
 }
@@ -1273,11 +1403,66 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         let cut = Arc::new(AtomicBool::new(false));
         let room = Arc::new(Semaphore::new(WAITS));
-        pump(parts, None, None, (held, None), room, tx, cut.clone()).await;
+        pump(
+            parts,
+            None,
+            None,
+            (held, None),
+            (room, tx),
+            cut.clone(),
+            false,
+        )
+        .await;
         let mut body = Box::pin(handed_on(rx, None, cut));
         assert!(body.next().await.unwrap().is_ok());
         assert!(body.next().await.unwrap().is_err());
         assert!(body.next().await.is_none());
+    }
+
+    #[test]
+    fn tokens_are_read_from_an_answer_of_any_depth() {
+        let deep = "[".repeat(300) + &"]".repeat(300);
+        let answer = format!(
+            r#"{{"content":[{{"input":{deep}}}],"usage":{{"input_tokens":7,"output_tokens":9}}}}"#
+        );
+        let mut told = Told::default();
+        told.see(answer.as_bytes());
+        told.end();
+        assert_eq!(told.tokens(), Some((7, 9)));
+    }
+
+    #[tokio::test]
+    async fn a_whole_answer_is_read_to_its_end_for_a_client_that_left() {
+        for (whole, least, most) in [(true, 3, 3), (false, 0, 1)] {
+            let read = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = read.clone();
+            let part = || Ok::<_, reqwest::Error>(Bytes::from_static(b"x"));
+            let parts = futures_util::stream::iter([part(), part(), part()]).inspect(move |_| {
+                seen.fetch_add(1, Ordering::SeqCst);
+            });
+            let held = Held {
+                _turn: None,
+                _inside: None,
+                _going: None,
+                _using: None,
+            };
+            let (tx, rx) = mpsc::channel(8);
+            drop(rx);
+            let room = Arc::new(Semaphore::new(WAITS));
+            let cut = Arc::new(AtomicBool::new(false));
+            pump(parts, None, None, (held, None), (room, tx), cut, whole).await;
+            let read = read.load(Ordering::SeqCst);
+            assert!((least..=most).contains(&read), "{whole}: {read}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_to_work_on_needs_room() {
+        let rooms = crate::room::Rooms::new(3 << 20, 2 << 20);
+        let mut room = rooms.room(Some("a"));
+        let body = Body::from(vec![0; 4 << 20]);
+        let read = read_body(body, 8 << 20, "", Some(&mut room)).await;
+        assert_eq!(read.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]

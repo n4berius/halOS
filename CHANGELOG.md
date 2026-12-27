@@ -17,7 +17,7 @@
 - The self-test no longer downloads the sound maker when it is missing.
 - halOS was checked for security problems, and these changed:
 - halOS takes its settings and models only from the drive it runs from, or from drives built into the machine, never by itself from a USB drive or memory card. An install from the USB drive checks that the system on it is the one the drive was made with.
-- Signing in holds up better against guessing and floods, and a new password or second step also ends sign-ins that were under way. Only halos_admin can change the reverse proxy settings, or go back to an earlier halOS.
+- Signing in holds up better against guessing and floods, the wait after wrong two-step codes grows each time, and a new password or second step also ends sign-ins that were under way. Only halos_admin can change the reverse proxy settings, or go back to an earlier halOS. Once halos_admin has a passkey, only they can change HTTPS.
 - The web page and the model API hold up better against many idle connections, very large requests, and crafted files and chats.
 - Token counts come from what the engine reports about its own answer, and a worker machine can't count more than it was sent and said. While models are switched on request, one person can't keep the others waiting without end.
 - halOS talks to engines and add-ons only at their own address, keeps every model's files in a folder of its own, and never follows a link that an engine could have planted among the models.
@@ -27,6 +27,8 @@
 - Copy buttons in dialogs work without HTTPS. Signing out leaves nothing behind in the tab, and a chat is never saved to another person's account.
 - Installing at the display asks about the halos_admin password, if one was chosen already. Erasing a drive from a browser takes six digits from the display. Without a TPM, the recovery key is wiped from the display once you press Enter.
 - Admins get at most one message an hour about each person who asks for more tokens. The page still shows every request.
+- Recordings and pictures that apps send share a limited amount of memory. When too much arrives at once, the app is told to try again.
+- Copy under a reply in Chat says that it copied.
 - Removing a worker machine that didn't answer now says so.
 - Not yet tried on real hardware.
 

@@ -10,7 +10,7 @@ At first only visitors on your own network see more than the name. An admin can 
 
 ## Passkeys
 
-A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS, which halOS or a reverse proxy in front of it provides. Add a second one on another device, so that a lost phone doesn't keep you out.
+A passkey signs you in with your fingerprint, face, PIN or a security key. Once you have one, the web page no longer takes your password. Passkeys need HTTPS, which halOS or a reverse proxy in front of it provides. Add a second one on another device, so that a lost phone doesn't keep you out. Once halos_admin has a passkey, only halos_admin can change or turn off HTTPS.
 
 ## Codes from an app
 

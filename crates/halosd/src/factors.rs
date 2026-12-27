@@ -12,10 +12,10 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
+use axum::{Extension, Json};
 use halos::admin::factors_file;
 use halos::system::{ADMIN, random_hex, write_file};
 use hmac::{Hmac, KeyInit, Mac};
@@ -30,6 +30,7 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
 use crate::auth::{self, Admin, Someone, confirm_password, same, sha};
+use crate::proxy::Seen;
 use crate::visitor::Visitor;
 use crate::{Body, Shared, https};
 
@@ -39,7 +40,10 @@ const PATIENCE_S: u64 = 300;
 const MOST_STARTED: usize = 1000;
 /// Sign-ins with a passkey that one address has under way.
 const MOST_ASKED_EACH: usize = 10;
-/// After this many wrong codes in a row, none is taken for a while.
+/// Changes of one account's second step under way.
+const MOST_STARTED_EACH: usize = 4;
+/// After this many wrong codes in a row, none is taken for a while, each time for twice as long
+/// until a right one.
 const WRONG_CODES: u32 = 5;
 const WRONG_WAIT_S: u64 = 300;
 const STEP_S: u64 = 30;
@@ -220,6 +224,13 @@ fn begin(user: &str, what: Started) -> Result<String> {
     let id = random_hex(16)?;
     let mut all = lock(&STARTED);
     all.retain(|_, (until, ..)| *until > now());
+    // Nobody pushes out what others have under way by asking again and again.
+    let mine = all.iter().filter(|(_, s)| s.1 == user);
+    if mine.clone().count() >= MOST_STARTED_EACH
+        && let Some(oldest) = mine.min_by_key(|(_, s)| s.0).map(|(id, _)| id.clone())
+    {
+        all.remove(&oldest);
+    }
     if all.len() >= MOST_STARTED
         && let Some(oldest) = all
             .iter()
@@ -245,7 +256,8 @@ fn started(id: &str, user: &str) -> Answer<Started> {
 struct Asked<T>(BTreeMap<String, (u64, IpAddr, T)>);
 
 impl<T> Asked<T> {
-    fn add(&mut self, id: String, from: IpAddr, what: T, at: u64) {
+    /// `own`: the address is the visitor's, not one that many are behind.
+    fn add(&mut self, id: String, from: IpAddr, own: bool, what: T, at: u64) {
         let all = &mut self.0;
         all.retain(|_, (until, ..)| *until > at);
         let mut counts: HashMap<IpAddr, usize> = HashMap::new();
@@ -254,7 +266,7 @@ impl<T> Asked<T> {
         }
         // Too many from this address: its oldest goes. Too many in all: the oldest of those who
         // have the most.
-        let crowded = if counts.get(&from).is_some_and(|n| *n >= MOST_ASKED_EACH) {
+        let crowded = if own && counts.get(&from).is_some_and(|n| *n >= MOST_ASKED_EACH) {
             Some(from)
         } else {
             None
@@ -451,7 +463,9 @@ pub async fn remove_passkey(
 pub async fn ask_passkey(
     State(app): State<Shared>,
     ConnectInfo(visitor): ConnectInfo<Visitor>,
+    seen: Option<Extension<Seen>>,
 ) -> Answer<Json<Value>> {
+    let own = seen.is_none_or(|s| !s.0.behind_another());
     blocking(move || {
         let (_, checks) = relying_party(&app)?;
         let (options, state) = checks
@@ -459,7 +473,7 @@ pub async fn ask_passkey(
             .map_err(anyhow::Error::from)?;
         let options = serde_json::to_value(options).map_err(anyhow::Error::from)?;
         let id = random_hex(16)?;
-        lock(&ASKED).add(id.clone(), visitor.from, state, now());
+        lock(&ASKED).add(id.clone(), visitor.from, own, state, now());
         Ok(Json(json!({ "id": id, "options": options["publicKey"] })))
     })
     .await
@@ -605,14 +619,18 @@ pub fn code_is(app: &App, name: &str, code: &str) -> Answer<bool> {
 fn count_code(name: &str, at: u64) -> Answer<()> {
     let mut all = lock(&WRONG);
     let (wrong, when) = all.get(name).copied().unwrap_or_default();
-    if wrong >= WRONG_CODES && at < when + WRONG_WAIT_S {
+    let locked = wrong > 0 && wrong % WRONG_CODES == 0;
+    let wait = WRONG_WAIT_S << (wrong / WRONG_CODES).saturating_sub(1).min(5);
+    if locked && at < when + wait {
         return refuse(
             StatusCode::TOO_MANY_REQUESTS,
-            "Too many wrong codes. Wait five minutes, then try again.",
+            format!(
+                "Too many wrong codes. Wait {} minutes, then try again.",
+                (when + wait - at).div_ceil(60)
+            ),
         );
     }
-    let so_far = if wrong >= WRONG_CODES { 0 } else { wrong };
-    all.insert(name.into(), (so_far + 1, at));
+    all.insert(name.into(), (wrong.saturating_add(1), at));
     Ok(())
 }
 
@@ -782,18 +800,18 @@ mod tests {
         let mut asked: Asked<u32> = Asked(BTreeMap::new());
         let (owner, flood): (IpAddr, IpAddr) =
             ("10.0.0.2".parse().unwrap(), "10.0.0.3".parse().unwrap());
-        asked.add("mine".into(), owner, 1, 100);
+        asked.add("mine".into(), owner, true, 1, 100);
         for i in 0..MOST_STARTED * 2 {
-            asked.add(format!("x{i}"), flood, 2, 101);
+            asked.add(format!("x{i}"), flood, true, 2, 101);
         }
         assert_eq!(asked.0.len(), 1 + MOST_ASKED_EACH);
         assert_eq!(asked.take("mine", 102), Some(1));
         assert_eq!(asked.take("mine", 102), None, "each works once");
         // Also from many addresses, those with several go first.
-        asked.add("mine".into(), owner, 1, 103);
+        asked.add("mine".into(), owner, true, 1, 103);
         for i in 0..MOST_STARTED * 2 {
             let from = IpAddr::from([10, 1, (i / 8 / 256) as u8, (i / 8) as u8]);
-            asked.add(format!("y{i}"), from, 2, 104);
+            asked.add(format!("y{i}"), from, true, 2, 104);
         }
         assert!(asked.0.len() <= MOST_STARTED);
         assert_eq!(asked.take("mine", 105), Some(1));
@@ -806,5 +824,12 @@ mod tests {
         }
         assert!(count_code("at once", 1000).is_err());
         assert!(count_code("at once", 1000 + WRONG_WAIT_S).is_ok());
+        // The next few wrong ones wait twice as long.
+        let again = 1000 + WRONG_WAIT_S;
+        for _ in 1..WRONG_CODES {
+            count_code("at once", again).unwrap();
+        }
+        assert!(count_code("at once", again + WRONG_WAIT_S).is_err());
+        assert!(count_code("at once", again + 2 * WRONG_WAIT_S).is_ok());
     }
 }

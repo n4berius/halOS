@@ -507,6 +507,11 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         .with_context(|| f.path.clone())?;
     }
     let dir = folder_in(&app.env.models, e, &m);
+    ensure!(
+        !crate::jobs::anothers(app, &dir, &m.repo),
+        "Another model is kept under the name of {}. Delete that one first",
+        m.name
+    );
     if dir.exists() {
         // Left by a download that didn't finish.
         crate::drives::delete(app, &dir)?;
