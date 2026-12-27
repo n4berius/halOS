@@ -20,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio_rustls::server::TlsStream;
 
 use super::{
@@ -28,6 +28,7 @@ use super::{
     tls,
 };
 use crate::app::{Answer, App, Fail, blocking, refuse};
+use crate::serve::{Most, Open, Place};
 use crate::{Body, Shared};
 
 /// Marks a request as the lead's. Only this listener can add it.
@@ -40,13 +41,14 @@ struct Peer {
     address: IpAddr,
 }
 
-/// Connections open at once, so that nobody can use up what the rest of halOS needs.
-const OPEN: usize = 128;
+/// Connections open at once, so that nobody can use up what the rest of halOS needs, and so that
+/// one machine can't keep the lead out.
+const OPEN: Most = Most { each: 16, all: 128 };
 
 /// A connection, which gives its place back when it closes.
 struct Held {
     io: TlsStream<TcpStream>,
-    _place: OwnedSemaphorePermit,
+    _place: Place,
 }
 
 impl AsyncRead for Held {
@@ -159,14 +161,14 @@ async fn accept(
     send: mpsc::Sender<(Held, std::net::SocketAddr)>,
     stopped: impl Future<Output = ()>,
 ) {
-    let places = Arc::new(Semaphore::new(OPEN));
+    let places = Open::new(OPEN);
     let taking = async {
         loop {
             let Ok((c, from)) = l.accept().await else {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
-            let Ok(place) = places.clone().try_acquire_owned() else {
+            let Some(place) = places.place(from.ip(), || false) else {
                 continue;
             };
             let (app, acceptor, send) = (app.clone(), acceptor.clone(), send.clone());

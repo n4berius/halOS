@@ -40,7 +40,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    fn lists(&self, a: IpAddr) -> bool {
+    pub fn lists(&self, a: IpAddr) -> bool {
         self.addresses
             .iter()
             .filter_map(|r| range(r).ok())

@@ -51,6 +51,7 @@ mod recovery;
 mod report;
 mod selftest;
 mod sends;
+mod serve;
 mod setups;
 mod shares;
 mod sounds;
@@ -554,15 +555,26 @@ async fn main() -> Result<()> {
     }
     let to_https = middleware::from_fn_with_state(app.clone(), https::by_name);
     let pages = pages.layer(to_https);
-    let server = axum::serve(l, pages.into_make_service_with_connect_info::<Visitor>());
+    let proxies = app.clone();
+    let server = serve::serve(
+        l,
+        pages,
+        |c, from| Visitor::new(from, c.local_addr()),
+        move |from| stands_for_many(&proxies, from),
+    );
     tokio::select! {
-        r = server => r?,
+        _ = server => {}
         _ = stopped() => {}
     }
     app.tidy();
     machine::save_history(&app);
     // Downloads stop where they are and go on from there at the next start.
     std::process::exit(0)
+}
+
+/// This machine itself and a listed reverse proxy: many visitors come from there.
+fn stands_for_many(app: &app::App, from: std::net::IpAddr) -> bool {
+    from.is_loopback() || app.web(|w| w.proxy.lists(from)).unwrap_or(false)
 }
 
 fn wait_for_stand_in(app: &Shared) {
