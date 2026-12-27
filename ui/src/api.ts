@@ -276,7 +276,7 @@ export interface FailedStart {
   went_back_to: string | null // an engine version
 }
 /** Settings saved under a name, for one model. */
-export interface Save { id: string; name: string; config: Config; verdict: Estimate['verdict'] | null; at: number }
+export interface Save { id: string; name: string; config: Config; verdict: Estimate['verdict'] | null; at: number; by_halos: boolean }
 export interface Remembered {
   worked: { config: Config; engine_version: string; at: number } | null // what this model last started and answered with
   saves: Save[]

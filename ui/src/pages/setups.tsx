@@ -69,7 +69,7 @@ export function Setups({ data, config, known, edit, reload }: { data: EngineDeta
     ...(worked ? [{ chosen: holds(worked.config), view: card('worked', 'Last working', holds(worked.config), () => whole(worked.config),
       <><p class="sm">What this model last started and answered with{worked.engine_version && ', on version ' + worked.engine_version}{worked.at > 1 && ', ' + ago(worked.at).toLowerCase()}. halOS keeps it by itself.</p>{differs(worked.config)}</>) }] : []),
     ...saves.map((s) => ({ chosen: holds(s.config), view: card('save-' + s.id, s.name, holds(s.config), () => whole(s.config),
-      <><p class="sm">Saved by you, {ago(s.at).toLowerCase()}.</p>{differs(s.config)}</>, s.verdict, () => drop(s)) })),
+      <><p class="sm">{s.by_halos ? 'Kept by halOS before it changed them' : 'Saved by you'}, {ago(s.at).toLowerCase()}.</p>{differs(s.config)}</>, s.verdict, () => drop(s)) })),
     ...setups.map((s) => ({ chosen: before?.id === s.id, view: card('made-' + s.id, s.name, before?.id === s.id, () => choose(s.values),
       <><p class="sm">{s.about}</p><Lines values={s.values} known={known} />
         <p class="mut sm">{FROM[s.source.kind]}{s.source.url && <>: <a href={s.source.url} target="_blank" rel="noreferrer">{s.source.name}</a></>}. {s.source.note}{s.source.kind === 'halos' && 'Worked out from the settings, not measured.'}</p></>, s.verdict) })),

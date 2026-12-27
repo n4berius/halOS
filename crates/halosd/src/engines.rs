@@ -56,6 +56,9 @@ pub struct Op {
     done: AtomicBool,
     /// The container from before is gone, so what the watcher sees is this start's.
     own: AtomicBool,
+    /// The engine's container was started. A start that fails before that says nothing about the
+    /// settings or the files.
+    ran: AtomicBool,
     /// "installing" or "starting"
     phase: Mutex<(&'static str, String)>,
     /// When the model began to load.
@@ -440,6 +443,7 @@ pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>>
         cancelled: AtomicBool::new(false),
         done: AtomicBool::new(false),
         own: AtomicBool::new(false),
+        ran: AtomicBool::new(false),
         phase: Mutex::new(("starting", String::new())),
         began: Mutex::new(None),
         guarded: AtomicBool::new(false),
@@ -448,6 +452,8 @@ pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>>
     // Whether something ran, or had failed: not one that somebody stopped on purpose.
     let up = lock(&app.engine.live).seen != Seen::Nothing
         || idle::asleep(app)
+        // A request just woke it.
+        || idle::waking(app)
         || lock(&app.engine.failed).is_some();
     let old = lock(&app.engine.op).replace(op.clone());
     let up = up || old.is_some();
@@ -468,10 +474,18 @@ pub fn begin_with(app: &Shared, id: &str, fallback: Fallback) -> Answer<Arc<Op>>
             let plan = recall::plan(&app, &id, fallback, up).filter(recall::Plan::any);
             op.guarded.store(plan.is_some(), Ordering::Relaxed);
             let mut r = start(&app, &id, &op, plan.is_some());
+            // What ran and didn't come up isn't loaded by a request by itself again.
+            if r.is_err()
+                && !op.cancelled.load(Ordering::Relaxed)
+                && op.ran.load(Ordering::Relaxed)
+                && !still_loading(&app)
+            {
+                recall::did_not_start(&app, &id);
+            }
             // Slow is not failed: one that still loads is left alone.
             if let (Err(why), Some(plan)) = (&r, plan)
                 && !op.cancelled.load(Ordering::Relaxed)
-                && op.own.load(Ordering::Relaxed)
+                && op.ran.load(Ordering::Relaxed)
                 && !still_loading(&app)
             {
                 let why = anyhow::anyhow!("{why:#}");
@@ -541,14 +555,17 @@ pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
         live.seen = Seen::Loading;
     }
     op.own.store(true, Ordering::Relaxed);
+    op.ran.store(false, Ordering::Relaxed);
     *lock(&op.began) = Some(Instant::now());
     if app.env.dev() {
         return start_here(app, &e, op);
     }
-    let started = engine_run::start_with(id, once);
+    let started = engine_run::start_with(id, once, &op.ran);
     if started.is_err() && !op.cancelled.load(Ordering::Relaxed) && is_up(app) != Seen::Loading {
-        let ran = app.config().is_ok_and(|c| c.active.as_deref() == Some(id));
-        if ran && let Some(said) = stopped(&e.name, &log_text(app, 40)) {
+        // Only then is what the log ends with about this start.
+        if op.ran.load(Ordering::Relaxed)
+            && let Some(said) = stopped(&e.name, &log_text(app, 40))
+        {
             bail!("{said}");
         }
     }
@@ -639,6 +656,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     let mut args = podman_args(app, e, &choice, &format!("--env-file={}", file.display()));
     args.extend(unit::command(e, m, &env, &on)?);
     run(podman(app).args(args))?;
+    op.ran.store(true, Ordering::Relaxed);
     let end = std::time::Instant::now() + Duration::from_secs(e.health.timeout_s);
     while std::time::Instant::now() < end {
         if engine_run::healthy(e) {

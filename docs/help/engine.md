@@ -47,7 +47,7 @@ Loading takes from seconds to minutes. The request waits for it, and a streamed 
 
 Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
 
-A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS tries it once the way it last worked, and else goes back to the one before. A model is loaded with its own settings. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
+A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS tries it once the way it last worked, and else goes back to the one before. A request changes no versions of models or engines and no adapters. A model is loaded with its own settings, but never with ones that didn't start: then it gets the ones it last worked with, or the recommended ones. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
 
 ## Sleep when idle
 
@@ -64,7 +64,7 @@ halOS tries to keep you running by itself. It does at most these two things, one
 1. It starts the same model **the way it last worked**: the settings, adapters and models on the NPU it had then. If it failed right after an update of the model, the version before comes back. If it failed after an engine update, and no other model has run on the new version yet, the engine version before is used again.
 2. If that doesn't work either, it starts **the model that worked before**, with its own settings.
 
-**Overview** and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, with the same settings and adapters. **Dismiss** puts the note away. If halOS switched to another model, the one that failed keeps your settings for the next time you choose it. After a version of the engine was taken back, install the newer one under **Version** to try it again.
+**Overview** and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, with the same settings and adapters. **Dismiss** puts the note away. If halOS switched to another model, the one that failed keeps your settings for the next time you choose it. After a version of the engine was taken back, install the newer one under **Version** to try it again. Where halOS would replace settings you chose but hadn't used yet, it first keeps them under **Setups**, as **Your changes from before**.
 
 halOS does not switch to another model if you had stopped the engine, or if exactly what ran last fails to start again, because then something else is wrong. It never downloads anything for this. It does the same when the machine starts, and at a restart that you set for later.
 

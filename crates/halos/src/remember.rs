@@ -90,6 +90,9 @@ pub struct Memory {
     /// Setups saved under a name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saves: Vec<Save>,
+    /// The settings that last didn't start. An app's request doesn't load them by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Choice>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -113,11 +116,22 @@ pub struct Save {
     pub choice: Choice,
     #[serde(default)]
     pub at: u64,
+    /// halOS saved it, before it changed what somebody had chosen. It doesn't count as one of the
+    /// saved setups a model can hold.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_halos: bool,
 }
 
 /// The most setups saved for one model, and the longest name of one.
 pub const MOST_SAVES: usize = 20;
 pub const LONGEST_NAME: usize = 60;
+/// The setup that halOS saves when it would else lose settings that somebody chose.
+pub const SET_ASIDE: &str = "Your changes from before";
+
+/// Whether two choices run the engine the same way, whatever the NPU does beside it.
+fn same_settings(a: &Choice, b: &Choice) -> bool {
+    a.settings == b.settings && a.extra == b.extra
+}
 
 /// Names that differ only in capitals are one name.
 pub fn same_name(a: &str, b: &str) -> bool {
@@ -159,12 +173,83 @@ impl Remembered {
             .or_else(|| m.worked.as_ref().map(|w| w.choice.clone()))
     }
 
+    /// The settings an app's request loads a model with: the ones its engine is set to, else the
+    /// ones it last worked with. Never ones that didn't start and weren't known to work before.
+    /// None: the recommended ones.
+    pub fn for_request(&self, conf: &Config, engine: &str, model: &str) -> Option<Choice> {
+        let m = self.of(engine, model);
+        let worked = m.and_then(|m| m.worked.as_ref()).map(|w| &w.choice);
+        let failed = m.and_then(|m| m.failed.as_ref());
+        conf.engines
+            .get(engine)
+            .filter(|c| c.model.as_deref() == Some(model))
+            .filter(|c| {
+                failed.is_none_or(|f| !same_settings(f, c))
+                    || worked.is_some_and(|w| same_settings(w, c))
+            })
+            .or(worked)
+            .cloned()
+    }
+
+    /// Notes settings that didn't start.
+    pub fn did_not_start(&mut self, engine: &str, choice: &Choice) {
+        if let Some(model) = &choice.model {
+            self.entry(engine, model).failed = Some(choice.clone());
+        }
+    }
+
+    /// Before halOS sets an engine up with `runs` by itself: settings of that model that somebody
+    /// chose, and that would be lost by it, are saved where their owner finds them. Returns the id
+    /// of that save.
+    pub fn set_aside(
+        &mut self,
+        conf: &Config,
+        engine: &str,
+        runs: &Choice,
+        id: String,
+        at: u64,
+    ) -> Option<String> {
+        let model = runs.model.as_deref()?;
+        let kept = self.settings(conf, engine, model)?;
+        let nothing =
+            kept.settings.is_empty() && kept.extra.is_empty() && kept.npu_models.is_empty();
+        if nothing || kept == *runs {
+            return None;
+        }
+        let saves = &mut self.entry(engine, model).saves;
+        if saves.iter().any(|s| s.choice == kept) {
+            return None;
+        }
+        // Only the one halOS made itself gives way to this one. A name somebody else took stays.
+        saves.retain(|s| !s.by_halos);
+        let name = (1..)
+            .map(|n| match n {
+                1 => SET_ASIDE.to_owned(),
+                n => format!("{SET_ASIDE} ({n})"),
+            })
+            .find(|name| !saves.iter().any(|s| same_name(&s.name, name)))?;
+        saves.insert(
+            0,
+            Save {
+                id: id.clone(),
+                name,
+                choice: kept,
+                at,
+                by_halos: true,
+            },
+        );
+        Some(id)
+    }
+
     /// Notes that a setup started and answered.
     pub fn worked(&mut self, setup: &Setup, engine_version: &str, at: u64) {
         let Some(model) = &setup.choice.model else {
             return;
         };
-        self.entry(&setup.engine, model).worked = Some(Worked {
+        let m = self.entry(&setup.engine, model);
+        // It starts after all.
+        m.failed.take_if(|f| *f == setup.choice);
+        m.worked = Some(Worked {
             choice: setup.choice.clone(),
             adapters: setup.adapters.clone(),
             engine_version: engine_version.into(),
@@ -187,6 +272,7 @@ impl Remembered {
         for (key, theirs) in backup.models {
             let mine = self.models.entry(key).or_default();
             mine.choice = theirs.choice.or(mine.choice.take());
+            mine.failed = mine.failed.take().or(theirs.failed);
             // Not known to have run here, so never taken for what ran last.
             mine.worked = mine
                 .worked
@@ -311,6 +397,86 @@ mod tests {
     }
 
     #[test]
+    fn a_request_never_loads_what_did_not_start() {
+        let mut r = Remembered::default();
+        let mut conf = Config::default();
+        conf.engines.insert("halogen".into(), choice("b", "1"));
+        // Never ran, and failed: the recommended settings.
+        r.stash("halogen", &choice("a", "9"));
+        assert_eq!(r.for_request(&conf, "halogen", "a"), None);
+        r.did_not_start("halogen", &choice("a", "9"));
+        assert_eq!(r.for_request(&conf, "halogen", "a"), None);
+        // It worked once: that, and not what failed since, also while the engine is set to it.
+        let worked = |context: &str| Setup {
+            engine: "halogen".into(),
+            choice: choice("a", context),
+            adapters: None,
+        };
+        r.worked(&worked("1"), "1.0", 1);
+        assert_eq!(r.for_request(&conf, "halogen", "a"), Some(choice("a", "1")));
+        conf.engines.insert("halogen".into(), choice("a", "9"));
+        assert_eq!(r.for_request(&conf, "halogen", "a"), Some(choice("a", "1")));
+        // A person still gets their own back.
+        assert_eq!(r.settings(&conf, "halogen", "a"), Some(choice("a", "9")));
+        // Chosen anew and not started yet: it is what the engine is set to, so it is used.
+        conf.engines.insert("halogen".into(), choice("a", "5"));
+        assert_eq!(r.for_request(&conf, "halogen", "a"), Some(choice("a", "5")));
+        // And once it starts after all, it is no longer held against it.
+        r.worked(&worked("9"), "1.0", 2);
+        assert_eq!(r.of("halogen", "a").unwrap().failed, None);
+    }
+
+    #[test]
+    fn what_somebody_chose_is_saved_before_halos_replaces_it() {
+        let mut r = Remembered::default();
+        let mut conf = Config::default();
+        conf.engines.insert("halogen".into(), choice("a", "5"));
+        let id = r.set_aside(&conf, "halogen", &choice("a", "1"), "x".into(), 7);
+        assert_eq!(id.as_deref(), Some("x"));
+        let saves = &r.of("halogen", "a").unwrap().saves;
+        assert_eq!(
+            (saves[0].name.as_str(), &saves[0].choice),
+            (SET_ASIDE, &choice("a", "5"))
+        );
+        // Once is enough, and only the latest is kept.
+        assert_eq!(
+            r.set_aside(&conf, "halogen", &choice("a", "1"), "y".into(), 8),
+            None
+        );
+        conf.engines.insert("halogen".into(), choice("a", "6"));
+        r.set_aside(&conf, "halogen", &choice("a", "1"), "z".into(), 9);
+        let saves = &r.of("halogen", "a").unwrap().saves;
+        assert_eq!((saves.len(), saves[0].id.as_str()), (1, "z"));
+        // A setup somebody saved under that name stays.
+        r.entry("halogen", "a").saves[0].by_halos = false;
+        conf.engines.insert("halogen".into(), choice("a", "7"));
+        r.set_aside(&conf, "halogen", &choice("a", "1"), "v".into(), 9);
+        let names: Vec<_> = r
+            .of("halogen", "a")
+            .unwrap()
+            .saves
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
+        assert_eq!(names, [format!("{SET_ASIDE} (2)"), SET_ASIDE.to_owned()]);
+        conf.engines.insert("halogen".into(), choice("a", "6"));
+        // Nothing would be lost: it runs with them, or they are the recommended ones.
+        assert_eq!(
+            r.set_aside(&conf, "halogen", &choice("a", "6"), "w".into(), 9),
+            None
+        );
+        let plain = Choice {
+            model: Some("b".into()),
+            ..Default::default()
+        };
+        r.stash("halogen", &plain);
+        assert_eq!(
+            r.set_aside(&conf, "halogen", &choice("b", "1"), "w".into(), 9),
+            None
+        );
+    }
+
+    #[test]
     fn what_an_older_halos_noted_is_taken_over_once() {
         let mut r = Remembered::default();
         r.adopt([("halogen/a".to_owned(), choice("a", "1000"))]);
@@ -361,6 +527,7 @@ mod tests {
             name: name.into(),
             choice: choice("a", context),
             at: 0,
+            by_halos: false,
         };
         let mut here = Remembered::default();
         here.entry("halogen", "a").saves = vec![save("long", "1"), save("mine", "1")];
@@ -448,6 +615,7 @@ mod tests {
                 name: "Long".into(),
                 choice: choice("a", "1"),
                 at: 5,
+                by_halos: false,
             });
         })
         .unwrap();

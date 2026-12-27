@@ -167,6 +167,23 @@ pub fn plan(
     steps
 }
 
+/// What a start that an app's request caused may try: the model's own settings as they last
+/// worked, and nothing else. No other model, and adapters and models on the NPU stay as they are.
+pub fn settings_only(steps: Vec<Step>, tried: &Setup) -> Vec<Step> {
+    let as_asked = |step: Step| {
+        let mut setup = step.setup;
+        setup.adapters = tried.adapters.clone();
+        setup.choice.npu_models = tried.choice.npu_models.clone();
+        Step { own: true, setup }
+    };
+    steps
+        .into_iter()
+        .filter(|s| s.own)
+        .map(as_asked)
+        .filter(|s| s.setup != *tried)
+        .collect()
+}
+
 /// How a model last worked, on the engine that just failed with it.
 fn setup(engine: &str, w: &Worked, tried: &Setup) -> Setup {
     Setup {
@@ -276,6 +293,24 @@ mod tests {
             tried(&r, &setup("new", "1"), true),
             [step(true, "new", "1"), step(false, "a", "1")]
         );
+    }
+
+    #[test]
+    fn a_request_only_gets_the_settings_tried_again() {
+        let r = ran(&[("a", "1"), ("b", "1")]);
+        let mut with = setup("a", "9");
+        with.adapters = Some(BTreeMap::from([("x".into(), 1.0)]));
+        with.choice.npu_models = vec!["n".into()];
+        let steps = settings_only(plan(&r, &with, "1.0", false, |_| true), &with);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].setup.choice.settings["HALOGEN_CTX"], "1");
+        assert_eq!(steps[0].setup.adapters, with.adapters);
+        assert_eq!(steps[0].setup.choice.npu_models, ["n"]);
+        // Only an adapter differs: there is nothing else to try.
+        let mut with = setup("a", "1");
+        with.adapters = Some(BTreeMap::from([("x".into(), 1.0)]));
+        let steps = plan(&r, &with, "1.0", false, |_| true);
+        assert_eq!(settings_only(steps, &with), []);
     }
 
     #[test]

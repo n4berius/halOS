@@ -15,7 +15,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::config::Choice;
 use halos::engine::{Engine, Model};
-use halos::remember::{self, Remembered};
+use halos::remember::{self, Remembered, Setup};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -211,15 +211,17 @@ fn told_name<'a>(e: &Engine, m: &'a Model) -> Option<&'a String> {
     m.env.get(&e.gguf.as_ref()?.name)
 }
 
-/// The settings a model is loaded with: the ones it has now, else the ones it had, else the
-/// recommended ones. The NPU stays as it is: apps that use its models didn't ask for a change.
+/// The settings a model is loaded with: the ones its engine is set to, else the ones it last
+/// worked with, else the recommended ones. Never ones that didn't start. The NPU stays as it is:
+/// apps that use its models didn't ask for a change.
 fn choice_for(app: &App, r: &Remembered, e: &Engine, m: &Model) -> Answer<Choice> {
     let conf = app.config()?;
     let saved = conf.engines.get(&e.id).cloned().unwrap_or_default();
-    if saved.model.as_deref() == Some(m.id.as_str()) {
+    let known = r.for_request(&conf, &e.id, &m.id);
+    if known.as_ref() == Some(&saved) {
         return Ok(saved);
     }
-    Ok(match r.settings(&conf, &e.id, &m.id) {
+    Ok(match known {
         Some(c) => Choice {
             npu_models: saved.npu_models,
             ..remember::still_good(e, c)
@@ -669,6 +671,7 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
     if let Some(mine) = &mine {
         recall::keep(app, &e.id, mine);
     }
+    recall::set_aside(app, &e.id, &choice);
     app.change_config(|c| c.engines.insert(e.id.clone(), choice.clone()))?;
     println!("halosd: a request loads {} on {}", m.id, e.id);
     // The model that was asked for may be tried the way it last worked. Which one runs instead is
@@ -699,13 +702,34 @@ fn swap(app: &Shared, wanted: &str) -> Answer<()> {
         c.engines.insert(before.clone(), old);
         c.active = Some(before.clone());
     })?;
-    if let Ok(op) = engines::begin(app, &before)
+    // Still the request's doing: it changes no files or adapters.
+    if let Ok(op) = engines::begin_with(app, &before, Fallback::Own)
         && follow(&op)
         && engines::running(app).is_some()
     {
         recall::the_one_before_runs(app, &e.id, &m.id);
     }
     Err(why)
+}
+
+/// A start of `tried` didn't work and another model runs. If a request for that model would load
+/// just what failed, requests for it are held off for a while, as after a load that one of them
+/// caused.
+pub fn hold_off(app: &App, tried: &Setup) {
+    let Ok(e) = app.engine(&tried.engine) else {
+        return;
+    };
+    let Some(Ok(m)) = tried.choice.model.as_deref().map(|m| e.model(m)) else {
+        return;
+    };
+    let Ok(again) = choice_for(app, &recall::read(app), &e, m) else {
+        return;
+    };
+    if again.settings == tried.choice.settings && again.extra == tried.choice.extra {
+        lock(&app.switch.now)
+            .failed
+            .insert(key(&e.id, &m.id), now());
+    }
 }
 
 /// The engine runs: keeps what it calls its model, and the settings, for the next request that

@@ -1529,6 +1529,20 @@ class Test:
         if self.engine()["state"] in ("failed", "stopped"):
             a.api("POST", "/engines/halogen/start")
         self.running(after=t)
+        step("An app that asks for a model doesn't get the settings that didn't start")
+        before = a.api("GET", "/switching")
+        a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "asks-by-name", "kind": "user"})["secret"]}
+        ask = {"model": never, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}]}
+        answer = Client(self.base).raw("POST", "/v1/chat/completions", ask, bearer, timeout=120)
+        got = a.api("GET", "/engines/halogen")
+        check(answer.status == 200 and got["config"]["model"] == never and "HALOGEN_AGENT_GUARD" not in got["config"]["extra"], f"{answer.status} {got['config']}")
+        kept = [x for x in got["remembered"]["saves"] if x["name"] == "Your changes from before"]
+        check(len(kept) == 1 and kept[0]["config"]["extra"] == nonsense, f"what somebody chose for it is kept: {got['remembered']['saves']}")
+        a.api("DELETE", f"/engines/halogen/saves/{kept[0]['id']}")
+        a.api("PUT", "/switching", {k: before[k] for k in ("admins_only", "keep")} | {"on": False, "off": {}})
+        check(use(mine) == d["config"], "and back")
+        a.api("POST", "/failed-start/dismiss")
 
 
 def from_the_network(saved):
@@ -1628,6 +1642,95 @@ def over_a_restart():
             run.stop()
 
 
+def when_a_sleeping_engine_fails_to_start():
+    """A model that no longer starts when a request wakes the engine gives way to the one before. A start
+    that fails before the engine runs changes nothing."""
+    with tempfile.TemporaryDirectory() as d:
+        run = Run(HALOS_DEV_DIR=d)
+        try:
+            run.start()
+            t = Test(run.base, run.hf, None)
+            for part in (t.setup, t.download, t.use):
+                part()
+            a, first = t.admin, t.model["id"]
+            fits = [m for m in a.api("GET", "/models")["recommended"] if m["engine"] == "halogen" and m["format"] == "native" and m["estimate"]["verdict"] != "too_big" and m["id"] != first]
+            second = min(fits, key=lambda m: m["download"])["id"]
+            t.finish(a.api("POST", "/models/download", {"catalog": second})["job"])
+
+            def use(model):
+                since = int(time.time())
+                a.api("POST", "/engines/halogen/use", {"model": model})
+                t.running(after=since)
+
+            def ran_since(model):
+                """As after a backup or an older halOS: `model` counts as what ran last."""
+                path = os.path.join(d, "state", "model-settings.json")
+                with open(path) as f:
+                    kept = json.load(f)
+                kept["models"][f"halogen/{model}"]["worked"]["at"] = int(time.time()) + 1000
+                with open(path, "w") as f:
+                    json.dump(kept, f)
+
+            use(second)
+            step("A model that no longer starts when a request wakes it gives way to the one before")
+            a.api("PUT", "/sleep", {"minutes": 4})
+            wait("the engine to fall asleep", lambda: t.engine()["state"] == "asleep", 30)
+            name = t.engine()["model_name"]
+            ran_since(first)
+            # Its files no longer load, as an update that doesn't work would leave them.
+            spoilt = {}
+            for folder, _, files in os.walk(os.path.join(d, "models", second)):
+                for file in (os.path.join(folder, x) for x in files if x.endswith(".hgn")):
+                    with open(file, "r+b") as f:
+                        f.seek(104)
+                        spoilt[file] = f.read(6)
+                        f.seek(104)
+                        f.write(b"BROKEN")
+            check(spoilt, "the model has files")
+            r = a.raw("POST", "/v1/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Good morning"}]}, timeout=120)
+            e, told = t.engine(), a.api("GET", "/overview")["failed_start"]
+            check(r.status == 200 and e["state"] == "running" and e["model"]["id"] == first, f"{r.status} {e}")
+            check(told and told["model"] == second and told["outcome"] == "model_before", f"{told}")
+            # A request for the one that just failed doesn't unload the working one to fail again.
+            a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+            r = a.raw("POST", "/v1/chat/completions", {"model": second, "messages": [{"role": "user", "content": "Good morning"}]}, timeout=120)
+            said = r.read().decode()
+            check(r.status == 503 and "a moment ago" in said and t.engine()["model"]["id"] == first, f"{r.status} {said}")
+            a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
+
+            step("A start that fails before the engine runs changes nothing")
+            for file, was in spoilt.items():
+                with open(file, "r+b") as f:
+                    f.seek(104)
+                    f.write(was)
+            use(second)
+            a.api("POST", "/failed-start/dismiss")
+            ran_since(first)
+            os.rename(os.path.join(d, "models", second), os.path.join(d, "models", second + ".away"))
+            a.api("POST", "/engines/halogen/restart")
+            wait("the failure", lambda: t.engine()["state"] == "failed", 60)
+            time.sleep(2)
+            e = t.engine()
+            check(e["state"] == "failed" and e["model"]["id"] == second and a.api("GET", "/overview")["failed_start"] is None, f"nothing else should be started: {e}")
+
+            step("Settings that don't start are noted, also where nothing else is tried")
+            third = sorted(fits, key=lambda m: m["download"])[1]["id"]
+            t.finish(a.api("POST", "/models/download", {"catalog": third})["job"])
+            a.api("POST", "/engines/halogen/stop")
+            nonsense = {"HALOGEN_AGENT_GUARD": "nonsense"}
+            a.api("PUT", "/engines/halogen/config", {**a.api("GET", "/engines/halogen")["config"], "model": third, "values": {}, "extra": nonsense})
+            a.api("POST", "/engines/halogen/start")
+            wait("the failure", lambda: t.engine()["state"] == "failed", 60)
+
+            def noted():
+                with open(os.path.join(d, "state", "model-settings.json")) as f:
+                    return (json.load(f)["models"].get(f"halogen/{third}") or {}).get("failed")
+
+            wait("the note", lambda: noted() and noted()["extra"] == nonsense, 10)
+        finally:
+            run.stop()
+
+
 def where_the_engine_makes_no_audio():
     """A sound model that is already here, on an engine that can't run it, as Halogen 0.24.2 can't."""
     with tempfile.TemporaryDirectory() as d:
@@ -1678,6 +1781,7 @@ def main():
             from_the_network(t.saved)
             run.stop()  # it has the engine's port
             over_a_restart()
+            when_a_sleeping_engine_fails_to_start()
             where_the_engine_makes_no_audio()
         print("Every step passed.")
         code = 0

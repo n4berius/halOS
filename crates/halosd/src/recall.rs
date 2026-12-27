@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::Admin;
 use crate::engines::{Op, WebConfig};
-use crate::{Body, Shared, accept, engines, models, newer, selftest, updates};
+use crate::{Body, Shared, accept, engines, models, newer, selftest, switch, updates};
 
 /// What is tried when a start doesn't work.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -121,6 +121,28 @@ pub fn the_one_before_runs(app: &App, engine: &str, model: &str) {
     });
 }
 
+/// Before halOS itself sets `engine` up with `runs`: settings somebody chose for that model, and
+/// that would be lost by it, are saved under Setups.
+pub fn set_aside(app: &App, engine: &str, runs: &Choice) {
+    let (Ok(conf), Ok(id)) = (app.config(), random_hex(6)) else {
+        return;
+    };
+    note(app, |r| {
+        r.set_aside(&conf, engine, runs, id, now());
+    });
+}
+
+/// What `engine` is set to now didn't start.
+pub fn did_not_start(app: &App, engine: &str) {
+    let Some(c) = app.config().ok().and_then(|mut c| c.engines.remove(engine)) else {
+        return;
+    };
+    // The self-test's own choices are nobody's settings.
+    if !selftest::sets(app, engine, &c) {
+        note(app, |r| r.did_not_start(engine, &c));
+    }
+}
+
 /// Somebody chose what runs: what halOS said about an earlier start is old news.
 pub fn dismiss(app: &App) {
     note(app, |r| r.report = None);
@@ -134,6 +156,9 @@ pub struct Plan {
     steps: Vec<Step>,
     /// The earlier engine version the model worked with, if this one can go back to it.
     back_to: Option<String>,
+    /// Whether another version of the model or the engine may be taken for this start. Not for one
+    /// that an app's request caused.
+    files: bool,
 }
 
 impl Plan {
@@ -155,12 +180,13 @@ pub fn plan(app: &App, id: &str, fallback: Fallback, was_up: bool) -> Option<Pla
     let tried = fallback::current(&conf, &all, id);
     let model = tried.choice.model.clone()?;
     let r = read(app);
-    let back_to =
-        fallback::back_to(&r, id, &model, &e.version).filter(|v| updates::previous_is(app, id, v));
+    let files = fallback != Fallback::Own;
+    let back_to = fallback::back_to(&r, id, &model, &e.version)
+        .filter(|v| files && updates::previous_is(app, id, v));
     let old = back_to
         .as_ref()
         .and_then(|_| updates::previous_engine(app, id));
-    let other_files = back_to.is_some() || newer::can_take_back(app, &e, &model);
+    let other_files = files && (back_to.is_some() || newer::can_take_back(app, &e, &model));
     let mut steps = fallback::plan(&r, &tried, &e.version, other_files, |s| {
         match &old {
             // The same model is started with the version before.
@@ -170,11 +196,16 @@ pub fn plan(app: &App, id: &str, fallback: Fallback, was_up: bool) -> Option<Pla
             _ => app.engine(&s.engine).is_ok_and(|e| usable(app, &e, s)),
         }
     });
-    steps.retain(|s| s.own || (fallback == Fallback::Full && was_up));
+    if fallback == Fallback::Own {
+        steps = fallback::settings_only(steps, &tried);
+    } else {
+        steps.retain(|s| s.own || was_up);
+    }
     Some(Plan {
         tried,
         steps,
         back_to,
+        files,
     })
 }
 
@@ -211,11 +242,14 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
         tried,
         steps,
         back_to,
+        files,
     } = plan;
     let (_, name) = names(app, &tried);
     eprintln!("halosd: {name} didn't start: {why:#}");
-    // Its settings stay with it, whatever runs next.
-    keep(app, &tried.engine, &tried.choice);
+    // Its settings stay with it, whatever runs next. A request chose none of its own.
+    if files {
+        keep(app, &tried.engine, &tried.choice);
+    }
     let _ = engines::stop_container(app);
     let mut report = Report {
         at: now(),
@@ -245,8 +279,11 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
             .config()
             .ok()
             .and_then(|c| c.engines.get(&engine).cloned());
-        if let Some(c) = current {
+        if let Some(c) = current.filter(|_| files) {
             keep(app, &engine, &c);
+        }
+        if !step.own {
+            set_aside(app, &engine, &step.setup.choice);
         }
         // Noted before it is tried: a machine that is turned off meanwhile still knows.
         note(app, |r| {
@@ -259,7 +296,7 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
         // Other files for the same model: the update or the engine version before.
         let mut swapped = None;
         let mut taken_back = false;
-        if step.own {
+        if step.own && files {
             if let Ok(e) = app.engine(&tried.engine) {
                 match newer::take_back(app, &e, &report.why) {
                     Ok(done) => taken_back = done,
@@ -310,6 +347,13 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
     if op.was_cancelled() {
         dismiss(app);
         return Err(why);
+    }
+    if report
+        .running
+        .as_ref()
+        .is_some_and(|s| s.key() != tried.key())
+    {
+        switch::hold_off(app, &tried);
     }
     let ran = report.running.is_some();
     note(app, |r| r.report = (!only_update).then_some(report));
@@ -473,6 +517,7 @@ pub fn remembered(app: &App, e: &Engine, m: Option<&Model>) -> Value {
             "config": engines::web_config(e, &remember::still_good(e, s.choice.clone())),
             "verdict": fits(&s.choice),
             "at": s.at,
+            "by_halos": s.by_halos,
         })).collect()),
     })
 }
@@ -513,6 +558,7 @@ pub async fn save(
             name,
             choice,
             at: now(),
+            by_halos: false,
         };
         let full = change(&app, |r| {
             let saves = &mut r.entry(&e.id, &model).saves;
@@ -521,7 +567,7 @@ pub async fn save(
                 .position(|s| remember::same_name(&s.name, &new.name));
             match same {
                 Some(at) => saves[at] = new,
-                None if saves.len() >= MOST_SAVES => return true,
+                None if saves.iter().filter(|s| !s.by_halos).count() >= MOST_SAVES => return true,
                 None => saves.push(new),
             }
             false

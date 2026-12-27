@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -86,11 +87,11 @@ pub fn install(e: &Engine) -> Result<()> {
 }
 
 pub fn start(id: &str) -> Result<()> {
-    start_with(id, false)
+    start_with(id, false, &AtomicBool::new(false))
 }
 
 /// `once`: give up when it crashes the first time, because there is something else to start.
-pub fn start_with(id: &str, once: bool) -> Result<()> {
+pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     // One who waits for an earlier start to be over leaves it alone from now on.
     let _ = system::write_file(
         &starter_file(),
@@ -184,6 +185,7 @@ pub fn start_with(id: &str, once: bool) -> Result<()> {
             e.name
         );
     }
+    ran.store(true, Ordering::Relaxed);
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e, once)
@@ -452,12 +454,22 @@ fn start_or_fall_back(id: &str) -> Result<()> {
         (None, Vec::new())
     });
     let since = now();
-    let Err(why) = start_with(id, !steps.is_empty()) else {
+    let ran = AtomicBool::new(false);
+    let Err(why) = start_with(id, !steps.is_empty(), &ran) else {
         return Ok(());
     };
-    // Slow is not failed: one that still loads is left alone. And what somebody stopped or chose
-    // meanwhile stays as they have it.
-    if steps.is_empty() || (is_running() && !restarted()) || !still_ours(&tried) {
+    // Only an engine that ran says something about its settings and files: what halOS found
+    // before that, such as a missing device, stays for its owner to put right. Slow is not
+    // failed: one that still loads is left alone. And what somebody stopped or chose meanwhile
+    // stays as they have it.
+    if !ran.load(Ordering::Relaxed) || (is_running() && !restarted()) || !still_ours(&tried) {
+        return Err(why);
+    }
+    // An app's request doesn't load these settings by itself from here on.
+    if let Err(e) = remember::change(secure, |r| r.did_not_start(id, &tried.choice)) {
+        eprintln!("halos: {e:#}");
+    }
+    if steps.is_empty() {
         return Err(why);
     }
     let mut report = Report {
@@ -479,10 +491,14 @@ fn start_or_fall_back(id: &str) -> Result<()> {
         let mut conf = config::load()?;
         let mut all = adapters::load(secure)?;
         // Noted before it is tried: a machine that is turned off meanwhile still knows.
+        let aside = system::random_hex(6)?;
         remember::change(secure, |r| {
             r.stash(id, &tried.choice);
             if let Some(c) = conf.engines.get(&step.setup.engine) {
                 r.stash(&step.setup.engine, c);
+            }
+            if !step.own {
+                r.set_aside(&conf, &step.setup.engine, &step.setup.choice, aside, now());
             }
             r.report = Some(Report {
                 running: Some(step.setup.clone()),
@@ -498,7 +514,8 @@ fn start_or_fall_back(id: &str) -> Result<()> {
         let undo = fallback::apply(&mut conf, &mut all, &step.setup);
         config::save(&conf)?;
         adapters::save(secure, &all)?;
-        let failed = start_with(&step.setup.engine, n + 1 < count).err();
+        let once = n + 1 < count;
+        let failed = start_with(&step.setup.engine, once, &AtomicBool::new(false)).err();
         let Some(failed) = failed else {
             if let Some((_, version)) = swapped {
                 versions::keep_previous(secure, id);
