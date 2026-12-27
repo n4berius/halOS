@@ -114,7 +114,7 @@ function Pick({ what, cancel, close, begun }: { what: What; cancel?: string; clo
   return (
     <>
       {!data ? <Wait error={error} retry={reload} /> : !data.disks.length ? <><p class="mut">halOS found no internal drive of 100 GB or more.</p><div class="r end"><button type="button" class="b" onClick={close}>{cancel ?? 'Close'}</button></div></> : (
-        <Form ok={erase ? what === 'install' ? 'Erase and install' : 'Erase and use' : what === 'install' ? 'Install' : 'Use this drive'} busy="Starting" danger={erase} disabled={!disk || (erase && !sure) || (coded && code.length !== 4)} run={run} onCancel={close} cancel={cancel}>
+        <Form ok={erase ? what === 'install' ? 'Erase and install' : 'Erase and use' : what === 'install' ? 'Install' : 'Use this drive'} busy="Starting" danger={erase} disabled={!disk || (erase && !sure) || (coded && code.length !== 6)} run={run} onCancel={close} cancel={cancel}>
           <div role="radiogroup" aria-label="Drive">
             {data.disks.map((d) => (
               <label key={d.name} class="radio"><input type="radio" name="disk" checked={d.name === name} onChange={() => { setName(d.name); setFresh(false); setSure(false) }} /><span class="fill"><b>{d.model}</b>, {bytes(d.bytes)}<br /><span class="mut sm">{HAS[d.has]} ({d.name})</span></span></label>

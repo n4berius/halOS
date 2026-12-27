@@ -1635,8 +1635,8 @@ def from_the_network(saved):
         a.api("POST", "/models/download", {"catalog": m["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
-        drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "1234"}
-        a.api("POST", "/live/begin", {**drive, "what": "install", "code": "0000"}, expect=403)
+        drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "123456"}
+        a.api("POST", "/live/begin", {**drive, "what": "install", "code": "000000"}, expect=403)
         a.api("PUT", "/ssh", {"on": True}, expect=400)
         for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install", "keep": True}):
             a.api("POST", "/live/begin", body, expect=400)
@@ -1669,8 +1669,8 @@ def from_the_network(saved):
         step("An install that keeps what is on a drive needs the code from the display too")
         kept = {"disk": "nvme1n1", "what": "install", "keep": True, "erase": False}
         a.api("POST", "/live/begin", kept, expect=403)
-        a.api("POST", "/live/begin", {**kept, "code": "0000"}, expect=403)
-        a.api("POST", "/live/begin", {**kept, "code": "1234"})
+        a.api("POST", "/live/begin", {**kept, "code": "000000"}, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "123456"})
         wait("the install", done("install"), 20)
     finally:
         run.stop()
