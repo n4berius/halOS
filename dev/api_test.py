@@ -1783,6 +1783,7 @@ def when_a_sleeping_engine_fails_to_start():
 
             use(second)
             step("A model that no longer starts when a request wakes it gives way to the one before")
+            a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
             a.api("PUT", "/sleep", {"minutes": 4})
             wait("the engine to fall asleep", lambda: t.engine()["state"] == "asleep", 30)
             name = t.engine()["model_name"]
@@ -1797,15 +1798,21 @@ def when_a_sleeping_engine_fails_to_start():
                         f.seek(104)
                         f.write(b"BROKEN")
             check(spoilt, "the model has files")
-            r = a.raw("POST", "/v1/chat/completions", {"model": name, "messages": [{"role": "user", "content": "Good morning"}]}, timeout=120)
-            e, told = t.engine(), a.api("GET", "/overview")["failed_start"]
-            check(r.status == 200 and e["state"] == "running" and e["model"]["id"] == first, f"{r.status} {e}")
-            check(told and told["model"] == second and told["outcome"] == "model_before", f"{told}")
+            hello = [{"role": "user", "content": "Good morning"}]
+            r = a.raw("POST", "/v1/chat/completions", {"model": name, "messages": hello}, timeout=120)
+            said = r.read().decode()
+            # It named the model that didn't start. The one before doesn't answer in its name.
+            check(r.status == 404 and "not loaded" in said, f"{r.status} {said}")
+            told = wait("the way back", lambda: t.engine()["state"] == "running" and a.api("GET", "/overview")["failed_start"], 60)
+            e = t.engine()
+            check(e["model"]["id"] == first, f"{e}")
+            check(told["model"] == second and told["outcome"] == "model_before", f"{told}")
             # A request for the one that just failed doesn't unload the working one to fail again.
-            a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
-            r = a.raw("POST", "/v1/chat/completions", {"model": second, "messages": [{"role": "user", "content": "Good morning"}]}, timeout=120)
+            r = a.raw("POST", "/v1/chat/completions", {"model": second, "messages": hello}, timeout=120)
             said = r.read().decode()
             check(r.status == 503 and "a moment ago" in said and t.engine()["model"]["id"] == first, f"{r.status} {said}")
+            r = a.raw("POST", "/v1/chat/completions", {"messages": hello}, timeout=120)
+            check(r.status == 200, f"{r.status} {r.read().decode()}")
             a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
 
             step("A start that fails before the engine runs changes nothing")
