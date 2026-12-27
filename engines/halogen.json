@@ -2,11 +2,11 @@
   "id": "halogen",
   "name": "Halogen Flash Server",
   "about": "Fast local models for AMD Strix Halo, with OpenAI and Anthropic compatible APIs.",
-  "version": "0.24.2",
-  "image": "ghcr.io/peonist-ai/halogen-flash-server@sha256:5ae3e6ddc246bc04defd8dd66355b4efb27ad9f33f4a71b79fa793316bf1250c",
-  "licence_url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/LICENSE.md",
-  "docs_url": "https://github.com/peonist-ai/halogen-flash-server/tree/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/docs",
-  "notes_url": "https://github.com/peonist-ai/halogen-flash-server/blob/bf37bb2dc55c972c9c4783968f5e1ab6954e3f85/CHANGELOG.md",
+  "version": "0.25.0",
+  "image": "ghcr.io/peonist-ai/halogen-flash-server@sha256:b6811d911183d85006443a6d91d59d6735441db6ce68ccd11a73a23eb1079525",
+  "licence_url": "https://github.com/peonist-ai/halogen-flash-server/blob/8c6f390dff666060dea030ce918382da26467296/LICENSE.md",
+  "docs_url": "https://github.com/peonist-ai/halogen-flash-server/tree/8c6f390dff666060dea030ce918382da26467296/docs",
+  "notes_url": "https://github.com/peonist-ai/halogen-flash-server/blob/8c6f390dff666060dea030ce918382da26467296/CHANGELOG.md",
   "port": 8731,
   "health": {
     "path": "/health",
@@ -407,8 +407,20 @@
     }
   ],
   "extra_prefix": "HALOGEN_",
-  "adapters": { "format": "peft", "most": 8, "checkpoint": "qwen3.8-27b", "base": ["Qwen/Qwen3.8-27B"],
-    "not_with": ["HALOGEN_CONC_MODE=1", "HALOGEN_HT_INT", "HALOGEN_COMPOSABLE_CONTEXT=1", "HALOGEN_LORA"] },
+  "adapters": {
+    "format": "peft",
+    "most": 8,
+    "checkpoint": "qwen3.8-27b",
+    "base": [
+      "Qwen/Qwen3.8-27B"
+    ],
+    "not_with": [
+      "HALOGEN_CONC_MODE=1",
+      "HALOGEN_HT_INT",
+      "HALOGEN_COMPOSABLE_CONTEXT=1",
+      "HALOGEN_LORA"
+    ]
+  },
   "memory": {
     "context": "HALOGEN_CTX",
     "pool": "HALOGEN_KV_POOL_POSITIONS",
