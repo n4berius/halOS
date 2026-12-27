@@ -215,6 +215,8 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
     }
     for (e, text) in &files.taken {
         let approval = c.approvals.get(&e.id).map(String::as_str);
+        let _changing = crate::installed::changing(app);
+        updates::keep_before(app, &e.id, &e.version)?;
         updates::write_with_approval(&updates::added_file(app, &e.id), text, approval)?;
     }
     // Without the models that people added: theirs don't say what is allowed.
@@ -263,6 +265,14 @@ fn put_back(app: &Shared, c: Content) -> Answer<Value> {
         if !ready && start.as_deref() == Some(e.id.as_str()) {
             start = None;
         }
+    }
+    // What was uninstalled here is about this machine's drive, not about the settings. A restore
+    // downloads none of it, and neither starts it nor goes back to it.
+    let uninstalled = app.config()?.uninstalled;
+    start = start.filter(|id| !uninstalled.contains(id));
+    conf.uninstalled.clear();
+    for id in &uninstalled {
+        conf.uninstall(id);
     }
     let mode = conf.power_mode;
     app.change_config(|x| *x = conf)?;

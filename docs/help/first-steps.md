@@ -13,7 +13,7 @@ On the first visit you choose the password for `halos_admin`, the main admin. It
 3. When the download is finished, choose **Use this model**. The first start can take several minutes.
 4. Open **Chat** and write a message.
 
-A model is the file that writes the answers. The **engine** is the program that runs it. halOS comes with two, Halogen and llama.cpp, and picks the one a model needs.
+A model is the file that writes the answers. The **engine** is the program that runs it. halOS has two main ones, Halogen and llama.cpp. It picks the one a model needs and installs it the first time.
 
 ## Then, when you have a moment
 

@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::system::{self, ADMIN, ENGINE_ID, ENGINE_USER, MODELS, RUN, SECURE, run};
 use crate::{admin, config, parts, run as engines, ssh, vault};
 
-const ENGINE_HOME: &str = "/var/lib/halos-engine";
+/// Where the engine account keeps the engines' containers.
+pub const ENGINE_HOME: &str = "/var/lib/halos-engine";
 /// On the models disk. It says that a network start may use the disk, and holds the engines there.
 const ALLOWED: &str = ".halos-live";
 const SCRIPT: &str = "/usr/libexec/halos/live-disk";

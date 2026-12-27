@@ -654,6 +654,8 @@ async function main() {
       await button(page, 'Go back to the earlier Qwen3-4B-loom').click()
       await at.dialogOk(page, 'Go back').click()
       await visible(button(page, 'Update Qwen3-4B-loom'))
+      // The list can be new before the dialog is gone, and nothing can be typed under a dialog.
+      await dialog(page).waitFor({ state: 'detached' })
     })
 
     if (own) await step('An adapter for a model: find it, get it, turn it on and delete it', async () => {

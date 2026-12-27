@@ -383,12 +383,15 @@ def ways_in(a, base, dir_):
     check("default-src 'self'" in (r.headers.get("Content-Security-Policy") or ""), "pages should say where scripts may come from")
 
 
-def versions(a):
+def versions(a, dir_):
     step("Update an engine, go back, and update again")
     with open(os.path.join(HERE, "..", "engines", "halogen.json")) as f:
         new = json.load(f)
-    old, new["version"] = new["version"], "99.1.0"
+    shipped = new["image"]
+    old, new["version"], new["image"] = new["version"], "99.1.0", program(shipped, "a")
     Feed.text = json.dumps(new)
+    a.api("POST", "/engines/halogen/install", {})
+    wait("the engine to install", lambda: on_the_drive(dir_, shipped) == [shipped], 30)
     row = lambda id_: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == id_)
     idle = lambda version: lambda: (u := row("halogen"))["version"] == version and not u["busy"] and u
     check(row("halogen")["previous"] is None, "there is nothing to go back to yet")
@@ -405,15 +408,22 @@ def versions(a):
         a.api("POST", "/updates/halogen/install", {})
         u = wait("the new version", idle("99.1.0"), 30)
         check(u["previous"] == old and u["available"] is None, f"the old one should be kept: {u}")
+        kept = on_the_drive(dir_, shipped)
+        check(kept == sorted([shipped, program(shipped, "a")]), f"both are kept: {kept}")
         a.api("POST", "/updates/halogen/back")
         u = wait("the old version", idle(old), 30)
         check(u["previous"] is None and u["available"] == "99.1.0" and not u["message"], f"the new one should be offered again: {u}")
     step("Choose an older approved version of an engine, and it stays")
-    Feed.older = {v: json.dumps({**new, "version": v}) for v in ("0.1.0", old)}
+    Feed.older = {"0.1.0": json.dumps({**new, "version": "0.1.0", "image": program(shipped, "b")}),
+                  old: json.dumps({**new, "version": old, "image": shipped})}
     a.api("POST", "/updates/check")
     check(row("halogen")["versions"] == sorted([old, "0.1.0"], key=lambda v: [int(n) for n in v.split(".")], reverse=True), f"{row('halogen')}")
     a.api("POST", "/updates/halogen/install", {"version": "0.1.0"})
     u = wait("the chosen version", idle("0.1.0"), 30)
+    step("Only the version in use and the one before stay on the drive")
+    check(u["previous"] is None, f"going back goes to an older one only: {u}")
+    two = sorted([shipped, program(shipped, "b")])
+    check(on_the_drive(dir_, shipped) == two, f"the one from the update goes: {on_the_drive(dir_, shipped)}")
     a.api("POST", "/updates/check")
     u = row("halogen")
     check(u["version"] == "0.1.0" and u["available"] == "99.1.0", f"a newer one is offered and not taken: {u}")
@@ -421,11 +431,58 @@ def versions(a):
     wait("the reason", lambda: "couldn't get that version" in row("halogen")["message"].lower(), 10)
     a.api("POST", "/updates/halogen/install", {"version": old})
     wait("the version from before", idle(old), 30)
+    check(on_the_drive(dir_, shipped) == two, f"the two last used: {on_the_drive(dir_, shipped)}")
     Feed.older = {}
     a.api("POST", "/updates/check")
     check(row("halos")["previous"] == "0.0.0", "halOS has an earlier version")
     a.api("POST", "/updates/halos/back")
     wait("halOS", lambda: not row("halos")["busy"] and not row("halos")["message"], 5)
+
+
+def program(image, digit):
+    """Another version's program, in the same place as `image`."""
+    return image.split("@")[0] + "@sha256:" + digit * 64
+
+
+def on_the_drive(dir_, image):
+    """The versions of this program that the stand-in Podman has."""
+    listed = os.path.join(dir_, "podman", "images.json")
+    if not os.path.exists(listed):
+        return []
+    with open(listed) as f:
+        return sorted(i for i in json.load(f) if i.startswith(image.split("@")[0]))
+
+
+def waiting_versions(a, dir_):
+    step("A version that only waits for its restart isn't the one to go back to")
+    with open(os.path.join(HERE, "..", "engines", "halogen.json")) as f:
+        file = json.load(f)
+    shipped, old = file["image"], file["version"]
+    Feed.older = {"0.1.0": json.dumps({**file, "version": "0.1.0", "image": program(shipped, "b")}),
+                  old: json.dumps(file)}
+    row = lambda: next(u for u in a.api("GET", "/updates")["items"] if u["id"] == "halogen")
+    engine = lambda: a.api("GET", "/overview")["engines"][0]
+    job = a.api("POST", "/models/download", {"catalog": "qwen3.8-27b"})["job"]
+    done = wait("the model", lambda: next((j for j in a.api("GET", "/overview")["jobs"] if j["id"] == job and j["state"] == "done"), None), 90)
+    a.api("POST", "/engines/halogen/use", {"model": done["model"]})
+    wait("the engine to run", lambda: engine()["state"] == "running" and row()["version"] == "99.1.0", 60)
+    at = int(time.time()) + 3600
+    for version in ("0.1.0", old):
+        a.api("POST", "/updates/halogen/install", {"version": version, "at": at})
+        u = wait("the download", lambda: (u := row())["downloaded"] == version and not u["busy"] and u, 30)
+        check(u["version"] == "99.1.0", f"the one before still runs: {u}")
+    kept = on_the_drive(dir_, shipped)
+    check(kept == sorted([shipped, program(shipped, "a")]), f"the one that runs and the one chosen: {kept}")
+    a.api("POST", "/updates/halogen/back")
+    wait("the one that ran", lambda: (u := row())["version"] == "99.1.0" and not u["downloaded"] and not u["busy"] and engine()["state"] == "running", 60)
+    a.api("POST", "/engines/halogen/stop")
+    wait("the engine to stop", lambda: engine()["state"] == "stopped", 30)
+    step("Nor is one that was chosen while the engine was stopped, and never started")
+    for version in ("0.1.0", old):
+        a.api("POST", "/updates/halogen/install", {"version": version})
+        wait("the version", lambda: (u := row())["version"] == version and not u["busy"] and u, 30)
+    kept = on_the_drive(dir_, shipped)
+    check(kept == sorted([shipped, program(shipped, "a")]), f"the one that ran stays: {kept}")
 
 
 def patches(a):
@@ -530,7 +587,7 @@ def main():
             run.start()
             a = Client(run.base)
             a.api("POST", "/setup", {"password": PASSWORD})
-            versions(a)
+            versions(a, os.path.join(d, "halos"))
             patches(a)
             ways_in(a, run.base, os.path.join(d, "halos"))
             iommu(a)
@@ -541,6 +598,7 @@ def main():
             phone(a)
             webhook(a)
             restored_engines(a, os.path.join(d, "halos"))
+            waiting_versions(a, os.path.join(d, "halos"))
             print("Every step passed.")
             code = 0
         except Failed as e:

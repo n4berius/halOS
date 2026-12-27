@@ -227,7 +227,10 @@ export const Fit = ({ est }: { est: Estimate }) => est.verdict === 'fits' ? <Chi
 const STATES: Record<EngineSummary['state'], [string, 'ok' | 'wa' | 'er' | 'in2' | '']> = {
   not_set_up: ['No model yet', ''], stopped: ['Stopped', ''], installing: ['Installing', 'in2'], starting: ['Starting', 'in2'], running: ['Running', 'ok'], asleep: ['Asleep', 'in2'], failed: ['Did not start', 'er'],
 }
-export const EngineChip = ({ e }: { e: EngineSummary }) => <Chip kind={STATES[e.state][1]}>{STATES[e.state][0]}</Chip>
+export const EngineChip = ({ e }: { e: EngineSummary }) =>
+  e.installing ? <Chip kind="in2">Installing</Chip>
+    : !e.installed && (e.state === 'not_set_up' || e.state === 'stopped') ? <Chip>Not installed</Chip>
+      : <Chip kind={STATES[e.state][1]}>{STATES[e.state][0]}</Chip>
 
 export const part = (j: Job) => (j.total ? Math.min(1, j.done / j.total) : null)
 export const left = (j: Job) => (j.state === 'running' && j.rate > 0 && j.total > j.done ? duration((j.total - j.done) / j.rate) + ' left' : '')

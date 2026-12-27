@@ -472,6 +472,11 @@ fn sound_model<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
 
 // ---- Putting back ------------------------------------------------------------------------------
 
+/// Whether a test runs now.
+pub fn running(app: &App) -> bool {
+    lock(&app.selftest.step).is_some()
+}
+
 /// Whether the test has its own choice in the place of the user's. What starts then is not what
 /// halOS should go back to after a failed start.
 pub fn holds_the_engine(app: &App) -> bool {
@@ -841,6 +846,10 @@ impl Run<'_> {
         let app = self.app;
         // The sound maker runs beside the chat model, so nothing has to make way.
         if let Some(m) = crate::audio::to_try(app) {
+            // The test downloads nothing, and leaves what was uninstalled alone.
+            if !engines::has_image(app, &halos::audio::engine()) {
+                return self.skip(title, "Not tried: the sound maker isn't downloaded yet.");
+            }
             self.step("Making a sound");
             let since = now();
             let done = self.beside(&m);

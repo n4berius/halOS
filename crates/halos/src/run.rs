@@ -82,9 +82,20 @@ pub fn install(e: &Engine) -> Result<()> {
     Ok(())
 }
 
+/// An admin uninstalled it: halOS's own starts, such as at power-on, don't bring it back.
+fn still_wanted(conf: &config::Config, e: &Engine) -> Result<()> {
+    ensure!(
+        !conf.uninstalled.contains(&e.id),
+        "{} was uninstalled. An admin can install it again under Engines",
+        e.name
+    );
+    Ok(())
+}
+
 pub fn start(id: &str) -> Result<()> {
     let e = find(id)?;
     let mut conf = config::load()?;
+    still_wanted(&conf, &e)?;
     let mut choice = conf.engines.get(id).cloned().unwrap_or_default();
     // Gone while the IOMMU is off. The main model works without it.
     if let Some(npu) = &e.npu
@@ -126,6 +137,8 @@ pub fn start(id: &str) -> Result<()> {
     unit::check_adapters(&e, &env, &on)?;
 
     install(&e)?;
+    // The download can take long, and it may have been uninstalled meanwhile.
+    still_wanted(&config::load()?, &e)?;
     stop_running()?;
     model::prepare_cache(Path::new(MODELS), id, unit::keeps_cache(&e, &choice))?;
     let npu_on = !choice.npu_models.is_empty();
@@ -160,6 +173,9 @@ pub fn start(id: &str) -> Result<()> {
             e.name
         );
     }
+    // Read again: an admin may have changed something while this start went on, and saving what
+    // was read before it would undo that.
+    let mut conf = config::load()?;
     conf.active = Some(e.id.clone());
     config::save(&conf)?;
     wait_until_healthy(&e)
@@ -291,8 +307,8 @@ pub fn stop_running() -> Result<()> {
 
 /// Stops the engine, and keeps it stopped after a restart.
 pub fn stop() -> Result<()> {
-    let mut conf = config::load()?;
     stop_running()?;
+    let mut conf = config::load()?;
     conf.stop();
     config::save(&conf)
 }

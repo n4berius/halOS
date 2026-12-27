@@ -4,8 +4,7 @@
 
 use std::fs;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
@@ -25,7 +24,7 @@ use crate::auth::{Admin, Caller, Someone};
 use crate::jobs::What;
 use crate::speech::{self, reads_aloud, transcribes};
 use crate::usage::{Named, Sum};
-use crate::{Shared, engines};
+use crate::{Shared, engines, installed};
 
 /// Where apps ask for a sound.
 pub const PATH: &str = "/v1/audio/speech";
@@ -40,8 +39,6 @@ pub(crate) const PATIENCE: Duration = Duration::from_secs(60 * 60);
 pub struct Audio {
     /// One at a time: sounds and speech share the GPU and the memory.
     pub(crate) turn: tokio::sync::Mutex<()>,
-    /// Its image is on the way.
-    pulling: AtomicBool,
     /// The settings the container was started with.
     up: Mutex<Option<String>>,
     /// The sound on the way.
@@ -190,8 +187,10 @@ pub fn program(app: &App) -> Value {
     } else {
         "no_model"
     };
-    json!({ "name": e.name, "about": e.about, "version": e.version, "state": state,
-        "issues_url": e.issues_url() })
+    let mut out = json!({ "name": e.name, "about": e.about, "version": e.version, "state": state,
+        "issues_url": e.issues_url() });
+    installed::describe(app, audio::ID, &mut out);
+    out
 }
 
 pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
@@ -245,15 +244,7 @@ pub async fn download(
         };
         let job = app.jobs.add(&app, what, m.name.clone())?;
         // Its container comes along, so that the first sound doesn't wait for it.
-        if !engines::has_image(&app, &e) && !app.audio.pulling.swap(true, Ordering::SeqCst) {
-            let app = app.clone();
-            std::thread::spawn(move || {
-                if let Err(err) = engines::pull(&app, &e, &AtomicBool::new(false)) {
-                    eprintln!("halosd: {err:#}");
-                }
-                app.audio.pulling.store(false, Ordering::SeqCst);
-            });
-        }
+        installed::install(&app, Arc::new(e))?;
         Ok(Json(json!({ "job": job })))
     })
     .await
@@ -304,7 +295,7 @@ fn dev_stop(app: &App) {
         .output();
 }
 
-fn stop(app: &App) -> anyhow::Result<()> {
+pub(crate) fn stop(app: &App) -> anyhow::Result<()> {
     *lock(&app.audio.up) = None;
     if app.env.dev() {
         dev_stop(app);
@@ -345,6 +336,11 @@ fn ensure_up(app: &Shared, e: &Engine) -> anyhow::Result<()> {
         return Ok(());
     }
     if !engines::has_image(app, e) {
+        anyhow::ensure!(
+            !installed::uninstalled(app, audio::ID),
+            "{} was uninstalled. An admin can install it again under Engines",
+            e.name
+        );
         engines::pull(app, e, &Default::default())?;
     }
     stop(app)?;
