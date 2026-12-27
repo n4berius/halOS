@@ -5,7 +5,7 @@ import { del, post, type PictureModel, type PictureModels } from '../api'
 import { Gone } from '../engine'
 import { bytes, duration } from '../format'
 import { deleteKept, keptOf, newRef } from '../kept'
-import { ask, explain, isAdmin, leaving, refresh, say, signedOut, useGet, useStore } from '../store'
+import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { LONGEST, SHORTEST, STEP, sizeProblem } from '../size'
 import { Btn, Chip, Wait } from '../ui'
 
@@ -20,7 +20,7 @@ function forget() {
   made.busy?.abort.abort()
   Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '', unkept: '' })
 }
-leaving.add(forget)
+signingOut.add(forget)
 
 /** The longest side of a picture that is sent to be changed. */
 const SIDE = 1536

@@ -3,7 +3,7 @@
 import { useEffect, useReducer, useRef } from 'preact/hooks'
 import { Gone } from '../engine'
 import { keptOf, newRef } from '../kept'
-import { isAdmin, leaving, say, signedOut, useStore } from '../store'
+import { isAdmin, signingOut, say, signedOut, useStore } from '../store'
 import { Wait } from '../ui'
 import { Choose } from './sounds'
 
@@ -34,7 +34,7 @@ function forget() {
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
   Object.assign(made, { clips: [], words: [], text: '', file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
 }
-leaving.add(forget)
+signingOut.add(forget)
 
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 

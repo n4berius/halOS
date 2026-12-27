@@ -229,7 +229,8 @@ impl Jobs {
         let all = lock(&self.all);
         let plans = all.iter().filter_map(|j| {
             let i = lock(&j.info);
-            i.plan.clone().filter(|_| i.state != "done")
+            let under_way = matches!(i.state, "running" | "paused" | "failed");
+            i.plan.clone().filter(|_| under_way)
         });
         plans.flat_map(|p| p.models).map(|m| m.id).collect()
     }
@@ -723,11 +724,15 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         lock(&j.info).model = Some(id);
         return Ok(());
     }
+    // One at a time from choosing the names to holding them, so that two can't choose the same.
+    static PLANNING: Mutex<()> = Mutex::new(());
     let ready = lock(&j.info).plan.clone();
     let plan = match ready {
         Some(p) => p,
         None => {
             j.set("running", "Reading the list of files");
+            let _one = lock(&PLANNING);
+            ensure!(!j.stop(), "stopped");
             let p = make_plan(app, what)?;
             for m in &p.models {
                 crate::accept::check(app, m).map_err(|f| anyhow::anyhow!(f.1))?;
@@ -1013,8 +1018,10 @@ mod tests {
         });
         lock(&app.jobs.all).push(j.clone());
         assert!(taken(&app)("not-there-yet"));
-        lock(&j.info).state = "done";
-        assert!(!taken(&app)("not-there-yet"));
+        for over in ["done", "cancelled"] {
+            lock(&j.info).state = over;
+            assert!(!taken(&app)("not-there-yet"));
+        }
     }
 
     #[test]

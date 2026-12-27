@@ -59,6 +59,8 @@ export function explain(e: unknown): string {
 }
 /** What has to end with a person's session. The chat adds itself here. */
 export const leaving = new Set<() => void>()
+/** What ends only with the Sign out button: written things wait for someone whose session ran out. */
+export const signingOut = new Set<() => void>()
 export function signedOut() {
   if (!state.session) return
   leaving.forEach((f) => f())
@@ -69,6 +71,7 @@ export function signedOut() {
 /** The Sign out button. What was being written goes too: it waits only for someone whose session ran out. */
 export async function signOut() {
   await post('/logout')
+  signingOut.forEach((f) => f())
   signedOut()
   try { sessionStorage.removeItem('unsent') } catch { /* private window */ }
 }

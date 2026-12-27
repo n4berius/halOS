@@ -5,7 +5,7 @@ import { del, post, type AudioModel, type AudioModels, type AudioProgress, type 
 import { Gone } from '../engine'
 import { bytes } from '../format'
 import { deleteKept, keptOf, newRef } from '../kept'
-import { ask, explain, isAdmin, leaving, refresh, say, signedOut, useGet, useStore } from '../store'
+import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Dialog, Form, Wait } from '../ui'
 import { download } from './models'
 
@@ -21,7 +21,7 @@ function forget() {
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
   Object.assign(made, { clips: [], busy: null, error: '', prompt: '', lyrics: '', negative: '', bpm: '', unkept: '' })
 }
-leaving.add(forget)
+signingOut.add(forget)
 
 async function make(m: { id: string; makes: string }) {
   const music = m.makes === 'Music'
