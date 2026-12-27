@@ -874,8 +874,10 @@ pub fn own_folders(app: &App) {
     if app.env.dev() {
         return;
     }
-    // What engines keep is theirs already, under ids of their own.
-    let all: [(&Path, &[&str]); 2] = [(&app.env.models, &[".cache"]), (&app.env.drives, &[])];
+    // What engines keep is theirs already, under ids of their own. So are their containers on a
+    // network start that keeps them on the models' disk.
+    let engines = [".cache", halos::live::ALLOWED];
+    let all: [(&Path, &[&str]); 2] = [(&app.env.models, &engines), (&app.env.drives, &[])];
     for (root, keep) in all {
         if root.is_dir()
             && let Err(e) = system::give(root, root, ENGINE_ID, ENGINE_ID, keep)

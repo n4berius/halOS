@@ -530,6 +530,16 @@ impl Torrent {
 
 // ---- The download ------------------------------------------------------------------------------
 
+/// Gives a folder back to the models' account when it goes out of sight.
+struct GiveBack<'a>(&'a Path, &'a Path);
+
+impl Drop for GiveBack<'_> {
+    fn drop(&mut self) {
+        // Fails when the folder is gone by then, which is as good.
+        let _ = system::give(self.0, self.1, ENGINE_ID, ENGINE_ID, &[]);
+    }
+}
+
 /// A file halOS wants out of a torrent.
 pub struct Wanted {
     /// Its path in the repository.
@@ -584,6 +594,9 @@ pub fn fetch(
         system::give(dir, &staging, ACCOUNT, ACCOUNT, &[])?;
         as_user(ACCOUNT, ACCOUNT, write)?;
     }
+    // However this ends, what the account that downloads leaves goes back to the models' account,
+    // or it couldn't be deleted.
+    let _back = (!net.dev).then(|| GiveBack(dir, &staging));
     // Every file gets a name of halOS's choosing: a torrent's own names are never used.
     let names = (1..=torrent.files.len()).map(|i| format!("--index-out={i}=f{i}"));
     let mut options = names.collect::<Vec<_>>().join("\n");

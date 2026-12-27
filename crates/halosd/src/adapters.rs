@@ -517,7 +517,6 @@ pub async fn add(State(app): State<Shared>, _: Admin, Body(w): Body<Add>) -> Jso
             );
             files.push((url, file));
         }
-        fs::create_dir_all(app.env.models.join(store::FOLDER)).map_err(anyhow::Error::from)?;
         if free_bytes(&app.env.models)? < offer.size + (2 << 30) {
             return refuse(StatusCode::INSUFFICIENT_STORAGE, "There isn't room for it.");
         }

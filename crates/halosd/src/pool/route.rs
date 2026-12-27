@@ -55,9 +55,13 @@ impl Routes {
             while let Some(part) = parts.next().await {
                 let broke = (StatusCode::BAD_REQUEST, "The request didn't arrive whole.");
                 let part = part.map_err(|_| broke)?;
-                if all.len() + part.len() > LARGEST || !room.take(part.len()) {
+                if all.len() + part.len() > LARGEST {
+                    return Err((StatusCode::PAYLOAD_TOO_LARGE, "That request is too long."));
+                }
+                // Apps try this again, unlike a request that is too long.
+                if !room.take(part.len()) {
                     let full = "Too much is being sent at once. Try again.";
-                    return Err((StatusCode::PAYLOAD_TOO_LARGE, full));
+                    return Err((StatusCode::SERVICE_UNAVAILABLE, full));
                 }
                 all.extend_from_slice(&part);
             }

@@ -168,7 +168,9 @@ async fn accept(
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
-            let Some(place) = places.place(from.ip(), || false) else {
+            // The lead needs a connection for each request it passes on, so only the limit for
+            // all counts for it.
+            let Some(place) = places.place(from.ip(), || from_lead(&app, from.ip())) else {
                 continue;
             };
             let (app, acceptor, send) = (app.clone(), acceptor.clone(), send.clone());
@@ -263,6 +265,12 @@ fn same_place(a: IpAddr, b: IpAddr) -> bool {
         }
         _ => a == b,
     }
+}
+
+fn from_lead(app: &App, from: IpAddr) -> bool {
+    let kept = lock(&app.pool.kept);
+    let lead = kept.lead.as_ref();
+    lead.is_some_and(|l| same_place(l.address, from.to_canonical()))
 }
 
 /// Both must hold: the lead's certificate, and the lead's address.

@@ -21,7 +21,16 @@ pub const EXTRA: &str = "halos-extra-";
 fn list() -> Result<Value> {
     let columns = "NAME,PATH,TYPE,TRAN,RM,RO,PARTLABEL";
     let out = run(Command::new("lsblk").args(["-J", "-o", columns]))?;
-    Ok(serde_json::from_str(&out)?)
+    let mut list: Value = serde_json::from_str(&out)?;
+    // lsblk doesn't tell storage that is soldered on (eMMC) from a memory card: the kernel does.
+    for drive in list["blockdevices"].as_array_mut().into_iter().flatten() {
+        let name = drive["name"].as_str().unwrap_or_default();
+        if name.starts_with("mmcblk") {
+            let kind = fs::read_to_string(format!("/sys/block/{name}/device/type"));
+            drive["kind"] = kind.map(|k| k.trim().to_owned()).ok().into();
+        }
+    }
+    Ok(list)
 }
 
 /// A drive and everything on it.
@@ -40,9 +49,10 @@ fn built_in(drive: &Value) -> bool {
         && drive["tran"] != "usb"
         && no(&drive["rm"])
         && no(&drive["ro"])
-        && !["zram", "ram", "loop", "sr", "fd", "mmcblk"]
+        && !["zram", "ram", "loop", "sr", "fd"]
             .iter()
             .any(|p| name.starts_with(p))
+        && (!name.starts_with("mmcblk") || drive["kind"] == "MMC")
 }
 
 /// The name and path of each part on the drives that count.
@@ -250,6 +260,13 @@ mod tests {
                 found(&machine(&[vm]), None, "halos-secure").as_deref(),
                 Some("/dev/vda4")
             );
+        }
+        // Storage soldered onto the board looks like a card, and isn't one.
+        for (kind, counts) in [("MMC", true), ("SD", false)] {
+            let mut soldered = drive("mmcblk0p", "mmc", false, &HALOS);
+            soldered["kind"] = json!(kind);
+            let part = found(&machine(&[soldered]), None, "halos-models");
+            assert_eq!(part.is_some(), counts, "{kind}");
         }
         // Older lsblk says "0" and "1".
         let mut old = drive("sda", "sata", false, &HALOS);
