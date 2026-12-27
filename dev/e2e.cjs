@@ -1232,6 +1232,7 @@ async function main() {
     console.error('FAILED: ' + e.message)
     if (problems.length) console.error('The browser reported:\n' + problems.join('\n'))
     if (page) console.error('Picture: ' + await shot('failed'))
+    if (page) console.error('The page, at ' + page.url() + ':\n' + (await page.locator('body').innerText().catch(() => '?')).slice(0, 2000))
     if (own) console.error('---- the last output of run.sh ----\n' + own.log())
   } finally {
     await browser?.close()
