@@ -86,11 +86,14 @@ export function Engines() {
               <p class="mut" style={{ marginTop: '4px' }}>{e.description}</p>
               <p class="mut sm" style={{ marginTop: '6px' }}>{e.model ? 'Model: ' + e.model.name + '. ' : ''}Version {e.version}{takes(e)}<Issues name={e.name} url={e.issues_url} /></p>
             </div>
-            {/* Starting an engine that is stopped and not installed would be a download: Install says so. */}
-            {(e.installed || e.state !== 'stopped') && <StartStop e={e} />}
-            {!e.installed && !e.installing && (e.state === 'not_set_up' || e.state === 'stopped') && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(e.id)}>Install</Btn>}
-            <a class="b" href={'#/engines/' + e.id}>Settings</a>
-            {e.installed && !e.installing && e.state !== 'installing' && e.state !== 'starting' && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(e.id, e.name, reload)}>Uninstall</Btn>}
+            {/* Together, so that on a phone they go below the text as one. */}
+            <div class="r">
+              {/* Starting an engine that is stopped and not installed would be a download: Install says so. */}
+              {(e.installed || e.state !== 'stopped') && <StartStop e={e} />}
+              {!e.installed && !e.installing && (e.state === 'not_set_up' || e.state === 'stopped') && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(e.id)}>Install</Btn>}
+              <a class="b" href={'#/engines/' + e.id}>Settings</a>
+              {e.installed && !e.installing && e.state !== 'installing' && e.state !== 'starting' && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(e.id, e.name, reload)}>Uninstall</Btn>}
+            </div>
           </div>
           {updates?.items.filter((u) => u.id === e.id && (e.installed || u.busy || u.message)).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} choose={() => setPick(u)} />)}
           <Progress e={e} />
