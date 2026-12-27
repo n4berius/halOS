@@ -10,6 +10,8 @@ TARGET=ghcr.io/n4berius/halos:edge
 step="${1:-all}"
 base="${HALOS_BASE:-$FEDORA_BOOTC_IMAGE}"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+labels=(--label org.opencontainers.image.source=https://github.com/n4berius/halOS)
+[ -z "${HALOS_COMMIT:-}" ] || labels+=(--label "org.opencontainers.image.revision=$HALOS_COMMIT")
 
 # Splits the image into a layer for each package, so that an update downloads only what changed.
 # There must be more layers than packages: otherwise they are grouped by how often each one changed
@@ -34,15 +36,13 @@ split() { # image, name of the result
 if [ "$step" = image ] || [ "$step" = all ]; then
   podman build -t localhost/halos-whole -f image/Containerfile --build-arg "HALOS_VERSION=$version" \
     --build-arg "FEDORA_BOOTC_IMAGE=$base" --build-arg "RUST_IMAGE=$RUST_IMAGE" --build-arg "NODE_IMAGE=$NODE_IMAGE" \
-    --label "org.opencontainers.image.version=$version" \
-    --label org.opencontainers.image.source=https://github.com/n4berius/halOS .
+    --label "org.opencontainers.image.version=$version" "${labels[@]}" .
   split localhost/halos-whole "$TARGET"
 fi
 if [ "$step" = patch ]; then
   podman build -t localhost/halos-whole -f image/Patch.containerfile \
     --build-arg "HALOS_IMAGE=${2:?which image?}" --build-arg "HALOS_VERSION=${3:?which version?}" \
-    --label "org.opencontainers.image.version=$3" \
-    --label org.opencontainers.image.source=https://github.com/n4berius/halOS .
+    --label "org.opencontainers.image.version=$3" "${labels[@]}" .
   split localhost/halos-whole "$TARGET"
 fi
 if [ "$step" = usb ] || [ "$step" = all ]; then

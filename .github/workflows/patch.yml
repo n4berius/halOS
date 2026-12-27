@@ -18,6 +18,7 @@ jobs:
       from: ${{ steps.look.outputs.from }}
       patch: ${{ steps.look.outputs.patch }}
       commit: ${{ steps.look.outputs.commit }}
+      base: ${{ steps.look.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
       commit: ${{ needs.look.outputs.commit }}
       from: ${{ needs.look.outputs.from }}
       patch: ${{ needs.look.outputs.patch }}
+      base: ${{ needs.look.outputs.base }}
 
   update:
     needs: [look, image]
