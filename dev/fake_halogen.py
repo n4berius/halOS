@@ -1038,6 +1038,8 @@ class Handler(BaseHTTPRequestHandler):
         """A package that makes audio, or a voice on the NPU. A tone as long as was asked for."""
         if not isinstance(body.get("input"), str) or not body["input"]:
             raise Bad(400, "input is required")
+        if "options" in body:  # the real one would hand it to the package, which doesn't know it
+            raise Bad(400, "unknown field: options")
         seconds = min(float(body.get("seconds") or 8), 30)
         rate = 8000
         tone = b"".join(struct.pack("<h", int(6000 * math.sin(i * (2 + i // rate % 5) * 0.11))) for i in range(int(rate * seconds)))

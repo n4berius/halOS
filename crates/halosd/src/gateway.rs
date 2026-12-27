@@ -620,6 +620,10 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         if let Some((m, request)) = audio::wanted(&body) {
             return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
         }
+        if let Some((m, request)) = audio::wanted_package(app.clone(), body.clone(), patient).await
+        {
+            return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
+        }
         req = Request::from_parts(parts, Body::from(body));
     }
     // Recordings too. Only with a model for them here is a form read before it is passed on.

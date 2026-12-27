@@ -1,12 +1,21 @@
 # Music and sound effects
 
-halOS makes songs and sound effects from a description. A separate program, audio.cpp, does this beside your chat model, so chat keeps working.
+halOS makes songs and sound effects from a description. There are two ways. A separate program, audio.cpp, does it beside your chat model, so chat keeps working. Or Halogen (0.25.0 or newer) does it in place of the chat model.
 
-## Set it up
+## Set it up with audio.cpp
 
 1. Open **Chat**, then **Music & sounds**. Only admins can download.
 2. Download **ACE Music V1 Flash** for songs, **MOSS SoundEffect v2.0** for sound effects, or both. ACE Music asks you to accept its terms first. The first download also brings audio.cpp.
 3. Describe what you want and press **Make music** or **Make sound**.
+
+## Or let Halogen make them
+
+1. Open **Models** and download a package marked **Music** or **Sound effects**. The music one asks you to accept ACE Music's terms first.
+2. Use it, as you would a chat model. Chat waits from now on.
+3. Open **Chat**, then **Music & sounds**. If you also have audio.cpp's models, pick under **What to make** which one makes the sound.
+4. To chat again, switch back to a chat model under **Models**.
+
+These packages are new, and halOS hasn't tried them on real hardware yet. In the list under Good to know, the points on time and memory are about audio.cpp.
 
 ## Good to know
 
@@ -61,3 +70,5 @@ Use your machine's own address in place of `halos.local`, and `https://` when HT
 | `guidance_scale` | effects | How closely it keeps to the description, 4 if you leave it out |
 
 Other fields and options are turned down or left aside. Answers come in one piece, never as a stream.
+
+When Halogen is set to a sound package, send the same request with the name that `/v1/models` gives as `model`, and with `options`. A request without `options` goes to Halogen as it is, in the words of [its own documentation](https://github.com/peonist-ai/halogen-flash-server/blob/main/docs/loom.md).

@@ -1318,6 +1318,16 @@ class Test:
         check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) > 30000, f"speech: {r.status} {sound[:80]}")
         a.api("POST", "/speed", {}, expect=409)
         check(asked() == count + 1, "the request was not counted")
+        step("halOS's page asks a package as it asks audio.cpp, and gets the same kind of answer")
+        served = self.engine()["model_name"]
+        listed = [m for m in a.api("GET", "/overview")["audio"] if m.get("engine")]
+        check([m["makes"] for m in listed] == ["Sound effects"], f"the overview: {listed}")
+        for name in (listed[0]["id"], served):
+            ask = {"model": name, "input": "rain on a tin roof", "options": {"duration_sec": 2, "num_steps": 50, "negative_prompt": "voices"}}
+            r = a.raw("POST", "/v1/audio/speech", ask)
+            sound = r.read()
+            check(r.status == 200 and sound[:4] == b"RIFF" and len(sound) == 44 + 2 * 2 * 8000, f"options: {r.status} {len(sound)} {sound[:120]}")
+        check(asked() == count + 3, "the requests were not counted")
         found = self.self_test(sleep=False, sound=True)
         check(found["Music and sounds"]["result"] == "works" and found["Chat"]["result"] == "skipped", f"with a sound model chosen: {found}")
         t = int(time.time())
@@ -1911,10 +1921,10 @@ def where_the_engine_makes_no_audio():
             check(not t.engine()["audio"], f"engine: {t.engine()}")
             wait("only the downloaded one", lambda: list(sounds()) == ["Sound effects"], 20)
             why = a.api("POST", "/engines/halogen/use", {"model": effect["id"]}, expect=409)["error"]
-            check("can't make music or sound effects yet" in why, why)
+            check("can't make music or sound effects" in why, why)
             r = a.raw("POST", "/v1/audio/speech", {"input": "rain"})
             said = r.read().decode()
-            check(r.status == 501 and "make music or sound effects yet" in said, f"speech: {r.status} {said}")
+            check(r.status == 501 and "make music or sound effects" in said, f"speech: {r.status} {said}")
         finally:
             run.stop()
 

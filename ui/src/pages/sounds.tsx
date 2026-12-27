@@ -1,5 +1,5 @@
 // Music and sound effects: describe one, listen to it, save it. audio.cpp makes them beside the model
-// that chats, so chat goes on meanwhile.
+// that chats, so chat goes on meanwhile. A package that Halogen is set to run makes them in its place.
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel } from '../api'
 import { Gone } from '../engine'
@@ -121,6 +121,7 @@ export function Choose({ speech = false }: { speech?: boolean }) {
         </div>
       ))}</div>
       <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after they were last used.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
+      {!speech && !!data.packages && <p class="mut sm">{data.packages} can also make these itself, in place of the chat model: download a package marked Music or Sound effects under <a href="#/models/find">Models</a>, then use it.</p>}
       {models.some((m) => m.makes === 'Music') && <Credit />}
       {terms && <Terms model={terms} close={() => setTerms(null)} then={() => get(terms)} />}
     </section>
@@ -172,19 +173,22 @@ export function Sounds() {
   useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
   const models = overview.audio.filter((x) => !SPEECH.includes(x.makes))
-  const m = models.find((x) => x.id === made.pick) ?? models[0]
+  // A package the engine was switched to is what somebody wants to use.
+  const m = models.find((x) => x.id === made.pick) ?? models.find((x) => x.engine) ?? models[0]
+  const named = models.some((x) => x.engine)
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   const music = m?.makes === 'Music'
   return (
     <>
       {!m && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it. It runs beside your chat model.</p>}
-      {m && <Gone id="audio" />}
+      {m && !m.engine && <Gone id="audio" />}
       {m && <section class="pn c">
         <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2><span class="mut sm">{m.name}</span></div>
+        {m.engine && <p class="mut sm">{m.engine} makes this one, so chat waits until an admin switches back to a chat model.</p>}
         {music && <p class="mut sm">A song can take a few minutes.</p>}
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m) }}>
           {models.length > 1 && <label class="f">What to make<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
-            {models.map((x) => <option key={x.id} value={x.id}>{x.makes}</option>)}
+            {models.map((x) => <option key={x.id} value={x.id}>{named ? x.makes + ': ' + x.name + (x.engine ? ', on ' + x.engine.split(' ')[0] : ', beside chat') : x.makes}</option>)}
           </select></label>}
           <label class="f">{music ? 'What should it sound like?' : 'What sound?'}
             <textarea class="in" rows={2} maxLength={2000} required placeholder={music ? 'Warm lo-fi hip hop with soft piano' : 'Heavy rain on a tin roof'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>

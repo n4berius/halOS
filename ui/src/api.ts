@@ -103,7 +103,7 @@ export interface NewTotp {
 export interface Overview {
   engines: EngineSummary[]
   failed_start: FailedStart | null // admins
-  audio: { id: string; name: string; makes: Makes }[] // audio.cpp's models that are ready
+  audio: { id: string; name: string; makes: Makes; engine?: string }[] // the models that are ready: audio.cpp's, and with `engine` the package that engine is set to run
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
@@ -157,7 +157,7 @@ export interface AudioProgress {
   making: { elapsed: number; expected: number; learned: boolean } | null // the signed-in user's own
   waiting: boolean // somebody else's is being made
 }
-export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */ }
+export interface AudioModels { models: AudioModel[]; engine_download: number /* 0 once the program is here */; packages: string | null /* the engine that can also make sounds itself, from a package */ }
 // GET /api/images: the models that make pictures. They run beside the chat model, in stable-diffusion.cpp.
 export interface PictureModel {
   id: string // also what apps send as "model" to /v1/images/generations

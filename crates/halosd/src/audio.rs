@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path as UrlPath, State};
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use halos::engine::{Engine, MUSIC, Model};
+use halos::engine::{Engine, Format, MUSIC, Model};
 use halos::model::{folder_in, is_here};
 use halos::{audio, system};
 use serde_json::{Map, Value, json};
@@ -24,7 +24,7 @@ use crate::auth::{Admin, Caller, Role, Someone};
 use crate::jobs::What;
 use crate::speech::{self, reads_aloud, transcribes};
 use crate::usage::{Named, Sum, Turn};
-use crate::{Shared, engines, installed};
+use crate::{Shared, engines, idle, installed, models};
 
 /// Where apps ask for a sound.
 pub const PATH: &str = "/v1/audio/speech";
@@ -158,13 +158,108 @@ fn downloaded<'a>(app: &App, e: &'a Engine) -> Vec<&'a Model> {
     e.models.iter().filter(here).collect()
 }
 
-/// The models that are ready to make something, for the pages.
+/// The package that makes audio which the engine is set to run, if it can run it.
+fn package(app: &App) -> Option<(Arc<Engine>, Model)> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+    let usable =
+        m.makes_audio() && engines::can_make_audio(app, &e) && models::installed(app, &e, m);
+    let m = m.clone();
+    usable.then_some((e, m))
+}
+
+/// The models that are ready to make something, for the pages. `engine` names the engine that
+/// makes it itself, in place of the chat model: the others are audio.cpp's, which run beside it.
 pub fn ready(app: &App) -> Vec<Value> {
     let e = audio::engine();
-    downloaded(app, &e)
+    let mut all: Vec<Value> = downloaded(app, &e)
         .into_iter()
         .map(|m| json!({ "id": m.id, "name": m.name, "makes": makes(m) }))
-        .collect()
+        .collect();
+    if let Some((e, m)) = package(app) {
+        all.push(json!({ "id": m.id, "name": m.name, "makes": makes(&m), "engine": e.name }));
+    }
+    all
+}
+
+/// The package a request is for, when it is asked for as audio.cpp's models are: from halOS's page,
+/// or with "options". Other requests go to the engine as they are, in its own words.
+pub async fn wanted_package(
+    app: Shared,
+    body: Bytes,
+    patient: bool,
+) -> Option<(Model, Map<String, Value>)> {
+    let request: Map<String, Value> = serde_json::from_slice(&body).ok()?;
+    if !patient && !request.contains_key("options") {
+        return None;
+    }
+    blocking(move || {
+        let Some((e, m)) = package(&app) else {
+            return Ok(None);
+        };
+        let name = request.get("model").and_then(Value::as_str);
+        let meant = name.is_some_and(|n| {
+            n == m.id || (!n.is_empty() && n == engines::summary(&app, &e).model_name)
+        });
+        Ok(meant.then_some((m, request)))
+    })
+    .await
+    .ok()?
+}
+
+/// The same request in the words of Halogen's packages: no "options", and other names.
+fn in_package_words(request: &Value, name: &str) -> Value {
+    let mut out = request.clone();
+    let Some(top) = out.as_object_mut() else {
+        return out;
+    };
+    top.insert("model".into(), name.into());
+    let Some(Value::Object(options)) = top.remove("options") else {
+        return out;
+    };
+    for (key, value) in options {
+        let key = match key.as_str() {
+            "duration_sec" => "seconds",
+            "num_steps" | "num_inference_steps" => "steps",
+            _ => &key,
+        };
+        // Lyrics left empty mean no singing, which is what a package does without them.
+        if value != "" {
+            top.insert(key.into(), value);
+        }
+    }
+    out
+}
+
+/// Asks the engine itself for the sound of the package it runs, waking it if it sleeps.
+async fn ask_engine(app: &Shared, m: &Model, request: &Value) -> Answer<reqwest::Response> {
+    if idle::must_wait(app) {
+        idle::wake(app).await?;
+    }
+    let (app2, wanted) = (app.clone(), m.id.clone());
+    let (port, key, name) = blocking(move || {
+        let running = engines::running(&app2);
+        match (running, package(&app2)) {
+            (Some((e, key)), Some((_, m))) if m.id == wanted => {
+                Ok((e.port, key, engines::summary(&app2, &e).model_name))
+            }
+            _ => refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The engine isn't running this model. An admin can start it under Models.",
+            ),
+        }
+    })
+    .await?;
+    app.http
+        .post(format!("http://127.0.0.1:{port}{PATH}"))
+        .bearer_auth(key)
+        .header(header::CONTENT_TYPE, "application/json")
+        .timeout(PATIENCE)
+        .body(in_package_words(request, &name).to_string())
+        .send()
+        .await
+        .map_err(unanswered("making it"))
 }
 
 /// Whether a model that writes down recordings is here.
@@ -217,7 +312,15 @@ pub async fn get(State(app): State<Shared>, _: Someone) -> Answer<Json<Value>> {
         } else {
             IMAGE_BYTES
         };
-        Ok(Json(json!({ "models": models, "engine_download": image })))
+        // The engine that can make these too, in place of the chat model.
+        let packages = app
+            .engines()
+            .into_iter()
+            .find(|e| crate::hub::checkpoint_env(e).is_some() && engines::can_make_audio(&app, e))
+            .map(|e| e.name.clone());
+        Ok(Json(
+            json!({ "models": models, "engine_download": image, "packages": packages }),
+        ))
     })
     .await
 }
@@ -594,17 +697,23 @@ async fn produce(
         learned,
     });
     let _noted = Noted(app.clone());
-    let port = ready_for(app, m, admin).await?;
     let failed = unanswered("making it");
-    let answer = app
-        .http
-        .post(format!("http://127.0.0.1:{port}{PATH}"))
-        .header(header::CONTENT_TYPE, "application/json")
-        .timeout(PATIENCE)
-        .body(request.to_string())
-        .send()
-        .await
-        .map_err(&failed)?;
+    // A package runs in the engine; audio.cpp's models are files of its own.
+    let mut _inside = None;
+    let answer = if m.format == Format::Loom {
+        _inside = Some(idle::enter(app, &Method::POST, PATH));
+        ask_engine(app, m, &request).await?
+    } else {
+        let port = ready_for(app, m, admin).await?;
+        app.http
+            .post(format!("http://127.0.0.1:{port}{PATH}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .timeout(PATIENCE)
+            .body(request.to_string())
+            .send()
+            .await
+            .map_err(&failed)?
+    };
     let status = answer.status();
     let body = answer.bytes().await.map_err(&failed)?;
     if !status.is_success() {
@@ -806,6 +915,17 @@ mod tests {
 
     fn of(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_package_is_asked_in_its_own_words() {
+        let asked = json!({ "model": "loom-x", "input": "rain", "response_format": "wav",
+                            "options": { "duration_sec": 5, "num_steps": 50, "lyrics": "" } });
+        assert_eq!(
+            in_package_words(&asked, "wenis/x"),
+            json!({ "model": "wenis/x", "input": "rain", "response_format": "wav",
+                    "seconds": 5, "steps": 50 })
+        );
     }
 
     #[test]
