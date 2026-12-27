@@ -1081,6 +1081,33 @@ async function main() {
       check(await page.locator('.msg').count() === 0, 'The admin sees what Sam wrote')
     })
 
+    if (!MOCK) await step('An answer that comes late, from before signing out, doesn\'t load the next person\'s page again', async () => {
+      // halos_admin is signed in. One answer to the page's question is held back until Sam is.
+      let late, held
+      const got = new Promise((resolve) => (held = resolve))
+      await page.route('**/api/overview', async (route) => {
+        if (late) return route.continue()
+        late = { route, response: await route.fetch() }
+        held()
+      })
+      await got
+      const as = async (name, password) => {
+        await at.account(page).click()
+        await at.signOut(page).click()
+        await at.name(page).fill(name)
+        await at.password(page).fill(password)
+        await at.signIn(page).click()
+        await at.password(page).waitFor({ state: 'hidden' }) // the sign-in page is gone
+      }
+      await as(USER.name, USER.password)
+      await page.evaluate(() => { window.stayed = true })
+      await late.route.fulfill({ response: late.response })
+      await sleep(1500)
+      check(await page.evaluate(() => window.stayed === true), 'The page loaded again for an answer from before the sign-out')
+      await page.unroute('**/api/overview')
+      await as('halos_admin', PASSWORD)
+    })
+
     if (own) {
       const panel = (name) => page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name, exact: true }) })
       const system = async () => {
@@ -1162,10 +1189,10 @@ async function main() {
         check(await install.isDisabled(), 'Nothing may be erased before the box is ticked')
         await page.getByRole('checkbox', { name: /Erase everything/ }).check()
         check(await install.isDisabled(), 'Nothing may be erased without the code')
-        await page.getByLabel(/Code on the machine/).fill('0000')
+        await page.getByLabel(/Code on the machine/).fill('000000')
         await install.click()
         await visible(page.getByText(/isn't the code/))
-        await page.getByLabel(/Code on the machine/).fill('1234')
+        await page.getByLabel(/Code on the machine/).fill('123456')
         await shot('install')
         await install.click()
         await visible(page.getByRole('heading', { name: 'Installing halOS' }))
@@ -1205,6 +1232,7 @@ async function main() {
     console.error('FAILED: ' + e.message)
     if (problems.length) console.error('The browser reported:\n' + problems.join('\n'))
     if (page) console.error('Picture: ' + await shot('failed'))
+    if (page) console.error('The page, at ' + page.url() + ':\n' + (await page.locator('body').innerText().catch(() => '?')).slice(0, 2000))
     if (own) console.error('---- the last output of run.sh ----\n' + own.log())
   } finally {
     await browser?.close()

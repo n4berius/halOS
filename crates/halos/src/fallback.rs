@@ -159,10 +159,11 @@ pub fn plan(
     others.sort_by_key(|(_, w)| std::cmp::Reverse(w.at));
     let before = others
         .into_iter()
+        // Its adapters stay as they are now: one turned off since it ran stays off.
         .map(|(engine, w)| Setup {
             engine: engine.into(),
             choice: w.choice.clone(),
-            adapters: w.adapters.clone(),
+            adapters: None,
         })
         .find(|s| usable(s));
     steps.extend(before.map(|setup| Step { own: false, setup }));
@@ -251,6 +252,17 @@ mod tests {
             tried(&r, &setup("new", "1"), false),
             [step(false, "b", "1")]
         );
+    }
+
+    #[test]
+    fn the_model_before_keeps_the_adapters_it_has_now() {
+        let mut r = Remembered::default();
+        let mut with = setup("a", "1");
+        with.adapters = Some(BTreeMap::from([("x".into(), 1.0)]));
+        r.worked(&with, "1.0", 1);
+        // "x" may have been turned off for "a" since: None leaves the adapters alone.
+        let steps = plan(&r, &setup("new", "1"), "1.0", false, |_| true);
+        assert_eq!((steps[0].own, &steps[0].setup.adapters), (false, &None));
     }
 
     #[test]

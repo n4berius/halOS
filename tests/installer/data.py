@@ -2,7 +2,8 @@
 """Runs the installer's last step, setup-data, with pretend disk tools.
 
 It tries what can't be seen in a virtual machine with a working TPM: an encrypted area that stopped
-half way is cleared again, and settings that nothing could open are not kept.
+half way is cleared again, settings that nothing could open are not kept, and a recovery key that the
+display showed is wiped off it.
 """
 import os, pathlib, subprocess, tempfile
 
@@ -23,6 +24,7 @@ if [ $# -eq 1 ]; then
   echo "SLOT TYPE"; [ ! -e "$D/tpm" ] || echo "   0 tpm2"; [ ! -e "$D/recovery" ] || echo "   1 recovery"
   exit 0
 fi
+case "$*" in *--recovery-key*) echo the-recovery-key ;; esac
 [ ! -e "$D/fail-enrol" ]""",
     "mkfs.xfs": 'echo "mkfs.xfs $*" >> "$D/said"; case "$*" in *mapper*) [ ! -e "$D/fail-mkfs" ] ;; esac',
     "wipefs": 'echo "wipefs $*" >> "$D/said"; rm -f "$D/luks"',
@@ -72,4 +74,11 @@ for broken in ("fail_format", "fail_open", "fail_mkfs", "fail_enrol"):
         assert "is ready" not in said
         # The next try, which keeps what is on the disk, finds nothing to keep and starts new.
         assert run("check", "/dev/secure", luks=luks)[0] == 0
+# Without a TPM the display shows the recovery key, and nothing of it stays there.
+console = tmp / "console"
+os.environ.update(HALOS_TPM_DEVICE=str(tmp / "no-tpm"), HALOS_KEY_CONSOLE=str(console))
+code, said, did, luks = run("/dev/secure", "/dev/models", "no")
+assert code == 0 and "display" in said and "the-recovery-key" not in said, said
+left = console.read_bytes()
+assert left == b"\x1b[3J\x1bc", left
 print("The installer keeps only settings that can be opened, and leaves nothing half made.")

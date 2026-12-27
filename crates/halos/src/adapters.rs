@@ -138,25 +138,28 @@ pub fn place(models: &Path, model_dir: &Path, engine: &Engine, on: &[&Adapter]) 
     if engine.adapters.is_none() {
         return Ok(());
     }
-    let beside = model_dir.join(BESIDE);
-    match fs::remove_dir_all(&beside) {
-        Err(e) if e.kind() != ErrorKind::NotFound => {
-            return Err(e).context("the model's adapters couldn't be changed");
+    // As the account that the models belong to: a link there gets it no further.
+    system::as_owner(models, || {
+        let beside = model_dir.join(BESIDE);
+        match fs::remove_dir_all(&beside) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).context("the model's adapters couldn't be changed");
+            }
+            _ => {}
         }
-        _ => {}
-    }
-    for a in on {
-        let to = beside.join(&a.id);
-        fs::create_dir_all(&to)?;
-        for file in files(a.format) {
-            let from = dir(models, &a.id).join(file);
-            if fs::hard_link(&from, to.join(file)).is_err() {
-                fs::copy(&from, to.join(file))
-                    .with_context(|| format!("a file of the adapter {} is missing", a.name))?;
+        for a in on {
+            let to = beside.join(&a.id);
+            fs::create_dir_all(&to)?;
+            for file in files(a.format) {
+                let from = dir(models, &a.id).join(file);
+                if fs::hard_link(&from, to.join(file)).is_err() {
+                    fs::copy(&from, to.join(file))
+                        .with_context(|| format!("a file of the adapter {} is missing", a.name))?;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// What the engine is told on its command line.
@@ -392,10 +395,17 @@ pub fn gguf_index(file: impl Read) -> Result<GgufIndex> {
         "the file is damaged"
     );
     let mut index = GgufIndex::default();
+    // Names and texts are kept, and a real file has far less of them than this.
+    let mut room = 16 << 20;
+    let mut keep = |bytes: usize| -> Result<()> {
+        room = usize::checked_sub(room, bytes).context("the file is damaged")?;
+        Ok(())
+    };
     for _ in 0..entries {
         let key = r.text()?;
         let kind = r.number(4)?;
         if let Some(v) = r.value(kind, 0)? {
+            keep(key.len() + v.len())?;
             index.text.insert(key, v);
         }
     }
@@ -408,6 +418,7 @@ pub fn gguf_index(file: impl Read) -> Result<GgufIndex> {
             *d = r.number(8)?;
         }
         r.skip(4 + 8)?;
+        keep(name.len())?;
         index.tensors.insert(name, (size[0], size[1]));
     }
     Ok(index)
@@ -575,6 +586,15 @@ mod tests {
             out.extend(0u64.to_le_bytes());
         }
         out
+    }
+
+    #[test]
+    fn a_file_cannot_fill_the_memory_with_texts() {
+        let long = "x".repeat(1 << 20);
+        let keys: Vec<String> = (0..17).map(|n| format!("k{n}")).collect();
+        let text: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), long.as_str())).collect();
+        assert!(gguf_index(&gguf(&text[..15], &[])[..]).is_ok());
+        assert!(gguf_index(&gguf(&text, &[])[..]).is_err());
     }
 
     #[test]

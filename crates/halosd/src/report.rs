@@ -41,7 +41,7 @@ fn counts(usage: &Value) -> (u64, u64, u64) {
 
 /// Where the object of the last `"usage":` begins. Quotes in an answer's own text are escaped, so
 /// only a key matches.
-fn usage_at(text: &[u8]) -> Option<usize> {
+pub(crate) fn usage_at(text: &[u8]) -> Option<usize> {
     const KEY: &[u8] = b"\"usage\":";
     let at = text.windows(KEY.len()).rposition(|w| w == KEY)? + KEY.len();
     let open = at + text[at..].iter().position(|b| !b.is_ascii_whitespace())?;

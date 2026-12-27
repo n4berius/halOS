@@ -1,7 +1,7 @@
 // What the whole page shares: the session, the overview that is polled, messages and dialogs.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { parts } from './path'
-import { ApiError, get, type EngineSummary, type Job, type Money, type Overview, type Session } from './api'
+import { ApiError, get, post, type EngineSummary, type Job, type Money, type Overview, type Session } from './api'
 
 export interface Ask {
   title: string
@@ -9,6 +9,7 @@ export interface Ask {
   ok: string
   danger?: boolean
   removed?: string // the repository of a model without refusals: warn, and have it accepted first
+  elsewhere?: boolean // `run` records that acceptance itself, on another machine
   run: () => Promise<unknown>
 }
 interface Toast { id: number; text: string; error: boolean }
@@ -58,12 +59,21 @@ export function explain(e: unknown): string {
 }
 /** What has to end with a person's session. The chat adds itself here. */
 export const leaving = new Set<() => void>()
+/** What ends only with the Sign out button: written things wait for someone whose session ran out. */
+export const signingOut = new Set<() => void>()
 export function signedOut() {
   if (!state.session) return
   leaving.forEach((f) => f())
   // Someone chose a password meanwhile, or halOS started again: ask it anew.
   if (state.session.open) return location.reload()
-  set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null, money: null })
+  set({ session: { ...state.session, state: 'signed_out', user: undefined }, overview: null, ask: null, money: null, toasts: [] })
+}
+/** The Sign out button. What was being written goes too: it waits only for someone whose session ran out. */
+export async function signOut() {
+  await post('/logout')
+  signingOut.forEach((f) => f())
+  signedOut()
+  try { sessionStorage.removeItem('unsent') } catch { /* private window */ }
 }
 /** The version this page came with. After an update the page loads again, so that it fits the service. */
 let version = ''
@@ -90,10 +100,15 @@ export async function refresh() {
   if (polling || state.session?.state !== 'ready' || state.power) return
   polling = true
   clearTimeout(timer)
+  // An answer that comes after signing out, or in again as another, is the last person's: it is dropped.
+  const asker = state.session.user?.name
   try {
     const o = await get<Overview>('/overview')
+    if (state.session?.user?.name !== asker) return
     if (outdated(o.version)) return
     if (state.session?.state === 'ready') {
+      // Someone else signed in at this browser, in another tab: what is on this page is the last person's.
+      if (state.session.user && o.me !== state.session.user.name) { leaving.forEach((f) => f()); return location.reload() }
       const before = state.overview?.jobs ?? []
       set({ overview: o, lost: false })
       if (o.restarting) return set({ power: 'restart' })
@@ -105,6 +120,7 @@ export async function refresh() {
       }
     }
   } catch (e) {
+    if (state.session?.user?.name !== asker) return
     if (e instanceof ApiError && e.status === 401) signedOut()
     else set({ lost: true })
   } finally {

@@ -26,9 +26,21 @@ fn hash_in(shadow: &str) -> Option<&str> {
         .filter(|hash| hash.starts_with('$'))
 }
 
+/// The password as it is kept, if that is one hash and nothing else: what follows it would set
+/// other accounts' passwords.
+fn one_hash(kept: &str) -> Option<&str> {
+    let hash = kept.strip_suffix('\n').unwrap_or(kept);
+    let plain = !hash.contains(|c: char| c == ':' || c.is_control());
+    (hash.starts_with('$') && plain).then_some(hash)
+}
+
 fn hash() -> Result<Option<String>> {
     let shadow = fs::read_to_string(SHADOW).with_context(|| format!("couldn't read {SHADOW}"))?;
     Ok(hash_in(&shadow).map(str::to_owned))
+}
+
+pub fn has_password() -> Result<bool> {
+    Ok(hash()?.is_some())
 }
 
 /// Tells one password from the next without giving its hash away. It also changes when the password is
@@ -93,6 +105,7 @@ pub fn sync() -> Result<()> {
         return Ok(());
     }
     let saved = fs::read_to_string(kept()).ok();
+    let saved = saved.as_deref().and_then(one_hash).map(str::to_owned);
     match (hash()?, saved) {
         (now, Some(saved)) if now.is_none() || live::is_live() => {
             run_with_input(
@@ -109,6 +122,14 @@ pub fn sync() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_password_is_brought_back() {
+        assert_eq!(one_hash("$y$j9T$abc"), Some("$y$j9T$abc"));
+        assert_eq!(one_hash("$y$j9T$abc\n"), Some("$y$j9T$abc"));
+        assert_eq!(one_hash("$y$j9T$abc\nroot:$y$j9T$def"), None);
+        assert_eq!(one_hash("secret"), None);
+    }
 
     #[test]
     fn only_a_real_password_counts() {

@@ -113,7 +113,7 @@ export function AskHost() {
     <Dialog key={ask.title} title={ask.title} close={close}>
       {ask.text && <p class="mut">{ask.text}</p>}
       {ask.removed && <RemovedBanner />}
-      <Form ok={ask.ok} danger={ask.danger} disabled={!!ask.removed && !yes} onCancel={close} run={async () => { if (ask.removed) await post('/models/accept', { repo: ask.removed }); await ask.run(); close() }}>
+      <Form ok={ask.ok} danger={ask.danger} disabled={!!ask.removed && !yes} onCancel={close} run={async () => { if (ask.removed && !ask.elsewhere) await post('/models/accept', { repo: ask.removed }); await ask.run(); close() }}>
         {ask.removed && <>
           <p>Its maker changed it so that it no longer turns requests down. It can write harmful, illegal, offensive or false things, and halOS doesn’t filter them. Everyone who can chat here or has an API key can use it while it runs.</p>
           <label class="radio"><input type="checkbox" checked={yes} onChange={(e) => setYes(e.currentTarget.checked)} /><span>I understand this and accept responsibility for how this model is used.</span></label>
@@ -168,7 +168,8 @@ export function Wait(p: { error?: string; retry?: () => void }) {
 }
 
 // navigator.clipboard is missing on plain http, so fall back to a selected text field.
-export async function copyText(text: string) {
+/** `by`: what was clicked. */
+export async function copyText(text: string, by?: Element) {
   try {
     if (navigator.clipboard && isSecureContext) return await navigator.clipboard.writeText(text)
   } catch { /* use the fallback */ }
@@ -176,8 +177,9 @@ export async function copyText(text: string) {
   t.value = text
   t.readOnly = true
   t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-  // Inside an open dialog everything outside it is inert, so the field has to be in there.
-  const host = document.querySelector('dialog[open]') ?? document.body
+  // With a dialog open everything outside it is inert, so the field goes where the button is: one dialog may lie over
+  // another.
+  const host = by?.closest('dialog') ?? document.body
   const had = document.activeElement as HTMLElement | null
   host.append(t)
   t.select()
@@ -189,7 +191,7 @@ export async function copyText(text: string) {
 export function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [done, setDone] = useState(false)
   return (
-    <button type="button" class="b" onClick={() => copyText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2000) }, (e) => say(explain(e), true))}>
+    <button type="button" class="b" onClick={(ev) => copyText(text, ev.currentTarget).then(() => { setDone(true); setTimeout(() => setDone(false), 2000) }, (e) => say(explain(e), true))}>
       <span aria-live="polite">{done ? 'Copied' : label}</span>
     </button>
   )

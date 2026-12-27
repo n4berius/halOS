@@ -114,6 +114,7 @@ export interface Overview {
   own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
+  me: string // who is signed in. Another than the page's: someone else signed in since, in another tab
   system_drive?: { total: number; free: number } | null // admin: the drive the engines are on
   bench_tools?: { disk: number } | null // admin: the benchmarks' programs, while they are on the drive
 }
@@ -554,7 +555,7 @@ export interface InstalledModel {
   fixed?: boolean // built on this machine, so it can\'t be copied to a share
   id: string
   name: string
-  source: 'huggingface' | 'openface' | 'local'
+  source: 'huggingface' | 'openface' | 'pirateface' | 'local'
   repo: string
   family: string // such as "Qwen4-35B-A3B", whoever made it. Empty: halOS knows none, and for the NPU's
   size: number
@@ -920,7 +921,7 @@ export interface Switching {
 
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
-export const del = (p: string) => api('DELETE', p)
+export const del = <T = unknown>(p: string) => api<T>('DELETE', p)
 
 // GET /api/self-test (admin) -> SelfTest. POST {sleep, sound, engines} starts it, which takes a few
 // minutes.

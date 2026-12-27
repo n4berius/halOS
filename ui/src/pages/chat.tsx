@@ -149,7 +149,7 @@ async function save(c: { id: string; owner: string; list: Message[] }) {
   if (deleted.has(c.id) || c.owner !== talk.owner || c.owner !== state.session?.user?.name) return
   const first = c.list[0]
   try {
-    await api('PUT', '/chats/' + c.id, { title: (first.text.replace(/\s+/g, ' ') || first.files?.[0].name || 'A picture').slice(0, 80), messages: c.list })
+    await api('PUT', '/chats/' + c.id, { title: (first.text.replace(/\s+/g, ' ') || first.files?.[0].name || 'A picture').slice(0, 80), messages: c.list, owner: c.owner })
   } catch (e) { say('This chat isn’t saved. ' + explain(e), true) }
 }
 
@@ -456,8 +456,8 @@ function Reply({ m, live, last, waking, again }: { m: Message; live: boolean; la
       {m.stopped && <p class="mut sm">You stopped this reply.</p>}
       {m.cut && <p class="mut sm">The reply reached its length limit. Ask the model to continue.</p>}
       {!live && <div class="acts">
-        {m.text && <button type="button" class="cbtn icon" aria-label="Copy" title="Copy" onClick={() => copyText(m.text)}><Ico d={P.copy} /></button>}
-        {m.text && !m.error && <button type="button" class="cbtn icon" aria-label="Save to Artifacts" title="Save to Artifacts" onClick={() => post('/artifacts', { text: m.text }).then(() => say('Saved in Artifacts'))}><Ico d={P.save} /></button>}
+        {m.text && <button type="button" class="cbtn icon" aria-label="Copy" title="Copy" onClick={(ev) => copyText(m.text, ev.currentTarget).then(() => say('Copied'), (e) => say(explain(e), true))}><Ico d={P.copy} /></button>}
+        {m.text && !m.error && <button type="button" class="cbtn icon" aria-label="Save to Artifacts" title="Save to Artifacts" onClick={() => post('/artifacts', { text: m.text }).then(() => say('Saved in Artifacts' + (isAdmin() ? '' : '. The admins of this machine can see it there.')), (e) => say(explain(e), true))}><Ico d={P.save} /></button>}
         {last && again && <button type="button" class="cbtn icon" aria-label="Try again" title="Try again" onClick={again}><Ico d={P.again} /></button>}
         {m.speed && <span class="mut sm">{num(m.speed, m.speed < 10 ? 1 : 0)} tokens per second</span>}
       </div>}

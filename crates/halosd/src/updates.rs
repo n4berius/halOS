@@ -11,7 +11,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use halos::engine::Engine;
-use halos::system::{self, run, write_file};
+use halos::system::{self, ADMIN, run, write_file};
 use halos::update::newer;
 use halos::versions::{self, EngineFile as Offer};
 pub use halos::versions::{Tried, beside, write_with_approval};
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
-use crate::auth::Admin;
+use crate::auth::{Admin, Role, Someone};
 use crate::{Body, Shared, engines, installed};
 
 /// The public keys that approve updates. See signing/README.md.
@@ -314,6 +314,12 @@ pub fn install_patch(app: &Shared) -> Result<()> {
     // A refusal means that somebody is installing it right now.
     let _ = in_background(app.clone(), HALOS.into(), "Downloading", move |app, id| {
         download_system(app)?;
+        // The download takes the newest there is, which may be a whole new version by now: nobody
+        // on this machine chose that one. It stays downloaded, for an admin to install.
+        let s = system_status(app, false)?;
+        if !s.downloaded.is_some_and(|v| is_patch(&v, &s.version)) {
+            return Ok(());
+        }
         restart(app, id, Some(night))
     });
     Ok(())
@@ -794,7 +800,21 @@ pub async fn set_patches(State(app): State<Shared>, _: Admin, Body(b): Body<Patc
 }
 
 /// To the version before the last update, at once.
-pub async fn back(State(app): State<Shared>, _: Admin, Path(id): Path<String>) -> Json_ {
+pub async fn back(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Path(id): Path<String>,
+) -> Json_ {
+    if me.role != Role::Admin {
+        return refuse(StatusCode::FORBIDDEN, "Only an admin can do this.");
+    }
+    // Going back halOS brings the old halos_admin password back.
+    if id == HALOS && me.name != ADMIN {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only halos_admin can go back to an earlier halOS.",
+        );
+    }
     blocking(move || {
         known(&app, &id)?;
         in_background(app, id, "Going back", |app, id| {

@@ -21,7 +21,7 @@ use halos::{adapters, loom, model, run as engine_run, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
+use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse, sentence};
 use crate::auth::Admin;
 use crate::estimate::{default_value, estimate_here};
 use crate::recall::{self, Fallback};
@@ -159,6 +159,17 @@ pub fn container_log(app: &App, name: &str, lines: usize) -> String {
     own_words(&log, name, lines)
 }
 
+/// What to say when the engine of an add-on wouldn't start. Why can hold a line of its log, which
+/// only admins see.
+pub fn wouldnt_start(app: &App, e: &Engine, err: &anyhow::Error, admin: bool) -> Fail {
+    let text = if admin || crate::installed::uninstalled(app, &e.id) {
+        sentence(err)
+    } else {
+        format!("{} didn't start. An admin can see why under Logs.", e.name)
+    };
+    Fail(StatusCode::SERVICE_UNAVAILABLE, text)
+}
+
 fn why(app: &App, e: &Engine) -> String {
     // The end can be seen before the last lines have reached the log.
     for _ in 0..8 {
@@ -173,9 +184,7 @@ fn why(app: &App, e: &Engine) -> String {
 /// What the engine answers to apps that ask for its models.
 /// What the engine says about itself.
 pub fn health_of(e: &Engine) -> Option<Value> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(5))
         .build()
         .into();
     let text = agent
@@ -190,9 +199,7 @@ pub fn health_of(e: &Engine) -> Option<Value> {
 
 pub fn models_list(app: &App, e: &Engine) -> Option<Value> {
     let key = app.config().ok()?.api_key;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .proxy(None)
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(5))
         .build()
         .into();
     let text = agent

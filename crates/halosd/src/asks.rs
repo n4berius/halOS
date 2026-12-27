@@ -44,6 +44,16 @@ fn find<'a>(w: &'a Web, id: &str) -> Option<(&'a Limit, String)> {
     Some((&k.limit.as_ref()?.0, whose))
 }
 
+/// The account behind such a limit.
+fn account(w: &Web, id: &str) -> String {
+    let name = id.split_once(':').map_or("", |(_, name)| name);
+    let key = w
+        .keys
+        .iter()
+        .find(|k| id.starts_with("key:") && k.id == name);
+    key.map_or(name, |k| &k.owner).to_owned()
+}
+
 #[derive(Deserialize)]
 pub struct Ask {
     /// None: for the account.
@@ -134,18 +144,21 @@ pub fn alerts(app: &App) -> Vec<Value> {
         let open = w.asks.iter().filter(|a| a.1.no.is_none());
         let open = open.filter_map(|(id, a)| {
             let (l, whose) = find(w, id)?;
-            Some((id.clone(), a.at, l.clone(), whose))
+            Some((id.clone(), a.at, l.clone(), whose, account(w, id)))
         });
         (open.collect::<Vec<_>>(), w.plans.clone())
     }) else {
         return vec![];
     };
     asks.into_iter()
-        .filter_map(|(id, at, l, whose)| {
+        .filter_map(|(id, at, l, whose, account)| {
             let (part, _) = usage::part(app, &id, &l, &plans).ok()?;
             let link = if id.starts_with("user:") { "users" } else { "keys" };
             (part >= MOST_OF_IT).then(|| {
+                // The page shows each. Mail and the like hear of one person once an hour, or
+                // new keys would send any number of them.
                 json!({ "id": format!("more-{id}-{at}"), "level": "info", "ask": id,
+                        "once": format!("more-{account}-{}", at / NO_S),
                         "title": format!("{whose} asks for more"),
                         "text": format!("{:.0}% of the limit is used. A yes starts it again from nothing, for this time only.", (part * 100.0).min(100.0).floor()),
                         "link": format!("/credentials/{link}") })

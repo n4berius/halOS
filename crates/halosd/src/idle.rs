@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::Admin;
+use crate::room::{Room, Rooms};
 use crate::{Shared, engines, machine, selftest, speed};
 
 /// The longest time that can be set, in minutes: a week.
@@ -30,8 +30,6 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(10);
 const PATIENCE: Duration = Duration::from_secs(45 * 60);
 /// The most a request may hold while it waits for the model: a long talk with pictures.
 const LARGEST: usize = 32 << 20;
-/// The most that all waiting requests hold together. The machine's memory is for the model.
-const TOGETHER: usize = 256 << 20;
 /// How long a client may take to send a request that waits.
 const SENDING: Duration = Duration::from_secs(60);
 
@@ -64,8 +62,8 @@ struct Now {
 #[derive(Default)]
 pub struct Idle {
     now: Mutex<Now>,
-    /// Bytes of the requests that wait for the model.
-    held: AtomicUsize,
+    /// What the requests that wait for the model hold.
+    held: Rooms,
 }
 
 /// A request that keeps the engine awake until it is over.
@@ -283,31 +281,6 @@ pub async fn wake(app: &Shared) -> Answer<()> {
     )
 }
 
-/// The memory that a waiting request holds. It is free again when this goes.
-pub struct Room {
-    app: Arc<App>,
-    bytes: usize,
-}
-
-impl Room {
-    /// False: the waiting requests hold all they may together.
-    fn take(&mut self, more: usize) -> bool {
-        let fits = |held: usize| held.checked_add(more).filter(|all| *all <= TOGETHER);
-        let held = &self.app.idle.held;
-        let taken = held.fetch_update(Ordering::SeqCst, Ordering::SeqCst, fits);
-        if taken.is_ok() {
-            self.bytes += more;
-        }
-        taken.is_ok()
-    }
-}
-
-impl Drop for Room {
-    fn drop(&mut self) {
-        self.app.idle.held.fetch_sub(self.bytes, Ordering::SeqCst);
-    }
-}
-
 fn too_large() -> Response {
     Fail(
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -323,7 +296,7 @@ fn no_room() -> Response {
     ([(header::RETRY_AFTER, "30")], fail).into_response()
 }
 
-async fn read(body: Body, room: &mut Room) -> Result<Bytes, Response> {
+async fn read(body: Body, room: &mut Room) -> Result<Vec<u8>, Response> {
     let mut parts = body.into_data_stream();
     let mut all = Vec::new();
     while let Some(part) = parts.next().await {
@@ -338,36 +311,39 @@ async fn read(body: Body, room: &mut Room) -> Result<Bytes, Response> {
         }
         all.extend_from_slice(&part);
     }
-    Ok(all.into())
+    Ok(all)
 }
 
-/// Reads a request to its end, since a client may not wait long with sending it. `length` is
-/// what the client says it will send. The memory counts as held until the `Room` goes.
+/// Reads a request to its end, since a client may not wait long with sending it. `who` is whose
+/// share of the memory it takes, and `length` what the client says it will send. The memory
+/// counts as held until the request is let go.
 pub async fn whole(
     app: &Shared,
+    who: Option<&str>,
     body: Body,
     length: Option<usize>,
-) -> Result<(Bytes, Room), Response> {
-    slowly(app, body, length, SENDING).await
+) -> Result<Bytes, Response> {
+    slowly(app, who, body, length, SENDING).await
 }
 
 async fn slowly(
     app: &Shared,
+    who: Option<&str>,
     body: Body,
     length: Option<usize>,
     patience: Duration,
-) -> Result<(Bytes, Room), Response> {
+) -> Result<Bytes, Response> {
     if length.is_some_and(|l| l > LARGEST) {
         return Err(too_large());
     }
-    let (app, bytes) = (app.clone(), 0);
-    let mut room = Room { app, bytes };
+    let mut room = app.idle.held.room(who);
     let read = tokio::time::timeout(patience, read(body, &mut room)).await;
     let late = || {
         let text = "The request took too long to arrive while the model wakes up. Try again.";
         Fail(StatusCode::REQUEST_TIMEOUT, text.into()).into_response()
     };
-    Ok((read.map_err(|_| late())??, room))
+    let all = read.map_err(|_| late())??;
+    Ok(room.with(all))
 }
 
 pub fn wants_stream(body: &[u8]) -> bool {
@@ -499,6 +475,7 @@ pub(crate) fn test_app(name: &str) -> Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::room::{FREE, TOGETHER};
 
     #[test]
     fn looking_at_the_engine_and_at_its_sleep_dont_wait_for_each_other() {
@@ -623,36 +600,42 @@ mod tests {
     #[tokio::test]
     async fn a_waiting_request_holds_only_so_much() {
         let app = test_app("room");
-        let held = || app.idle.held.load(Ordering::SeqCst);
-        let refused = |r: Result<(Bytes, Room), Response>| r.err().map(|r| r.status());
-        let (body, room) = whole(&app, Body::from(vec![0; 1000]), Some(1000))
+        let held = || app.idle.held.counted();
+        let refused = |r: Result<Bytes, Response>| r.err().map(|r| r.status());
+        let body = vec![0; FREE + 1000];
+        let length = Some(body.len());
+        let read = whole(&app, Some("a"), Body::from(body), length)
             .await
             .unwrap();
-        assert_eq!((body.len(), held()), (1000, 1000));
-        drop(room);
+        assert_eq!((read.len(), held()), (FREE + 1000, 1000));
+        drop(read);
         assert_eq!(held(), 0);
         // Too much, whether it says so or not.
         let large = Some(StatusCode::PAYLOAD_TOO_LARGE);
-        let said = whole(&app, Body::empty(), Some(LARGEST + 1)).await;
+        let said = whole(&app, Some("a"), Body::empty(), Some(LARGEST + 1)).await;
         assert_eq!(refused(said), large);
-        let unsaid = whole(&app, Body::from(vec![0; LARGEST + 1]), None).await;
+        let unsaid = whole(&app, Some("a"), Body::from(vec![0; LARGEST + 1]), None).await;
         assert_eq!((refused(unsaid), held()), (large, 0));
         // Others hold nearly all there is.
-        app.idle.held.store(TOGETHER - 10, Ordering::SeqCst);
-        let fits = whole(&app, Body::from(vec![0; 10]), None).await;
+        app.idle.held.fill(TOGETHER - 10);
+        let fits = whole(&app, None, Body::from(vec![0; FREE + 10]), None).await;
         assert!(fits.is_ok() && held() == TOGETHER);
         drop(fits);
-        let full = whole(&app, Body::from(vec![0; 11]), None)
+        let full = whole(&app, None, Body::from(vec![0; FREE + 11]), None)
             .await
             .err()
             .unwrap();
         assert_eq!(full.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(full.headers()[header::RETRY_AFTER], "30");
         assert_eq!(held(), TOGETHER - 10);
+        // A small one still gets through.
+        let small = whole(&app, Some("b"), Body::from(vec![0; 1000]), None).await;
+        assert!(small.is_ok());
         // A client that never ends its request.
         let never = futures_util::stream::pending::<Result<Bytes, std::io::Error>>();
         let slow = slowly(
             &app,
+            Some("a"),
             Body::from_stream(never),
             None,
             Duration::from_millis(20),

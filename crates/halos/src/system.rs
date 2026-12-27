@@ -1,8 +1,9 @@
 //! Where things live, and small helpers to run programs and write files.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -129,6 +130,88 @@ pub fn become_engine_user() -> Result<()> {
     Ok(())
 }
 
+/// Runs `f` with the file rights of an account: what it makes is that account's, and it opens only
+/// what that account may. Only this thread changes, and only for files, so programs that it starts
+/// are root's still. Does nothing for a program that isn't root's.
+pub fn as_user<T>(uid: u32, gid: u32, f: impl FnOnce() -> T) -> T {
+    struct Back(u32, u32);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            // SAFETY: plain system calls on this thread's own ids. The user first: that also
+            // brings root's file rights back.
+            unsafe {
+                libc::setfsuid(self.0);
+                libc::setfsgid(self.1);
+            }
+        }
+    }
+    // SAFETY: as above. Each call answers with the id from before.
+    let _back = unsafe {
+        let gid = libc::setfsgid(gid);
+        Back(libc::setfsuid(uid) as u32, gid as u32)
+    };
+    f()
+}
+
+/// The same, as whoever owns `dir`. halOS uses it where it writes in a folder that another account
+/// can write too: a link planted there then leads nowhere that the account couldn't go itself.
+/// `dir` has to be a place that the account can't swap for another.
+pub fn as_owner<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    match fs::metadata(dir) {
+        Ok(m) if m.uid() != 0 => as_user(m.uid(), m.gid(), f),
+        _ => f(),
+    }
+}
+
+/// Opens a folder, but not through a link.
+pub fn open_folder(path: &Path) -> std::io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+/// A way into an open folder that leads there whatever happens to its name meanwhile.
+pub fn within(folder: &File) -> PathBuf {
+    Path::new("/proc/self/fd").join(folder.as_raw_fd().to_string())
+}
+
+/// Gives `path`, which is in `root`, and all in it to an account. Nothing below `root` is followed:
+/// a link changes owner itself, and leads nowhere. Names in `keep`, right in `path`, stay as they
+/// are.
+pub fn give(root: &Path, path: &Path, uid: u32, gid: u32, keep: &[&str]) -> std::io::Result<()> {
+    fn all(folder: &File, uid: u32, gid: u32, keep: &[&str]) -> std::io::Result<()> {
+        let here = within(folder);
+        for e in fs::read_dir(&here)? {
+            let e = e?;
+            if keep.iter().any(|k| e.file_name() == *k) {
+                continue;
+            }
+            let at = here.join(e.file_name());
+            lchown(&at, Some(uid), Some(gid))?;
+            if e.file_type()?.is_dir() {
+                all(&open_folder(&at)?, uid, gid, &[])?;
+            }
+        }
+        Ok(())
+    }
+    let below = path.strip_prefix(root).map_err(std::io::Error::other)?;
+    let mut folder = File::open(root)?;
+    let mut parts: Vec<_> = below.components().collect();
+    let Some(last) = parts.pop() else {
+        return all(&folder, uid, gid, keep);
+    };
+    for p in parts {
+        folder = open_folder(&within(&folder).join(p))?;
+    }
+    let at = within(&folder).join(last);
+    lchown(&at, Some(uid), Some(gid))?;
+    if fs::symlink_metadata(&at)?.is_dir() {
+        all(&open_folder(&at)?, uid, gid, keep)?;
+    }
+    Ok(())
+}
+
 /// Replaces a file in one step, so a power cut leaves the old one or the new one.
 pub fn write_file(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     let dir = path.parent().context("no folder")?;
@@ -136,7 +219,7 @@ pub fn write_file(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     let name = path.file_name().context("no file name")?.to_string_lossy();
     let tmp = dir.join(format!(".{name}.new"));
     let _ = fs::remove_file(&tmp);
-    let mut f = fs::OpenOptions::new()
+    let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(mode)
@@ -163,6 +246,53 @@ pub fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only as root: the ids of another account can't be taken otherwise.
+    #[test]
+    fn a_planted_link_leads_nowhere_the_account_cant_go() {
+        // SAFETY: a plain system call.
+        if unsafe { libc::geteuid() } != 0 {
+            return;
+        }
+        let top = std::env::temp_dir().join(format!("halos-give-{}", random_hex(6).unwrap()));
+        let (theirs, roots) = (top.join("theirs"), top.join("roots"));
+        fs::create_dir_all(theirs.join("a/b")).unwrap();
+        fs::create_dir_all(&roots).unwrap();
+        fs::write(roots.join("file"), "x").unwrap();
+        fs::write(theirs.join("a/b/old"), "x").unwrap();
+        fs::write(theirs.join("a/kept"), "x").unwrap();
+        std::os::unix::fs::symlink(&roots, theirs.join("a/out")).unwrap();
+        let owner = |p: &Path| fs::symlink_metadata(p).unwrap().uid();
+
+        give(&theirs, &theirs.join("a"), ENGINE_ID, ENGINE_ID, &["kept"]).unwrap();
+        assert_eq!(owner(&theirs.join("a/b/old")), ENGINE_ID);
+        assert_eq!(owner(&theirs.join("a/out")), ENGINE_ID);
+        assert_eq!(owner(&theirs.join("a/kept")), 0);
+        assert_eq!((owner(&roots), owner(&roots.join("file"))), (0, 0));
+        assert!(
+            give(
+                &theirs,
+                &theirs.join("a/out/file"),
+                ENGINE_ID,
+                ENGINE_ID,
+                &[]
+            )
+            .is_err()
+        );
+
+        lchown(&theirs, Some(ENGINE_ID), Some(ENGINE_ID)).unwrap();
+        as_owner(&theirs, || {
+            fs::write(theirs.join("a/b/new"), "y").unwrap();
+            assert!(fs::write(theirs.join("a/out/file"), "y").is_err());
+            assert!(fs::write(theirs.join("a/out/new"), "y").is_err());
+            assert!(open_folder(&theirs.join("a/out")).is_err());
+        });
+        assert_eq!(owner(&theirs.join("a/b/new")), ENGINE_ID);
+        assert_eq!(fs::read_to_string(roots.join("file")).unwrap(), "x");
+        // Root's rights are back.
+        fs::write(roots.join("after"), "z").unwrap();
+        fs::remove_dir_all(top).unwrap();
+    }
 
     #[test]
     fn memory_is_read_in_gib() {

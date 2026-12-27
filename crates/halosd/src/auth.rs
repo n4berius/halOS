@@ -34,6 +34,8 @@ const COOKIE: &str = "halos_session";
 const SESSION_S: u64 = 30 * 86400;
 /// Sign-ins without a password that are kept.
 const MOST_OPEN: usize = 200;
+/// Sign-ins that are kept of one person. The oldest goes when there is another.
+const MOST_SESSIONS: usize = 50;
 /// Keys one person can have.
 const MOST_KEYS: usize = 50;
 
@@ -282,7 +284,9 @@ impl Web {
     }
 
     pub fn put_back(&mut self, k: Kept) {
+        // A backup file can say anything: only accounts that could have been added here.
         self.users = k.users;
+        self.users.retain(|n, _| spelled_right(n) && !own_name(n));
         self.keys = k.keys;
         self.usage = k.usage;
         self.hf_token = k.hf_token;
@@ -292,8 +296,10 @@ impl Web {
         self.mail = k.mail;
         self.phone = k.phone;
         self.hook = k.hook;
+        // What a backup says is checked as if it were typed in.
         self.shares = k.shares;
-        self.autosave = k.autosave;
+        self.shares.retain_mut(|s| s.tidy().is_ok());
+        self.autosave = k.autosave.and_then(|mut p| p.tidy().then_some(p));
         self.limits = k.limits;
         self.plans = k.plans;
         self.costs = k.costs;
@@ -326,16 +332,18 @@ impl Web {
         }
         self.users.get(name).map(|u| u.role)
     }
-    /// Every visit to a halOS without a password that brings no cookie adds one of these.
-    fn drop_oldest_open(&mut self) {
-        let mut open: Vec<_> = self
+    /// Makes room for one more sign-in: of this person, or without a password. Every sign-in adds
+    /// one, and so does every visit to a halOS without a password that brings no cookie.
+    fn drop_oldest_logins(&mut self, user: &str, open: bool) {
+        let mut same: Vec<_> = self
             .sessions
             .iter()
-            .filter(|(_, s)| s.open)
+            .filter(|(_, s)| s.open == open && (open || s.user == user))
             .map(|(id, s)| (s.until, id.clone()))
             .collect();
-        open.sort();
-        for (_, id) in open.iter().rev().skip(MOST_OPEN - 1) {
+        same.sort();
+        let most = if open { MOST_OPEN } else { MOST_SESSIONS };
+        for (_, id) in same.iter().rev().skip(most - 1) {
             self.sessions.remove(id);
         }
     }
@@ -570,6 +578,17 @@ pub struct Caller {
     pub scope: String,
 }
 
+impl Caller {
+    /// Whose share of the memory its requests take: the account's, so that more keys give no
+    /// more. An app's key belongs to nobody and has a share of its own.
+    pub fn share(&self) -> String {
+        match &self.key {
+            Some(key) if self.kind == "service" => format!("key:{key}"),
+            _ => format!("user:{}", self.name),
+        }
+    }
+}
+
 /// The one from signing in with https goes first. See https::secure_cookie.
 fn cookie(headers: &HeaderMap) -> Option<&str> {
     let find = |start: &str| {
@@ -760,7 +779,56 @@ fn sign_in(app: &App, name: &str) -> Answer<Response> {
     sign_in_as(app, name, false, None)
 }
 
+/// What a password sign-in is checked against: the password, and whether a code or passkeys are
+/// asked for.
+fn locks(app: &App, name: &str) -> Answer<String> {
+    let password = if name == ADMIN {
+        admin_password(app)?
+    } else {
+        app.web(|w| w.users.get(name).map(|u| u.password.hash.clone()))?
+            .unwrap_or_default()
+    };
+    Ok(sha(&format!(
+        "{password} {}",
+        factors::read(app, name)?.shape()
+    )))
+}
+
+/// Signs in, unless the account's locks changed since `was`: then the password that was looked at
+/// may not be the one that counts now.
+fn sign_in_checked(app: &App, name: &str, was: &str) -> Answer<Response> {
+    let (secret, role) = new_login(app, name, false, None)?;
+    if locks(app, name)? != was {
+        app.change_web(|w| {
+            w.sessions.remove(&sha(&secret));
+            Ok(())
+        })?;
+        return refuse(
+            StatusCode::UNAUTHORIZED,
+            "The account was changed while you signed in. Sign in again.",
+        );
+    }
+    Ok(signed_in(app, name, role, &secret))
+}
+
 pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) -> Answer<Response> {
+    let (secret, role) = new_login(app, name, open, passkey)?;
+    Ok(signed_in(app, name, role, &secret))
+}
+
+fn signed_in(app: &App, name: &str, role: Role, secret: &str) -> Response {
+    let caller = Caller {
+        name: name.into(),
+        role,
+        key: None,
+        kind: "user".into(),
+        scope: "all".into(),
+    };
+    with_cookie(secret, SESSION_S, session_json(app, Some(caller)))
+}
+
+/// A new sign-in: what the browser sends back, and the role it is for.
+fn new_login(app: &App, name: &str, open: bool, passkey: Option<String>) -> Answer<(String, Role)> {
     let secret = random_hex(32)?;
     let password = if name == ADMIN {
         admin_password(app)?
@@ -769,9 +837,7 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
     };
     let role = app.change_web(|w| {
         w.sessions.retain(|_, s| s.until > now());
-        if open {
-            w.drop_oldest_open();
-        }
+        w.drop_oldest_logins(name, open);
         w.sessions.insert(
             sha(&secret),
             Login {
@@ -795,18 +861,7 @@ pub fn sign_in_as(app: &App, name: &str, open: bool, passkey: Option<String>) ->
         }
         Ok(w.role(name).unwrap_or(Role::User))
     })?;
-    let caller = Caller {
-        name: name.into(),
-        role,
-        key: None,
-        kind: "user".into(),
-        scope: "all".into(),
-    };
-    Ok(with_cookie(
-        &secret,
-        SESSION_S,
-        session_json(app, Some(caller)),
-    ))
+    Ok((secret, role))
 }
 
 #[derive(Deserialize)]
@@ -897,9 +952,18 @@ async fn tried(
     kind: &str,
     name: &str,
     from: Option<IpAddr>,
+    far: bool,
     right: impl FnOnce() -> Answer<bool> + Send + 'static,
 ) -> Answer<Option<Turn>> {
     let turn = tries::begin(kind, name, from)?;
+    // Held while this try waits.
+    let _place = match far.then(|| turn.line_up()).transpose() {
+        Ok(place) => place,
+        Err(e) => {
+            turn.undo();
+            return Err(e);
+        }
+    };
     tokio::time::sleep(turn.wait).await;
     match checked(right).await {
         Ok(true) => Ok(Some(turn)),
@@ -916,7 +980,7 @@ pub async fn confirm_password(app: &Shared, name: &str, password: String) -> Ans
     let (a, n) = (app.clone(), name.to_owned());
     // Whoever asks has signed in, so the tries count for the account, wherever they come from.
     let right = move || password_is(&a, &n, &password);
-    if let Some(turn) = tried("confirm", name, None, right).await? {
+    if let Some(turn) = tried("confirm", name, None, false, right).await? {
         turn.right();
         return Ok(());
     }
@@ -931,11 +995,15 @@ pub async fn login(
     ConnectInfo(visitor): ConnectInfo<Visitor>,
     Body(b): Body<LoginForm>,
 ) -> Answer<Response> {
+    // From before the password is looked at.
+    let (a, name) = (app.clone(), b.name.clone());
+    let was = blocking(move || locks(&a, &name)).await?;
     let (a, name) = (app.clone(), b.name.clone());
     // Where a passkey is wanted, the right password looks like a wrong one: it still opens SSH.
     let right =
         move || Ok(password_is(&a, &name, &b.password)? && !factors::passkey_only(&a, &name)?);
-    let Some(turn) = tried("sign-in", &b.name, Some(visitor.from), right).await? else {
+    let far = !visitor.near;
+    let Some(turn) = tried("sign-in", &b.name, Some(visitor.from), far, right).await? else {
         return refuse(
             StatusCode::UNAUTHORIZED,
             match factors::passkeys_at(&app) {
@@ -962,16 +1030,23 @@ pub async fn login(
             );
         }
     }
-    blocking(move || sign_in(&app, &b.name)).await
+    blocking(move || sign_in_checked(&app, &b.name, &was)).await
 }
 
 pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
     if let Some(c) = cookie(&headers) {
         let id = sha(c);
-        app.change_web(|w| {
-            w.sessions.remove(&id);
+        blocking(move || {
+            // Anybody may send a cookie, and writing the settings is work.
+            if app.web(|w| w.sessions.contains_key(&id))? {
+                app.change_web(|w| {
+                    w.sessions.remove(&id);
+                    Ok(())
+                })?;
+            }
             Ok(())
-        })?;
+        })
+        .await?;
     }
     Ok(with_cookie("", 0, json!({})))
 }
@@ -1009,6 +1084,12 @@ fn unlock_turn(
 
 pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<Json<Value>> {
     blocking(move || {
+        // Open already: nothing to try. Anybody may ask, so nothing is loaded again either.
+        if app.env.open() {
+            return Ok(Json(session_json(&app, None)));
+        }
+        // What can't be a key takes no turn, or junk would keep the owner's from being tried.
+        halos::vault::check_key(&b.key).map_err(bad)?;
         let mut turn = unlock_turn(&UNLOCKING, Instant::now())?;
         let opened = open_with(&app, &b.key);
         *turn = Some(Instant::now());
@@ -1018,9 +1099,7 @@ pub async fn unlock(State(app): State<Shared>, Body(b): Body<Unlock>) -> Answer<
 }
 
 fn open_with(app: &Arc<App>, key: &str) -> Answer<Json<Value>> {
-    if !app.env.open() {
-        halos::vault::open_with_key(key).map_err(bad)?;
-    }
+    halos::vault::open_with_key(key).map_err(bad)?;
     crate::jobs::load(app);
     crate::https::load(app)?;
     Ok(Json(session_json(app, None)))
@@ -1104,18 +1183,26 @@ pub struct NewUser {
     role: Role,
 }
 
+fn spelled_right(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+}
+
+/// The machine's own accounts, which no user can be.
+fn own_name(name: &str) -> bool {
+    name == ADMIN || name == "root"
+}
+
 pub async fn add_user(
     State(app): State<Shared>,
     _: Admin,
     Body(b): Body<NewUser>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
-        let ok = (1..=32).contains(&b.name.len())
-            && b.name.starts_with(|c: char| c.is_ascii_lowercase())
-            && b.name
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c));
-        if !ok {
+        if !spelled_right(&b.name) {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 "Use small letters, digits, dots and dashes for the name, and start with a letter.",
@@ -1127,12 +1214,14 @@ pub async fn add_user(
         crate::usage::sweep(&app)?;
         let name = b.name.clone();
         app.change_web(|w| {
-            if b.name == ADMIN || b.name == "root" || w.users.contains_key(&b.name) {
+            if own_name(&b.name) || w.users.contains_key(&b.name) {
                 return refuse(
                     StatusCode::CONFLICT,
                     format!("The name {} is taken.", b.name),
                 );
             }
+            // Nobody is signed in with an account that didn't exist.
+            w.forget_logins(&b.name);
             w.users.insert(
                 b.name,
                 User {
@@ -1413,6 +1502,7 @@ pub async fn remove_key(
             );
         }
         w.keys.retain(|k| k.id != id);
+        w.asks.remove(&format!("key:{id}"));
         w.usage.remove(&format!("key:{id}"));
         Ok(())
     })?;
@@ -1508,6 +1598,49 @@ mod tests {
     }
 
     #[test]
+    fn only_so_many_sign_ins_of_one_person_are_kept() {
+        let app = crate::idle::test_app("sessions");
+        app.change_web(|w| {
+            w.users.insert("sam".into(), someone(Role::User));
+            w.users.insert("ann".into(), someone(Role::User));
+            Ok(())
+        })
+        .unwrap();
+        sign_in_as(&app, "ann", false, None).unwrap();
+        for _ in 0..MOST_SESSIONS + 10 {
+            sign_in_as(&app, "sam", false, None).unwrap();
+        }
+        let of = |name: &str| {
+            app.web(|w| w.sessions.values().filter(|s| s.user == name).count())
+                .unwrap()
+        };
+        assert_eq!((of("sam"), of("ann")), (MOST_SESSIONS, 1));
+        // The newest one is among those that stay.
+        let cookie = cookie_of(sign_in_as(&app, "sam", false, None).unwrap());
+        assert!(from_cookie(&app, &cookie).is_ok());
+    }
+
+    fn someone(role: Role) -> User {
+        User {
+            role,
+            password: Hash::new("a long password").unwrap(),
+            created: 0,
+            factors: Factors::default(),
+        }
+    }
+
+    /// The headers a browser sends after this answer.
+    fn cookie_of(r: Response) -> HeaderMap {
+        let set = r.headers()[header::SET_COOKIE].to_str().unwrap();
+        let mut m = HeaderMap::new();
+        m.insert(
+            header::COOKIE,
+            set.split(';').next().unwrap().parse().unwrap(),
+        );
+        m
+    }
+
+    #[test]
     fn a_recovery_key_is_tried_one_at_a_time_with_a_pause() {
         static LAST: Mutex<Option<Instant>> = Mutex::new(None);
         let start = Instant::now();
@@ -1551,5 +1684,59 @@ mod tests {
             "hash":"x","created":1,"last_used":null,"limit":{"every":"day","tokens":5}}"#;
         let k: Key = serde_json::from_str(old).unwrap();
         assert!(k.limit.is_some() && k.limit_by_admin);
+    }
+
+    #[test]
+    fn a_sign_in_that_began_before_a_change_does_not_stay() {
+        let app = crate::idle::test_app("locks");
+        app.change_web(|w| {
+            w.users.insert("sam".into(), someone(Role::User));
+            Ok(())
+        })
+        .unwrap();
+        let was = locks(&app, "sam").unwrap();
+        assert!(sign_in_checked(&app, "sam", &was).is_ok());
+        set_password(&app, "sam", "another long password").unwrap();
+        app.change_web(|w| {
+            w.forget_logins("sam");
+            Ok(())
+        })
+        .unwrap();
+        let late = sign_in_checked(&app, "sam", &was).err().unwrap();
+        assert_eq!(late.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(app.web(|w| w.sessions.len()).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_backup_brings_only_accounts_that_could_be_added() {
+        let mut web = Web::default();
+        let mut kept = Kept::default();
+        for name in ["sam", ADMIN, "root", "Sam", "a b", ""] {
+            kept.users.insert(name.into(), someone(Role::Admin));
+        }
+        web.put_back(kept);
+        assert_eq!(web.users.keys().collect::<Vec<_>>(), ["sam"]);
+    }
+
+    #[test]
+    fn a_backup_brings_shares_as_if_they_were_typed_in() {
+        let share = |user: &str, kind: &str| -> crate::shares::Share {
+            let value = json!({ "kind": kind, "server": "nas", "folder": "models", "user": user });
+            serde_json::from_value(value).unwrap()
+        };
+        let plan = json!({ "share": "x", "weekly": false, "keep": 0, "password": "short" });
+        let mut web = Web::default();
+        let kept = Kept {
+            shares: vec![
+                share("sam", "smb"),
+                share("sam,uid=0", "smb"),
+                share("", "usb"),
+            ],
+            autosave: Some(serde_json::from_value(plan).unwrap()),
+            ..Kept::default()
+        };
+        web.put_back(kept);
+        assert_eq!(web.shares.len(), 1);
+        assert!(web.autosave.is_none());
     }
 }

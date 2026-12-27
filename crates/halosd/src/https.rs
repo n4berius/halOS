@@ -9,14 +9,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use axum::extract::connect_info::Connected;
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::serve::IncomingStream;
 use axum::{Json, Router};
-use halos::system::write_file;
+use halos::system::{ADMIN, write_file};
 use instant_acme::{
     Account, AuthorizationStatus, ChallengeType, Identifier, LetsEncrypt, NewAccount, NewOrder,
     Order, OrderStatus, RetryPolicy,
@@ -33,8 +31,9 @@ use tokio_rustls::rustls::{self, ServerConfig};
 use tokio_rustls::server::TlsStream;
 
 use crate::app::{Answer, App, bad, blocking, lock, now, refuse, sentence};
-use crate::auth::Admin;
+use crate::auth::{Admin, Someone};
 use crate::dns::{self, Api, Credentials};
+use crate::serve::{Most, Open};
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
 
@@ -427,12 +426,6 @@ impl axum::serve::Listener for Tls {
     }
 }
 
-impl Connected<IncomingStream<'_, Tls>> for Visitor {
-    fn connect_info(s: IncomingStream<'_, Tls>) -> Visitor {
-        Visitor::new(*s.remote_addr(), s.io().get_ref().0.local_addr())
-    }
-}
-
 /// Serves the same pages with HTTPS. Without a certificate it only turns visitors away.
 /// Sends who opens a page with http at the name of the certificate to https. The machine's address
 /// stays on http, as a way in when the name or the certificate fails, and so do apps.
@@ -495,6 +488,12 @@ pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
     let address = l.local_addr()?;
     let (send, ready) = tokio::sync::mpsc::channel(64);
+    // Handshakes under way are bounded too.
+    let handshakes = Open::new(Most {
+        each: 64,
+        all: 1024,
+    });
+    let (settings, proxies) = (app.clone(), app.clone());
     tokio::spawn(async move {
         loop {
             let Ok((c, from)) = l.accept().await else {
@@ -502,8 +501,13 @@ pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };
+            let many = || crate::stands_for_many(&settings, from.ip().to_canonical());
+            let Some(place) = handshakes.place(from.ip(), many) else {
+                continue;
+            };
             let (acceptor, send) = (acceptor.clone(), send.clone());
             tokio::spawn(async move {
+                let _place = place;
                 let hello = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(c));
                 if let Ok(Ok(c)) = hello.await {
                     let _ = send.send((c, from)).await;
@@ -512,8 +516,13 @@ pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
         }
     });
     let pages = pages.layer(middleware::map_response(secure_cookie));
-    let pages = pages.into_make_service_with_connect_info::<Visitor>();
-    axum::serve(Tls { ready, address }, pages).await?;
+    crate::serve::serve(
+        Tls { ready, address },
+        pages,
+        |c: &TlsStream<TcpStream>, from| Visitor::new(from, c.get_ref().0.local_addr()),
+        move |from| crate::stands_for_many(&proxies, from),
+    )
+    .await;
     Ok(())
 }
 
@@ -587,12 +596,24 @@ fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether this admin may change HTTPS. While halos_admin signs in with a passkey, the name it
+/// works at is theirs alone: without it the web would take their password again.
+pub fn may_change(app: &App, name: &str) -> Answer<bool> {
+    Ok(name == ADMIN || crate::factors::read(app, ADMIN)?.passkeys() == 0)
+}
+
+const HELD: &str = "halos_admin signs in with a passkey, so only halos_admin can change HTTPS.";
+
 pub async fn set(
     State(app): State<Shared>,
     _: Admin,
+    Someone(me): Someone,
     Body(mut w): Body<Wanted>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
+        if !may_change(&app, &me.name)? {
+            return refuse(StatusCode::FORBIDDEN, HELD);
+        }
         let name = w.name.trim().trim_end_matches('.').to_lowercase();
         check_name(&name).map_err(bad)?;
         let mut s = read(&app)?.unwrap_or_default();
@@ -638,8 +659,11 @@ pub async fn set(
     .await
 }
 
-pub async fn off(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
+pub async fn off(State(app): State<Shared>, _: Admin, Someone(me): Someone) -> Answer<Json<Value>> {
     blocking(move || {
+        if !may_change(&app, &me.name)? {
+            return refuse(StatusCode::FORBIDDEN, HELD);
+        }
         if app.https.busy.load(Ordering::SeqCst) {
             return refuse(
                 StatusCode::CONFLICT,

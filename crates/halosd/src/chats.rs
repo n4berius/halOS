@@ -7,10 +7,12 @@ use std::sync::Mutex;
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use halos::model::free_bytes;
 use halos::system::{hex, write_file};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -41,7 +43,20 @@ struct Entry {
 #[derive(Deserialize)]
 pub struct Chat {
     title: String,
-    messages: Vec<Value>,
+    /// Kept as they came. Read into values, a crafted chat would take many times its size.
+    messages: Box<RawValue>,
+    /// Whose chat the page takes it to be. A tab that was left open may be behind.
+    #[serde(default)]
+    owner: Option<String>,
+}
+
+/// A chat as its file holds it.
+fn kept(messages: &RawValue) -> Answer<Vec<u8>> {
+    let messages = messages.get();
+    if !messages.starts_with('[') {
+        return refuse(StatusCode::BAD_REQUEST, "A chat is a list of messages.");
+    }
+    Ok([br#"{"messages":"#, messages.as_bytes(), b"}"].concat())
 }
 
 /// Named after a hash: a user's name may hold dots.
@@ -126,11 +141,9 @@ pub async fn get(
     State(app): State<Shared>,
     Someone(me): Someone,
     Path(id): Path<String>,
-) -> Answer<Json<Value>> {
+) -> Answer<Response> {
     blocking(move || match fs::read(file(&app, &me.name, &id)?) {
-        Ok(text) => Ok(Json(
-            serde_json::from_slice(&text).map_err(anyhow::Error::from)?,
-        )),
+        Ok(text) => Ok(([(header::CONTENT_TYPE, "application/json")], text).into_response()),
         Err(_) => refuse(StatusCode::NOT_FOUND, "There is no such chat."),
     })
     .await
@@ -143,11 +156,16 @@ pub async fn put(
     Body(c): Body<Chat>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
+        if c.owner.as_ref().is_some_and(|o| *o != me.name) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Someone else is signed in here now. Load the page again.",
+            );
+        }
         let path = file(&app, &me.name, &id)?;
         let _one = lock(&app.chats.0);
         let title: String = c.title.chars().take(80).collect();
-        let text =
-            serde_json::to_vec(&json!({ "messages": c.messages })).map_err(anyhow::Error::from)?;
+        let text = kept(&c.messages)?;
         let used = held(&folder(&app, &me.name), &path);
         room(used, text.len() as u64, free_bytes(&app.env.secure).ok())?;
         write_file(&path, &text, 0o600)?;
@@ -198,6 +216,16 @@ pub async fn remove_all(State(app): State<Shared>, Someone(me): Someone) -> Answ
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_is_kept_as_it_came() {
+        let chat: Chat =
+            serde_json::from_str(r#"{ "title": "t", "messages": [{"a": 1}, {"":0}] }"#).unwrap();
+        let text = kept(&chat.messages).unwrap();
+        assert_eq!(text, br#"{"messages":[{"a": 1}, {"":0}]}"#);
+        let chat: Chat = serde_json::from_str(r#"{"title": "t", "messages": {}}"#).unwrap();
+        assert!(kept(&chat.messages).is_err());
+    }
 
     #[test]
     fn a_person_has_only_so_much_room_for_chats() {

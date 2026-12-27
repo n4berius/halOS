@@ -17,13 +17,13 @@ use halos::model::{folder_in, is_here};
 use halos::{audio, system};
 use serde_json::{Map, Value, json};
 
-use crate::app::{Answer, App, Fail, blocking, lock, refuse, sentence};
+use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::artifacts::{self, Kind, New};
 use crate::audio_time::{History, Size};
-use crate::auth::{Admin, Caller, Someone};
+use crate::auth::{Admin, Caller, Role, Someone};
 use crate::jobs::What;
 use crate::speech::{self, reads_aloud, transcribes};
-use crate::usage::{Named, Sum};
+use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, installed};
 
 /// Where apps ask for a sound.
@@ -372,9 +372,7 @@ fn not_started(app: &App, e: &Engine) -> anyhow::Error {
 
 /// What audio.cpp says at this address, or nothing when it isn't there.
 fn ask(e: &Engine, path: &str, post: bool) -> Option<Value> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .timeout_global(Some(Duration::from_secs(20)))
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(20))
         .build()
         .into();
     let url = format!("http://127.0.0.1:{}{path}", e.port);
@@ -532,7 +530,7 @@ pub(crate) fn in_their_form(f: &Fail) -> Value {
 }
 
 /// The port of the sound maker, started and with room for this model.
-pub(crate) async fn ready_for(app: &Shared, m: &Model) -> Answer<u16> {
+pub(crate) async fn ready_for(app: &Shared, m: &Model, admin: bool) -> Answer<u16> {
     let (app, m) = (app.clone(), m.clone());
     blocking(move || {
         let e = audio::engine();
@@ -552,7 +550,7 @@ pub(crate) async fn ready_for(app: &Shared, m: &Model) -> Answer<u16> {
         }
         ensure_up(&app, &e).map_err(|err| {
             eprintln!("halosd: audio: {err:#}");
-            Fail(StatusCode::SERVICE_UNAVAILABLE, sentence(&err))
+            engines::wouldnt_start(&app, &e, &err, admin)
         })?;
         room_for(&app, &e, &m)?;
         Ok(e.port)
@@ -578,7 +576,13 @@ pub(crate) fn later(made: impl Future<Output = Bytes> + Send + 'static) -> Body 
     }))
 }
 
-async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>) -> Answer<Bytes> {
+async fn produce(
+    app: &Shared,
+    m: &Model,
+    request: Value,
+    owner: Option<String>,
+    admin: bool,
+) -> Answer<Bytes> {
     let _turn = app.audio.turn.lock().await;
     let size = size_asked(m, &request);
     let (expected, learned) = History::load(&times_file(app)).estimate(&m.id, is_music(m), size);
@@ -590,7 +594,7 @@ async fn produce(app: &Shared, m: &Model, request: Value, owner: Option<String>)
         learned,
     });
     let _noted = Noted(app.clone());
-    let port = ready_for(app, m).await?;
+    let port = ready_for(app, m, admin).await?;
     let failed = unanswered("making it");
     let answer = app
         .http
@@ -646,7 +650,7 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     };
     let request = json!({ "model": m.id, "input": "rain on a tin roof",
                           "response_format": "wav", "options": options });
-    produce(app, m, request, None).await.map_err(|f| f.1)
+    produce(app, m, request, None, true).await.map_err(|f| f.1)
 }
 
 /// Keeps it in Artifacts. What was made is theirs even when it can't be kept, and the page says why.
@@ -689,7 +693,8 @@ async fn counted(
     // Only a sign-in: an app that uses somebody's key isn't their page.
     let owner = who.key.is_none().then(|| who.name.clone());
     let title = request["input"].as_str().unwrap_or_default().to_owned();
-    let sound = produce(&app, &m, request, owner.clone()).await?;
+    let admin = who.role == Role::Admin;
+    let sound = produce(&app, &m, request, owner.clone(), admin).await?;
     let sound = speech::in_format(&app, sound, format).await?;
     if let Some(owner) = owner {
         let kind = if reads_aloud(&m) {
@@ -734,6 +739,7 @@ pub async fn answer(
     request: Map<String, Value>,
     patient: bool,
     reference: String,
+    turn: Turn,
 ) -> Response {
     if transcribes(&m) {
         let why = format!(
@@ -756,7 +762,13 @@ pub async fn answer(
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let made = counted(app, who, m, request, format, reference);
+    let work = counted(app, who, m, request, format, reference);
+    // The caller's place is taken for as long as the work goes on, also when the answer is on
+    // its way before the work is done.
+    let made = async move {
+        let _turn = turn;
+        work.await
+    };
     let guard = [
         (
             header::CONTENT_SECURITY_POLICY,

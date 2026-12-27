@@ -1,8 +1,8 @@
 //! Downloads models: resumes after a break, and keeps a file only when its hash is right.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::io::{ErrorKind, Read, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 use crate::engine::{Engine, Model, ModelFile};
-use crate::system::{MODELS, hex};
+use crate::system::{self, MODELS, hex};
 
 pub const HUGGING_FACE: &str = "https://huggingface.co";
 pub const GITHUB: &str = "https://raw.githubusercontent.com";
@@ -36,11 +36,34 @@ pub fn cache_dir(models: &Path, engine: &str) -> PathBuf {
 
 /// Makes the folder, or deletes it with all that is in it once the user turned it off: it holds
 /// what people wrote. Only while the engine doesn't run.
+///
+/// The engine's account can write in `models`, so it gets no say in where any of this leads: a
+/// link in the way is removed, and what is changed is what was opened.
 pub fn prepare_cache(models: &Path, engine: &str, on: bool) -> Result<()> {
-    let dir = cache_dir(models, engine);
+    fn no_link(path: &Path) -> std::io::Result<()> {
+        match fs::symlink_metadata(path) {
+            Ok(m) if !m.is_dir() => fs::remove_file(path),
+            _ => Ok(()),
+        }
+    }
+    let all = models.join(".cache");
+    no_link(&all)?;
+    if !on && !all.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(&all)?;
+    let held = system::open_folder(&all)?;
+    let dir = system::within(&held).join(engine);
+    no_link(&dir)?;
     if on {
-        fs::create_dir_all(&dir)?;
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        match fs::create_dir(&dir) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e.into()),
+            _ => {}
+        }
+        let dir = system::open_folder(&dir)?;
+        let owner = fs::metadata(models)?;
+        fchown(&dir, Some(owner.uid()), Some(owner.gid()))?;
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
     } else if dir.exists() {
         fs::remove_dir_all(&dir).context("the saved conversations couldn't be deleted")?;
     }

@@ -804,6 +804,30 @@ class Test:
             time.sleep(0.1)
         [x.join(120) for x in all_]
         check(len(got) == 4 and all(s == 200 and m == w for s, m, w in got.values()), f"each its own: {got}")
+        step("Once another model has waited long enough, nothing goes ahead of it, by no name either")
+        self.running()
+        here, there = (self.name, second) if self.engine()["model"]["id"] == first else (second, self.name)
+        got = {}
+        def start(who, model, send=send_, **more):
+            def one():
+                r = send(ask(model, **more))
+                body = json.loads(r.read())
+                got[who] = r.status, body.get("model"), body
+            t = threading.Thread(target=one)
+            t.start()
+            return t
+        # A long prompt keeps the stand-in reading for some seconds.
+        long_ = lambda: [{"role": "user", "content": f"{time.time()} " + "word " * 20000}]
+        time.sleep(2)
+        reading = start("reading", here, messages=long_())
+        time.sleep(0.5)
+        other_one = start("there", there)
+        time.sleep(2)
+        nameless = start("nameless", "some-other-name")
+        nameless.join(3)
+        check(nameless.is_alive() and "reading" not in got, f"it went ahead: {got}")
+        [x.join(120) for x in (reading, other_one, nameless)]
+        check(all(got[w][:2] == (200, m) for w, m in (("reading", here), ("there", there), ("nameless", there))), f"in turn: {got}")
         step("An admin says which models can be loaded, and who may")
         self.running()
         now_ = self.engine()["model"]["id"]
@@ -820,6 +844,20 @@ class Test:
         r = user.raw("POST", "/v1/chat/completions", ask(gone))
         check(r.status == 403, f"a user who may not switch: {r.status} {r.read()}")
         check(loaded() == (now_, "running"), f"nothing changed: {loaded()}")
+        step("Where only admins load, a standard user's waiting request doesn't bring a model back")
+        here, there = (self.name, second) if now_ == first else (second, self.name)
+        theirs = lambda body: user.raw("POST", "/v1/chat/completions", body, timeout=120)
+        got.clear()
+        time.sleep(2)
+        reading = start("reading", here, messages=long_())
+        time.sleep(0.5)
+        other_one = start("there", there)
+        time.sleep(2)
+        waiting = start("user", here, send=theirs)
+        [x.join(120) for x in (reading, other_one, waiting)]
+        check(got["reading"][0] == got["there"][0] == 200 and got["user"][0] == 403, f"who may load: {got}")
+        time.sleep(3)
+        check(self.engine()["model_name"] == there, f"the old model came back: {loaded()}")
         a.api("DELETE", "/users/swapper")
         put(on=False)
         a.api("POST", "/engines/halogen/use", {"model": first})
@@ -1098,9 +1136,9 @@ class Test:
         kim.api("POST", "/me/password", {"current": "kims other password", "password": "another password"}, expect=429)
         check(Client(self.base).api("POST", "/login", {"name": "kim", "password": "kims other password"})["state"] == "ready", "signing in has its own count")
 
-        step("A recovery key is tried once in two seconds")
+        step("Where the settings are open already, no recovery key is tried")
         codes = [nobody.raw("POST", "/api/unlock", {"key": "x"}).status for _ in range(4)]
-        check(codes[0] == 200 and set(codes[1:]) == {429}, f"unlock answered {codes}")
+        check(codes == [200] * 4, f"unlock answered {codes}")
         for name in ("kim", "ada"):
             a.api("DELETE", "/users/" + name)
 
@@ -1410,6 +1448,8 @@ class Test:
         note = robin.api("POST", "/artifacts", {"text": "# A plan\nwater the plants"})
         check(note["title"] == "A plan" and note["owner"] == "robin", f"a document: {note}")
         check(robin.raw("GET", f"/api/artifacts/{note['id']}/file").read().endswith(b"water the plants"), "their own file")
+        kept = [robin.raw("GET", p).headers["Cache-Control"] for p in (f"/api/artifacts/{note['id']}/file", "/api/artifacts")]
+        check(kept == ["no-store"] * 2, f"a browser would keep somebody's own: {kept}")
         r = robin.raw("GET", f"/api/artifacts/{note['id']}/file", headers={"Range": "bytes=2-5"})
         check(r.status == 206 and r.read() == b"A pl", f"a part of a file: {r.status}")
         check(a.raw("GET", f"/api/artifacts/{note['id']}/file").status == 200, "an admin gets everybody's")
@@ -1686,8 +1726,8 @@ def from_the_network(saved):
         a.api("POST", "/models/download", {"catalog": m["id"]})
         check(a.api("GET", "/recovery-key")["made"] is None, "nothing is encrypted, so there is no recovery key")
         check([d["has"] for d in a.api("GET", "/live/disks")["disks"]] == ["data", "halos"], "drives")
-        drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "1234"}
-        a.api("POST", "/live/begin", {**drive, "what": "install", "code": "0000"}, expect=403)
+        drive = {"disk": "nvme0n1", "keep": False, "erase": True, "code": "123456"}
+        a.api("POST", "/live/begin", {**drive, "what": "install", "code": "000000"}, expect=403)
         a.api("PUT", "/ssh", {"on": True}, expect=400)
         for body in ({**drive, "what": "keep", "erase": False}, {**drive, "what": "install", "keep": True}):
             a.api("POST", "/live/begin", body, expect=400)
@@ -1720,8 +1760,8 @@ def from_the_network(saved):
         step("An install that keeps what is on a drive needs the code from the display too")
         kept = {"disk": "nvme1n1", "what": "install", "keep": True, "erase": False}
         a.api("POST", "/live/begin", kept, expect=403)
-        a.api("POST", "/live/begin", {**kept, "code": "0000"}, expect=403)
-        a.api("POST", "/live/begin", {**kept, "code": "1234"})
+        a.api("POST", "/live/begin", {**kept, "code": "000000"}, expect=403)
+        a.api("POST", "/live/begin", {**kept, "code": "123456"})
         wait("the install", done("install"), 20)
     finally:
         run.stop()

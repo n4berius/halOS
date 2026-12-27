@@ -1,7 +1,7 @@
 //! The community's Loom programs, from github.com/peonist-ai/textiles. A program's own files are on
 //! GitHub; its weights are on Hugging Face, sometimes in more than one version.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
@@ -133,8 +133,23 @@ pub fn look(app: &Shared) -> Result<()> {
             Err(err) => eprintln!("halosd: {folder}: {err:#}"),
         }
     }
+    let beside = [halos::audio::engine(), halos::images::engine()];
+    let mut signed = halos::engine::load_all(&app.env.engine_dirs);
+    signed.extend(beside);
+    keep_own_folders(&mut all, signed.iter().flat_map(|e| &e.models));
     *lock(&app.programs.all) = all;
     Ok(())
+}
+
+/// Drops programs that would use the folder of another model: a program's id names its folder,
+/// and the catalog doesn't get to write into the folder of a model that an engine file names.
+fn keep_own_folders<'a>(all: &mut Vec<Program>, signed: impl Iterator<Item = &'a Model>) {
+    let signed: BTreeMap<&str, &str> = signed.map(|m| (m.id.as_str(), m.repo.as_str())).collect();
+    let mut seen = HashSet::new();
+    all.retain(|p| {
+        let id = p.model.id.as_str();
+        signed.get(id).is_none_or(|repo| *repo == p.model.repo) && seen.insert(id.to_owned())
+    });
 }
 
 fn programs(
@@ -453,6 +468,34 @@ mod tests {
             assert!(!belongs(no), "{no}");
         }
         assert!(!plain_path("../x") && !plain_path("a//b") && plain_path("a/b.c"));
+    }
+
+    #[test]
+    fn a_program_cant_take_the_folder_of_another_model() {
+        let model = |id: &str, repo: &str| -> Model {
+            serde_json::from_value(json!({
+                "id": id, "name": id, "about": "", "min_memory_gib": 0, "download_gib": 1,
+                "repo": repo, "revision": "0".repeat(40), "files": [],
+            }))
+            .unwrap()
+        };
+        let program = |id: &str, repo: &str| Program {
+            model: model(id, repo),
+            size: 0,
+            own: vec![],
+            folder: "programs/a/b".into(),
+            commit: String::new(),
+        };
+        let signed = [model("loom-one", "a/one"), model("loom-two", "a/two")];
+        let mut all = vec![
+            program("loom-one", "a/one"),
+            program("loom-two", "evil/two"),
+            program("loom-new", "a/new"),
+            program("loom-new", "evil/new"),
+        ];
+        keep_own_folders(&mut all, signed.iter());
+        let kept: Vec<_> = all.iter().map(|p| (&*p.model.id, &*p.model.repo)).collect();
+        assert_eq!(kept, [("loom-one", "a/one"), ("loom-new", "a/new")]);
     }
 
     #[test]

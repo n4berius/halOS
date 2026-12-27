@@ -13,7 +13,8 @@ use crate::engine::{self, Engine};
 use crate::remember::{self, Report, Setup};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
 use crate::{
-    adapters, config, fallback, firmware, live, loom, model, power, said, unit, vault, versions,
+    adapters, config, fallback, firmware, live, loom, model, parts, power, said, unit, vault,
+    versions,
 };
 
 fn service() -> String {
@@ -155,12 +156,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     // The download can take long, and it may have been uninstalled meanwhile.
     still_wanted(&config::load()?, &e)?;
     stop_running()?;
-    let cache = unit::keeps_cache(&e, &choice);
-    model::prepare_cache(Path::new(MODELS), id, cache)?;
-    if cache {
-        let dir = model::cache_dir(Path::new(MODELS), id);
-        chown(dir, Some(ENGINE_ID), Some(ENGINE_ID))?;
-    }
+    model::prepare_cache(Path::new(MODELS), id, unit::keeps_cache(&e, &choice))?;
     let npu_on = !choice.npu_models.is_empty();
     fabric_clock(npu_on && e.npu.as_ref().is_some_and(|n| n.hold_fabric_clock))?;
     // In memory, because it holds the API key. Podman reads it as the engine account.
@@ -174,11 +170,6 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
         let models = Path::new(MODELS);
         let folder = model::folder_in(models, &e, m);
         adapters::place(models, &folder, &e, &on)?;
-        if folder.join("adapters").is_dir() {
-            run(Command::new("chown")
-                .args(["-R", "-h", &format!("{ENGINE_ID}:{ENGINE_ID}")])
-                .arg(folder.join("adapters")))?;
-        }
     }
     let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(
@@ -207,15 +198,21 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     wait_until_healthy(&e, once)
 }
 
+/// How halOS asks an engine or an add-on something. Their network has no way out, so what they
+/// answer is the answer: halOS goes to no other address they name.
+pub fn to_container(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .proxy(None)
+        .max_redirects(0)
+}
+
 pub fn healthy(e: &Engine) -> bool {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .into();
+    let agent: ureq::Agent = to_container(Duration::from_secs(5)).build().into();
     agent
         .get(format!("http://127.0.0.1:{}{}", e.port, e.health.path))
         .call()
-        .is_ok()
+        .is_ok_and(|answer| answer.status().is_success())
 }
 
 pub fn is_running() -> bool {
@@ -436,12 +433,11 @@ fn start_menu() -> Result<()> {
 pub fn mount_models() -> Result<()> {
     if !system::is_mounted(MODELS) {
         fs::create_dir_all(MODELS)?;
-        run(Command::new("mount").args([
-            "-o",
-            "nodev,nosuid,noexec",
-            "/dev/disk/by-partlabel/halos-models",
-            MODELS,
-        ]))?;
+        let part = parts::find("halos-models")?.context("there is no disk for models")?;
+        run(Command::new("mount")
+            .args(["-o", "nodev,nosuid,noexec"])
+            .arg(part)
+            .arg(MODELS))?;
     }
     chown(MODELS, Some(ENGINE_ID), Some(ENGINE_ID))?;
     let _ = run(Command::new("restorecon").arg(MODELS));
@@ -695,5 +691,28 @@ mod tests {
         assert!(at_top_speed("0: 1000Mhz\n1: 2000Mhz *\n"));
         assert!(!at_top_speed("0: 1000Mhz *\n1: 2000Mhz *\n"));
         assert_eq!(top_speed(""), None);
+    }
+
+    #[test]
+    fn a_container_is_asked_at_its_own_address_only() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let other = TcpListener::bind("127.0.0.1:0").unwrap();
+        other.set_nonblocking(true).unwrap();
+        let engine = TcpListener::bind("127.0.0.1:0").unwrap();
+        let to = format!("http://{}/", other.local_addr().unwrap());
+        let at = format!("http://{}/health", engine.local_addr().unwrap());
+        let answers = std::thread::spawn(move || {
+            let (mut c, _) = engine.accept().unwrap();
+            let _ = c.read(&mut [0; 1024]);
+            let answer =
+                "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\nLocation: ";
+            write!(c, "{answer}{to}\r\n\r\n").unwrap();
+        });
+        let agent: ureq::Agent = to_container(Duration::from_secs(5)).build().into();
+        let answer = agent.get(&at).call().unwrap();
+        assert_eq!(answer.status().as_u16(), 302);
+        assert!(other.accept().is_err(), "nothing went to the other address");
+        answers.join().unwrap();
     }
 }

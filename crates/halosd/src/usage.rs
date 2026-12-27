@@ -675,12 +675,22 @@ fn limits_of(app: &App, who: &Caller) -> Answer<(Vec<Held>, Plans)> {
 }
 
 /// How far ahead this caller goes when the engine is busy. A key's own limit says it, or else its
-/// owner's.
+/// owner's. A limit that the owner put on their own key can hold them back, never move them ahead.
 pub fn rank(app: &App, who: &Caller) -> u64 {
     let Ok((limits, plans)) = limits_of(app, who) else {
         return 0;
     };
-    plans.rank(limits.first().map(|l| &l.2.0))
+    let by_owner = app
+        .web(|w| {
+            let key = w.keys.iter().find(|k| who.key.as_ref() == Some(&k.id));
+            key.is_some_and(|k| !k.limit_by_admin)
+        })
+        .unwrap_or(true);
+    let rank = |l: Option<&Held>| plans.rank(l.map(|l| &l.2.0));
+    match &limits[..] {
+        [key, account] if by_owner => rank(Some(key)).min(rank(Some(account))),
+        _ => rank(limits.first()),
+    }
 }
 
 /// Of the limits of this caller, the one that is furthest along: how much of it is used, and when

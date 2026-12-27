@@ -1024,6 +1024,8 @@ dependencies = [
  "half",
  "halos",
  "hmac",
+ "hyper",
+ "hyper-util",
  "instant-acme",
  "jiff 1.1.1",
  "lettre",

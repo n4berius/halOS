@@ -1,8 +1,8 @@
 // The new frame: one registry of places, a sidebar with groups, Chat / Server modes, a settings window and search.
 import type { ComponentChildren, ComponentType } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { post, type Overview, type SavedChat, type System } from './api'
-import { ask, useGet, useStore, isAdmin, signedOut, theEngine } from './store'
+import type { Overview, SavedChat, System } from './api'
+import { ask, useGet, useStore, isAdmin, signOut, theEngine } from './store'
 import { useTheme } from './theme'
 import { useSeasonal } from './seasonal'
 import { Toggle, Toasts, Wait, Btn, Dialog } from './ui'
@@ -179,7 +179,7 @@ export function MachineCard({ report }: { report: ComponentChildren }) {
         {!isAdmin() && <Looks />}
         {isMain() && <button type="button" class="item" onClick={() => { setOpen(false); startTour() }}>Take the tour</button>}
         {report}
-        {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
+        {!s.session!.open && <Btn run={signOut}>Sign out</Btn>}
       </div>}
       <button type="button" class="who" aria-label="Account" title={"Account and " + s.session!.hostname} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span class={'dot ' + dot} />

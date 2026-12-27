@@ -9,15 +9,16 @@ use std::net::IpAddr;
 use axum::Extension;
 use axum::Json;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
+use halos::system::ADMIN;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use webauthn_rs::prelude::Url;
 
-use crate::app::{Answer, App, bad, blocking};
-use crate::auth::{Admin, local_name};
+use crate::app::{Answer, App, bad, blocking, refuse};
+use crate::auth::{Admin, Someone, local_name};
 use crate::visitor::Visitor;
 use crate::{Body, Shared, https};
 
@@ -39,7 +40,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    fn lists(&self, a: IpAddr) -> bool {
+    pub fn lists(&self, a: IpAddr) -> bool {
         self.addresses
             .iter()
             .filter_map(|r| range(r).ok())
@@ -53,6 +54,13 @@ pub struct Seen {
     peer: IpAddr,
     headers: bool,
     listed: bool,
+}
+
+impl Seen {
+    /// Passed on by a proxy that isn't listed, so that its address stands for all behind it.
+    pub fn behind_another(&self) -> bool {
+        self.headers && !self.listed
+    }
 }
 
 struct Range {
@@ -143,6 +151,21 @@ fn split(text: &str, mark: char) -> Vec<&str> {
     parts
 }
 
+/// Ends between quotes, so it can't be read.
+fn open_quote(text: &str) -> bool {
+    let (mut quoted, mut escaped) = (false, false);
+    for c in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if quoted && c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            quoted = !quoted;
+        }
+    }
+    quoted
+}
+
 /// What one proxy said about the request it got.
 #[derive(Default)]
 struct Hop<'a> {
@@ -206,6 +229,11 @@ fn told(s: &Settings, headers: &HeaderMap) -> Told {
         let Some(all) = joined(headers, header::FORWARDED.as_str()) else {
             return Told::default();
         };
+        // A quote that isn't closed would hide what a proxy added behind it.
+        let lines = headers.get_all(header::FORWARDED).iter();
+        if lines.filter_map(|v| v.to_str().ok()).any(open_quote) {
+            return Told::default();
+        }
         let hops: Vec<_> = split(&all, ',').into_iter().map(hop).collect();
         let Some((client, back)) = visitor_of(s, hops.iter().map(|h| h.from)) else {
             return Told::default();
@@ -351,9 +379,16 @@ pub async fn get(
 
 pub async fn set(
     State(app): State<Shared>,
-    _: Admin,
+    Someone(me): Someone,
     Body(mut w): Body<Settings>,
 ) -> Answer<Json<Value>> {
+    // Whoever is listed here says who is asking, also for sign-ins as halos_admin.
+    if me.name != ADMIN {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only halos_admin can change the reverse proxy.",
+        );
+    }
     blocking(move || {
         w.addresses = w
             .addresses
@@ -492,6 +527,30 @@ mod tests {
             "https://a:b@ai.example.org",
         ] {
             assert_eq!(read(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_quote_that_is_not_closed_hides_nothing() {
+        let settings = Settings {
+            addresses: vec!["127.0.0.1".into()],
+            standard: true,
+            address: String::new(),
+        };
+        let said = |values: &[&str]| {
+            let mut h = HeaderMap::new();
+            for v in values {
+                h.append(header::FORWARDED, v.parse().unwrap());
+            }
+            told(&settings, &h).client
+        };
+        let one = "203.0.113.7".parse().ok();
+        assert_eq!(said(&["for=203.0.113.7"]), one);
+        for junk in [
+            &["for=192.168.1.77;x=\"", "for=203.0.113.7"][..],
+            &["for=192.168.1.77;x=\", for=203.0.113.7"][..],
+        ] {
+            assert_eq!(said(junk), None, "{junk:?}");
         }
     }
 }

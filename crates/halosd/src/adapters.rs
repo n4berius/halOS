@@ -16,8 +16,10 @@ use axum::http::StatusCode;
 use halos::adapters::{self as store, Adapter, GGUF_FILE, GgufIndex, PEFT_CONFIG, PEFT_WEIGHTS};
 use halos::engine::{AdapterFormat, Engine, Format, Model, ModelFile, refusals_removed};
 use halos::model::{self, bytes_in, folder_in, free_bytes};
+use halos::system::as_owner;
 use halos::unit;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, bad, blocking, lock, refuse, sentence};
@@ -523,7 +525,6 @@ pub async fn add(State(app): State<Shared>, _: Admin, Body(w): Body<Add>) -> Jso
             );
             files.push((url, file));
         }
-        fs::create_dir_all(app.env.models.join(store::FOLDER)).map_err(anyhow::Error::from)?;
         if free_bytes(&app.env.models)? < offer.size + (2 << 30) {
             return refuse(StatusCode::INSUFFICIENT_STORAGE, "There isn't room for it.");
         }
@@ -593,16 +594,20 @@ fn fetch(
     let part = part_of(app, &new.id);
     let result = (|| -> Result<()> {
         let agent = model::agent();
-        for (url, file) in files {
-            let to = part.join(&file.path);
-            model::fetch(&agent, url, token, file, &to, getting.as_ref())?;
-        }
+        // The engine's account can write in the models area: root does no more there than it could.
+        as_owner(&app.env.models, || -> Result<()> {
+            for (url, file) in files {
+                let to = part.join(&file.path);
+                model::fetch(&agent, url, token, file, &to, getting.as_ref())?;
+            }
+            Ok(())
+        })?;
         keep(app, &part, new.clone()).map_err(|f| anyhow::anyhow!(f.1))
     })();
     match result {
         Ok(()) => lock(&app.adapters.getting).retain(|g| g.id != getting.id),
         Err(e) => {
-            let _ = fs::remove_dir_all(&part);
+            let _ = as_owner(&app.env.models, || fs::remove_dir_all(&part));
             if getting.stop.load(Ordering::Relaxed) {
                 lock(&app.adapters.getting).retain(|g| g.id != getting.id);
             } else {
@@ -615,8 +620,11 @@ fn fetch(
 /// Puts a finished one in its place and on the list.
 fn keep(app: &Shared, part: &Path, new: Adapter) -> Answer<()> {
     let to = store::dir(&app.env.models, &new.id);
-    let _ = fs::remove_dir_all(&to);
-    fs::rename(part, &to).map_err(anyhow::Error::from)?;
+    as_owner(&app.env.models, || {
+        let _ = fs::remove_dir_all(&to);
+        fs::rename(part, &to)
+    })
+    .map_err(anyhow::Error::from)?;
     crate::jobs::give_to_engine(app, &to)?;
     change(app, |list| {
         list.retain(|a| a.id != new.id);
@@ -726,7 +734,8 @@ pub async fn remove(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<St
             };
             Ok(list.remove(i).on)
         })?;
-        fs::remove_dir_all(store::dir(&app.env.models, &id)).map_err(anyhow::Error::from)?;
+        let gone = store::dir(&app.env.models, &id);
+        as_owner(&app.env.models, || fs::remove_dir_all(gone)).map_err(anyhow::Error::from)?;
         for model in on.keys() {
             restart_for(&app, model)?;
         }
@@ -844,10 +853,23 @@ pub async fn copy(
             return refuse(StatusCode::INSUFFICIENT_STORAGE, "There isn't room for it.");
         }
         let part = part_of(&app, &id);
-        let copied = (|| -> Result<Adapter> {
+        // Opened as root, which may read all of the share.
+        let sources = files
+            .iter()
+            .map(|(here, there)| Ok((*here, from.open(there)?)))
+            .collect::<Result<Vec<_>>>()
+            .map_err(bad)?;
+        let copied = as_owner(&app.env.models, || -> Result<Adapter> {
             fs::create_dir_all(&part)?;
-            for (here, there) in &files {
-                let mut source = from.open(there)?.take(LARGEST);
+            for (here, source) in sources {
+                // The settings file is read into memory whole.
+                if here == PEFT_CONFIG {
+                    ensure!(
+                        source.metadata()?.len() <= 1 << 20,
+                        "{PEFT_CONFIG} is too large to be an adapter's settings"
+                    );
+                }
+                let mut source = source.take(LARGEST);
                 std::io::copy(&mut source, &mut fs::File::create(part.join(here))?)?;
             }
             // What it says about its base, which the warning goes by.
@@ -880,11 +902,11 @@ pub async fn copy(
                 size: bytes_in(&part),
                 on: BTreeMap::new(),
             })
-        })();
+        });
         let new = match copied {
             Ok(new) => new,
             Err(e) => {
-                let _ = fs::remove_dir_all(&part);
+                let _ = as_owner(&app.env.models, || fs::remove_dir_all(&part));
                 return Err(bad(e));
             }
         };
@@ -913,12 +935,16 @@ pub fn told_per_request(app: &App, e: &Engine) -> Option<Vec<(String, f64)>> {
 /// The request with the adapter's name turned into what llama.cpp takes. `chat` is whether the path
 /// is one where it takes it.
 pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<Vec<u8>>> {
-    let Ok(Value::Object(mut request)) = serde_json::from_slice(body) else {
+    // Each value is kept as it came: a request of many small ones would take far more memory
+    // than it is long.
+    let Ok(mut request) = serde_json::from_slice::<BTreeMap<String, Box<RawValue>>>(body) else {
         return Ok(None);
     };
     // Which adapters answer goes by the name, never by what a request says beside it.
     let had = request.remove("lora").is_some();
-    let named = request.get("model").and_then(Value::as_str).and_then(|m| {
+    let model = request.get("model");
+    let model = model.and_then(|m| serde_json::from_str::<String>(m.get()).ok());
+    let named = model.and_then(|m| {
         let (base, name) = m.rsplit_once(':')?;
         let at = on.iter().position(|a| a.0 == name)?;
         Some((base.to_owned(), at))
@@ -929,8 +955,9 @@ pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<V
     if !chat {
         bail!("With this engine an adapter works with chat completions and completions only");
     }
-    request.insert("model".into(), base.into());
-    request.insert("lora".into(), json!([{ "id": at, "scale": on[at].1 }]));
+    let lora = json!([{ "id": at, "scale": on[at].1 }]);
+    request.insert("model".into(), serde_json::value::to_raw_value(&base)?);
+    request.insert("lora".into(), serde_json::value::to_raw_value(&lora)?);
     Ok(Some(serde_json::to_vec(&request)?))
 }
 

@@ -1,9 +1,9 @@
 //! Copies models of this machine to a share that allows it. Each one gets a folder of its own under
 //! `halos-models`, which has its name only once every file is there and as it should be.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, ensure};
@@ -233,7 +233,11 @@ fn send(
         .sum();
     room(to, total.saturating_sub(have))?;
     // After an update of the engine, what is here may be the version before.
-    let revision = fs::read_to_string(marker(dir))?.trim().to_owned();
+    // Like the files: never through a link.
+    let mut revision = String::new();
+    let noted = from.open(&marker(Path::new("")).to_string_lossy())?;
+    noted.take(200).read_to_string(&mut revision)?;
+    let revision = revision.trim().to_owned();
     let current = is_complete(dir, m);
     let mut note = Note {
         id: m.id.clone(),
@@ -394,6 +398,7 @@ pub async fn begin(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     /// Stops once this much is copied.
     struct Until(std::sync::atomic::AtomicI64, i64);

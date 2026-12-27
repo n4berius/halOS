@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{Method, StatusCode};
-use halos::system::{random_hex, write_file};
+use halos::system::{as_owner, random_hex, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -259,7 +259,9 @@ fn fetch(app: &Shared, t: &Test) -> Result<()> {
         if to.exists() || app.env.dev() {
             continue;
         }
-        std::fs::create_dir_all(to.parent().context("no folder")?)?;
+        // The engine's account can write in the models area: root does no more there than it could.
+        let folder = to.parent().context("no folder")?;
+        as_owner(&app.env.models, || std::fs::create_dir_all(folder))?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .build()
@@ -269,16 +271,29 @@ fn fetch(app: &Shared, t: &Test) -> Result<()> {
             .call()
             .with_context(|| format!("the questions of {} couldn't be downloaded", t.name))?;
         let part = to.with_extension("part");
-        let mut out = std::fs::File::create(&part)?;
-        std::io::copy(&mut answer.body_mut().as_reader(), &mut out)?;
-        out.sync_all()?;
-        std::fs::rename(&part, &to)?;
+        as_owner(&app.env.models, || -> Result<()> {
+            let mut out = std::fs::File::create(&part)?;
+            std::io::copy(&mut answer.body_mut().as_reader(), &mut out)?;
+            out.sync_all()?;
+            Ok(std::fs::rename(&part, &to)?)
+        })?;
     }
     // The container runs as the engine's account.
     if dir.exists() {
         crate::jobs::give_to_engine(app, &dir)?;
     }
     Ok(())
+}
+
+/// Reads to the end and keeps the last of it, for a program that may write without end.
+fn tail(mut from: impl Read, keep: usize) -> Vec<u8> {
+    let mut last = Vec::new();
+    let mut part = [0; 8192];
+    while let Ok(n @ 1..) = from.read(&mut part) {
+        last.extend_from_slice(&part[..n]);
+        last.drain(..last.len().saturating_sub(keep));
+    }
+    last
 }
 
 /// Runs a program with this on its input, and gives what it printed.
@@ -294,14 +309,10 @@ fn piped(mut c: Command, input: &[u8]) -> Result<std::process::Output> {
     // Beside the reading, so that neither side waits for the other with a full pipe.
     let writer = std::thread::spawn(move || stdin.write_all(&input));
     let mut out = Vec::new();
-    let mut err = String::new();
-    let errors = child.stderr.take().map(|mut e| {
-        std::thread::spawn(move || {
-            let mut s = String::new();
-            let _ = e.read_to_string(&mut s);
-            s
-        })
-    });
+    let errors = child
+        .stderr
+        .take()
+        .map(|e| std::thread::spawn(move || tail(e, 4096)));
     if let Some(mut o) = child.stdout.take() {
         // Code from a model may print without end.
         std::io::Read::by_ref(&mut o)
@@ -310,13 +321,11 @@ fn piped(mut c: Command, input: &[u8]) -> Result<std::process::Output> {
     }
     let status = child.wait()?;
     let _ = writer.join();
-    if let Some(e) = errors {
-        err = e.join().unwrap_or_default();
-    }
+    let err = errors.and_then(|e| e.join().ok()).unwrap_or_default();
     Ok(std::process::Output {
         status,
         stdout: out,
-        stderr: err.into_bytes(),
+        stderr: err,
     })
 }
 
@@ -328,6 +337,8 @@ fn locked(app: &App, memory: &str) -> Command {
         "--rm",
         "--interactive",
         "--network=none",
+        // Nothing a model's code prints goes into the machine's log.
+        "--log-driver=none",
         "--read-only",
         "--tmpfs=/tmp",
         "--cap-drop=all",
@@ -452,10 +463,8 @@ fn ask(
         ),
         None => None,
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(3600)))
+    let agent: ureq::Agent = halos::run::to_container(Duration::from_secs(3600))
         .http_status_as_error(false)
-        .proxy(None)
         .build()
         .into();
     let mut answer = agent
@@ -773,6 +782,14 @@ pub async fn remove(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_end_of_what_a_program_complains_about_is_kept() {
+        let long = std::io::repeat(b'a').take(1 << 20);
+        let kept = tail(long.chain(&b"the last line"[..]), 4096);
+        assert_eq!(kept.len(), 4096);
+        assert!(kept.ends_with(b"aaathe last line"));
+    }
 
     #[test]
     fn every_test_has_questions_to_fetch_and_a_sample_that_fits() {

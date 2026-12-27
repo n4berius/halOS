@@ -72,7 +72,7 @@ Under **Settings**, **Power**, you choose how much power the machine may use. Ba
 halOS tries to keep you running by itself. It does at most these two things, one time each:
 
 1. It starts the same model **the way it last worked**: the settings, adapters and models on the NPU it had then. If it failed right after an update of the model, the version before comes back. If it failed after an engine update, and no other model has run on the new version yet, the engine version before is used again.
-2. If that doesn't work either, it starts **the model that worked before**, with its own settings.
+2. If that doesn't work either, it starts **the model that worked before**, with its own settings. Its adapters stay as you have them now.
 
 **Overview** and the engine's page then say what happened, what the engine reported, and which settings differ from the ones that worked. **Try again** starts what failed once more, with the same settings and adapters. **Dismiss** puts the note away. If halOS switched to another model, the one that failed keeps your settings for the next time you choose it. After a version of the engine was taken back, install the newer one under **Version** to try it again. Where halOS would replace settings you chose but hadn't used yet, it first keeps them under **Setups**, as **Your changes from before**.
 

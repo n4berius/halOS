@@ -3,7 +3,7 @@ import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
-import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signedOut, useGet, useRoute, useStore } from './store'
+import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signOut, useGet, useRoute, useStore } from './store'
 import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
 import type { Today } from './season'
 import { AskHost, Bar, Btn, Chip, Dialog, Toasts, Toggle, part } from './ui'
@@ -234,6 +234,7 @@ function Frame() {
         <div class={'body ' + (mode === 'server' ? 'p-' + page.id : CHATS[sub[0]] ? 'p-' + sub[0] : 'chatbody')}>
           {page !== INSTALL && section === null && <Tour />}
           {admin && page !== INSTALL && mode === 'server' && <LivePanel />}
+          {mode === 'chat' && s.session!.open && <p class="mut sm">No password is set, so everybody on your network can use and change this halOS.</p>}
           {admin && s.session!.works_for && <WorkerNote lead={s.session!.works_for} />}
           <Body key={mode === 'server' ? page.id : mode + (sub[0] ?? '')} sub={sub} />
         </div>
@@ -313,7 +314,7 @@ function Tools({ chat, seasonal }: { chat?: () => void; seasonal: () => void }) 
         {isMain() && <button type="button" class="b" onClick={() => { setOpen(''); startTour() }}>Take the tour</button>}
         <button type="button" class="b" onClick={() => { setOpen(''); setPassword(true) }}>{s.session!.open ? 'Choose a password' : 'Change password'}</button>
         <div class="r nw"><div class="fill">Seasonal touches<div class="mut sm">Small decorations on a few days of the year. Only in this browser.</div></div><Toggle on={festive} label="Seasonal touches" set={setFestive} /></div>
-        {!s.session!.open && <Btn run={async () => { await post('/logout'); signedOut() }}>Sign out</Btn>}
+        {!s.session!.open && <Btn run={signOut}>Sign out</Btn>}
       </section>}
       {password && <Dialog title={s.session!.open ? 'Choose a password' : 'Change your password'} close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}
     </div>
