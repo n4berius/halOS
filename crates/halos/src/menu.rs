@@ -384,6 +384,19 @@ fn drop_factors() -> Result<String> {
 }
 
 fn install() -> Result<String> {
+    // Until there is a password, anyone on the network may choose it, and the installed system
+    // would take it over.
+    if admin::has_password()? {
+        println!("\n  A password for {ADMIN} is chosen already, and a new system takes it over.");
+        println!("  If you didn't choose it, someone else on your network did.");
+        let answer = ask("\n  Type keep to use it, or press Enter to choose a new one: ")?;
+        if answer.as_deref() != Some("keep") {
+            let said = password()?;
+            if said == NOTHING {
+                return Ok(said);
+            }
+        }
+    }
     live::install(None)?;
     if ask("  Restart now? Type yes: ")?.as_deref() == Some("yes") {
         run(Command::new("systemctl").arg("reboot"))?;

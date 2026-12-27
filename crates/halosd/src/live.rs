@@ -112,7 +112,7 @@ fn only_live(app: &App) -> Answer<()> {
     )
 }
 
-/// Four digits are enough because guessing stops here soon.
+/// Six digits, as a restart starts this count and the code anew.
 const MOST_WRONG: u32 = 10;
 
 fn check_code(app: &App, typed: &str) -> Answer<()> {

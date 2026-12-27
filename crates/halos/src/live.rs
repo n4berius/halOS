@@ -215,7 +215,7 @@ fn make_code() -> Result<()> {
         Some(c) => c,
         None => {
             let n = u32::from_str_radix(&system::random_hex(4)?, 16)?;
-            format!("{:04}", n % 10_000)
+            format!("{:06}", n % 1_000_000)
         }
     };
     system::write_file(&code_file(), code.as_bytes(), 0o600)
