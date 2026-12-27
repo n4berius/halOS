@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::os::unix::fs::lchown;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,7 +16,7 @@ use axum::http::StatusCode;
 use halos::engine::{Engine, Model, ModelFile};
 use halos::model::{self, Watch, fetch, folder_in, free_bytes, is_complete, is_here, marker};
 use halos::run;
-use halos::system::{ENGINE_ID, random_hex};
+use halos::system::{self, ENGINE_ID, as_owner, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -416,7 +415,8 @@ fn go_on(app: &Shared, j: &Arc<Job>) {
 /// Deletes what a cancelled download left, except models that were whole before.
 fn clean(app: &Shared, j: &Job) {
     if matches!(j.what, Some(What::Share { .. })) {
-        let _ = fs::remove_dir_all(crate::newer::staged(app, &j.id));
+        let stage = crate::newer::staged(app, &j.id);
+        let _ = as_owner(&app.env.models, || fs::remove_dir_all(stage));
         return;
     }
     if let Some(What::Send { share, model }) = &j.what {
@@ -790,8 +790,13 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
             );
             continue;
         }
-        fs::create_dir_all(&dir)?;
-        let _ = fs::remove_file(marker(&dir));
+        // The engine's account can write here: root does no more than it could.
+        let owner = &app.env.models;
+        as_owner(owner, || {
+            let made = fs::create_dir_all(&dir);
+            let _ = fs::remove_file(marker(&dir));
+            made
+        })?;
         let here = match &mut torrents {
             Some(t) => {
                 j.set("running", format!("Downloading from {}", t.site.name()));
@@ -806,7 +811,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
             j.set("running", format!("File {} of {}", n + 1, m.files.len()));
             let (url, token) = source_of(app, m, f, token.as_deref());
             let to = dir.join(&f.path);
-            let got = match &f.convert {
+            let got = as_owner(owner, || match &f.convert {
                 None => fetch(&agent, &url, token, f, &to, j),
                 Some(_) if convert::is_made(&to, &f.sha256) => {
                     j.moved(fs::metadata(&to)?.len() as i64);
@@ -822,7 +827,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
                         convert::make(recipe, &f.sha256, &source, &to)
                     })
                 }
-            };
+            });
             if let Err(err) = got {
                 return Err(match err.downcast::<ureq::Error>() {
                     Ok(u) => hub.explain(u, &m.repo),
@@ -835,8 +840,7 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
         if plan.added && !plan.update && Some(&m.id) == plan.models.last().map(|l| &l.id) {
             add_model(app, &e, m)?;
         }
-        fs::write(marker(&dir), &m.revision)?;
-        give_to_engine(app, &marker(&dir))?;
+        as_owner(owner, || fs::write(marker(&dir), &m.revision))?;
     }
     if plan.update {
         j.set("running", "Putting the new version in place");
@@ -845,26 +849,36 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     Ok(())
 }
 
-/// The engine's account owns the models, so that its container may read them.
-pub fn give_to_engine(app: &Shared, path: &Path) -> Result<()> {
+/// The engine's account owns the models, so that its container may read them. halOS writes them
+/// as that account; this is for files that come from elsewhere, and from an earlier halOS.
+pub fn give_to_engine(app: &App, path: &Path) -> Result<()> {
     if app.env.dev() {
         return Ok(());
     }
-    // Never through a link: that account could have made one.
-    lchown(path, Some(ENGINE_ID), Some(ENGINE_ID))?;
-    let ours = [
-        app.env.models.clone(),
-        app.env.models.join(crate::newer::NEW),
-    ];
-    if let Some(parent) = path.parent().filter(|p| !ours.iter().any(|o| o == p)) {
-        lchown(parent, Some(ENGINE_ID), Some(ENGINE_ID))?;
+    // On another drive: through halOS's own link to it, and no other link.
+    let there = halos::drives::target(path, &app.env.drives);
+    let (root, path) = match &there {
+        Some(there) => (&app.env.drives, there.as_path()),
+        None => (&app.env.models, path),
+    };
+    system::give(root, path, ENGINE_ID, ENGINE_ID, &[])?;
+    Ok(())
+}
+
+/// Run at each start, before anything writes: halOS before 0.2.0 left some files as root's.
+pub fn own_folders(app: &App) {
+    if app.env.dev() {
+        return;
     }
-    if fs::symlink_metadata(path)?.is_dir() {
-        for f in fs::read_dir(path)? {
-            give_to_engine(app, &f?.path())?;
+    // What engines keep is theirs already, under ids of their own.
+    let all: [(&Path, &[&str]); 2] = [(&app.env.models, &[".cache"]), (&app.env.drives, &[])];
+    for (root, keep) in all {
+        if root.is_dir()
+            && let Err(e) = system::give(root, root, ENGINE_ID, ENGINE_ID, keep)
+        {
+            eprintln!("halosd: {}: {e}", root.display());
         }
     }
-    Ok(())
 }
 
 pub async fn act(

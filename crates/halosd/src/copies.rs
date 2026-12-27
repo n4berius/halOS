@@ -3,7 +3,7 @@
 //! Face or halOS's own lists confirm every file. See sends.rs.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use halos::engine::{Engine, Model, ModelFile, refusals_removed};
 use halos::model::{self, Watch, bytes_in, fetch, folder_in, free_bytes, marker};
-use halos::system::hex;
+use halos::system::{as_owner, hex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use crate::app::{Answer, App, bad, blocking, refuse};
 use crate::auth::Admin;
 use crate::hub::{Entry, Hub, Tree, Variant, is_repo};
-use crate::jobs::{What, add_model, give_to_engine, sizes};
+use crate::jobs::{What, add_model, sizes};
 use crate::models::{hub, installed};
 use crate::sends::{self, NOTE, Note};
 use crate::shares::{self, Mounted};
@@ -216,8 +216,7 @@ impl Candidate {
 
 /// Copies one file, or the rest of it, and returns its hash. No more than the size that the free
 /// space was checked for.
-fn copy(from: &Mounted, there: &str, to: &Path, size: u64, watch: &dyn Watch) -> Result<String> {
-    let mut f = from.open(there)?;
+fn copy(mut f: File, to: &Path, size: u64, watch: &dyn Watch) -> Result<String> {
     ensure!(
         f.metadata()?.len() == size,
         "the file changed. Look at the share again"
@@ -395,7 +394,9 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
     let missing = c.missing(&hub)?;
     (job.total)(c.size() + missing);
     let stage = newer::staged(app, job.id);
-    fs::create_dir_all(&stage)?;
+    // The engine's account can write in the models area: root does no more there than it could.
+    let owner = &app.env.models;
+    as_owner(owner, || fs::create_dir_all(&stage))?;
     let need = (c.size() + missing).saturating_sub(bytes_in(&stage));
     let free = free_bytes(&stage)?;
     ensure!(
@@ -412,8 +413,13 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         );
         (job.say)(format!("Copying file {} of {}", n + 1, c.own.len()));
         let there = format!("{path}/{file}");
-        let sha = copy(&from, &there, &stage.join(file), *listed, job.watch)
-            .with_context(|| format!("{file} couldn't be copied"))?;
+        // Opened as root, which may read all of the share.
+        let got = from.open(&there).and_then(|source| {
+            as_owner(owner, || {
+                copy(source, &stage.join(file), *listed, job.watch)
+            })
+        });
+        let sha = got.with_context(|| format!("{file} couldn't be copied"))?;
         if let Some(f) = t.files.get_mut(file) {
             f.sha256 = Some(sha);
         }
@@ -488,8 +494,10 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
     for f in m.files.iter().filter(|f| sha(f).is_none()) {
         (job.say)(format!("Downloading {}, which the share lacks", f.path));
         let (url, token) = crate::jobs::source_of(app, &m, f, token.as_deref());
-        fetch(&agent, &url, token, f, &stage.join(&f.path), job.watch)
-            .with_context(|| f.path.clone())?;
+        as_owner(owner, || {
+            fetch(&agent, &url, token, f, &stage.join(&f.path), job.watch)
+        })
+        .with_context(|| f.path.clone())?;
     }
     let dir = folder_in(&app.env.models, e, &m);
     if dir.exists() {
@@ -497,15 +505,19 @@ pub fn work(app: &Shared, share: &str, path: &str, name: &str, job: &Told) -> Re
         crate::drives::delete(app, &dir)?;
     }
     halos::drives::forget_missing(&dir)?;
-    fs::create_dir_all(dir.parent().context("no folder")?)?;
-    // Whatever else is there, such as from an earlier try, isn't part of it.
-    keep_only(&stage, &stage, &m)?;
+    let parent = dir.parent().context("no folder")?;
+    as_owner(owner, || {
+        fs::create_dir_all(parent)?;
+        // Whatever else is there, such as from an earlier try, isn't part of it.
+        keep_only(&stage, &stage, &m)
+    })?;
     if added {
         add_model(app, e, &m)?;
     }
-    fs::write(marker(&stage), &m.revision)?;
-    give_to_engine(app, &stage)?;
-    fs::rename(&stage, &dir)?;
+    as_owner(owner, || {
+        fs::write(marker(&stage), &m.revision)?;
+        fs::rename(&stage, &dir)
+    })?;
     Ok(m.id)
 }
 
@@ -773,13 +785,13 @@ mod tests {
         let size = data.len() as u64;
         // A file that isn't the size that was listed is left alone.
         let all = Until(0.into(), i64::MAX);
-        assert!(copy(&from, "model", &to, size - 1, &all).is_err());
+        assert!(copy(from.open("model").unwrap(), &to, size - 1, &all).is_err());
         assert!(!to.exists() && !part.exists());
-        assert!(copy(&from, "model", &to, size, &Until(0.into(), 1)).is_err());
+        assert!(copy(from.open("model").unwrap(), &to, size, &Until(0.into(), 1)).is_err());
         assert_eq!(fs::metadata(&part).unwrap().len(), 1 << 20);
         for _ in 0..2 {
             let all = Until(0.into(), i64::MAX);
-            let hash = copy(&from, "model", &to, size, &all).unwrap();
+            let hash = copy(from.open("model").unwrap(), &to, size, &all).unwrap();
             assert_eq!(hash, hex(&Sha256::digest(&data)));
             assert_eq!(all.0.into_inner(), data.len() as i64);
         }

@@ -147,7 +147,15 @@ impl Torrents {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let t = listing.torrent(&self.net)?;
-            torrent::fetch(&self.net, self.site, &t, &wanted, dir, watch)?;
+            torrent::fetch(
+                &self.net,
+                self.site,
+                &t,
+                &wanted,
+                &app.env.models,
+                dir,
+                watch,
+            )?;
             for w in wanted {
                 let to =
                     w.to.strip_prefix(dir)

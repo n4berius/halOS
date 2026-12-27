@@ -450,6 +450,7 @@ async fn main() -> Result<()> {
         }
         shares::clean_up();
         idle::load(&start);
+        jobs::own_folders(&start);
         engines::first_look(&start);
         jobs::load(&start);
         pool::load(&start);

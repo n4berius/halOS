@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use halos::drives;
 use halos::model::{bytes_in, free_bytes};
-use halos::system::{self, RUN, random_hex};
+use halos::system::{self, RUN, as_owner, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -55,7 +55,7 @@ pub fn roomiest(app: &App) -> Option<PathBuf> {
 
 /// Deletes a model's folder, also one that is on another drive.
 pub fn delete(app: &App, dir: &Path) -> std::io::Result<()> {
-    drives::delete(dir, &app.env.drives)
+    as_owner(&app.env.models, || drives::delete(dir, &app.env.drives))
 }
 
 /// The models whose drive isn't here, by the names of their folders.

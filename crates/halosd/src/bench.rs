@@ -20,7 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use axum::Json;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{Method, StatusCode};
-use halos::system::{random_hex, write_file};
+use halos::system::{as_owner, random_hex, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -257,7 +257,9 @@ fn fetch(app: &Shared, t: &Test) -> Result<()> {
         if to.exists() || app.env.dev() {
             continue;
         }
-        std::fs::create_dir_all(to.parent().context("no folder")?)?;
+        // The engine's account can write in the models area: root does no more there than it could.
+        let folder = to.parent().context("no folder")?;
+        as_owner(&app.env.models, || std::fs::create_dir_all(folder))?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(600)))
             .build()
@@ -267,10 +269,12 @@ fn fetch(app: &Shared, t: &Test) -> Result<()> {
             .call()
             .with_context(|| format!("the questions of {} couldn't be downloaded", t.name))?;
         let part = to.with_extension("part");
-        let mut out = std::fs::File::create(&part)?;
-        std::io::copy(&mut answer.body_mut().as_reader(), &mut out)?;
-        out.sync_all()?;
-        std::fs::rename(&part, &to)?;
+        as_owner(&app.env.models, || -> Result<()> {
+            let mut out = std::fs::File::create(&part)?;
+            std::io::copy(&mut answer.body_mut().as_reader(), &mut out)?;
+            out.sync_all()?;
+            Ok(std::fs::rename(&part, &to)?)
+        })?;
     }
     // The container runs as the engine's account.
     if dir.exists() {

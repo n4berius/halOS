@@ -127,12 +127,7 @@ pub fn start(id: &str) -> Result<()> {
 
     install(&e)?;
     stop_running()?;
-    let cache = unit::keeps_cache(&e, &choice);
-    model::prepare_cache(Path::new(MODELS), id, cache)?;
-    if cache {
-        let dir = model::cache_dir(Path::new(MODELS), id);
-        chown(dir, Some(ENGINE_ID), Some(ENGINE_ID))?;
-    }
+    model::prepare_cache(Path::new(MODELS), id, unit::keeps_cache(&e, &choice))?;
     let npu_on = !choice.npu_models.is_empty();
     fabric_clock(npu_on && e.npu.as_ref().is_some_and(|n| n.hold_fabric_clock))?;
     // In memory, because it holds the API key. Podman reads it as the engine account.
@@ -146,11 +141,6 @@ pub fn start(id: &str) -> Result<()> {
         let models = Path::new(MODELS);
         let folder = model::folder_in(models, &e, m);
         adapters::place(models, &folder, &e, &on)?;
-        if folder.join("adapters").is_dir() {
-            run(Command::new("chown")
-                .args(["-R", "-h", &format!("{ENGINE_ID}:{ENGINE_ID}")])
-                .arg(folder.join("adapters")))?;
-        }
     }
     let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(

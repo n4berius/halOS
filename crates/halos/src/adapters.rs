@@ -121,25 +121,28 @@ pub fn place(models: &Path, model_dir: &Path, engine: &Engine, on: &[&Adapter]) 
     if engine.adapters.is_none() {
         return Ok(());
     }
-    let beside = model_dir.join(BESIDE);
-    match fs::remove_dir_all(&beside) {
-        Err(e) if e.kind() != ErrorKind::NotFound => {
-            return Err(e).context("the model's adapters couldn't be changed");
+    // As the account that the models belong to: a link there gets it no further.
+    system::as_owner(models, || {
+        let beside = model_dir.join(BESIDE);
+        match fs::remove_dir_all(&beside) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).context("the model's adapters couldn't be changed");
+            }
+            _ => {}
         }
-        _ => {}
-    }
-    for a in on {
-        let to = beside.join(&a.id);
-        fs::create_dir_all(&to)?;
-        for file in files(a.format) {
-            let from = dir(models, &a.id).join(file);
-            if fs::hard_link(&from, to.join(file)).is_err() {
-                fs::copy(&from, to.join(file))
-                    .with_context(|| format!("a file of the adapter {} is missing", a.name))?;
+        for a in on {
+            let to = beside.join(&a.id);
+            fs::create_dir_all(&to)?;
+            for file in files(a.format) {
+                let from = dir(models, &a.id).join(file);
+                if fs::hard_link(&from, to.join(file)).is_err() {
+                    fs::copy(&from, to.join(file))
+                        .with_context(|| format!("a file of the adapter {} is missing", a.name))?;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// What the engine is told on its command line.

@@ -112,19 +112,17 @@ pub fn forget_missing(dir: &Path) -> Result<()> {
 pub fn place(dir: &Path, drive: &Path) -> Result<()> {
     let name = dir.file_name().context("no name")?;
     let there = drive.join(name);
-    fs::create_dir_all(&there)?;
-    fs::create_dir_all(dir.parent().context("no folder")?)?;
-    symlink(&there, dir)?;
-    if fs::metadata(&there).is_ok() {
-        // Fails where tests run without root, and then nothing needs it.
-        let _ = chown(&there, Some(ENGINE_ID), Some(ENGINE_ID));
-    }
+    // Both as the account that the folders belong to: that account can write in them too.
+    system::as_owner(drive, || fs::create_dir_all(&there))?;
+    let models = dir.parent().context("no folder")?;
+    fs::create_dir_all(models)?;
+    system::as_owner(models, || symlink(&there, dir))?;
     Ok(())
 }
 
 /// The folder a model's link leads to, when it is one that halOS made: a model's folder right on a
 /// drive.
-fn target(dir: &Path, drives: &Path) -> Option<PathBuf> {
+pub fn target(dir: &Path, drives: &Path) -> Option<PathBuf> {
     let to = fs::read_link(dir).ok()?;
     let name = to.file_name()?;
     (Some(name) == dir.file_name() && to.parent()?.parent() == Some(drives) && !to.is_symlink())

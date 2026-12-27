@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::net::IpAddr;
-use std::os::unix::fs::{MetadataExt, chown};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use halos::engine::refusals_removed;
 use halos::model::Watch;
-use halos::system::hex;
+use halos::system::{self, ENGINE_ID, as_owner, as_user, hex};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -547,6 +547,7 @@ pub fn fetch(
     site: Site,
     torrent: &Torrent,
     wanted: &[Wanted],
+    owner: &Path,
     dir: &Path,
     watch: &dyn Watch,
 ) -> Result<()> {
@@ -569,13 +570,20 @@ pub fn fetch(
         picked.push(at);
     }
     let staging = dir.join(format!(".torrent-{}", torrent.hash));
-    fs::create_dir_all(&staging)?;
-    if !net.dev {
-        chown(&staging, Some(ACCOUNT), Some(ACCOUNT))?;
-    }
+    as_owner(owner, || fs::create_dir_all(&staging))?;
     let file = staging.join("halos.torrent");
-    let _ = fs::remove_file(&file);
-    fs::write(&file, &torrent.bytes)?;
+    let write = || {
+        let _ = fs::remove_file(&file);
+        fs::write(&file, &torrent.bytes)
+    };
+    if net.dev {
+        write()?;
+    } else {
+        // Also what an earlier try brought: the account that downloads goes on with it. It writes
+        // the list itself too, so that nothing of root's is written where that account can.
+        system::give(dir, &staging, ACCOUNT, ACCOUNT, &[])?;
+        as_user(ACCOUNT, ACCOUNT, write)?;
+    }
     // Every file gets a name of halOS's choosing: a torrent's own names are never used.
     let names = (1..=torrent.files.len()).map(|i| format!("--index-out={i}=f{i}"));
     let mut options = names.collect::<Vec<_>>().join("\n");
@@ -651,28 +659,35 @@ pub fn fetch(
          or set Download from to Hugging Face",
         site.name()
     );
-    for (w, i) in wanted.iter().zip(picked) {
-        let got = staging.join(format!("f{}", i + 1));
-        let meta = fs::symlink_metadata(&got).context("a file didn't arrive")?;
-        ensure!(meta.is_file(), "a file didn't arrive");
-        if halos::model::sha256_of(&got)? != w.sha256 {
-            let _ = fs::remove_dir_all(&staging);
-            bail!(
-                "{} from {} isn't the file halOS expected, so it was deleted",
-                w.path,
-                site.name()
-            );
-        }
-        if let Some(parent) = w.to.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let _ = fs::remove_file(&w.to);
-        fs::rename(&got, &w.to)?;
-        watch.moved(meta.len() as i64);
+    // Done with the network: the files go back to the models' account, which moves them.
+    if !net.dev {
+        system::give(dir, &staging, ENGINE_ID, ENGINE_ID, &[])?;
     }
+    as_owner(owner, || -> Result<()> {
+        for (w, i) in wanted.iter().zip(picked) {
+            let got = staging.join(format!("f{}", i + 1));
+            let meta = fs::symlink_metadata(&got).context("a file didn't arrive")?;
+            ensure!(meta.is_file(), "a file didn't arrive");
+            if halos::model::sha256_of(&got)? != w.sha256 {
+                let _ = fs::remove_dir_all(&staging);
+                bail!(
+                    "{} from {} isn't the file halOS expected, so it was deleted",
+                    w.path,
+                    site.name()
+                );
+            }
+            if let Some(parent) = w.to.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let _ = fs::remove_file(&w.to);
+            fs::rename(&got, &w.to)?;
+            watch.moved(meta.len() as i64);
+        }
+        Ok(())
+    })?;
     // Only now, so that the bar doesn't fall back while the files are checked.
     watch.moved(-told);
-    fs::remove_dir_all(&staging)?;
+    as_owner(owner, || fs::remove_dir_all(&staging))?;
     Ok(())
 }
 
