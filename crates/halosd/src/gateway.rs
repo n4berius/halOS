@@ -112,8 +112,8 @@ struct Prompt {
     /// How much of `MARK` the last bytes were.
     at: usize,
     in_picture: bool,
-    /// The last byte of the picture was a backslash.
-    escaped: bool,
+    /// How far into an escape the picture is: 1 after the backslash. See `of_an_escape`.
+    escape: u8,
     /// The last of the text, to see what a mark stands in.
     before: Vec<u8>,
 }
@@ -145,15 +145,30 @@ fn carries_a_file(before: &[u8]) -> bool {
         && key.is_some_and(|k| CARRIES.iter().any(|c| k.trim_ascii_end().ends_with(c)))
 }
 
+/// Where the escape `at` goes with `b`, while it can still be a sign of base64: `\/`, or `+` and `/`
+/// written as `\u002B` and `\u002F`, as .NET writes them. None for any other escape, which is text.
+fn of_an_escape(at: u8, b: u8) -> Option<u8> {
+    match (at, b) {
+        (1, b'/') => Some(0),
+        (1, b'u') => Some(2),
+        (2 | 3, b'0') | (4, b'2') => Some(at + 1),
+        (5, b'b' | b'B' | b'f' | b'F') => Some(0),
+        _ => None,
+    }
+}
+
 impl Prompt {
     fn see(&mut self, part: &[u8]) {
         for &b in part {
-            // Only what a picture can be written with, also with its slashes escaped. A space or
-            // any other sign, and it is text again.
+            // Only what a picture can be written with, also escaped. A space or any other sign, and it
+            // is text again.
             if self.in_picture {
-                let fits = if std::mem::replace(&mut self.escaped, b == b'\\') {
-                    b == b'/'
+                let fits = if self.escape > 0 {
+                    of_an_escape(self.escape, b)
+                        .map(|next| self.escape = next)
+                        .is_some()
                 } else {
+                    self.escape = u8::from(b == b'\\');
                     b.is_ascii_alphanumeric() || br"+/=\".contains(&b)
                 };
                 if fits {
@@ -175,7 +190,7 @@ impl Prompt {
             if self.at == MARK.len() {
                 self.at = 0;
                 if carries_a_file(&self.before) {
-                    (self.in_picture, self.escaped) = (true, false);
+                    (self.in_picture, self.escape) = (true, 0);
                     self.before.clear();
                 }
             }
@@ -1377,9 +1392,16 @@ mod tests {
             p.see(words.as_bytes());
             assert_eq!(p.picture, 0, "{words}");
         }
+        // .NET writes `+` as an escape, so a picture from there has one every few lines.
+        let mut p = Prompt::default();
+        p.see(br#"{"url":"data:image/png;base64,iVBO\u002BRw0\u002fKG=="}"#);
+        assert_eq!(p.picture, 23);
         // Text written as escapes ends the file.
         let mut p = Prompt::default();
         p.see(br#"{"url":"data:a/b;base64,AB\u0020more\u0020words"}"#);
+        assert_eq!(p.picture, 7);
+        let mut p = Prompt::default();
+        p.see(br#"{"url":"data:a/b;base64,AB\nmore words"}"#);
         assert_eq!(p.picture, 3);
     }
 }
