@@ -730,12 +730,15 @@ pub async fn remove(
 ) -> Answer<Json<Value>> {
     only_halos_admin(&me.name)?;
     let w = worker(&app, &id)?;
+    // Removed here also when it can't be told, such as a machine that is gone for good.
+    let mut told = false;
     if let Ok(client) = client_for(&app, &w) {
-        let _ = client
+        let answer = client
             .post(format!("{}/link/leave", base(&w.address)))
             .timeout(Duration::from_secs(5))
             .send()
             .await;
+        told = answer.is_ok_and(|a| a.status().is_success());
     }
     let done = app.clone();
     blocking(move || {
@@ -746,7 +749,11 @@ pub async fn remove(
     })
     .await?;
     lock(&app.pool.seen).clear();
-    Ok(Json(show(&app, &me.name)))
+    let mut shown = show(&app, &me.name);
+    if !told {
+        shown["not_told"] = w.name.into();
+    }
+    Ok(Json(shown))
 }
 
 #[derive(Deserialize)]

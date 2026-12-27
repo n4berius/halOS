@@ -899,7 +899,7 @@ export interface Switching {
 
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
-export const del = (p: string) => api('DELETE', p)
+export const del = <T = unknown>(p: string) => api<T>('DELETE', p)
 
 // GET /api/self-test (admin) -> SelfTest. POST {sleep, sound, engines} starts it, which takes a few
 // minutes.

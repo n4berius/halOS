@@ -288,9 +288,11 @@ async fn only_lead(
         );
     }
     *lock(&app.pool.moved) = None;
+    // Only halOS itself asks this. What an app sends comes along with the requests for a model.
     let name = req
         .headers()
         .get(NAME_HEADER)
+        .filter(|_| req.uri().path() == "/link/status")
         .and_then(|v| v.to_str().ok())
         .map(tidy_name)
         .filter(|n| !n.is_empty() && *n != lead.name);

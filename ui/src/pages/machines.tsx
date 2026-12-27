@@ -70,7 +70,11 @@ function Manage(p: { w: Machine; close: () => void; removed: () => unknown }) {
         <Field label="Address" value={address} set={setAddress} help="Change it if your router gave the worker a new one. If the lead's own address changed, allow it on the worker's page instead." />
       </Form>}
       <div class="r end">
-        <button type="button" class="b d" onClick={() => ask({ title: 'Remove ' + p.w.name + '?', text: 'It works on its own again, with its own users and keys.', ok: 'Remove', danger: true, run: async () => { await del(at); await p.removed() } })}>Remove</button>
+        <button type="button" class="b d" onClick={() => ask({ title: 'Remove ' + p.w.name + '?', text: 'It works on its own again, with its own users and keys.', ok: 'Remove', danger: true, run: async () => {
+          const r = await del<{ not_told?: string }>(at)
+          if (r.not_told) say(r.not_told + ' didn’t confirm. On its own page, under Settings, Other machines, press Leave.', true)
+          await p.removed()
+        } })}>Remove</button>
         <button type="button" class="b" onClick={p.close}>Close</button>
       </div>
     </Dialog>

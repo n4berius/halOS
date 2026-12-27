@@ -69,6 +69,18 @@ fn passed_on(from: &HeaderMap) -> HeaderMap {
         .collect()
 }
 
+/// What an engine may add to what it was asked: its template, and what a picture becomes.
+const ADDED_TO_A_PROMPT: u64 = 32 << 10;
+
+/// What goes along to a worker. Only halOS says the x-halos- things to it, not an app.
+fn for_worker(from: &HeaderMap) -> HeaderMap {
+    let mut headers = passed_on(from);
+    for k in from.keys().filter(|k| k.as_str().starts_with("x-halos-")) {
+        headers.remove(k);
+    }
+    headers
+}
+
 /// Stands for the small models on the NPU, which count together.
 pub const HELPERS: &str = "helpers";
 
@@ -126,6 +138,10 @@ impl Prompt {
         }
     }
 
+    fn bytes(&self) -> u64 {
+        self.text + self.picture
+    }
+
     /// About four letters make a token, and a picture of a megabyte a few thousand.
     fn tokens(&self) -> u64 {
         self.text / 4 + self.picture / 256
@@ -154,10 +170,15 @@ struct Count {
     /// None: nobody knows what the bytes of this request are, such as a sound file's.
     asked: Option<Arc<Mutex<Prompt>>>,
     was: Was,
+    /// Another machine answers, which may say anything.
+    far: bool,
+    /// How long the answer is so far.
+    heard: u64,
 }
 
 impl Count {
     fn see(&mut self, b: &Bytes) {
+        self.heard = self.heard.saturating_add(b.len() as u64);
         self.told.see(b);
         self.events += b.windows(6).filter(|w| w == b"data: ").count() as u64;
     }
@@ -317,6 +338,15 @@ fn charged(said: Option<(u64, u64)>, over: bool, events: u64, estimate: u64) -> 
     (input, output.max(events))
 }
 
+/// Another machine's word on tokens counts only as far as what went to it and came from it can
+/// hold: a token is a byte at least. What an engine adds to a prompt, and pictures, have room.
+fn as_much_as_fits(said: (u64, u64), asked: u64, heard: u64) -> (u64, u64) {
+    (
+        said.0.min(asked.saturating_add(ADDED_TO_A_PROMPT)),
+        said.1.min(heard.saturating_add(ADDED_TO_A_PROMPT)),
+    )
+}
+
 /// Also when the client leaves halfway, or before the answer begins: the engine has read the
 /// prompt by then.
 impl Drop for Count {
@@ -327,11 +357,16 @@ impl Drop for Count {
         let estimate = self.asked.as_ref().map_or(0, |a| lock(a).tokens());
         self.told.end();
         let said = self.told.tokens();
-        let (input, output) = charged(said, self.was == Was::Over, self.events, estimate);
+        let mut counted = charged(said, self.was == Was::Over, self.events, estimate);
+        if self.far {
+            let asked = self.asked.as_ref().map_or(0, |a| lock(a).bytes());
+            counted = as_much_as_fits(counted, asked, self.heard);
+        }
+        let (input, output) = counted;
         let cached = self.told.known().min(input);
         let requests = 1;
         if self.model.id != HELPERS {
-            self.app.machine.used(input + output);
+            self.app.machine.used(input.saturating_add(output));
         }
         self.app.count(
             &self.who,
@@ -850,7 +885,7 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
     // The same care as for this machine: nothing outside the model API.
     engine_address(1, path)?;
     let near = near(&app, Some(&who), &parts.method);
-    let mut headers = passed_on(&parts.headers);
+    let mut headers = for_worker(&parts.headers);
     headers.insert(RANK, crate::usage::rank(&app, &who).into());
     let request = far
         .client
@@ -925,6 +960,8 @@ async fn send(
         events: 0,
         asked,
         was: Was::Sent,
+        far: sent.far,
+        heard: 0,
     });
     let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
     let asked_at = Instant::now();
@@ -1094,6 +1131,28 @@ mod tests {
         assert!(yes(r#"data: {"delta":{"reasoning_content":"Well"}}"#));
         assert!(yes(r#"data: {"delta":{"type":"text_delta","text":"Hi"}}"#));
         assert!(yes(r#"data: {"delta":{"tool_calls":[{"index":0}]}}"#));
+    }
+
+    #[test]
+    fn an_app_cannot_speak_for_halos_to_another_machine() {
+        let mut from = HeaderMap::new();
+        for name in ["x-halos-name", "x-halos-rank", "x-api-key", "accept"] {
+            from.insert(name, header::HeaderValue::from_static("1"));
+        }
+        let sent: Vec<_> = for_worker(&from).keys().map(|k| k.to_string()).collect();
+        assert_eq!(sent, ["accept"]);
+    }
+
+    #[test]
+    fn another_machine_cannot_count_more_than_it_saw_and_said() {
+        let most = ADDED_TO_A_PROMPT;
+        assert_eq!(as_much_as_fits((900, 300), 4000, 2000), (900, 300));
+        let said = (u64::MAX, u64::MAX);
+        assert_eq!(
+            as_much_as_fits(said, 4000, 2000),
+            (4000 + most, 2000 + most)
+        );
+        assert_eq!(as_much_as_fits(said, u64::MAX, 0), (u64::MAX, most));
     }
 
     #[test]
