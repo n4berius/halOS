@@ -1443,6 +1443,8 @@ class Test:
         note = robin.api("POST", "/artifacts", {"text": "# A plan\nwater the plants"})
         check(note["title"] == "A plan" and note["owner"] == "robin", f"a document: {note}")
         check(robin.raw("GET", f"/api/artifacts/{note['id']}/file").read().endswith(b"water the plants"), "their own file")
+        kept = [robin.raw("GET", p).headers["Cache-Control"] for p in (f"/api/artifacts/{note['id']}/file", "/api/artifacts")]
+        check(kept == ["no-store"] * 2, f"a browser would keep somebody's own: {kept}")
         r = robin.raw("GET", f"/api/artifacts/{note['id']}/file", headers={"Range": "bytes=2-5"})
         check(r.status == 206 and r.read() == b"A pl", f"a part of a file: {r.status}")
         check(a.raw("GET", f"/api/artifacts/{note['id']}/file").status == 200, "an admin gets everybody's")

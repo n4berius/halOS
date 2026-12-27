@@ -374,6 +374,9 @@ const POLICY: &str = "default-src 'self'; img-src 'self' data:; font-src 'self' 
 
 async fn safe_headers(mut req: Request, next: Next) -> Response {
     let asset = req.uri().path().starts_with("/assets/");
+    let api = ["/api/", "/v1/"]
+        .iter()
+        .any(|p| req.uri().path().starts_with(p));
     if !asset {
         // Every file of an installed halOS has the same date, so a page from before an update looks
         // unchanged by its date and size. Browsers get the page itself each time.
@@ -402,8 +405,11 @@ async fn safe_headers(mut req: Request, next: Next) -> Response {
     if !asset || missing {
         h.remove(header::ETAG);
         h.remove(header::LAST_MODIFIED);
-        // The page itself changes with an update; its assets have their hash in the name.
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        // The page itself changes with an update; its assets have their hash in the name. What the
+        // APIs answer is somebody's own, and no browser keeps it, so that nothing of it is there
+        // after they sign out.
+        let kept = if api { "no-store" } else { "no-cache" };
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static(kept));
     } else {
         h.insert(
             header::CACHE_CONTROL,
