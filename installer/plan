@@ -49,7 +49,7 @@ while IFS=$'\x1f' read -r name bytes mdl; do
   case "$what" in spare|extra) ! used "$name" || continue ;; esac
   disks+=("$name"); size[$name]="$bytes"; model[$name]="$mdl"
 done < <(lsblk -J -b -d -o NAME,TYPE,TRAN,RM,RO,SIZE,MODEL | jq -r '.blockdevices[]
-  | select(.type == "disk" and .tran != "usb" and (.rm or .ro | not) and (.name | test("^(zram|ram|loop|sr|fd)") | not))
+  | select(.type == "disk" and .tran != "usb" and (.rm or .ro | not) and (.name | test("^(zram|ram|loop|sr|fd|mmcblk)") | not))
   | [.name, (.size | tostring), ((.model // "disk") | gsub("[^ -~]"; ""))] | join("\u001f")')
 [ "${#disks[@]}" -gt 0 ] || [ "$what" = list ] || [ "$what" = spare ] || stop "No disk is big enough. halOS needs an internal disk of at least $(human "$MIN_BYTES")."
 

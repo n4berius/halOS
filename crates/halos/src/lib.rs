@@ -15,6 +15,7 @@ pub mod loom;
 pub mod menu;
 pub mod model;
 pub mod network;
+pub mod parts;
 pub mod power;
 pub mod run;
 pub mod ssh;

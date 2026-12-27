@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::engine::{self, Engine};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
-use crate::{adapters, config, firmware, live, loom, model, power, unit, vault};
+use crate::{adapters, config, firmware, live, loom, model, parts, power, unit, vault};
 
 fn service() -> String {
     format!("{}.service", unit::NAME)
@@ -382,12 +382,11 @@ fn start_menu() -> Result<()> {
 pub fn mount_models() -> Result<()> {
     if !system::is_mounted(MODELS) {
         fs::create_dir_all(MODELS)?;
-        run(Command::new("mount").args([
-            "-o",
-            "nodev,nosuid,noexec",
-            "/dev/disk/by-partlabel/halos-models",
-            MODELS,
-        ]))?;
+        let part = parts::find("halos-models")?.context("there is no disk for models")?;
+        run(Command::new("mount")
+            .args(["-o", "nodev,nosuid,noexec"])
+            .arg(part)
+            .arg(MODELS))?;
     }
     chown(MODELS, Some(ENGINE_ID), Some(ENGINE_ID))?;
     let _ = run(Command::new("restorecon").arg(MODELS));

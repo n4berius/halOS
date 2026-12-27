@@ -13,10 +13,9 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::system::{self, ADMIN, ENGINE_ID, ENGINE_USER, MODELS, RUN, SECURE, run};
-use crate::{admin, config, run as engines, ssh, vault};
+use crate::{admin, config, parts, run as engines, ssh, vault};
 
 const ENGINE_HOME: &str = "/var/lib/halos-engine";
-const MODELS_DEVICE: &str = "/dev/disk/by-partlabel/halos-models";
 /// On the models disk. It says that a network start may use the disk, and holds the engines there.
 const ALLOWED: &str = ".halos-live";
 const SCRIPT: &str = "/usr/libexec/halos/live-disk";
@@ -126,11 +125,21 @@ fn use_memory() -> Result<()> {
 /// Looks without changing anything, not even the file system's own notes.
 fn disk_is_allowed() -> bool {
     let look = Path::new(RUN).join("look");
-    if !Path::new(MODELS_DEVICE).exists() || fs::create_dir_all(&look).is_err() {
+    // Only a disk that is built into the machine.
+    let part = match parts::find("halos-models") {
+        Ok(Some(part)) => part,
+        Ok(None) => return false,
+        Err(e) => {
+            eprintln!("{e:#}");
+            return false;
+        }
+    };
+    if fs::create_dir_all(&look).is_err() {
         return false;
     }
     let mounted = run(Command::new("mount")
-        .args(["-o", "ro,norecovery,nodev,nosuid,noexec", MODELS_DEVICE])
+        .args(["-o", "ro,norecovery,nodev,nosuid,noexec"])
+        .arg(part)
         .arg(&look));
     let found = look.join(ALLOWED).is_dir();
     if mounted.is_ok() {

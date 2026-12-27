@@ -3,15 +3,18 @@
 //! The machine's TPM chip opens it at every start, so nobody types anything. A recovery key opens
 //! it when the TPM can't, for example after the disk moved to another machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::parts;
 use crate::system::{self, RUN, SECURE, run, run_with_input};
 
-pub const DEVICE: &str = "/dev/disk/by-partlabel/halos-secure";
+/// The partition's name, and the one it has once opened.
 const MAPPED: &str = "halos-secure";
+/// There when any drive has a part of that name.
+const BY_NAME: &str = "/dev/disk/by-partlabel/halos-secure";
 
 pub enum State {
     Open,
@@ -22,11 +25,20 @@ pub enum State {
 pub fn state() -> State {
     if system::is_mounted(SECURE) {
         State::Open
-    } else if Path::new(DEVICE).exists() {
-        State::Locked
     } else {
-        State::Missing
+        match parts::find(MAPPED) {
+            Ok(Some(_)) => State::Locked,
+            Ok(None) => State::Missing,
+            // There is such a part, or halOS can't even look: nobody is asked for a first
+            // password then.
+            Err(_) if Path::new(BY_NAME).exists() => State::Locked,
+            Err(_) => State::Missing,
+        }
     }
+}
+
+fn device() -> Result<PathBuf> {
+    parts::find(MAPPED)?.context("this disk has no encrypted area. Was it installed by halOS?")
 }
 
 fn mapped() -> String {
@@ -54,14 +66,10 @@ pub fn open_with_tpm() -> Result<()> {
         State::Locked => {}
     }
     if !Path::new(&mapped()).exists() {
-        run(Command::new("cryptsetup").args([
-            "open",
-            "--token-only",
-            "--token-type",
-            "systemd-tpm2",
-            DEVICE,
-            MAPPED,
-        ]))
+        run(Command::new("cryptsetup")
+            .args(["open", "--token-only", "--token-type", "systemd-tpm2"])
+            .arg(device()?)
+            .arg(MAPPED))
         .context("this machine's TPM can't open the encrypted settings. Use the recovery key")?;
     }
     mount()
@@ -77,7 +85,10 @@ pub fn open_with_key(typed: &str) -> Result<()> {
     if matches!(state(), State::Locked) {
         if !Path::new(&mapped()).exists() {
             run_with_input(
-                Command::new("cryptsetup").args(["open", "--key-file=-", DEVICE, MAPPED]),
+                Command::new("cryptsetup")
+                    .args(["open", "--key-file=-"])
+                    .arg(device()?)
+                    .arg(MAPPED),
                 Some(key.as_bytes()),
             )
             .context("that recovery key doesn't open the encrypted settings")?;
@@ -89,16 +100,13 @@ pub fn open_with_key(typed: &str) -> Result<()> {
         println!("This machine has no TPM, so the recovery key is needed after every restart.");
         return Ok(());
     }
+    let device = device()?;
     let file = Path::new(RUN).join("recovery-key");
     system::write_file(&file, key.as_bytes(), 0o600)?;
     let enrolled = run(Command::new("systemd-cryptenroll")
         .arg(format!("--unlock-key-file={}", file.display()))
-        .args([
-            "--tpm2-device=auto",
-            "--tpm2-pcrs=",
-            "--wipe-slot=tpm2",
-            DEVICE,
-        ]));
+        .args(["--tpm2-device=auto", "--tpm2-pcrs=", "--wipe-slot=tpm2"])
+        .arg(device));
     std::fs::remove_file(&file)?;
     enrolled.context("it's open now, but the TPM couldn't be set up to open it by itself")?;
     Ok(())
@@ -110,17 +118,18 @@ pub fn new_recovery_key() -> Result<String> {
         Path::new(&mapped()).exists(),
         "the settings are in memory now, so there is nothing to recover. Keep them on a disk first"
     );
-    let out = run(Command::new("systemd-cryptenroll").args([
-        "--unlock-tpm2-device=auto",
-        "--recovery-key",
-        "--wipe-slot=recovery",
-        DEVICE,
-    ]))?;
+    let out = run(Command::new("systemd-cryptenroll")
+        .args([
+            "--unlock-tpm2-device=auto",
+            "--recovery-key",
+            "--wipe-slot=recovery",
+        ])
+        .arg(device()?))?;
     tidy_key(&out)
 }
 
 pub fn has_recovery_key() -> Result<bool> {
-    let slots = run(Command::new("systemd-cryptenroll").arg(DEVICE))?;
+    let slots = run(Command::new("systemd-cryptenroll").arg(device()?))?;
     Ok(slots
         .lines()
         .any(|l| l.split_whitespace().nth(1) == Some("recovery")))
