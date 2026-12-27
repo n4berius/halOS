@@ -51,8 +51,9 @@ jobs:
       - run: python3 tests/installer/questions.py
       - run: python3 tests/installer/data.py
       - run: python3 tests/installer/drive.py
+      - run: python3 -B tests/scripts/engine_news.py
       - name: Read every Python file
-        run: python3 -m py_compile dev/*.py dev/podman scripts/*.py signing/approval.py
+        run: python3 -m py_compile dev/*.py dev/podman scripts/*.py signing/approval.py tests/scripts/*.py
 
   ui:
     name: Web page
