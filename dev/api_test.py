@@ -177,6 +177,7 @@ ROUTES = {
     GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
     """,
     "someone": """
+    GET /endpoints,
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
@@ -492,6 +493,11 @@ class Test:
         check(s["user"] == {"name": "sam", "role": "user"}, f"login: {s}")
         o = sam.api("GET", "/overview")
         check(o["jobs"] == [] and o["alerts"] == [] and o["engines"], "a user sees engines, and no jobs or alerts")
+        told, all_told = sam.api("GET", "/endpoints"), a.api("GET", "/endpoints")
+        check(all(sorted(r) == ["by", "path", "state"] for r in told["rows"]), f"the list of addresses says more than it should: {told}")
+        only_admin = [r for r in all_told["rows"] if r not in told["rows"]]
+        check([r["path"] for r in only_admin] == ["/metrics"], f"an admin, and only an admin, sees the address for monitoring: {only_admin}")
+        check({"path": "/v1/chat/completions", "state": "ready"}.items() <= told["rows"][0].items(), f"chat isn't ready: {told['rows'][0]}")
         for method, path in (("GET", "/engines/halogen"), ("GET", "/users"), ("GET", "/models"), ("GET", "/system"), ("POST", "/engines/halogen/stop")):
             sam.api(method, path, {} if method == "POST" else None, expect=403)
         sam.api("POST", "/keys", {"name": "x", "kind": "service", "scope": "all"}, expect=(400, 403))
