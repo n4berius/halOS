@@ -28,6 +28,8 @@ const RERANK: &str = "/v1/rerank";
 const DECIDE: &str = "/v1/systemone";
 const MODERATE: &str = "/v1/moderations";
 const METRICS: &str = "/metrics";
+/// halOS answers these itself, engine or not.
+const MEMORIES: [&str; 2] = ["/v1/memories", "/v1/mcp"];
 
 /// Whether an engine documents this address. An engine halOS knows nothing of is taken to chat.
 fn documents(engine: &str, path: &str) -> bool {
@@ -181,6 +183,13 @@ fn rows(f: &Facts) -> Vec<Row> {
             }
         };
         out.push(Row { path, state, by });
+    }
+    for path in MEMORIES {
+        out.push(Row {
+            path,
+            state: Status::Ready,
+            by: "halOS".into(),
+        });
     }
     if f.admin {
         out.push(Row {

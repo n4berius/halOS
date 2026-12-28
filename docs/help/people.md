@@ -33,3 +33,7 @@ You can also turn on whether the machine has paid for itself.
 **Show money in** changes the currency you see. Exchange rates come from the European Central Bank once a day; an admin can write one by hand under **Change the price**.
 
 Apps get each request's cost too: the answer of the model API has `usage.cost`, in US dollars.
+
+## Memories
+
+Each person also has room for [memories](memories.md), which their apps keep. Set how much under **Limits**.
