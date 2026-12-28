@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.5
+
+- vLLM, as an experimental engine, made for answering many people or apps at once. It comes with Qwen3.8 27B, Qwen4 35B, Gemma 4 E4B and a tiny Qwen3 to try it with. It is a large download of about 9 GB. Tried on the processor only, not yet on a Strix Halo machine with halOS.
+
 ## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
