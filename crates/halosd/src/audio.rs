@@ -129,7 +129,7 @@ fn is_sound(m: &Model) -> bool {
     !reads_aloud(m) && !transcribes(m)
 }
 
-fn is_music(m: &Model) -> bool {
+pub(crate) fn is_music(m: &Model) -> bool {
     m.tags.iter().any(|t| t == MUSIC)
 }
 
@@ -159,7 +159,7 @@ fn downloaded<'a>(app: &App, e: &'a Engine) -> Vec<&'a Model> {
 }
 
 /// The package that makes audio which the engine is set to run, if it can run it.
-fn package(app: &App) -> Option<(Arc<Engine>, Model)> {
+pub(crate) fn package(app: &App) -> Option<(Arc<Engine>, Model)> {
     let conf = app.config().ok()?;
     let e = app.engine(conf.active.as_deref()?).ok()?;
     let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;

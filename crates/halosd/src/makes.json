@@ -1,0 +1,690 @@
+{
+ "about": "What each engine's models can do beside writing text, and the options they take. Pages build from this: another engine that learns one of these jobs is added here.",
+ "packages": {
+  "music": {
+   "fields": [
+    {
+     "key": "lyrics",
+     "label": "Lyrics",
+     "kind": "long",
+     "into": "options",
+     "always": true,
+     "max": 2000,
+     "placeholder": "[Verse]\nLeave empty for music without singing"
+    },
+    {
+     "key": "duration_sec",
+     "label": "Length",
+     "kind": "choice",
+     "into": "options",
+     "default": 30,
+     "choices": [
+      [
+       30,
+       "30 seconds"
+      ],
+      [
+       60,
+       "1 minute"
+      ],
+      [
+       120,
+       "2 minutes"
+      ],
+      [
+       180,
+       "3 minutes"
+      ]
+     ]
+    },
+    {
+     "key": "bpm",
+     "label": "Beats a minute (optional)",
+     "kind": "number",
+     "into": "input",
+     "after": ", {} bpm",
+     "min": 40,
+     "max": 240,
+     "placeholder": "The model chooses"
+    }
+   ]
+  },
+  "sounds": {
+   "fields": [
+    {
+     "key": "negative_prompt",
+     "label": "Leave out (optional)",
+     "kind": "text",
+     "into": "options",
+     "max": 500,
+     "placeholder": "Voices, music"
+    },
+    {
+     "key": "duration_sec",
+     "label": "Length",
+     "kind": "choice",
+     "into": "options",
+     "default": 5,
+     "choices": [
+      [
+       2,
+       "2 seconds"
+      ],
+      [
+       5,
+       "5 seconds"
+      ],
+      [
+       10,
+       "10 seconds"
+      ],
+      [
+       20,
+       "20 seconds"
+      ],
+      [
+       30,
+       "30 seconds"
+      ]
+     ]
+    },
+    {
+     "key": "num_steps",
+     "label": "Quality",
+     "kind": "choice",
+     "into": "options",
+     "default": 50,
+     "choices": [
+      [
+       50,
+       "Quick"
+      ],
+      [
+       100,
+       "Best, about twice as long"
+      ]
+     ]
+    }
+   ]
+  }
+ },
+ "makers": [
+  {
+   "engine": "audio",
+   "models": [
+    "ace-music-v1-flash"
+   ],
+   "job": "music",
+   "fields": [
+    {
+     "key": "lyrics",
+     "label": "Lyrics",
+     "kind": "long",
+     "into": "options",
+     "always": true,
+     "max": 2000,
+     "placeholder": "[Verse]\nLeave empty for music without singing"
+    },
+    {
+     "key": "duration_sec",
+     "label": "Length",
+     "kind": "choice",
+     "into": "options",
+     "default": 30,
+     "choices": [
+      [
+       30,
+       "30 seconds"
+      ],
+      [
+       60,
+       "1 minute"
+      ],
+      [
+       120,
+       "2 minutes"
+      ],
+      [
+       180,
+       "3 minutes"
+      ]
+     ]
+    },
+    {
+     "key": "bpm",
+     "label": "Beats a minute (optional)",
+     "kind": "number",
+     "into": "input",
+     "after": ", {} bpm",
+     "min": 40,
+     "max": 240,
+     "placeholder": "The model chooses"
+    }
+   ]
+  },
+  {
+   "engine": "audio",
+   "models": [
+    "moss-soundeffect-v2"
+   ],
+   "job": "sounds",
+   "fields": [
+    {
+     "key": "negative_prompt",
+     "label": "Leave out (optional)",
+     "kind": "text",
+     "into": "options",
+     "max": 500,
+     "placeholder": "Voices, music"
+    },
+    {
+     "key": "duration_sec",
+     "label": "Length",
+     "kind": "choice",
+     "into": "options",
+     "default": 5,
+     "choices": [
+      [
+       2,
+       "2 seconds"
+      ],
+      [
+       5,
+       "5 seconds"
+      ],
+      [
+       10,
+       "10 seconds"
+      ],
+      [
+       20,
+       "20 seconds"
+      ],
+      [
+       30,
+       "30 seconds"
+      ]
+     ]
+    },
+    {
+     "key": "num_steps",
+     "label": "Quality",
+     "kind": "choice",
+     "into": "options",
+     "default": 50,
+     "choices": [
+      [
+       50,
+       "Quick"
+      ],
+      [
+       100,
+       "Best, about twice as long"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "engine": "audio",
+   "models": [
+    "supertonic-3"
+   ],
+   "job": "speak",
+   "longest": 20000,
+   "fields": [
+    {
+     "key": "voice",
+     "label": "Voice",
+     "kind": "choice",
+     "default": "F1",
+     "choices": [
+      [
+       "F1",
+       "Woman 1"
+      ],
+      [
+       "F2",
+       "Woman 2"
+      ],
+      [
+       "F3",
+       "Woman 3"
+      ],
+      [
+       "F4",
+       "Woman 4"
+      ],
+      [
+       "F5",
+       "Woman 5"
+      ],
+      [
+       "M1",
+       "Man 1"
+      ],
+      [
+       "M2",
+       "Man 2"
+      ],
+      [
+       "M3",
+       "Man 3"
+      ],
+      [
+       "M4",
+       "Man 4"
+      ],
+      [
+       "M5",
+       "Man 5"
+      ]
+     ]
+    },
+    {
+     "key": "language",
+     "label": "Language of the text",
+     "kind": "language",
+     "default": "en",
+     "choices": [
+      "en",
+      "ar",
+      "bg",
+      "cs",
+      "da",
+      "de",
+      "el",
+      "es",
+      "et",
+      "fi",
+      "fr",
+      "hi",
+      "hr",
+      "hu",
+      "id",
+      "it",
+      "ja",
+      "ko",
+      "lt",
+      "lv",
+      "nl",
+      "pl",
+      "pt",
+      "ro",
+      "ru",
+      "sk",
+      "sl",
+      "sv",
+      "tr",
+      "uk",
+      "vi"
+     ]
+    },
+    {
+     "key": "speed",
+     "label": "Speed",
+     "kind": "choice",
+     "default": 1,
+     "choices": [
+      [
+       0.75,
+       "0.75×"
+      ],
+      [
+       1,
+       "Normal"
+      ],
+      [
+       1.25,
+       "1.25×"
+      ],
+      [
+       1.5,
+       "1.5×"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "engine": "audio",
+   "models": [
+    "parakeet-tdt-0.6b-v3",
+    "qwen3-asr-1.7b"
+   ],
+   "job": "transcribe"
+  },
+  {
+   "engine": "images",
+   "models": [
+    "*"
+   ],
+   "job": "pictures",
+   "sizes": [
+    "1024x1024",
+    "1344x768",
+    "768x1344"
+   ],
+   "custom": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "flux2-klein-4b"
+   ],
+   "job": "pictures",
+   "sizes": [
+    "1024x1024",
+    "1024x576",
+    "576x1024"
+   ],
+   "one": true,
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3-tts-1.7b-*"
+   ],
+   "job": "speak",
+   "longest": 4096,
+   "one": true,
+   "npu": true,
+   "fields": [
+    {
+     "key": "voice",
+     "label": "Voice",
+     "kind": "choice",
+     "default": "ryan",
+     "choices": [
+      [
+       "aiden",
+       "Aiden"
+      ],
+      [
+       "dylan",
+       "Dylan"
+      ],
+      [
+       "eric",
+       "Eric"
+      ],
+      [
+       "ono_anna",
+       "Ono Anna"
+      ],
+      [
+       "ryan",
+       "Ryan"
+      ],
+      [
+       "serena",
+       "Serena"
+      ],
+      [
+       "sohee",
+       "Sohee"
+      ],
+      [
+       "uncle_fu",
+       "Uncle Fu"
+      ],
+      [
+       "vivian",
+       "Vivian"
+      ]
+     ]
+    },
+    {
+     "key": "language",
+     "label": "Language of the text",
+     "kind": "choice",
+     "default": "auto",
+     "choices": [
+      [
+       "auto",
+       "Found by itself"
+      ],
+      [
+       "chinese",
+       "Chinese"
+      ],
+      [
+       "english",
+       "English"
+      ],
+      [
+       "french",
+       "French"
+      ],
+      [
+       "german",
+       "German"
+      ],
+      [
+       "italian",
+       "Italian"
+      ],
+      [
+       "japanese",
+       "Japanese"
+      ],
+      [
+       "korean",
+       "Korean"
+      ],
+      [
+       "portuguese",
+       "Portuguese"
+      ],
+      [
+       "russian",
+       "Russian"
+      ],
+      [
+       "spanish",
+       "Spanish"
+      ],
+      [
+       "beijing_dialect",
+       "Chinese, Beijing dialect"
+      ],
+      [
+       "sichuan_dialect",
+       "Chinese, Sichuan dialect"
+      ]
+     ]
+    },
+    {
+     "key": "response_format",
+     "label": "",
+     "kind": "fixed",
+     "default": "wav"
+    },
+    {
+     "key": "instructions",
+     "label": "How to say it (optional)",
+     "kind": "text",
+     "max": 500,
+     "placeholder": "Like a calm audiobook narrator"
+    }
+   ]
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3-tts-*"
+   ],
+   "job": "speak",
+   "longest": 4096,
+   "one": true,
+   "npu": true,
+   "fields": [
+    {
+     "key": "voice",
+     "label": "Voice",
+     "kind": "choice",
+     "default": "ryan",
+     "choices": [
+      [
+       "aiden",
+       "Aiden"
+      ],
+      [
+       "dylan",
+       "Dylan"
+      ],
+      [
+       "eric",
+       "Eric"
+      ],
+      [
+       "ono_anna",
+       "Ono Anna"
+      ],
+      [
+       "ryan",
+       "Ryan"
+      ],
+      [
+       "serena",
+       "Serena"
+      ],
+      [
+       "sohee",
+       "Sohee"
+      ],
+      [
+       "uncle_fu",
+       "Uncle Fu"
+      ],
+      [
+       "vivian",
+       "Vivian"
+      ]
+     ]
+    },
+    {
+     "key": "language",
+     "label": "Language of the text",
+     "kind": "choice",
+     "default": "auto",
+     "choices": [
+      [
+       "auto",
+       "Found by itself"
+      ],
+      [
+       "chinese",
+       "Chinese"
+      ],
+      [
+       "english",
+       "English"
+      ],
+      [
+       "french",
+       "French"
+      ],
+      [
+       "german",
+       "German"
+      ],
+      [
+       "italian",
+       "Italian"
+      ],
+      [
+       "japanese",
+       "Japanese"
+      ],
+      [
+       "korean",
+       "Korean"
+      ],
+      [
+       "portuguese",
+       "Portuguese"
+      ],
+      [
+       "russian",
+       "Russian"
+      ],
+      [
+       "spanish",
+       "Spanish"
+      ],
+      [
+       "beijing_dialect",
+       "Chinese, Beijing dialect"
+      ],
+      [
+       "sichuan_dialect",
+       "Chinese, Sichuan dialect"
+      ]
+     ]
+    },
+    {
+     "key": "response_format",
+     "label": "",
+     "kind": "fixed",
+     "default": "wav"
+    }
+   ]
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3-asr-*"
+   ],
+   "job": "transcribe",
+   "wav": true,
+   "one": true,
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3-embedding-*",
+    "embeddinggemma-*",
+    "wemm-embedding-*"
+   ],
+   "job": "embed",
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3-reranker-*"
+   ],
+   "job": "rerank",
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3guard-*",
+    "halogen-spotter-*"
+   ],
+   "job": "safety",
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "decider-*",
+    "d3-*"
+   ],
+   "job": "decide",
+   "npu": true
+  },
+  {
+   "engine": "halogen",
+   "models": [
+    "qwen3.5-*"
+   ],
+   "job": "short",
+   "npu": true
+  }
+ ]
+}

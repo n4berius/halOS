@@ -1034,6 +1034,13 @@ class Handler(BaseHTTPRequestHandler):
         res.sort(key=lambda x: -x["relevance_score"])
         self.reply(200, {"model": name, "results": res[:b.get("top_n") or len(res)], "usage": {"total_tokens": sum(len(d) // 4 for d in docs)}})
 
+    def images(self, b):
+        self.npu_model(b.get("model"), "image", any_name=True)
+        if not isinstance(b.get("prompt"), str) or not b["prompt"]:
+            raise Bad(400, "prompt is required")
+        dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        self.reply(200, {"created": int(time.time()), "data": [{"b64_json": dot}] * int(b.get("n") or 1)})
+
     def speech(self, body):
         """A package that makes audio, or a voice on the NPU. A tone as long as was asked for."""
         if not isinstance(body.get("input"), str) or not body["input"]:
@@ -1060,7 +1067,7 @@ class Handler(BaseHTTPRequestHandler):
 GETS = {"/v1/models": Handler.models, "/metrics": Handler.metrics, "/cache": Handler.cache, "/slots": Handler.slots, "/props": Handler.props,
         "/halogen/handles": lambda h: h.reply(200, {"handles": []})}
 POSTS = {"/v1/chat/completions": Handler.chat, "/v1/completions": Handler.completions, "/v1/messages": Handler.messages, "/v1/messages/count_tokens": Handler.count_tokens, "/v1/responses": Handler.responses_api,
-         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/tokenize": Handler.tokenize}
+         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/v1/images/generations": Handler.images, "/tokenize": Handler.tokenize}
 
 
 class Server(ThreadingHTTPServer):

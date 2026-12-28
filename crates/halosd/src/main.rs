@@ -40,6 +40,7 @@ mod logs;
 mod loom;
 mod machine;
 mod mail;
+mod makers;
 mod models;
 mod network;
 mod newer;

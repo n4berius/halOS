@@ -6,15 +6,16 @@ import { isAdmin, useStore } from '../store'
 import { Artifacts } from './artifacts'
 import { Chat } from './chat'
 import { Pictures } from './pictures'
-import { Sounds, SPEECH } from './sounds'
+import { makersFor } from '../pick'
+import { Sounds } from './sounds'
 import { Speech } from './speech'
 
 /** `works`: a model for it is here. Only an admin can download one, so others see a section only then. */
 interface Side { id: string; name: string; page: ComponentType; works: (o: Overview | null) => boolean }
 const SIDES: Side[] = [
-  { id: 'pictures', name: 'Pictures', page: Pictures, works: (o) => !!o?.images.length },
-  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!o?.audio.some((m) => !SPEECH.includes(m.makes)) },
-  { id: 'speech', name: 'Speech', page: Speech, works: (o) => !!o?.audio.some((m) => SPEECH.includes(m.makes)) },
+  { id: 'pictures', name: 'Pictures', page: Pictures, works: (o) => !!makersFor(o?.makers, 'pictures').length },
+  { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!makersFor(o?.makers, 'music', 'sounds').length },
+  { id: 'speech', name: 'Speech', page: Speech, works: (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length },
   // Always there: a reply in Chat can be saved as a document.
   { id: 'artifacts', name: 'Artifacts', page: Artifacts, works: () => true },
 ]

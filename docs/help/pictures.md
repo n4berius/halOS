@@ -14,7 +14,9 @@ halOS makes pictures from a description, and changes pictures you give it. A sep
 | **ERNIE-Image Turbo** | New pictures with words in them, such as signs and posters | about 16 GB |
 | **Qwen-Image-Edit 2511** | Changes only, including words in a picture. Much slower | about 22 GB |
 
-3. Describe what you want and press **Make picture**.
+3. Choose the **Engine** and the **Model**, describe what you want and press **Make picture**. The options below fit the model you chose.
+
+Halogen can also make pictures, on the NPU: turn on **flux2-klein-4b** under **Engines**, **Halogen**, **GPU and NPU**, and it is offered as an engine here. It draws up to 1024x1024, and halOS hasn't tried it on real hardware yet.
 
 **Shape** offers square, wide and tall. **Custom size** takes your own width and height: 256 to 2048 a side, in steps of 16, and together at most as many dots as 1536x1024. These limits are the same for every model. A changed picture keeps the shape of yours.
 
@@ -64,4 +66,4 @@ The answer holds each picture in `data[].b64_json`. Use your machine's own addre
 
 Masks and picture links (`response_format: "url"`) aren't supported.
 
-Halogen's NPU helper `flux2-klein-4b` also makes pictures, through the same addresses. The name in `model` decides which of the two answers.
+Halogen's NPU model `flux2-klein-4b` also makes pictures, through the same addresses. The name in `model` decides which of the two answers.

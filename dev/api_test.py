@@ -1408,6 +1408,38 @@ class Test:
         check(r.status == 400, f"a writer doesn't speak: {r.status}")
         for m in (voices, words):
             a.api("DELETE", f"/audio/{m['id']}")
+        step("Small models on the NPU, asked from halOS's page")
+        config = a.api("GET", "/engines/halogen")["config"]
+        helpers = ["qwen3-tts-0.6b-customvoice", "qwen3-asr-0.6b", "flux2-klein-4b"]
+        for m in helpers:
+            self.finish(a.api("POST", "/models/download", {"catalog": m})["job"])
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", {**config, "mode": "both", "npu_models": helpers})
+        self.running(after=t)
+        offered = {m["id"]: m for m in a.api("GET", "/overview")["makers"] if m["how"] == "npu"}
+        check([offered[m]["job"] for m in helpers] == ["speak", "transcribe", "pictures"], f"offered: {offered}")
+        page = lambda ref: {"x-halos-engine": "halogen", "x-halos-ref": ref}
+        count = asked()
+        r = a.raw("POST", "/v1/audio/speech", {"model": helpers[0], "input": "Good morning.", "voice": "ryan"}, page("npu-speech"))
+        spoken = r.read()
+        check(r.status == 200 and spoken[:4] == b"RIFF", f"speech: {r.status} {spoken[:200]}")
+        body = b"".join(f"--x\r\nContent-Disposition: form-data; {n}\r\n\r\n".encode() + v + b"\r\n" for n, v in (('name="model"', helpers[1].encode()), ('name="file"; filename="note.wav"', spoken)))
+        r = a.raw("POST", "/v1/audio/transcriptions", body + b"--x--\r\n", {**page("npu-words"), "content-type": "multipart/form-data; boundary=x"})
+        heard = json.loads(r.read())
+        check("made-up transcript" in heard.get("text", ""), f"written: {r.status} {heard}")
+        r = a.raw("POST", "/v1/images/generations", {"model": helpers[2], "prompt": "a small boat", "n": 2}, page("npu-picture"))
+        drawn = json.loads(r.read())
+        check(len(drawn.get("data", [])) == 2, f"pictures: {r.status} {drawn}")
+        kept = sorted((x["kind"], x["title"]) for x in a.api("GET", "/artifacts")["items"] if x.get("ref", "").startswith("npu-"))
+        check(kept == [("document", "note.wav"), ("picture", "a small boat"), ("picture", "a small boat"), ("speech", "Good morning.")], f"kept: {kept}")
+        check(asked() == count + 3, "the requests were not counted")
+        r = a.raw("POST", "/v1/images/generations", {"model": "not-one", "prompt": "x"}, page("npu-none"))
+        check(b"turned on" in r.read(), "a model that isn't on")
+        t = int(time.time())
+        a.api("PUT", "/engines/halogen/config", config)
+        self.running(after=t)
+        for m in helpers:
+            a.api("DELETE", f"/models/{m}")
         step("Pictures beside the chat model: new ones, changed ones, and only what halOS knows")
         drawn = lambda: {m["id"]: m for m in a.api("GET", "/images")["models"]}
         klein, turbo = "flux2-klein-4b-gpu", "z-image-turbo"

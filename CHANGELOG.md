@@ -1,5 +1,11 @@
 # What's new
 
+## 0.2.3
+
+- Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
+- Halogen's small NPU models for pictures, reading aloud and writing down recordings can be used on those pages once you turn them on. Before, only apps could use them. Only tried on stand-ins, not yet on real hardware.
+- The models on the NPU are listed by what they do, under **Engines**, **Halogen**, **GPU and NPU**.
+
 ## 0.2.2
 
 - With Halogen 0.25.0, Halogen can make songs and sound effects itself. Download a package marked **Music** or **Sound effects** under **Models** and use it: **Chat** → **Music & sounds** then makes its sounds, and chat waits until you switch back. audio.cpp stays as it was, beside your chat model. Only tried on stand-ins, not yet on real hardware.

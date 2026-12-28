@@ -3,27 +3,20 @@
 import { useEffect, useReducer, useRef } from 'preact/hooks'
 import { Gone } from '../engine'
 import { keptOf, newRef } from '../kept'
+import { bodyOf, current, Fields, headersFor, makersFor, nothingPicked, Picker } from '../pick'
+import type { Maker } from '../api'
 import { isAdmin, signingOut, say, signedOut, useStore } from '../store'
 import { Wait } from '../ui'
 import { Choose } from './sounds'
 
-/** Supertonic's voices. */
-const VOICES: [string, string][] = [
-  ...[1, 2, 3, 4, 5].map((n): [string, string] => ['F' + n, 'Woman ' + n]),
-  ...[1, 2, 3, 4, 5].map((n): [string, string] => ['M' + n, 'Man ' + n]),
-]
-const SPOKEN = 'en ar bg cs da de el es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi'.split(' ')
-const names = new Intl.DisplayNames(['en'], { type: 'language' })
-
 interface Clip { id: number; title: string; url: string; file: string }
 interface Words { id: number; title: string; text: string; file: string }
-const own = (navigator.language || 'en').slice(0, 2)
 // Kept outside the page, so that work goes on while you look at another one.
 const made = {
   owner: '', count: 0,
-  text: '', voice: 'F1', language: SPOKEN.includes(own) ? own : 'en', speed: 1,
+  text: '', voicing: nothingPicked(), writer: nothingPicked(),
   speaking: null as null | AbortController, speakError: '', clips: [] as Clip[],
-  model: '', file: null as File | null, writing: null as null | AbortController, writeError: '', words: [] as Words[],
+  file: null as File | null, writing: null as null | AbortController, writeError: '', words: [] as Words[],
   recorder: null as null | MediaRecorder, unkept: '',
   redraw: () => {},
 }
@@ -32,22 +25,22 @@ function forget() {
   made.writing?.abort()
   stopRecording(false)
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
-  Object.assign(made, { clips: [], words: [], text: '', file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
+  Object.assign(made, { clips: [], words: [], text: '', voicing: nothingPicked(), writer: nothingPicked(), file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
 }
 signingOut.add(forget)
 
 const slug = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40)
 
 /** x-halos-patient: the answer begins at once, however long the work takes. */
-async function send(path: string, abort: AbortController, ref: string, body: BodyInit, type?: string) {
-  const r = await fetch(path, { method: 'POST', signal: abort.signal, body, headers: { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref, ...(type && { 'content-type': type }) } })
+async function send(m: Maker, path: string, abort: AbortController, ref: string, body: BodyInit, type?: string) {
+  const r = await fetch(path, { method: 'POST', signal: abort.signal, body, headers: { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref, ...headersFor(m), ...(type && { 'content-type': type }) } })
   if (r.status === 401) signedOut()
   return r
 }
 const reason = (answer: any, status: number) => (typeof answer?.error === 'string' ? answer.error : answer?.error?.message) || 'Nothing came back (' + status + ').'
 const failed = (x: unknown) => x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
 
-async function speak(model: string) {
+async function speak(m: Maker) {
   const input = made.text.trim()
   if (!input || made.speaking) return
   const abort = (made.speaking = new AbortController())
@@ -56,16 +49,17 @@ async function speak(model: string) {
   made.redraw()
   try {
     const ref = newRef()
-    const r = await send('/v1/audio/speech', abort, ref, JSON.stringify({ model, input, voice: made.voice, language: made.language, speed: made.speed }), 'application/json')
+    const r = await send(m, '/v1/audio/speech', abort, ref, JSON.stringify(bodyOf(made.voicing, m, input)), 'application/json')
     const answer = await r.blob()
-    // A reason is JSON; an MP3 begins otherwise.
+    // A reason is JSON; a sound begins otherwise.
     if (!r.ok || (await answer.slice(0, 1).text()) === '{') {
       throw new Error(reason(await answer.text().then(JSON.parse).catch(() => null), r.status))
     }
     const { why } = await keptOf(ref, 1)
     if (made.speaking !== abort) return
     made.unkept = why
-    made.clips = [{ id: ++made.count, title: input, url: URL.createObjectURL(answer.slice(0, answer.size, 'audio/mpeg')), file: (slug(input) || 'speech') + '.mp3' }, ...made.clips]
+    const wav = (await answer.slice(0, 4).text()) === 'RIFF'
+    made.clips = [{ id: ++made.count, title: input, url: URL.createObjectURL(answer.slice(0, answer.size, wav ? 'audio/wav' : 'audio/mpeg')), file: (slug(input) || 'speech') + (wav ? '.wav' : '.mp3') }, ...made.clips]
   } catch (x) {
     if (made.speaking !== abort) return
     if (!abort.signal.aborted) made.speakError = failed(x)
@@ -74,7 +68,7 @@ async function speak(model: string) {
   made.redraw()
 }
 
-async function write(model: string) {
+async function write(m: Maker) {
   const file = made.file
   if (!file || made.writing) return
   const abort = (made.writing = new AbortController())
@@ -83,10 +77,10 @@ async function write(model: string) {
   made.redraw()
   try {
     const form = new FormData()
-    form.append('model', model)
-    form.append('file', file)
+    form.append('model', m.id)
+    form.append('file', m.wav ? await asWav(file) : file)
     const ref = newRef()
-    const r = await send('/v1/audio/transcriptions', abort, ref, form)
+    const r = await send(m, '/v1/audio/transcriptions', abort, ref, form)
     const answer = await r.json().catch(() => null)
     if (typeof answer?.text !== 'string') throw new Error(reason(answer, r.status))
     // Nothing heard, nothing kept.
@@ -101,6 +95,29 @@ async function write(model: string) {
   }
   made.writing = null
   made.redraw()
+}
+
+/** The sound of a file as a WAV, for a model that reads nothing else: one channel, 16,000 a second. */
+async function asWav(file: File) {
+  let sound: AudioBuffer
+  try {
+    sound = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer())
+  } catch {
+    throw new Error('This browser can’t read that file for this engine. Send a WAV file, or choose another engine.')
+  }
+  const channels = Array.from({ length: sound.numberOfChannels }, (_, i) => sound.getChannelData(i))
+  const size = 44 + sound.length * 2
+  if (size > 25 << 20) throw new Error('That recording is too long for this engine, which takes about 13 minutes. Choose another engine.')
+  const view = new DataView(new ArrayBuffer(size))
+  const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
+  text(0, 'RIFF'); view.setUint32(4, size - 8, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, sound.sampleRate, true); view.setUint32(28, sound.sampleRate * 2, true)
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, size - 44, true)
+  for (let i = 0; i < sound.length; i++) {
+    const v = channels.reduce((sum, c) => sum + c[i], 0) / channels.length
+    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true)
+  }
+  return new File([view.buffer], 'recording.wav', { type: 'audio/wav' })
 }
 
 /** A browser gives its microphone only to a page that came over HTTPS. */
@@ -164,29 +181,22 @@ export function Speech() {
   useEffect(() => () => stopRecording(true), [])
   const picker = useRef<HTMLInputElement>(null)
   if (!overview) return <Wait />
-  const voice = overview.audio.find((x) => x.makes === 'Read aloud')
-  const writers = overview.audio.filter((x) => x.makes === 'Transcription')
-  const writer = writers.find((x) => x.id === made.model) ?? writers[0]
+  const voices = makersFor(overview.makers, 'speak')
+  const writers = makersFor(overview.makers, 'transcribe')
+  const voice = current(voices, made.voicing)
+  const writer = current(writers, made.writer)
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   return (
     <>
       {!voice && !writer && <p class="mut lead">Have text read aloud, or a recording written down, by a model on this machine. It runs beside your chat model.</p>}
-      {(voice || writer) && <Gone id="audio" />}
+      {(voice?.engine === 'audio' || writer?.engine === 'audio') && <Gone id="audio" />}
       {voice && <section class="pn c">
-        <div class="r"><h2 class="grow">Read text aloud</h2><span class="mut sm">{voice.name}</span></div>
-        <form class="c" onSubmit={(ev) => { ev.preventDefault(); speak(voice.id) }}>
-          <label class="f">Text<textarea class="in" rows={5} maxLength={20000} required value={made.text} onInput={(ev) => set('text', ev.currentTarget.value)} /></label>
-          <div class="r">
-            <label class="f grow">Voice<select class="in" value={made.voice} onChange={(ev) => set('voice', ev.currentTarget.value)}>
-              {VOICES.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select></label>
-            <label class="f grow">Language of the text<select class="in" value={made.language} onChange={(ev) => set('language', ev.currentTarget.value)}>
-              {SPOKEN.map((l) => <option key={l} value={l}>{names.of(l)}</option>)}
-            </select></label>
-            <label class="f grow">Speed<select class="in" value={made.speed} onChange={(ev) => set('speed', Number(ev.currentTarget.value))}>
-              {[0.75, 1, 1.25, 1.5].map((s) => <option key={s} value={s}>{s === 1 ? 'Normal' : s + '×'}</option>)}
-            </select></label>
-          </div>
+        <div class="r"><h2 class="grow">Read text aloud</h2></div>
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); speak(voice) }}>
+          <Picker all={voices} now={voice} set={(engine, model) => set('voicing', { ...made.voicing, engine, model })} />
+          <label class="f">Text<textarea class="in" rows={5} maxLength={voice.longest} required value={made.text} onInput={(ev) => set('text', ev.currentTarget.value)} /></label>
+          <Fields wide={false} p={made.voicing} m={voice} set={(values) => set('voicing', { ...made.voicing, values })} />
+          <Fields wide p={made.voicing} m={voice} set={(values) => set('voicing', { ...made.voicing, values })} />
           <div class="r">
             <button class="b p" disabled={!made.text.trim() || !!made.speaking}>{made.speaking ? 'Making speech…' : 'Read aloud'}</button>
             {made.speaking && <button type="button" class="b" onClick={() => { made.speaking?.abort(); set('speaking', null) }}>Stop</button>}
@@ -208,11 +218,9 @@ export function Speech() {
         ))}</div>
       </section>}
       {writer && <section class="pn c">
-        <div class="r"><h2 class="grow">Write down a recording</h2>{writers.length < 2 && <span class="mut sm">{writer.name}</span>}</div>
-        <form class="c" onSubmit={(ev) => { ev.preventDefault(); write(writer.id) }}>
-          {writers.length > 1 && <label class="f">Model<select class="in" value={writer.id} onChange={(ev) => set('model', ev.currentTarget.value)}>
-            {writers.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select></label>}
+        <div class="r"><h2 class="grow">Write down a recording</h2></div>
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); write(writer) }}>
+          <Picker all={writers} now={writer} set={(engine, model) => set('writer', { ...made.writer, engine, model })} />
           <input ref={picker} type="file" accept="audio/*,video/*" hidden onChange={(ev) => { const f = ev.currentTarget.files?.[0]; if (f) set('file', f); ev.currentTarget.value = '' }} />
           <div class="r">
             <button type="button" class="b" disabled={!!made.recorder} onClick={() => picker.current?.click()}>Choose a file</button>

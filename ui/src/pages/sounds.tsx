@@ -1,9 +1,10 @@
 // Music and sound effects: describe one, listen to it, save it. audio.cpp makes them beside the model
 // that chats, so chat goes on meanwhile. A package that Halogen is set to run makes them in its place.
 import { useEffect, useReducer, useRef, useState } from 'preact/hooks'
-import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel } from '../api'
+import { del, post, type AudioModel, type AudioModels, type AudioProgress, type CatalogModel, type Maker } from '../api'
 import { Gone } from '../engine'
 import { bytes } from '../format'
+import { bodyOf, current, Fields, makersFor, nothingPicked, Picker } from '../pick'
 import { deleteKept, keptOf, newRef } from '../kept'
 import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Dialog, Form, Wait } from '../ui'
@@ -13,28 +14,20 @@ interface Clip { id: number; title: string; url: string; file: string; kept?: st
 // Kept outside the page, so that a sound goes on being made while you look at another one.
 const made = {
   owner: '', clips: [] as Clip[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
-  prompt: '', lyrics: '', negative: '', seconds: { Music: 30, 'Sound effects': 5 } as Record<string, number>, bpm: '', best: false, pick: '', unkept: '',
+  prompt: '', job: '', picked: nothingPicked(), unkept: '',
   redraw: () => {},
 }
 function forget() {
   made.busy?.abort.abort()
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
-  Object.assign(made, { clips: [], busy: null, error: '', prompt: '', lyrics: '', negative: '', bpm: '', unkept: '' })
+  Object.assign(made, { clips: [], busy: null, error: '', prompt: '', picked: nothingPicked(), unkept: '' })
 }
 signingOut.add(forget)
 
-async function make(m: { id: string; makes: string }) {
-  const music = m.makes === 'Music'
+async function make(m: Maker) {
   const prompt = made.prompt.trim()
   if (!prompt || made.busy) return
-  const bpm = Math.round(Number(made.bpm))
-  const body = {
-    model: m.id, input: music && bpm > 0 ? prompt + ', ' + bpm + ' bpm' : prompt,
-    options: {
-      duration_sec: made.seconds[m.makes],
-      ...(music ? { lyrics: made.lyrics.trim() } : { num_steps: made.best ? 100 : 50, ...(made.negative.trim() && { negative_prompt: made.negative.trim() }) }),
-    },
-  }
+  const body = bodyOf(made.picked, m, prompt)
   const abort = new AbortController()
   const mine = (made.busy = { since: Date.now(), abort })
   made.error = ''
@@ -172,36 +165,30 @@ export function Sounds() {
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
-  const models = overview.audio.filter((x) => !SPEECH.includes(x.makes))
+  const all = makersFor(overview.makers, 'music', 'sounds')
+  const jobs = (['music', 'sounds'] as const).filter((j) => all.some((x) => x.job === j))
   // A package the engine was switched to is what somebody wants to use.
-  const m = models.find((x) => x.id === made.pick) ?? models.find((x) => x.engine) ?? models[0]
-  const named = models.some((x) => x.engine)
+  const job = jobs.find((j) => j === made.job) ?? all[0]?.job
+  const here = all.filter((x) => x.job === job)
+  const m = current(here, made.picked)
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
-  const music = m?.makes === 'Music'
+  const music = job === 'music'
   return (
     <>
       {!m && <p class="mut lead">Describe a song or a sound, and a model on this machine makes it. It runs beside your chat model.</p>}
-      {m && !m.engine && <Gone id="audio" />}
+      {m?.engine === 'audio' && <Gone id="audio" />}
       {m && <section class="pn c">
-        <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2><span class="mut sm">{m.name}</span></div>
-        {m.engine && <p class="mut sm">{m.engine} makes this one, so chat waits until an admin switches back to a chat model.</p>}
+        <div class="r"><h2 class="grow">{music ? 'Make music' : 'Make a sound effect'}</h2></div>
         {music && <p class="mut sm">A song can take a few minutes.</p>}
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); make(m) }}>
-          {models.length > 1 && <label class="f">What to make<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
-            {models.map((x) => <option key={x.id} value={x.id}>{named ? x.makes + ': ' + x.name + (x.engine ? ', on ' + x.engine.split(' ')[0] : ', beside chat') : x.makes}</option>)}
+          {jobs.length > 1 && <label class="f">What to make<select class="in" value={job} onChange={(ev) => set('job', ev.currentTarget.value)}>
+            {jobs.map((j) => <option key={j} value={j}>{j === 'music' ? 'Music' : 'Sound effects'}</option>)}
           </select></label>}
+          <Picker all={here} now={m} set={(engine, model) => set('picked', { ...made.picked, engine, model })} />
           <label class="f">{music ? 'What should it sound like?' : 'What sound?'}
             <textarea class="in" rows={2} maxLength={2000} required placeholder={music ? 'Warm lo-fi hip hop with soft piano' : 'Heavy rain on a tin roof'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
-          {music ? <label class="f">Lyrics
-            <textarea class="in" rows={4} maxLength={2000} placeholder={'[Verse]\nLeave empty for music without singing'} value={made.lyrics} onInput={(ev) => set('lyrics', ev.currentTarget.value)} /></label>
-            : <label class="f">Leave out (optional)<input class="in" maxLength={500} placeholder="Voices, music" value={made.negative} onInput={(ev) => set('negative', ev.currentTarget.value)} /></label>}
-          <div class="r">
-            <label class="f grow">Length<select class="in" value={made.seconds[m.makes]} onChange={(ev) => set('seconds', { ...made.seconds, [m.makes]: Number(ev.currentTarget.value) })}>
-              {(music ? [30, 60, 120, 180] : [2, 5, 10, 20, 30]).map((s) => <option key={s} value={s}>{s < 60 ? s + ' seconds' : s / 60 + (s === 60 ? ' minute' : ' minutes')}</option>)}
-            </select></label>
-            {music ? <label class="f grow">Beats a minute (optional)<input class="in" type="number" inputMode="numeric" min={40} max={240} placeholder="The model chooses" value={made.bpm} onInput={(ev) => set('bpm', ev.currentTarget.value)} /></label>
-              : <label class="f grow">Quality<select class="in" value={made.best ? 'best' : 'quick'} onChange={(ev) => set('best', ev.currentTarget.value === 'best')}><option value="quick">Quick</option><option value="best">Best, about twice as long</option></select></label>}
-          </div>
+          <Fields wide p={made.picked} m={m} set={(values) => set('picked', { ...made.picked, values })} />
+          <Fields wide={false} p={made.picked} m={m} set={(values) => set('picked', { ...made.picked, values })} />
           {made.busy ? <Making key={made.busy.since} since={made.busy.since} stop={() => { made.busy?.abort.abort(); set('busy', null) }} />
             : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{music ? 'Make music' : 'Make sound'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}

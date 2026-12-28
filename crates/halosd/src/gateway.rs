@@ -26,7 +26,7 @@ use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::room::Room;
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, costs, engines, idle, images, line, pool, report, speech, switch};
+use crate::{audio, costs, engines, idle, images, line, makers, pool, report, speech, switch};
 
 /// The longest answer that is read whole to see how many tokens it took, and what is kept of the
 /// end of a longer one.
@@ -608,6 +608,35 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         Ok(turn) => turn,
         Err(f) => return Ok(too_many(&f)),
     };
+    // halOS's own page chose a small model on the NPU. It goes to the engine, though another
+    // program may have a model of the same name.
+    let chosen = req
+        .headers()
+        .get("x-halos-engine")
+        .and_then(|v| v.to_str().ok());
+    if let Some(engine) = chosen.map(str::to_owned)
+        && who.key.is_none()
+        && req.method() == Method::POST
+        && makers::path_of(req.uri().path()).is_some()
+    {
+        let reference = artifacts::reference(req.headers());
+        let kind = req.headers().get(header::CONTENT_TYPE);
+        let kind = kind
+            .and_then(|k| k.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        let path = req.uri().path().to_owned();
+        let body = req.into_body();
+        let body = read_upload(
+            &app,
+            &who,
+            body,
+            makers::LARGEST,
+            "That request is too long.",
+        );
+        let body = body.await?;
+        return Ok(makers::answer(app, who, path, kind, engine, reference, body, turn).await);
+    }
     // Sounds are made beside the engine, which they neither wake nor wait for.
     let mut req = req;
     if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
