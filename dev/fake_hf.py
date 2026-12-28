@@ -267,8 +267,8 @@ def build():
         # It runs on the embedder's device files, so its own repository has none.
         npu("qwen3-reranker-0.6b", 12, False, "Reranking on the Ryzen AI NPU. Uses qwen3-embedding-0.6b's device files.", "Qwen/Qwen3-Reranker-0.6B"),
         npu("qwen3-asr-0.6b", 16, True, "Speech to text on the Ryzen AI NPU.", "Qwen/Qwen3-ASR-0.6B"),
-        npu("qwen3-tts-0.6b-customvoice", 16, False, "Text to speech on the Ryzen AI NPU.", "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"),
-        npu("flux2-klein-4b", 24, False, "Pictures on the Ryzen AI NPU.", "black-forest-labs/FLUX.2-klein-4B"),
+        npu("qwen3-tts-0.6b-customvoice", 16, True, "Text to speech on the Ryzen AI NPU.", "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"),
+        npu("flux2-klein-4b", 24, True, "Pictures on the Ryzen AI NPU.", "black-forest-labs/FLUX.2-klein-4B"),
         Repo("johnlockejrr/Qwen3.8-Flash-Next-HGN", {
             "README.md": readme("johnlockejrr/Qwen3.8-Flash-Next-HGN", "other", "Qwen/Qwen3.8-Flash-Next", "Ask for access to download."),
             "model.hgn": hgn("qwen3.8-flash-next-v2", 44, "johnlockejrr-flash"), "qwen38-flash-next-ngram.hgn": hgn("qwen3.8-flash-next-ngram", 40),
