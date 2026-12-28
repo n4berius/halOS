@@ -532,3 +532,10 @@ img.source { max-width: 180px; max-height: 180px; border-radius: var(--radius-s)
 .mwhat > .fold svg { transition: transform .15s; } .mwhat > .fold.open svg { transform: rotate(90deg); }
 .mwhat > div { flex: 1; }
 .filters label.radio { border: 0; }
+
+/* Connect an app, All addresses: the address, what it is for, and whether it answers. */
+.ep { display: grid; grid-template-columns: minmax(0, 19rem) minmax(0, 1fr) 11rem; gap: 4px 16px; align-items: center; }
+.ep-a, .ep-s { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ep code, .ep-w span { min-width: 0; overflow-wrap: anywhere; }
+.ep-w { display: flex; flex-direction: column; }
+@media (max-width: 700px) { .ep { grid-template-columns: minmax(0, 1fr); } }

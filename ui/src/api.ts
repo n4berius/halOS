@@ -907,6 +907,17 @@ export interface History {
 // GET /metrics                     Prometheus text, for a service key with scope metrics or all
 
 // ---- The model API, for apps and for the chat page ----
+// GET /api/endpoints (anybody signed in): every address of the model API, and what answers it now.
+export interface Endpoints {
+  works_for: string | null // this machine works for another, and answers no app itself
+  rows: Endpoint[] // "/metrics" is among them for an admin only
+}
+export interface Endpoint {
+  path: string
+  state: 'ready' | 'asleep' | 'starting' | 'off' // asleep: a request wakes or loads the model
+  by: string // who answers, or why nobody does
+}
+
 // /v1/* goes to the running engine: "Authorization: Bearer hal_…" or "x-api-key", or the session cookie.
 // The chat page uses POST /v1/chat/completions with stream: true.
 

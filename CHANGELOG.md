@@ -1,10 +1,15 @@
 # What's new
 
-## 0.2.3
+## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
 - Halogen's small NPU models for pictures, reading aloud and writing down recordings can be used on those pages once you turn them on. Before, only apps could use them. Only tried on stand-ins, not yet on real hardware.
 - The models on the NPU are listed by what they do, under **Engines**, **Halogen**, **GPU and NPU**.
+
+## 0.2.3
+
+- **Connect an app** has a new tab, **All addresses**: every address an app can call on this machine, such as chat, search, decisions, pictures and speech, with what answers it right now. Which engine and small model answers each one comes from their documentation; only tried on stand-ins.
+- Halogen's music and sound effect packages show under **Models** without pressing **Show all**, and searching for their maker, **wenis**, finds them.
 
 ## 0.2.2
 

@@ -31,7 +31,7 @@ const asRepo = (q: string) => q.trim().replace(/^https?:\/\/(www\.)?huggingface\
 const catalog = (m: CatalogModel, rank: number): Item => ({
   from: 'catalog', m, key: m.engine + '/' + m.id, rank, downloads: 0, name: m.name, repo: m.repo, family: m.family, maker: m.repo.split('/')[0], engine: m.engine, engines: m.engines,
   kinds: m.makes ? [m.makes] : ['Chat', ...(m.tags.includes('Reads images') ? ['Reads images'] : []), ...((m.context ?? 0) >= 1_000_000 ? ['Long context'] : [])],
-  params: m.params, active: m.active, bytes: m.download || null, fit: m.estimate.verdict, removed: m.refusals_removed,
+  params: m.params, active: m.active, bytes: m.download || null, fit: m.estimate.verdict, removed: m.refusals_removed, words: m.tags.join(' '),
 })
 
 function beside(kind: 'images' | 'audio', data: PictureModels | AudioModels, total: number): Item[] {
@@ -152,12 +152,13 @@ const Head = () => <div class="mrow mhead" aria-hidden="true"><div>Model</div><d
 function Section({ name, about, items, kept, first, rows }: { name: string; about: string; items: Item[]; kept: Item[]; first: number; rows: Rows }) {
   const [all, setAll] = useState(false)
   const [mine, setMine] = useState(false)
-  const shown = all ? items : items.slice(0, first)
+  // Halogen's packages that make audio sort after its chat models, and would hide behind "Show all".
+  const shown = all ? items : items.filter((x, i) => i < first || (x.from === 'catalog' && !!x.m.makes))
   return (
     <section class="pn c tight">
       <div class="r"><h2>{name}</h2><span class="mut sm grow">{about}</span><span class="mut sm">{plain(items.length, 'model')}</span></div>
       {shown.length > 0 && <div><Head />{shown.map((x) => <Row key={x.key} x={x} all={rows} />)}</div>}
-      {items.length > first && <div><button type="button" class="b" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${items.length} for ${name}`}</button></div>}
+      {(all ? items.length > first : items.length > shown.length) && <div><button type="button" class="b" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${items.length} for ${name}`}</button></div>}
       {kept.length > 0 && <>
         <div class="r"><span class="mut sm grow">{kept.length === 1 ? 'You already have one of these.' : `You already have ${kept.length} of these.`} <a href="#/models/installed">My models</a></span>
           <button type="button" class="b s" aria-expanded={mine} aria-label={(mine ? 'Hide' : 'Show') + ' what you have of ' + name} onClick={() => setMine(!mine)}>{mine ? 'Hide' : 'Show'}</button></div>

@@ -1,9 +1,9 @@
 // Connect an app: its settings with this machine's address, the model's name and a key filled in.
 // Each app's fields come from its own documentation, read on 2026-12-24. Leave out what isn't documented there.
 import { useState } from 'preact/hooks'
-import type { System } from '../api'
+import type { Endpoint, Endpoints, System } from '../api'
 import { isAdmin, theEngine, useGet, useStore } from '../store'
-import { Copy, CopyLine, EngineChip, Field, Tabs } from '../ui'
+import { Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
 import { NewKey } from './keys'
 
 interface Facts { at: string /* without /v1 */; key: string; model: string; name: string; context: number | null; images: boolean }
@@ -103,6 +103,59 @@ models:
   },
 ]
 
+// What each address is for, and where an admin sets it up. halosd says which there are.
+const GROUPS: [string, [string, string, string][]][] = [
+  ['Chat and text', [
+    ['/v1/chat/completions', 'Chat. What most apps use.', 'engines'],
+    ['/v1/responses', 'Chat, in OpenAI’s newer form', 'engines'],
+    ['/v1/messages', 'Chat, for Anthropic apps', 'engines'],
+    ['/v1/messages/count_tokens', 'Count the tokens of a chat, for Anthropic apps', 'engines'],
+    ['/v1/completions', 'Continue a piece of text', 'engines'],
+    ['/v1/models', 'The list of models', 'engines'],
+  ]],
+  ['Search your own texts', [
+    ['/v1/embeddings', 'Turn text into numbers for search', 'engines/halogen/hardware'],
+    ['/v1/rerank', 'Put search results in order', 'engines/halogen/hardware'],
+  ]],
+  ['Decisions and safety', [
+    ['/v1/systemone', 'Answer questions that have set options', 'engines/halogen/hardware'],
+    ['/v1/moderations', 'Check text for harmful content', 'engines/halogen/hardware'],
+  ]],
+  ['Pictures', [
+    ['/v1/images/generations', 'Make a picture', 'models/get/pictures'],
+    ['/v1/images/edits', 'Change a picture', 'models/get/pictures'],
+  ]],
+  ['Speech and sound', [
+    ['/v1/audio/speech', 'Read text aloud, make music and sounds', 'chat/speech'],
+    ['/v1/audio/transcriptions', 'Write down what is said', 'chat/speech'],
+  ]],
+  ['Monitoring', [['/metrics', 'Numbers for Prometheus. Needs a key for metrics.', '']]],
+]
+const STATES: Record<Endpoint['state'], [string, string]> = { ready: ['ok', 'Ready'], asleep: ['wa', 'Wakes when called'], starting: ['wa', 'Starting'], off: ['', 'Not available'] }
+
+function Addresses({ admin }: { admin: boolean }) {
+  const { data, error, reload } = useGet<Endpoints>('/endpoints', '', 5000)
+  if (!data) return <Wait error={error} retry={reload} />
+  const at = location.origin
+  return <>
+    <p class="mut lead">Every address an app can call on this machine, and what answers it right now. All of them take an API key.</p>
+    {data.works_for && <p class="note">This machine works for {data.works_for}. Point your apps there.</p>}
+    <section class="pn c"><span class="mut sm">Put this in front of each one</span><CopyLine text={at} /></section>
+    {GROUPS.map(([name, list]) => {
+      const here = list.flatMap(([path, what, setup]) => { const row = data.rows.find((r) => r.path === path); return row ? [{ ...row, what, setup }] : [] })
+      return here.length > 0 && <section key={name} class="pn c">
+        <h2>{name}</h2>
+        <div class="rows">{here.map((r) => <div key={r.path} class="ep">
+          <div class="ep-a"><code>{r.path}</code><Copy text={at + r.path} /></div>
+          <div class="ep-w"><span>{r.what}</span><span class="mut sm">{r.by}</span></div>
+          <div class="ep-s"><span class={'ch ' + STATES[r.state][0]}>{STATES[r.state][1]}</span>
+            {r.state === 'off' && !data.works_for && (admin ? <a class="sm" href={'#/' + r.setup}>Set up</a> : <span class="mut sm">Ask an admin</span>)}</div>
+        </div>)}</div>
+      </section>
+    })}
+  </>
+}
+
 export function Connect({ sub }: { sub: string[] }) {
   const { overview } = useStore()
   const admin = isAdmin()
@@ -117,8 +170,12 @@ export function Connect({ sub }: { sub: string[] }) {
   const facts: Facts = {
     at, key: key.trim() || 'YOUR_KEY', model: e?.model_name || 'MODEL_NAME', name: e?.model?.name ?? 'halOS', context: e?.context ?? null, images: !!e?.images,
   }
+  const all = sub[0] === 'endpoints'
+  const tabs = <Tabs base="/connect" now={all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['endpoints', 'All addresses']]} />
+  if (all) return <>{tabs}<Addresses admin={admin} /></>
   return (
     <>
+      {tabs}
       <p class="mut lead">Use the model on this machine in the apps you already have. Fill in this part once, then copy the settings for your app.</p>
       <section class="pn c">
         <div class="g2">
