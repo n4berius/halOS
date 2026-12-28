@@ -22,6 +22,7 @@ import { GlancePanel } from './pages/core'
 import { SshPanel } from './pages/ssh'
 import { PowerPanel, UpdatesPanel } from './pages/updates'
 import { About, PowerOff, Recovery } from './pages/system'
+import { ChipsPanel } from './pages/chips'
 import { Tour, startTour, isMain } from './tour'
 
 export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -62,6 +63,7 @@ function BackupSection() {
 }
 export const SECTIONS: Section[] = [
   { id: 'about', group: 'This machine', name: 'About', words: 'processor memory gpu npu version address name', body: AboutSection },
+  { id: 'chips', group: 'This machine', name: 'GPU and NPU', words: 'iommu npu gpu graphics', body: ChipsPanel },
   { id: 'appearance', group: 'This machine', name: 'Appearance', words: 'theme dark light seasonal tour', body: Look },
   { id: 'updates', group: 'This machine', name: 'Updates', words: 'version release engine update', body: () => <UpdatesPanel /> },
   { id: 'power', group: 'This machine', name: 'Power', words: 'restart shut down performance quiet balanced watts', body: () => <><PowerPanel /><PowerOff /></> },

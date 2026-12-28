@@ -630,7 +630,10 @@ impl Run<'_> {
         if s["npu"]["present"] == true {
             self.add("NPU", Outcome::Works, "Found.");
         } else if off {
-            self.skip("NPU", "It is off because the IOMMU is off.");
+            self.skip(
+                "NPU",
+                "It is off because the IOMMU is turned off under Settings, GPU and NPU.",
+            );
         } else {
             let why = text(&s["npu"]["why"]);
             self.add("NPU", Outcome::Problem, why);
