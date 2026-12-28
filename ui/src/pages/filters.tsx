@@ -16,6 +16,7 @@ export interface Facts {
   about?: boolean // the number of bytes is a likely one
   fit: 'fits' | 'tight' | 'too_big' | null
   removed: boolean
+  words?: string // more that a search finds it by
 }
 
 export interface Filter { q: string; kind: string; params: string; size: string; maker: string; removed: '' | 'hide' | 'only'; fits: boolean }
@@ -37,7 +38,7 @@ export const under = (m: Pick<Facts, 'engine' | 'engines'>, asked: string) => as
 export const narrowed = (f: Filter, engine: string) => !!(f.q.trim() || f.kind || f.params || f.size || f.maker || f.removed || engine)
 
 export function matches(m: Facts & { repo?: string }, f: Filter, engine: string) {
-  const text = [m.name, m.repo ?? '', m.family, m.maker].join(' ').toLowerCase()
+  const text = [m.name, m.repo ?? '', m.family, m.maker, m.words ?? ''].join(' ').toLowerCase()
   return (!engine || enginesOf(m).includes(engine)) && (!f.kind || m.kinds.includes(f.kind))
     && (!f.params || paramsOf(m.params) === f.params) && (!f.size || sizeOf(m.bytes) === f.size)
     && (!f.maker || m.maker === f.maker) && (f.removed !== 'hide' || !m.removed) && (f.removed !== 'only' || m.removed)

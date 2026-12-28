@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.3
+
+- Halogen's music and sound effect packages show under **Models** without pressing **Show all**, and searching for their maker, **wenis**, finds them.
+
 ## 0.2.2
 
 - With Halogen 0.25.0, Halogen can make songs and sound effects itself. Download a package marked **Music** or **Sound effects** under **Models** and use it: **Chat** → **Music & sounds** then makes its sounds, and chat waits until you switch back. audio.cpp stays as it was, beside your chat model. Only tried on stand-ins, not yet on real hardware.
