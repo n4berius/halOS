@@ -7,7 +7,7 @@ ComfyUI is **experimental**: it is new in halOS, and may not work on your machin
 ## Set it up
 
 1. Open **Chat**, then **ComfyUI**.
-2. Read the warning about custom nodes, then press **Download ComfyUI**. It is a large download, and halOS has to be installed, with a password.
+2. Read the warning about custom nodes, then press **Download ComfyUI**. The download is about 3 GB and takes about 9 GB on the drive, plus the models you add. halOS has to be installed, with a password.
 3. Press **Start**, wait until **Open ComfyUI** shows, and open it.
 4. Download models inside ComfyUI: its templates say what they need, and its **Manager** can fetch them. They are kept on the models' drive, apart from the models halOS's other pages use.
 

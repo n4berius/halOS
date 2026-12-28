@@ -23,7 +23,7 @@ export function ComfyUI() {
     <section class="pn c">
       <div class="r"><h2>Set up ComfyUI</h2><Chip kind="wa">Experimental</Chip></div>
       <p>Build your own steps for making pictures, video and sound, or load a workflow you already have. ComfyUI has its own screen, which opens in a new tab.</p>
-      <p class="mut sm">It runs in its own box, apart from halOS’s passwords and your chats. Only admins can open it.</p>
+      <p class="mut sm">It runs in its own box, apart from halOS’s passwords and your chats. Only admins can open it. It downloads about 3 GB and takes about 9 GB on the drive, plus the models you add.</p>
       <Warning />
       <Installing id="comfyui" name="ComfyUI" installing={c.installing} error={c.install_error} />
       {!c.installing && <>
