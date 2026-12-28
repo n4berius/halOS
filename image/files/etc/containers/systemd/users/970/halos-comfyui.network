@@ -1,0 +1,4 @@
+# ComfyUI's own network. It has a way out, to fetch the custom nodes and models that its user adds,
+# and nothing else is on it.
+[Network]
+NetworkName=halos-comfyui

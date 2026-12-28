@@ -127,6 +127,7 @@ export interface Overview {
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
+  comfyui: boolean // admins only: there is a ComfyUI to offer
   makers: Maker[] // what can be chosen on the pages that make something, the one to take first
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
@@ -983,7 +984,7 @@ export interface SelfTestReport {
 // GET /api/artifacts/{id}/file   your own, or anybody's for an admin
 export interface Artifact {
   id: string
-  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document'
+  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document' | 'video'
   title: string
   model: string // empty for a document
   created: number
@@ -994,3 +995,21 @@ export interface Artifact {
 }
 export interface Artifacts { items: Artifact[]; used: number; limit: number; full: string | null /* why nothing more of yours is kept */ }
 export const artifactFile = (id: string) => '/api/artifacts/' + id + '/file'
+
+// GET /api/comfyui (admins)   PUT /api/comfyui {free_memory}
+// POST /api/comfyui/install {agreed}   /api/comfyui/start {safe}   /api/comfyui/stop   DELETE /api/comfyui/nodes/{name}
+// Its own screen is on `port` of the same address, behind the same sign-in. Uninstalled as an engine is.
+export interface Comfy {
+  offered: boolean
+  version: string
+  state: 'off' | 'starting' | 'ready'
+  safe: boolean // started without custom nodes
+  free_memory: boolean // the chat model stops while it runs
+  paused: boolean // and is stopped now
+  nodes: { name: string; added: number }[]
+  port: number
+  installed: boolean
+  installing: boolean
+  install_error: string
+  disk: number
+}

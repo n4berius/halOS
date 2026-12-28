@@ -28,7 +28,7 @@ export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} he
 export const ICON = {
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4', gear: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4',
   plus: 'M12 5v14M5 12h14', chat: 'M4 5h16v11h-9l-5 4v-4H4z', server: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.500h.01M8 16.500h.01',
-  artifacts: 'M6 3h9l4 4v14H6zM14 3v5h5', pictures: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9.500h.01', sounds: 'M9 18V6l10-2v11M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 15a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z', speech: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3', folder: 'M3 6h7l2 2h9v11H3z',
+  artifacts: 'M6 3h9l4 4v14H6zM14 3v5h5', comfyui: 'M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a3 3 0 013 3v4', pictures: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9.500h.01', sounds: 'M9 18V6l10-2v11M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 15a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z', speech: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3', folder: 'M3 6h7l2 2h9v11H3z',
 }
 
 export interface Place { id: string; name: string; icon: string; group: string; page: ComponentType<{ sub: string[] }> }
@@ -135,6 +135,7 @@ const SIDE: [string, string, string, (o: Overview | null) => boolean][] = [
   ['pictures', 'Pictures', ICON.pictures, (o) => !!makersFor(o?.makers, 'pictures').length],
   ['sounds', 'Music & sounds', ICON.sounds, (o) => !!makersFor(o?.makers, 'music', 'sounds').length],
   ['speech', 'Speech', ICON.speech, (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length],
+  ['comfyui', 'ComfyUI', ICON.comfyui, (o) => !!o?.comfyui],
 ]
 
 export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void }) {
@@ -144,7 +145,7 @@ export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void })
   return (
     <>
       <a class="item new" href="#/chat" onClick={() => { newChat(); picked() }}><I d={ICON.plus} />New chat</a>
-      {SIDE.filter((x) => isAdmin() || x[3](overview)).map(([id, name, icon]) => <a key={id} class={'item' + (sub[0] === id ? ' on' : '')} aria-current={sub[0] === id ? 'page' : undefined} href={'#/chat/' + id} onClick={picked}><I d={icon} />{name}</a>)}
+      {SIDE.filter((x) => x[0] === 'comfyui' ? x[3](overview) : isAdmin() || x[3](overview)).map(([id, name, icon]) => <a key={id} class={'item' + (sub[0] === id ? ' on' : '')} aria-current={sub[0] === id ? 'page' : undefined} href={'#/chat/' + id} onClick={picked}><I d={icon} />{name}</a>)}
       <h3>Recent</h3>
       {(data?.length ?? 0) > 5 && <input class="in" type="search" placeholder="Search chats" aria-label="Search chats" value={q} onInput={(e) => setQ(e.currentTarget.value)} />}
       {(data ?? []).filter((c) => c.title.toLowerCase().includes(q.toLowerCase())).map((c) => <div key={c.id} class="pastrow">

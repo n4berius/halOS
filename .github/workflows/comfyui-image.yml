@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       # The image is large and the runner's disk is mostly taken by tools this job doesn't use.
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-      - run: docker build -t comfyui images/comfyui
+      - run: docker build -f images/comfyui/Containerfile -t comfyui images/comfyui
       - run: images/comfyui/test.sh comfyui
       - name: Say how large it is
         run: |

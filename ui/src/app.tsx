@@ -31,6 +31,7 @@ import { ChatSide, I, ICON, MachineCard, Palette, Settings, sectionOf, type Plac
 import { LogsPanel } from './pages/logs'
 import { SelfTestPanel } from './pages/selftest'
 import { Artifacts } from './pages/artifacts'
+import { ComfyUI } from './pages/comfyui'
 import { Pictures } from './pages/pictures'
 import { Sounds } from './pages/sounds'
 import { Speech } from './pages/speech'
@@ -163,7 +164,7 @@ const PLACES: Place[] = [
   at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
   at('', HELP),
 ]
-const CHATS: Record<string, string> = { artifacts: 'Artifacts', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech' }
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', comfyui: 'ComfyUI' }
 
 function Frame() {
   const s = useStore()
@@ -200,7 +201,7 @@ function Frame() {
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
-  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, pictures: Pictures, sounds: Sounds, speech: Speech } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
+  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, pictures: Pictures, sounds: Sounds, speech: Speech, comfyui: ComfyUI } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(mode === 'server' && page !== INSTALL)

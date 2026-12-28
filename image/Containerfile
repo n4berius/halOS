@@ -26,7 +26,7 @@ FROM ${FEDORA_BOOTC_IMAGE} AS os
 ARG HALOS_VERSION
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
 RUN dnf -y --setopt=install_weak_deps=False install \
-      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt cryptsetup xfsprogs policycoreutils \
+      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt aardvark-dns cryptsetup xfsprogs policycoreutils \
       dosfstools jq openssl pciutils cifs-utils nfs-utils aria2 wireguard-tools iproute curl && \
     dnf -y remove \
       nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \

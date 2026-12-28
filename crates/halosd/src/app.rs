@@ -195,6 +195,7 @@ pub struct App {
     pub network: crate::network::Network,
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
+    pub comfy: crate::comfyui::Comfy,
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
@@ -246,6 +247,7 @@ impl App {
             network: Default::default(),
             audio: Default::default(),
             images: Default::default(),
+            comfy: Default::default(),
             uploads: crate::room::Rooms::new(
                 crate::room::UPLOADS_TOGETHER,
                 crate::room::UPLOADS_EACH,

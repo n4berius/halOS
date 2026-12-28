@@ -12,6 +12,7 @@ mod autosave;
 mod backup;
 mod bench;
 mod chats;
+mod comfyui;
 mod convert;
 mod copies;
 mod costs;
@@ -217,6 +218,11 @@ fn routes(app: Shared) -> Router {
         .route("/audio/progress", get(audio::progress))
         .route("/audio/{id}/download", post(audio::download))
         .route("/audio/{id}", delete(audio::remove))
+        .route("/comfyui", get(comfyui::get).put(comfyui::set))
+        .route("/comfyui/install", post(comfyui::install))
+        .route("/comfyui/start", post(comfyui::start))
+        .route("/comfyui/stop", post(comfyui::halt))
+        .route("/comfyui/nodes/{name}", delete(comfyui::remove_node))
         .route("/images", get(images::get))
         .route("/images/{id}/download", post(images::download))
         .route("/images/{id}", delete(images::remove))
@@ -562,6 +568,23 @@ async fn main() -> Result<()> {
         a.tidy();
         shares::rest(a);
     });
+
+    // What ComfyUI made, and whether it still runs.
+    every(&app, Duration::from_secs(10), comfyui::look);
+    // While developing only when asked for, like HTTPS.
+    if comfyui::offered(&app) && (!app.env.dev() || std::env::var("HALOS_LISTEN_COMFY").is_ok()) {
+        match listen("HALOS_LISTEN_COMFY", comfyui::PORT).await {
+            Ok(l) => {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = comfyui::gate(app, l).await {
+                        eprintln!("halosd: ComfyUI can't be opened: {e:#}");
+                    }
+                });
+            }
+            Err(e) => eprintln!("halosd: ComfyUI can't be opened: {e:#}"),
+        }
+    }
 
     let l = listen("HALOS_LISTEN", 80).await?;
     println!("halosd: listening on {}", l.local_addr()?);

@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.5
+
+- **ComfyUI**, under **Chat**, for admins: build your own steps for pictures, video and sound, and add custom nodes. It is a large optional download, runs in a box of its own and opens behind your halOS sign-in. Custom nodes are programs written by strangers, so add only ones you trust. Only tried on stand-ins and without a graphics card, not yet on real hardware.
+
 ## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.

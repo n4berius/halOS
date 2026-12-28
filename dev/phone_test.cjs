@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'chat/comfyui', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
@@ -172,7 +172,7 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'halos-phone-'))
   process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }))
   execFileSync('python3', ['-c', 'import sys; sys.path.insert(0, sys.argv[1]); import shares_test; shares_test.fill(sys.argv[2])', __dirname, path.join(dir, 'nas')], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } })
-  const own = await startAll({ FAKE_SHARES: dir, FAKE_HF_RATE: '0' })
+  const own = await startAll({ FAKE_SHARES: dir, FAKE_HF_RATE: '0', HALOS_DEV_DIR: path.join(dir, 'state') })
   const base = own.base
   let browser, code = 1
   const problems = []
@@ -209,7 +209,7 @@ async function main() {
     await atEveryWidth('the tour', (where) => look(page, where))
     await api('POST', '/tour/done', {})
     console.log('Pages of an empty machine')
-    for (const to of ['dashboard', 'chat', 'models/installed', 'models/downloads', 'credentials/keys']) {
+    for (const to of ['dashboard', 'chat', 'models/installed', 'models/downloads', 'credentials/keys', 'chat/comfyui']) {
       await visit(page, base, to)
       await atEveryWidth('empty ' + to, (where) => look(page, where))
     }
@@ -236,6 +236,12 @@ async function main() {
     // A second engine that is installed and not running, so that it can be uninstalled.
     await api('POST', '/engines/llama/install', {})
     await until('the second engine', async () => (await overview()).engines.find((e) => e.id === 'llama').installed)
+    // ComfyUI, running, with custom nodes whose folders have long names.
+    await api('POST', '/comfyui/install', { agreed: true })
+    await until('ComfyUI', async () => (await api('GET', '/comfyui')).installed)
+    for (const node of ['ComfyUI-VideoHelperSuite', 'comfyui_' + 'a_very_long_custom_node_name_'.repeat(3)]) fs.mkdirSync(path.join(dir, 'state/models/_comfyui/custom_nodes', node), { recursive: true })
+    await api('POST', '/comfyui/start', {})
+    await until('ComfyUI to answer', async () => (await api('GET', '/comfyui')).state === 'ready')
     // Settings saved under a long name, with a variable whose value has no place to break. And a start
     // with such a value that doesn't work, so that the pages show what halOS did about it.
     const config = (await api('GET', '/engines/halogen')).config

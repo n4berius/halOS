@@ -4,6 +4,7 @@ pub mod adapters;
 pub mod addon;
 pub mod admin;
 pub mod audio;
+pub mod comfyui;
 pub mod config;
 pub mod drives;
 pub mod engine;
