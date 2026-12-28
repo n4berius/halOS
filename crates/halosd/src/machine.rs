@@ -524,36 +524,44 @@ fn first(engine: &BTreeMap<&str, f64>, names: &[&str]) -> Option<f64> {
     names.iter().find_map(|n| engine.get(n).copied())
 }
 
-// Halogen and llama.cpp, then Tessera and Loom.
+// Halogen and llama.cpp, then Tessera, Loom and vLLM.
 const REQUESTS: &[&str] = &[
     "llamacpp:requests_processing",
     "tessera:requests_running",
+    "vllm:num_requests_running",
     "loom_serve_model_active_requests",
 ];
 const QUEUED: &[&str] = &[
     "llamacpp:requests_deferred",
     "tessera:requests_waiting",
+    "vllm:num_requests_waiting",
     "loom_serve_model_queued_requests",
 ];
 const REUSED: &[&str] = &[
     "halogen:prompt_tokens_cached_total",
     "llamacpp:prompt_tokens_cached_total",
     "tessera:prompt_tokens_cached_total",
+    "vllm:prompt_tokens_cached_total",
 ];
 const DRAFTED: &[&str] = &[
     "halogen:draft_tokens_total",
     "llamacpp:spec_decode_num_draft_tokens_total",
     "tessera:spec_draft_tokens_total",
+    "vllm:spec_decode_num_draft_tokens_total",
 ];
 const ACCEPTED: &[&str] = &[
     "halogen:draft_tokens_accepted_total",
     "llamacpp:spec_decode_num_accepted_tokens_total",
     "tessera:spec_accepted_tokens_total",
+    "vllm:spec_decode_num_accepted_tokens_total",
 ];
 
 /// How full the memory for conversations is, in percent.
 fn pool_used(engine: &BTreeMap<&str, f64>) -> Option<f64> {
-    if let Some(r) = first(engine, &["llamacpp:kv_cache_usage_ratio"]) {
+    if let Some(r) = first(
+        engine,
+        &["llamacpp:kv_cache_usage_ratio", "vllm:kv_cache_usage_perc"],
+    ) {
         return Some(r * 100.0);
     }
     let size = first(engine, &["vllm:kv_cache_size_tokens"]).filter(|s| *s > 0.0)?;
@@ -651,6 +659,7 @@ pub fn sample(app: &App) {
         &[
             "llamacpp:prompt_tokens_total",
             "tessera:prompt_tokens_total",
+            "vllm:prompt_tokens_total",
         ],
     )
     .unwrap_or(0.0);
