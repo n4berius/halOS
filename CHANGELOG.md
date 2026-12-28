@@ -3,6 +3,7 @@
 ## 0.2.5
 
 - **Memories:** the apps you connect, such as coding assistants, can keep notes on this machine and share them, over MCP or plain web addresses with your API key. Read, change and delete yours under **Chat** → **Memories**. A key gets this only if you choose it when you make the key, and only you can see your memories. Admins set how much room there is under **Users and keys** → **Limits**. Only tried on stand-ins, not yet with a real app.
+- Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
 
 ## 0.2.4
 

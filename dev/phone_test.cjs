@@ -95,6 +95,12 @@ function faults() {
     const hit = a.rects.some((r) => b.rects.some((s) => Math.min(r.right, s.right) - Math.max(r.left, s.left) > 2 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 0.4 * Math.min(r.height, s.height)))
     if (hit) out.push('on top of each other: ' + say(a.el) + ' and ' + say(b.el))
   }
+  // A popup covers the page: its background is solid, and its text has room around it.
+  for (const d of document.querySelectorAll('dialog[open]')) {
+    const s = getComputedStyle(d)
+    if (s.backgroundColor === 'rgba(0, 0, 0, 0)') out.push('see-through popup: ' + say(d))
+    if (d.matches('.pn') && parseFloat(s.paddingLeft) < 10) out.push('no room around the text of the popup: ' + say(d))
+  }
   for (const el of root.querySelectorAll('button, a.b, input, select, .ch, .seg')) {
     if (hidden(el) || above(el)) continue
     const r = el.getBoundingClientRect()

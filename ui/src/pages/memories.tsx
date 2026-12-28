@@ -3,6 +3,9 @@
 import { useState } from 'preact/hooks'
 import { del, get, post, put, type Memories as Kept, type Memory, type MemoryRoom } from '../api'
 import { ago, bytes } from '../format'
+
+// A few short notes aren't nothing.
+const room = (n: number) => (n > 0 && n < 1000 ? 'less than 1 KB' : bytes(n))
 import { ask, say, useGet } from '../store'
 import { Bar, Chip, Copy, CopyLine, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { NewKey } from './keys'
@@ -49,7 +52,7 @@ export function Memories() {
     <>
       <p class="mut lead">What your apps remember for you. An app with one of your API keys can read and add to this, if you let the key. Others can’t open your memories, admins included.</p>
       <section class="pn c">
-        <div class="r"><span class="grow"><b>{bytes(data.used)}</b> <span class="mut">of {bytes(data.most)} used, {data.count === 1 ? '1 memory' : data.count + ' memories'}</span></span><a class="b p" href="#/connect/memories">Connect an app</a></div>
+        <div class="r"><span class="grow"><b>{room(data.used)}</b> <span class="mut">of {bytes(data.most)} used, {data.count === 1 ? '1 memory' : data.count + ' memories'}</span></span><a class="b p" href="#/connect/memories">Connect an app</a></div>
         <Bar part={data.most ? Math.min(data.used / data.most, 1) : 1} label="Room used" />
         <div class="r">
           <input class="in" style={{ flex: '1 1 220px', width: 'auto' }} type="search" placeholder="Search memories" aria-label="Search memories" value={q} onInput={(e) => { setQ(e.currentTarget.value); setPages([]) }} />
@@ -134,7 +137,7 @@ export function Room() {
       <p class="mut">What apps remember for people. When it is full, they are told so and can’t save more. Nothing is deleted by itself.</p>
       <Amounts data={data} saved={reload} />
       <div class="rows">{data.people.map((p) => <div key={p.name} class="c tight">
-        <div class="r"><b class="grow">{p.name}</b><span class="mut sm">{bytes(p.used)} of {bytes(p.most)}{p.own ? ' (own limit)' : ''}</span></div>
+        <div class="r"><b class="grow">{p.name}</b><span class="mut sm">{room(p.used)} of {bytes(p.most)}{p.own ? ' (own limit)' : ''}</span></div>
         <Bar part={p.most ? Math.min(p.used / p.most, 1) : 1} label={p.name} />
       </div>)}</div>
       <p class="mut sm">You see how much room each person takes, not what is in it.</p>
