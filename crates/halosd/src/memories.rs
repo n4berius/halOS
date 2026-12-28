@@ -508,14 +508,15 @@ pub fn forget(app: &App, user: &str) {
     let _ = fs::remove_dir_all(folder(app, user));
 }
 
-/// A backup file can say anything, so it must not open memories that are here to a key that
-/// couldn't read them before. Such a key comes back without that right.
-pub fn guard_restore(app: &App, here: &[Key], coming: &mut [Key]) {
+/// A backup file can say anything, so a key from one keeps a right to memories only if it had
+/// that right here, or if its owner is the one restoring. `who` is restoring. Otherwise the
+/// owner makes the key again.
+pub fn guard_restore(who: &str, here: &[Key], coming: &mut [Key]) {
     for k in coming.iter_mut().filter(|k| !k.memory.is_none()) {
         let had = here.iter().any(|h| {
             h.id == k.id && h.hash == k.hash && h.owner == k.owner && h.memory >= k.memory
         });
-        if !had && folder(app, &k.owner).exists() {
+        if !had && k.owner != who {
             k.memory = Access::None;
         }
     }
@@ -924,16 +925,21 @@ mod tests {
     }
 
     #[test]
-    fn a_backup_opens_no_memories_that_were_closed() {
+    fn a_backup_gives_no_key_a_right_to_memories_it_didnt_have() {
         let app = with_sam("memories-restore");
         let key = |access| crate::auth::test_key("k1", "sam", access);
-        let mut coming = vec![key(Access::Write)];
-        guard_restore(&app, &[], &mut coming);
-        assert_eq!(coming[0].memory, Access::Write, "nothing here to read");
+        let restored = |who: &str, here: &[Key]| {
+            let mut coming = vec![key(Access::Write)];
+            guard_restore(who, here, &mut coming);
+            coming[0].memory
+        };
+        // Nothing saved yet, and after all of it was deleted: what comes later is closed too.
+        assert_eq!(restored(ADMIN, &[]), Access::None);
         save(&app, "sam", None, "", new("t", "")).unwrap();
-        guard_restore(&app, &[key(Access::Write)], &mut coming);
-        assert_eq!(coming[0].memory, Access::Write, "it could before");
-        guard_restore(&app, &[key(Access::Read)], &mut coming);
-        assert_eq!(coming[0].memory, Access::None);
+        forget(&app, "sam");
+        assert_eq!(restored(ADMIN, &[]), Access::None);
+        assert_eq!(restored(ADMIN, &[key(Access::Read)]), Access::None);
+        assert_eq!(restored(ADMIN, &[key(Access::Write)]), Access::Write);
+        assert_eq!(restored("sam", &[]), Access::Write, "sam's own to give");
     }
 }

@@ -40,6 +40,8 @@ If you go back to a halOS from before Memories, they stay on the machine but can
 
 Memories are kept encrypted on the machine. Settings backups leave them out: use **Download all** for a copy. halOS has no way yet to load that file back.
 
+After a settings backup is restored on a fresh machine, apps' keys can't use memories until their owner makes them again. The keys of the admin who restores it keep the right.
+
 ## For your own programs
 
 Send an API key that may use memories as `Authorization: Bearer YOUR_KEY`.
