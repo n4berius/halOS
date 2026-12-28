@@ -5,7 +5,7 @@ import { del, post, put, type Comfy } from '../api'
 import { Installing, uninstall } from '../engine'
 import { ago } from '../format'
 import { ask, refresh, useGet, useStore } from '../store'
-import { Btn, Toggle, Wait } from '../ui'
+import { Btn, Chip, Toggle, Wait } from '../ui'
 
 const Warning = () => <p class="note wa">Custom nodes are programs written by strangers. A bad one can take or change your ComfyUI files, use your network and misuse this machine. Only add ones you trust.</p>
 
@@ -21,9 +21,9 @@ export function ComfyUI() {
   if (!c.offered) return <p class="mut lead">This halOS has no ComfyUI yet. It comes with an update.</p>
   if (!c.installed || c.installing) return (
     <section class="pn c">
-      <h2>Set up ComfyUI</h2>
+      <div class="r"><h2>Set up ComfyUI</h2><Chip kind="wa">Experimental</Chip></div>
       <p>Build your own steps for making pictures, video and sound, or load a workflow you already have. ComfyUI has its own screen, which opens in a new tab.</p>
-      <p class="mut sm">It runs in its own box, apart from halOS’s passwords and your chats. Only admins can open it. New, and not yet tried on real hardware.</p>
+      <p class="mut sm">It runs in its own box, apart from halOS’s passwords and your chats. Only admins can open it.</p>
       <Warning />
       <Installing id="comfyui" name="ComfyUI" installing={c.installing} error={c.install_error} />
       {!c.installing && <>
@@ -36,7 +36,7 @@ export function ComfyUI() {
   return (
     <>
       <section class="pn c">
-        <h2>ComfyUI {c.version}</h2>
+        <div class="r"><h2>ComfyUI {c.version}</h2><Chip kind="wa">Experimental</Chip></div>
         <p class="mut sm" role="status">{off ? 'Stopped. It takes no memory.' : c.state === 'starting' ? 'Starting. This can take a few minutes the first time.'
           : c.safe ? 'Running without custom nodes.' : c.paused ? 'Running with all the memory. Chat waits until you stop ComfyUI.' : 'Running. It shares graphics memory with your chat model.'}</p>
         <div class="r">

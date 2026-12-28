@@ -51,6 +51,9 @@ curl -fsS http://127.0.0.1:8188/v2/manager/version
 grep -q personal_cloud <(sudo cat "$data/user/__manager/config.ini")
 docker exec $name /data/venv/bin/python -m pip install --no-cache-dir six==1.17.0
 start --disable-all-custom-nodes
-! curl -fsS http://127.0.0.1:8188/object_info/HalosTest | grep -q HalosTest
+if curl -fsS http://127.0.0.1:8188/object_info/HalosTest | grep -q HalosTest; then
+  echo "The custom node was loaded although they are turned off" >&2
+  exit 1
+fi
 docker exec $name /data/venv/bin/python -c 'import six'
 echo "All good."

@@ -2,6 +2,8 @@
 
 With ComfyUI you build your own steps for making pictures, video and sound, or load a workflow you already have. It has its own screen, which opens in a new tab. Only admins can use it.
 
+ComfyUI is **experimental**: it is new in halOS, and may not work on your machine yet.
+
 ## Set it up
 
 1. Open **Chat**, then **ComfyUI**.
@@ -27,7 +29,6 @@ Pictures, sounds and videos that ComfyUI saves are also copied to **Artifacts**,
 
 ## Good to know
 
-- This is new. halOS hasn't tried it on real hardware yet.
 - ComfyUI opens on port 8188 of the same address. A reverse proxy in front of halOS doesn't pass that port on by itself.
 - Its paid online steps (partner nodes) are turned off.
 - **Stop** gives the memory back. It doesn't start by itself after a restart of the machine.
