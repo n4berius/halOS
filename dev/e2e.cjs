@@ -563,7 +563,7 @@ async function main() {
     })
 
     await step('Turn the IOMMU off later, then not after all', async () => {
-      await page.goto(base + '/#/engines/halogen/hardware')
+      await page.goto(base + '/#/settings/chips')
       const card = page.getByRole('button', { name: /IOMMU off/ })
       await card.click()
       await visible(dialog(page).getByText(/Less protection/))
