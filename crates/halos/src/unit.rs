@@ -18,6 +18,9 @@ pub const NAME: &str = "halos-engine-main";
 /// The engines' network: no way out, no DNS. An engine never needs the internet to answer.
 pub const NETWORK: &str = "halos-engine.network";
 
+/// Added to the memory for conversations: an engine keeps a little of it for itself.
+const POOL_SPARE: u64 = 128 << 20;
+
 /// The variables the engine starts with. Later lines win: the model's starting settings for this
 /// machine, then the user's, then what the engine file fixes.
 pub fn variables(
@@ -64,6 +67,21 @@ pub fn variables(
     for (name, value) in choice.extra.iter().filter(|_| !audio) {
         engine.check_extra(name, value)?;
         env.insert(name.clone(), value.clone());
+    }
+    // Not left to the engine: it would take all the memory there is.
+    if let Some(s) = &engine.memory
+        && let Some(name) = &s.pool_bytes
+    {
+        let pool = env.get(&s.pool).and_then(|v| v.parse::<u64>().ok());
+        let each = model.and_then(|m| m.memory.as_ref());
+        let (Some(pool), Some(each)) = (pool, each) else {
+            anyhow::bail!(
+                "halOS doesn't know how much memory to give {} for this model",
+                engine.name
+            );
+        };
+        let bytes = (pool as f64 * each.position_bytes) as u64 + POOL_SPARE;
+        env.insert(name.clone(), bytes.to_string());
     }
     if let Some(m) = model {
         for (k, v) in &m.env {
@@ -285,6 +303,31 @@ pub fn chosen_model<'a>(engine: &'a Engine, choice: &Choice) -> Result<Option<&'
 mod tests {
     use super::*;
     use crate::engine::tests::halogen;
+
+    #[test]
+    fn an_engine_that_counts_bytes_gets_the_memory_for_conversations_in_bytes() {
+        let e = Engine::parse(include_str!("../../../engines/vllm.json")).unwrap();
+        let mut c = choice("qwen3-0.6b-vllm", &[("ARG_POOL", "65536")]);
+        let m = chosen_model(&e, &c).unwrap();
+        let env = variables(&e, m, &c, "key", 128).unwrap();
+        let bytes = 65536 * 114688 + POOL_SPARE;
+        assert_eq!(env["ARG_KV_BYTES"], bytes.to_string());
+        let command = command(&e, m, &env, &[]).unwrap().join(" ");
+        for part in [
+            "--model /models/qwen3-0.6b-vllm".to_owned(),
+            format!("--kv-cache-memory-bytes {bytes}"),
+            "--max-model-len 32768".to_owned(),
+        ] {
+            assert!(command.contains(&part), "{command}");
+        }
+        // Room for one conversation, also where the user chose less.
+        c.settings.insert("ARG_POOL".into(), "2048".into());
+        let env = variables(&e, m, &c, "key", 128).unwrap();
+        assert_eq!(
+            env["ARG_KV_BYTES"],
+            (32768 * 114688 + POOL_SPARE).to_string()
+        );
+    }
 
     fn choice(model: &str, settings: &[(&str, &str)]) -> Choice {
         Choice {
