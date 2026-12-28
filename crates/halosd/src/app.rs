@@ -97,7 +97,7 @@ pub struct Env {
     /// Pretend to run from the network.
     pub fake_live: bool,
     /// Pretend the engine can make audio, as the stand-in for it does.
-    pub fake_audio: bool,
+    pub fake_audio: Option<bool>,
     /// Pretend that the user started it to install halOS.
     pub fake_install: bool,
     pub ui: PathBuf,
@@ -137,7 +137,7 @@ impl Env {
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
             fake_files: var("HALOS_FAKE_SCALE").is_some(),
             fake_live: var("HALOS_FAKE_LIVE").is_some(),
-            fake_audio: var("HALOS_FAKE_AUDIO").as_deref() == Some("1"),
+            fake_audio: var("HALOS_FAKE_AUDIO").map(|v| v == "1"),
             fake_install: var("HALOS_FAKE_LIVE").as_deref() == Some("install"),
             ui,
         }

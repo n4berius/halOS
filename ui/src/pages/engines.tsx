@@ -101,7 +101,7 @@ export function Engines() {
       ))}
       <SwitchModels />
       <div class="sh"><h2>Music and sound effects</h2><p class="mut">Runs beside your chat model and never takes its place.</p></div>
-      <AddOn id="audio" e={sound} state={SOUND[sound.state]} models={overview.audio.map((m) => m.name)} open="#/chat/sounds" make="Make music or sounds" done={reload}
+      <AddOn id="audio" e={sound} state={SOUND[sound.state]} models={overview.audio.filter((m) => !m.engine).map((m) => m.name)} open="#/chat/sounds" make="Make music or sounds" done={reload}
         about="Songs and sound effects from a description. It starts by itself when one is asked for. New versions come with halOS updates." />
       <div class="sh"><h2>Pictures</h2><p class="mut">Runs beside your chat model and never takes its place.</p></div>
       <AddOn id="images" e={pictures} state={pictures.state === 'busy' ? ['Making a picture', 'ok'] : SOUND[pictures.state]} models={overview.images.map((m) => m.name)} open="#/chat/pictures" make="Make pictures" done={reload}

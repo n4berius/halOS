@@ -1081,15 +1081,22 @@ pub fn chosen(app: &App) -> Option<crate::usage::Named> {
     })
 }
 
-/// Whether the engine can run models that make audio.
+/// Whether the engine can run models that make audio. The stand-ins say for themselves.
 pub fn can_make_audio(app: &App, e: &Engine) -> bool {
-    e.audio || app.env.fake_audio
+    app.env.fake_audio.unwrap_or(e.audio || serves_speech(e))
+}
+
+/// Halogen serves packages that make audio from 0.25.0 on. This isn't the engine file's `audio`:
+/// older halOS would offer the packages on seeing that, and has no page that can use them.
+fn serves_speech(e: &Engine) -> bool {
+    let mut parts = e.version.split('.').map_while(|p| p.parse::<u32>().ok());
+    e.id == "halogen" && (parts.next(), parts.next()) >= (Some(0), Some(25))
 }
 
 /// What to say about audio where the engine can't make it.
 pub fn no_audio(e: &Engine) -> String {
     format!(
-        "{} {} can't make music or sound effects yet. halOS turns this on when a newer version can.",
+        "{} {} can't make music or sound effects. A newer version may: look under Engines.",
         e.name, e.version
     )
 }
