@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.5
+
+- **Memories:** the apps you connect, such as coding assistants, can keep notes on this machine and share them, over MCP or plain web addresses with your API key. Read, change and delete yours under **Chat** → **Memories**. A key gets this only if you choose it when you make the key, and only you can see your memories. Admins set how much room there is under **Users and keys** → **Limits**. Only tried on stand-ins, not yet with a real app.
+
 ## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.

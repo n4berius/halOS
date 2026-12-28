@@ -294,9 +294,12 @@ fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
     app.change_config(|x| *x = conf)?;
     let remembered = c.remembered;
     crate::recall::change(app, |r| r.merge(remembered))?;
+    let mut web = c.web;
+    let here = app.web(|w| w.keys.clone())?;
+    crate::memories::guard_restore(app, &here, web.keys_mut());
     app.change_web(|w| {
         let proxy = w.proxy.clone();
-        w.put_back(c.web);
+        w.put_back(web);
         // Only halos_admin says which proxy is believed, also by way of a backup.
         if !main {
             w.proxy = proxy;
