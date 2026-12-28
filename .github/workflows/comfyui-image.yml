@@ -28,8 +28,8 @@ jobs:
       - run: images/comfyui/test.sh comfyui
       - name: Say how large it is
         run: |
-          echo "On disk: $(docker image inspect --format '{{.Size}}' comfyui) bytes" >> "$GITHUB_STEP_SUMMARY"
-          echo "To download: $(docker save comfyui | gzip -1 | wc -c) bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "On disk: $(docker image inspect --format '{{.Size}}' comfyui) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "To download: $(docker save comfyui | gzip -1 | wc -c) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint pip comfyui freeze
       - name: Publish
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -11,7 +11,7 @@ ARG TORCH_INDEX=https://stable.repo.amd.com/rocm/whl-next/
 # what PyTorch and ROCm load from the system.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends git libgl1 libglib2.0-0t64 \
-      libgomp1 libatomic1 libnuma1 libelf1t64 libdrm2 libdrm-amdgpu1 && \
+      libgomp1 libatomic1 libnuma1 libelf1t64 libdrm2 libdrm-amdgpu1 ocl-icd-libopencl1 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --index-url "$TORCH_INDEX" --extra-index-url https://pypi.org/simple \
