@@ -10,6 +10,7 @@ import { AskHost, Bar, Btn, Chip, Dialog, Toasts, Toggle, part } from './ui'
 import { Account } from './pages/account'
 import { Chat, newChat } from './pages/chat'
 import { Connect } from './pages/connect'
+import { Memories } from './pages/memories'
 import { Credentials } from './pages/credentials'
 import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
@@ -163,7 +164,7 @@ const PLACES: Place[] = [
   at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
   at('', HELP),
 ]
-const CHATS: Record<string, string> = { artifacts: 'Artifacts', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech' }
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech' }
 
 function Frame() {
   const s = useStore()
@@ -200,7 +201,7 @@ function Frame() {
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
-  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, pictures: Pictures, sounds: Sounds, speech: Speech } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
+  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, memories: Memories, pictures: Pictures, sounds: Sounds, speech: Speech } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(mode === 'server' && page !== INSTALL)

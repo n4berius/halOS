@@ -50,6 +50,7 @@ async function main() {
 
   const plain = 'http://127.0.0.1:' + port, safe = `https://${SITE}:${tls}`
   let browser, page, n = 0, code = 1
+  const problems = []
   const step = async (name, run) => {
     console.log(String(++n).padStart(3) + '. ' + name)
     await run()
@@ -83,7 +84,6 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ignoreHTTPSErrors: true })
     page = await context.newPage()
     page.setDefaultTimeout(10000)
-    const problems = []
     page.on('pageerror', (e) => problems.push(e.message))
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) problems.push(m.text()) })
     const cdp = await context.newCDPSession(page)
@@ -239,7 +239,13 @@ async function main() {
     code = 0
   } catch (e) {
     console.error('FAILED: ' + e.message + '\n' + lines.join('').slice(-1500))
-    if (page) await page.screenshot({ path: '/tmp/signin-failed.png', fullPage: true }).catch(() => {})
+    // What the page showed, for a failure that can't be seen: the checks keep the pictures in this folder.
+    if (page) {
+      const text = await page.evaluate(() => document.body.innerText).catch((x) => 'unreadable: ' + x.message)
+      console.error('The page was at ' + page.url() + ' and showed:\n' + text.slice(0, 2000) + (problems.length ? '\nIts errors:\n' + problems.join('\n') : ''))
+      fs.mkdirSync('/tmp/halos-e2e', { recursive: true })
+      await page.screenshot({ path: '/tmp/halos-e2e/signin-failed.png', fullPage: true }).catch(() => {})
+    }
   }
   await browser?.close()
   p?.removeAllListeners('exit')

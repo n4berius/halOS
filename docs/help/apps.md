@@ -12,6 +12,10 @@ Make one key for each app or device. Then you can revoke one without touching th
 
 While HTTPS is off, others on your network could read what an app sends. An admin can turn HTTPS on.
 
+## Memories
+
+Apps can also share notes through halOS, so that what one learns the others know. **Connect an app**, then **Memories**, has the steps. See [Memories](memories.md).
+
 ## All addresses
 
 **Connect an app**, then **All addresses**, lists every address an app can call on this machine, such as chat, search, pictures and speech. Each says what answers it right now:

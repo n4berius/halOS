@@ -5,6 +5,7 @@ import type { Endpoint, Endpoints, System } from '../api'
 import { isAdmin, theEngine, useGet, useStore } from '../store'
 import { Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
 import { NewKey } from './keys'
+import { ConnectMemories } from './memories'
 
 interface Facts { at: string /* without /v1 */; key: string; model: string; name: string; context: number | null; images: boolean }
 interface AppGuide { id: string; name: string; what: string; docs: string; show: (f: Facts) => preact.ComponentChildren }
@@ -129,6 +130,10 @@ const GROUPS: [string, [string, string, string][]][] = [
     ['/v1/audio/speech', 'Read text aloud, make music and sounds', 'chat/speech'],
     ['/v1/audio/transcriptions', 'Write down what is said', 'chat/speech'],
   ]],
+  ['Memories', [
+    ['/v1/memories', 'What your apps remember. Needs a key that may use memories.', ''],
+    ['/v1/mcp', 'The same, for apps that speak MCP', ''],
+  ]],
   ['Monitoring', [['/metrics', 'Numbers for Prometheus. Needs a key for metrics.', '']]],
 ]
 const STATES: Record<Endpoint['state'], [string, string]> = { ready: ['ok', 'Ready'], asleep: ['wa', 'Wakes when called'], starting: ['wa', 'Starting'], off: ['', 'Not available'] }
@@ -171,7 +176,8 @@ export function Connect({ sub }: { sub: string[] }) {
     at, key: key.trim() || 'YOUR_KEY', model: e?.model_name || 'MODEL_NAME', name: e?.model?.name ?? 'halOS', context: e?.context ?? null, images: !!e?.images,
   }
   const all = sub[0] === 'endpoints'
-  const tabs = <Tabs base="/connect" now={all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['endpoints', 'All addresses']]} />
+  const tabs = <Tabs base="/connect" now={sub[0] === 'memories' ? 'memories' : all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['endpoints', 'All addresses'], ['memories', 'Memories']]} />
+  if (sub[0] === 'memories') return <>{tabs}<ConnectMemories app={sub[1]} /></>
   if (all) return <>{tabs}<Addresses admin={admin} /></>
   return (
     <>

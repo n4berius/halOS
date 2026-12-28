@@ -632,7 +632,8 @@ impl Run<'_> {
         } else if off {
             self.skip("NPU", "It is off because the IOMMU is off.");
         } else {
-            self.add("NPU", Outcome::Problem, "halOS found no NPU.");
+            let why = text(&s["npu"]["why"]);
+            self.add("NPU", Outcome::Problem, why);
         }
     }
 

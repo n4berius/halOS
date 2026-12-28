@@ -779,7 +779,8 @@ async function main() {
         await page.goto(base + '/#/credentials/limits')
         await page.getByRole('group', { name: 'Pro' }).getByLabel('A week').fill('30000000')
         await page.getByLabel(/^Day/).selectOption('4')
-        await button(page, 'Save').click()
+        // The room for memories has a Save of its own, further up.
+        await button(page.locator('form').filter({ has: page.getByLabel(/^Day/) }), 'Save').click()
         await visible(page.getByText('Saved'))
         await shot('limits')
         await page.goto(base + '/#/credentials/keys')
@@ -1031,7 +1032,7 @@ async function main() {
       check(pages.join() === 'Connect an app,My access,Help', 'A user should see only Connect an app, My access and Help beside Chat, and sees: ' + pages.join(', '))
       await chat('Hello, I am Sam')
       const sections = (await at.navAll(page).and(page.locator(':not(.past)')).allInnerTexts()).map((x) => x.trim()).join()
-      check(sections === 'New chat,Artifacts', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
+      check(sections === 'New chat,Artifacts,Memories', 'A user sees sections of Chat that the chosen model can\'t use: ' + sections)
       if (!MOCK) {
         const mark = page.getByRole('button', { name: 'Refusals removed', exact: true }).first()
         await mark.click()

@@ -46,6 +46,30 @@ pub fn status() -> Result<Status> {
     })
 }
 
+/// Whether the machine has an IOMMU at work. Without one, the firmware settings or a kernel
+/// argument turned it off.
+fn active() -> bool {
+    fs::read_dir("/sys/class/iommu").is_ok_and(|mut d| d.next().is_some())
+}
+
+/// Why this machine has no NPU to use, in words for its owner. None if it has one.
+pub fn npu_problem(npu: bool) -> Option<&'static str> {
+    if npu {
+        return None;
+    }
+    Some(why_no_npu(status().is_ok_and(|s| s.off), active()))
+}
+
+fn why_no_npu(off_by_halos: bool, active: bool) -> &'static str {
+    if off_by_halos {
+        "The NPU is off because the IOMMU was turned off in halOS. To turn it on again, open Engines, then Halogen, then GPU and NPU, and choose Graphics chip and NPU."
+    } else if !active {
+        "The NPU can't start because the IOMMU is off. Turn IOMMU on in the machine's firmware (BIOS) settings, then start the machine again."
+    } else {
+        "halOS found no NPU. Check that it is on in the machine's firmware (BIOS) settings."
+    }
+}
+
 fn next(now: bool, waiting: Option<&str>) -> bool {
     waiting.map_or(now, |w| w == "off")
 }
@@ -112,6 +136,16 @@ pub fn after_download() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_npu_says_what_to_do() {
+        assert_eq!(npu_problem(true), None);
+        // Off by choice in halOS, which the web UI takes back.
+        assert!(why_no_npu(true, false).contains("turned off in halOS"));
+        // Off in the firmware: only the machine's own settings help.
+        assert!(why_no_npu(false, false).contains("Turn IOMMU on in the machine's firmware"));
+        assert!(!why_no_npu(false, true).contains("IOMMU"));
+    }
 
     #[test]
     fn a_change_waits_until_the_restart() {

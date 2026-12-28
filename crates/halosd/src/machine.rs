@@ -822,7 +822,7 @@ pub(crate) fn system_json(app: &App) -> Value {
         "name": name, "chip": chip, "memory_gib": installed, "usable_gib": usable,
         "gpu": { "present": version.is_some(), "name": if version.is_some() { gpu_name } else { String::new() },
                  "supported": version == Some(110501) },
-        "npu": { "present": npu },
+        "npu": { "present": npu, "why": halos::iommu::npu_problem(npu) },
         "disk": models::disk(app),
         "drives": health::json(app),
         "addresses": network::local_name().iter().chain(&menu::addresses())

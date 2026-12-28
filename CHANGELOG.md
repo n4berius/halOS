@@ -2,6 +2,9 @@
 
 ## 0.2.5
 
+- **Memories:** the apps you connect, such as coding assistants, can keep notes on this machine and share them, over MCP or plain web addresses with your API key. Read, change and delete yours under **Chat** → **Memories**. A key gets this only if you choose it when you make the key, and only you can see your memories. Admins set how much room there is under **Users and keys** → **Limits**. Only tried on stand-ins, not yet with a real app.
+- Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
+- Right after signing in, the page could now and then ignore a link or bookmark to another place, such as Settings. One likely cause is fixed. We couldn't make it happen on purpose, so it may not be the only one.
 - vLLM, as an experimental engine, made for answering many people or apps at once. It comes with Qwen3.8 27B, Qwen4 35B, Gemma 4 E4B and a tiny Qwen3 to try it with. It is a large download of about 9 GB. Tried on the processor only, not yet on a Strix Halo machine with halOS.
 
 ## 0.2.4
@@ -9,6 +12,7 @@
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
 - Halogen's small NPU models for pictures, reading aloud and writing down recordings can be used on those pages once you turn them on. Before, only apps could use them. Only tried on stand-ins, not yet on real hardware.
 - The models on the NPU are listed by what they do, under **Engines**, **Halogen**, **GPU and NPU**.
+- When the NPU can't be used, halOS now says why and what to do: on **Engines** → **Halogen** → **GPU and NPU**, under **System** → **About**, in the self-test and in the report you can download. Only tried on stand-ins.
 
 ## 0.2.3
 

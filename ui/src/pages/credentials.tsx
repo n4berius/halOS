@@ -3,6 +3,7 @@ import { del, post, put, type Key, type Role, type User } from '../api'
 import { ago, tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
+import { Room } from './memories'
 import { HuggingFace } from './huggingface'
 import { KeyTable, NewKey } from './keys'
 import { LimitFields, LimitUse, Presets, fromForm, toForm } from './limits'
@@ -12,7 +13,7 @@ export function Credentials({ sub }: { sub: string[] }) {
   return (
     <>
       <Tabs base="/credentials" now={tab} label="Credentials sections" items={[['users', 'Users'], ['keys', 'API keys'], ['tokens', 'Service tokens'], ['limits', 'Limits'], ['huggingface', 'Hugging Face']]} />
-      {tab === 'users' ? <Users /> : tab === 'limits' ? <Presets /> : tab === 'huggingface' ? <HuggingFace /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
+      {tab === 'users' ? <Users /> : tab === 'limits' ? <><Room /><Presets /></> : tab === 'huggingface' ? <HuggingFace /> : <Keys key={tab} kind={tab === 'keys' ? 'user' : 'service'} />}
     </>
   )
 }
@@ -43,10 +44,11 @@ function UserForm({ user, close, saved }: { user: User | null; close: () => void
   const [password, setPassword] = useState('')
   const [limit, setLimit] = useState(toForm(user?.limit))
   const [role, setRole] = useState<Role>(user?.role ?? 'user')
+  const [mb, setMb] = useState(user?.memory_mb == null ? '' : String(user.memory_mb))
   return (
     <Dialog title={user ? 'Change ' + user.name : 'Add a user'} close={close}>
       <Form ok={user ? 'Save' : 'Add user'} busy="Saving" onCancel={close} run={async () => {
-        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && !user.main && { password }), ...(role !== user.role && { role }), limit: await fromForm(limit) })
+        if (user) await put('/users/' + encodeURIComponent(user.name), { ...(password && !user.main && { password }), ...(role !== user.role && { role }), limit: await fromForm(limit), memory_mb: mb === '' ? null : Number(mb) })
         else await post('/users', { name: name.trim(), password, role })
         say(user ? 'Saved' : name.trim() + ' can sign in now')
         saved()
@@ -56,6 +58,7 @@ function UserForm({ user, close, saved }: { user: User | null; close: () => void
         {!user?.main && <Field label={user ? 'New password' : 'Password'} type="password" value={password} set={setPassword} auto="new-password" min={8} required={!user} help={user ? 'Leave it empty to keep the current one.' : 'At least 8 characters. They can change it after they sign in.'} />}
         {user?.main && <p class="mut sm">halos_admin changes its own password itself: under Change your password when signed in, or at the machine’s display.</p>}
         {user && <LimitFields form={limit} set={setLimit} help="For their chats and all their API keys together. Service tokens have limits of their own." />}
+        {user && <label class="f">Room for memories, in MB<input class="in" type="number" min={0} max={100000} step={1} value={mb} onInput={(e) => setMb(e.currentTarget.value)} /><span class="mut sm">Leave it empty for the same as everyone.</span></label>}
         {!user?.main && <label class="f">Role<select class="in" value={role} onChange={(e) => setRole(e.currentTarget.value as Role)}><option value="user">User</option><option value="admin">Admin</option></select></label>}
       </Form>
     </Dialog>

@@ -183,8 +183,10 @@ export const go = (path: string) => { location.hash = '#' + path }
 export function useRoute() {
   const [r, setR] = useState(route)
   useEffect(() => {
-    const f = () => setR(route())
+    const f = () => setR((old) => { const now = route(); return now.join('/') === old.join('/') ? old : now })
     addEventListener('hashchange', f)
+    // The address may have changed between the first drawing and this line, with nobody listening.
+    f()
     return () => removeEventListener('hashchange', f)
   }, [])
   return r
