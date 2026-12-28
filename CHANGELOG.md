@@ -2,7 +2,9 @@
 
 ## 0.2.5
 
+- **Memories:** the apps you connect, such as coding assistants, can keep notes on this machine and share them, over MCP or plain web addresses with your API key. Read, change and delete yours under **Chat** → **Memories**. A key gets this only if you choose it when you make the key, and only you can see your memories. Admins set how much room there is under **Users and keys** → **Limits**. Only tried on stand-ins, not yet with a real app.
 - Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
+- Right after signing in, the page could now and then ignore a link or bookmark to another place, such as Settings. One likely cause is fixed. We couldn't make it happen on purpose, so it may not be the only one.
 - New experimental engine: **Gufo**, written for AMD Ryzen AI chips, with Qwen4-35B-A3B, Qwen3.8-27B, Inkling-2-Mini and Qwen3.8-Flash-Next. These write text and can look at pictures. Gufo's models for making pictures, video, music and speech aren't offered yet. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.2.4

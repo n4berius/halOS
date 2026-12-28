@@ -42,6 +42,8 @@ mod loom;
 mod machine;
 mod mail;
 mod makers;
+mod mcp;
+mod memories;
 mod models;
 mod network;
 mod newer;
@@ -172,6 +174,21 @@ fn routes(app: Shared) -> Router {
         )
         .route("/artifacts/{id}", delete(artifacts::remove))
         .route("/artifacts/{id}/file", get(artifacts::file))
+        .route(
+            "/memories",
+            get(memories::list)
+                .post(memories::add)
+                .delete(memories::remove_all),
+        )
+        .route("/memories/download", get(memories::download))
+        .route(
+            "/memories/{id}",
+            put(memories::change).delete(memories::remove),
+        )
+        .route(
+            "/memory-room",
+            get(memories::room_get).put(memories::room_set),
+        )
         .route("/settings", get(auth::settings).put(auth::change_settings))
         .route("/recovery-key", get(recovery::get).post(recovery::make))
         .route("/backup", post(backup::make))
@@ -322,6 +339,18 @@ fn routes(app: Shared) -> Router {
         .nest("/api", api)
         .route("/metrics", get(machine::prometheus))
         .route("/.well-known/acme-challenge/{token}", get(https::answer))
+        // The model API is the rest of /v1. These are halOS's own.
+        .route(
+            "/v1/memories",
+            get(memories::app_list).post(memories::app_add),
+        )
+        .route(
+            "/v1/memories/{id}",
+            get(memories::app_read)
+                .put(memories::app_change)
+                .delete(memories::app_remove),
+        )
+        .route("/v1/mcp", post(mcp::post))
         .route(
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),

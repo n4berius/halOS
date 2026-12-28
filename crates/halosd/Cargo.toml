@@ -41,6 +41,7 @@ tower-http = { version = "0.7.1", features = ["fs"] }
 ureq = "3.6.0"
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui"] }
 x509-parser = "0.18.1"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 [dev-dependencies]
 # For tests of what waits minutes, without waiting.

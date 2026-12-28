@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
 use crate::factors::{self, Factors};
 use crate::limits::{Limit, Plans, Saved};
+use crate::memories::{self, Access, Room};
 use crate::tries::{self, Turn};
 use crate::visitor::Visitor;
 use crate::{Body, Shared};
@@ -77,6 +78,8 @@ pub struct Web {
     /// The most each person may use.
     pub limits: BTreeMap<String, Saved>,
     pub plans: Plans,
+    /// The room there is for memories.
+    pub memory_room: Room,
     /// Who wants more than their limit.
     pub asks: BTreeMap<String, crate::asks::Asked>,
     pub costs: crate::costs::Settings,
@@ -161,6 +164,9 @@ pub struct Key {
     /// before halOS kept this count as an admin's.
     #[serde(default = "yes")]
     pub limit_by_admin: bool,
+    /// What it may do with its owner's memories. Only the owner gives that.
+    #[serde(default, skip_serializing_if = "Access::is_none")]
+    pub memory: Access,
 }
 
 fn yes() -> bool {
@@ -254,10 +260,17 @@ pub struct Kept {
     autosave: Option<crate::autosave::Plan>,
     limits: BTreeMap<String, Saved>,
     plans: Plans,
+    memory_room: Room,
     costs: crate::costs::Settings,
     sleep_minutes: u64,
     #[serde(default)]
     proxy: crate::proxy::Settings,
+}
+
+impl Kept {
+    pub fn keys_mut(&mut self) -> &mut [Key] {
+        &mut self.keys
+    }
 }
 
 impl Web {
@@ -277,6 +290,7 @@ impl Web {
             autosave: self.autosave.clone(),
             limits: self.limits.clone(),
             plans: self.plans.clone(),
+            memory_room: self.memory_room.clone(),
             costs: self.costs.clone(),
             sleep_minutes: self.sleep_minutes,
             proxy: self.proxy.clone(),
@@ -302,6 +316,7 @@ impl Web {
         self.autosave = k.autosave.and_then(|mut p| p.tidy().then_some(p));
         self.limits = k.limits;
         self.plans = k.plans;
+        self.memory_room = k.memory_room;
         self.costs = k.costs;
         self.sleep_minutes = k.sleep_minutes;
         self.proxy = k.proxy;
@@ -1164,6 +1179,7 @@ pub async fn users(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
                     "passkeys": f.passkeys(), "totp": f.wants_code(),
                     "last_login": w.last_login(name),
                     "limit": crate::usage::limit_json(&app, w, &format!("user:{name}"), w.limits.get(name)),
+                    "memory_mb": w.memory_room.own.get(name),
                     "tokens_month": w.usage(&format!("user:{name}")).tokens })
         };
         let mut all = vec![row(ADMIN, Role::Admin, 0, &main)];
@@ -1236,12 +1252,19 @@ pub async fn add_user(
         // Someone else may have had this name before.
         crate::chats::forget(&app, &name);
         crate::artifacts::forget(&app, &name);
+        memories::forget(&app, &name);
+        app.change_web(|w| {
+            w.memory_room.own.remove(&name);
+            Ok(())
+        })?;
         Ok(Json(json!({})))
     })
     .await
 }
 
-fn sent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<Limit>>, D::Error> {
+fn sent<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::deserialize(d).map(Some)
 }
 
@@ -1252,6 +1275,9 @@ pub struct ChangeUser {
     /// Not sent: it stays. Null: no limit.
     #[serde(default, deserialize_with = "sent")]
     limit: Option<Option<Limit>>,
+    /// Their room for memories. Not sent: it stays. Null: the same as everybody.
+    #[serde(default, deserialize_with = "sent")]
+    memory_mb: Option<Option<u64>>,
 }
 
 pub async fn change_user(
@@ -1279,6 +1305,9 @@ pub async fn change_user(
             Some(None) => Some(None),
             None => None,
         };
+        if let Some(Some(mb)) = b.memory_mb {
+            memories::check_mb(mb)?;
+        }
         if let Some(p) = &b.password {
             set_password(&app, &name, p)?;
         }
@@ -1299,6 +1328,15 @@ pub async fn change_user(
                 }
                 Some(None) => {
                     w.limits.remove(&name);
+                }
+                None => {}
+            }
+            match b.memory_mb {
+                Some(Some(mb)) => {
+                    w.memory_room.own.insert(name.clone(), mb);
+                }
+                Some(None) => {
+                    w.memory_room.own.remove(&name);
                 }
                 None => {}
             }
@@ -1330,6 +1368,7 @@ pub async fn remove_user(
         w.forget_logins(&name);
         w.last_login.remove(&name);
         w.limits.remove(&name);
+        w.memory_room.own.remove(&name);
         w.asks.remove(&format!("user:{name}"));
         w.keys.retain(|k| k.owner != name);
         w.usage.remove(&format!("user:{name}"));
@@ -1337,6 +1376,7 @@ pub async fn remove_user(
     })?;
     crate::chats::forget(&app, &name);
     crate::artifacts::forget(&app, &name);
+    memories::forget(&app, &name);
     crate::usage::sweep(&app)?;
     Ok(Json(json!({})))
 }
@@ -1356,6 +1396,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "cost_month": crate::usage::month_cost(app, &format!("{kind}:{}", k.id)),
         "limit": crate::usage::limit_json(app, w, &format!("{kind}:{}", k.id), k.limit.as_ref()),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
+        "memory": k.memory,
     })
 }
 
@@ -1379,6 +1420,8 @@ pub struct NewKey {
     scope: Option<String>,
     expires: Option<u64>,
     limit: Option<Limit>,
+    #[serde(default)]
+    memory: Access,
 }
 
 pub async fn add_key(
@@ -1419,6 +1462,13 @@ pub async fn add_key(
             "Choose a day in the future for the key to expire.",
         );
     }
+    // Or an admin could read another's memories with a key made in their name.
+    if !b.memory.is_none() && (service || owner != me.name) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only the person themselves can let a key use their memories.",
+        );
+    }
     let plans = app.web(|w| w.plans.clone())?;
     let limit = b.limit.map(|l| l.settled(&plans)).transpose()?;
     let secret = format!("hal_{}", random_hex(24)?);
@@ -1435,6 +1485,7 @@ pub async fn add_key(
         expires: b.expires,
         limit: limit.map(Saved),
         limit_by_admin: me.role == Role::Admin,
+        memory: b.memory,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
@@ -1569,6 +1620,39 @@ pub fn token(app: &Arc<App>) -> Option<String> {
     app.web(|w| w.hf_token.clone())
         .ok()
         .filter(|t| !t.is_empty())
+}
+
+/// For the tests of other parts.
+#[cfg(test)]
+pub fn test_user() -> User {
+    User {
+        role: Role::User,
+        password: Hash {
+            salt: String::new(),
+            hash: String::new(),
+        },
+        created: 0,
+        factors: Factors::default(),
+    }
+}
+
+#[cfg(test)]
+pub fn test_key(id: &str, owner: &str, memory: Access) -> Key {
+    Key {
+        id: id.into(),
+        name: id.into(),
+        kind: "user".into(),
+        owner: owner.into(),
+        scope: "models".into(),
+        hint: String::new(),
+        hash: id.into(),
+        created: 0,
+        last_used: None,
+        expires: None,
+        limit: None,
+        limit_by_admin: false,
+        memory,
+    }
 }
 
 #[cfg(test)]
