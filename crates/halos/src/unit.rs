@@ -342,6 +342,30 @@ mod tests {
     }
 
     #[test]
+    fn gufo_gets_its_files_and_settings_on_the_command_line() {
+        let e = Engine::parse(include_str!("../../../engines/gufo.json")).unwrap();
+        let m = e.model("qwen4-35b-a3b-gufo").unwrap();
+        let choice = Choice {
+            model: Some(m.id.clone()),
+            ..Default::default()
+        };
+        let env = variables(&e, Some(m), &choice, "", 125).unwrap();
+        let unit = quadlet(&e, Some(m), &choice, &env, "/x.env", &[]).unwrap();
+        let exec = unit.lines().find(|l| l.starts_with("Exec=")).unwrap();
+        for part in [
+            "gufo serve --host 0.0.0.0 --port 8737 --no-download llm ",
+            "--model /models/qwen4-35b-a3b-gufo/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+            "--served-model-name qwen4-35b-a3b",
+            "--mmproj /models/qwen4-35b-a3b-gufo/mmproj-BF16.gguf",
+            "--dflash-model /models/qwen4-35b-a3b-gufo/Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf",
+            "--context 65536",
+            "--sessions 2",
+        ] {
+            assert!(exec.contains(part), "{exec}");
+        }
+    }
+
+    #[test]
     fn the_users_settings_win_over_the_memory_defaults() {
         let e = halogen();
         let c = choice("qwen3.8-27b", &[("HALOGEN_CTX", "32768")]);

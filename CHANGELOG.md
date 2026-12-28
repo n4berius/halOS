@@ -7,6 +7,7 @@
 - Right after signing in, the page could now and then ignore a link or bookmark to another place, such as Settings. One likely cause is fixed. We couldn't make it happen on purpose, so it may not be the only one.
 - The choice to turn the IOMMU off has moved to **Settings** → **GPU and NPU**, because it counts for the whole machine and every engine. What you chose before stays as it is.
 - vLLM, as an experimental engine, made for answering many people or apps at once. It comes with Qwen3.8 27B, Qwen4 35B, Gemma 4 E4B and a tiny Qwen3 to try it with. It is a large download of about 9 GB. Tried on the processor only, not yet on a Strix Halo machine with halOS.
+- New experimental engine: **Gufo**, written for AMD Ryzen AI chips, with Qwen4-35B-A3B, Qwen3.8-27B, Inkling-2-Mini and Qwen3.8-Flash-Next. These write text and can look at pictures. Gufo's models for making pictures, video, music and speech aren't offered yet. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.2.4
 

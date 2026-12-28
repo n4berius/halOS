@@ -34,7 +34,7 @@ const MEMORIES: [&str; 2] = ["/v1/memories", "/v1/mcp"];
 /// Whether an engine documents this address. An engine halOS knows nothing of is taken to chat.
 fn documents(engine: &str, path: &str) -> bool {
     match engine {
-        "halogen" | "llama" => true,
+        "halogen" | "llama" | "gufo" => true,
         "tessera" => path == CHAT || path == MESSAGES,
         "vllm" => [CHAT, MESSAGES, "/v1/responses", "/v1/completions"].contains(&path),
         _ => path == CHAT,
