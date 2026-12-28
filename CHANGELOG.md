@@ -2,6 +2,7 @@
 
 ## 0.2.5
 
+- Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
 - New experimental engine: **Gufo**, written for AMD Ryzen AI chips, with Qwen4-35B-A3B, Qwen3.8-27B, Inkling-2-Mini and Qwen3.8-Flash-Next. These write text and can look at pictures. Gufo's models for making pictures, video, music and speech aren't offered yet. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.2.4
