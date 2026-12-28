@@ -7,13 +7,17 @@ ARG COMFYUI_COMMIT=a277b5bf213e8a44fa34817b7770b54f86ef4cea
 ARG TORCH_VERSION=2.14.0+rocm10.1.0
 ARG TORCH_INDEX=https://stable.repo.amd.com/rocm/whl-next/
 
-# git: custom nodes are fetched with it. libgl1 and libglib: many of them draw with OpenCV.
+# git: custom nodes are fetched with it. libgl1 and libglib: many of them draw with OpenCV. The rest:
+# what PyTorch and ROCm load from the system.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends git libgl1 libglib2.0-0t64 && \
+    apt-get install -y --no-install-recommends git libgl1 libglib2.0-0t64 \
+      libgomp1 libatomic1 libnuma1 libelf1t64 libdrm2 libdrm-amdgpu1 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --index-url "$TORCH_INDEX" --extra-index-url https://pypi.org/simple \
       "torch[device-gfx1151]==$TORCH_VERSION" "torchvision[device-gfx1151]" torchaudio
+# For the build's log: libraries that something here links to and can't find by itself.
+RUN find /usr/local/lib/python3.12/site-packages -name '*.so*' -type f -exec ldd {} + 2>/dev/null | grep 'not found' | sort -u || true
 
 RUN git clone --depth 1 --branch "v$COMFYUI_VERSION" https://github.com/Comfy-Org/ComfyUI /opt/comfyui && \
     test "$(git -C /opt/comfyui rev-parse HEAD)" = "$COMFYUI_COMMIT" && \
