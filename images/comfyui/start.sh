@@ -14,7 +14,7 @@ if [ "$(cat "$venv/.halos-python" 2>/dev/null || true)" != "$want" ]; then
 fi
 
 # The folders for models, as ComfyUI expects them.
-cp -rn /opt/comfyui/models/. "$data/models/" 2>/dev/null || true
+cp -Rn /opt/comfyui/models/. "$data/models/" 2>/dev/null || true
 
 # ComfyUI-Manager installs custom nodes and models. It listens on every address inside this
 # container, which only halOS's sign-in reaches, and that is what "personal_cloud" says.
