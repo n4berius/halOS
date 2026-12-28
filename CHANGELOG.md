@@ -3,6 +3,7 @@
 ## 0.2.5
 
 - **ComfyUI** (experimental), under **Chat**, for admins: build your own steps for pictures, video and sound, and add custom nodes. It is an optional download of about 3 GB, runs in a box of its own and opens behind your halOS sign-in. Custom nodes are programs written by strangers, so add only ones you trust. Only tried on stand-ins and without a graphics card, not yet on real hardware.
+- Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
 
 ## 0.2.4
 
