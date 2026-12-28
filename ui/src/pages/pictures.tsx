@@ -1,10 +1,11 @@
 // Pictures: describe one, or give one and say what to change. stable-diffusion.cpp makes them beside
 // the model that chats, so chat goes on meanwhile.
 import { useEffect, useReducer, useState } from 'preact/hooks'
-import { del, post, type PictureModel, type PictureModels } from '../api'
+import { del, post, type Maker, type PictureModel, type PictureModels } from '../api'
 import { Gone } from '../engine'
 import { bytes, duration } from '../format'
 import { deleteKept, keptOf, newRef } from '../kept'
+import { current, headersFor, makersFor, nothingPicked, Picker } from '../pick'
 import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { LONGEST, SHORTEST, STEP, sizeProblem } from '../size'
 import { Btn, Chip, Wait } from '../ui'
@@ -13,14 +14,19 @@ interface Made { id: number; title: string; url: string; file: string; kept?: st
 // Kept outside the page, so that a picture goes on being made while you look at another one.
 const made = {
   owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
-  prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, pick: '', unkept: '',
+  prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, picked: nothingPicked(), unkept: '',
   redraw: () => {},
 }
 function forget() {
   made.busy?.abort.abort()
-  Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '', unkept: '' })
+  Object.assign(made, { pictures: [], busy: null, error: '', prompt: '', from: '', picked: nothingPicked(), unkept: '' })
 }
 signingOut.add(forget)
+
+const shape = (size: string) => {
+  const [w, h] = size.split('x').map(Number)
+  return w === h ? 'Square' : w > h ? 'Wide' : 'Tall'
+}
 
 /** The longest side of a picture that is sent to be changed. */
 const SIDE = 1536
@@ -41,7 +47,8 @@ function fileIn(url: string) {
   return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] })
 }
 
-async function make(model: string) {
+async function make(m: Maker) {
+  const model = m.id
   const prompt = made.prompt.trim()
   if (!prompt || made.busy) return
   const abort = new AbortController()
@@ -52,7 +59,7 @@ async function make(model: string) {
   try {
     // x-halos-patient: the answer begins at once, however long the picture takes.
     const ref = newRef()
-    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref }
+    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref, ...headersFor(m) }
     let url = '/v1/images/generations'
     let body: BodyInit
     if (made.from) {
@@ -129,10 +136,13 @@ export function Pictures() {
   const [zoom, setZoom] = useState(0)
   useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
-  const models = overview.images
-  const m = models.find((x) => x.id === made.pick) ?? models[0]
+  const models = makersFor(overview.makers, 'pictures')
+  const m = current(models, made.picked)
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   if (made.from && !m?.changes) made.from = ''
+  // A shape this model doesn't draw.
+  if (m && made.size !== 'custom' && !m.sizes?.includes(made.size)) made.size = m.sizes?.[0] ?? '1024x1024'
+  if (made.size === 'custom' && m && !m.custom) made.size = m.sizes?.[0] ?? '1024x1024'
   // Some only change pictures: theirs has to be there first.
   const needs = !!m && !m.new_pictures && !made.from
   const custom = !!m?.new_pictures && !made.from && made.size === 'custom'
@@ -144,21 +154,19 @@ export function Pictures() {
   return (
     <>
       {!m && <p class="mut lead">Describe a picture, and a model on this machine makes it. It runs beside your chat model.</p>}
-      {m && <Gone id="images" />}
+      {m?.engine === 'images' && <Gone id="images" />}
       {m && <section class="pn c">
-        <div class="r"><h2 class="grow">{made.from || m.new_pictures === false ? 'Change a picture' : 'Make a picture'}</h2><span class="mut sm">{m.name}</span></div>
+        <div class="r"><h2 class="grow">{made.from || m.new_pictures === false ? 'Change a picture' : 'Make a picture'}</h2></div>
         <p class="mut sm">This is new and not yet tried on real hardware.</p>
-        <form class="c" onSubmit={(ev) => { ev.preventDefault(); if (!needs && !wrong) make(m.id) }}>
-          {models.length > 1 && <label class="f">Model<select class="in" value={m.id} onChange={(ev) => set('pick', ev.currentTarget.value)}>
-            {models.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-          </select></label>}
+        <form class="c" onSubmit={(ev) => { ev.preventDefault(); if (!needs && !wrong) make(m) }}>
+          <Picker all={models} now={m} set={(engine, model) => set('picked', { ...made.picked, engine, model })} />
           {made.from && <div class="r"><img class="source" src={made.from} alt="The picture to change" /><button type="button" class="b" onClick={() => set('from', '')}>{m.new_pictures ? 'Make a new one instead' : 'Choose another one'}</button></div>}
           <label class="f">{made.from || !m.new_pictures ? 'What should change?' : 'What should it show?'}
             <textarea class="in" rows={3} maxLength={2000} required placeholder={made.from || !m.new_pictures ? 'Make the bicycle blue' : 'A red bicycle leaning on a yellow wall'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
           {!made.from && m.changes && <label class="f">{m.new_pictures ? 'Or change a picture of yours' : 'The picture to change'}<input class="in" type="file" accept="image/*" onChange={(ev) => { source(ev.currentTarget.files?.[0]); ev.currentTarget.value = '' }} /></label>}
           <div class="r">
             {!made.from && m.new_pictures && <label class="f grow">Shape<select class="in" value={made.size} onChange={(ev) => set('size', ev.currentTarget.value)}>
-              <option value="1024x1024">Square</option><option value="1344x768">Wide</option><option value="768x1344">Tall</option><option value="custom">Custom size</option>
+              {m.sizes?.map((x) => <option key={x} value={x}>{shape(x)}</option>)}{m.custom && <option value="custom">Custom size</option>}
             </select></label>}
             <label class="f grow">How many<select class="in" value={made.n} onChange={(ev) => set('n', Number(ev.currentTarget.value))}>
               {[1, 2, 4].map((n) => <option key={n} value={n}>{n}</option>)}

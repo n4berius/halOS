@@ -1031,6 +1031,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "audio": crate::audio::ready(&app),
             "sound_engine": crate::installed::for_viewer(crate::audio::program(&app), admin),
             "images": crate::images::ready(&app),
+            "makers": crate::makers::ready(&app),
             "picture_engine": crate::installed::for_viewer(crate::images::program(&app), admin),
             "bench_tools": if admin { crate::installed::bench_tools(&app) } else { Value::Null },
             "system_drive": if admin { crate::installed::drive_json(&app) } else { Value::Null },

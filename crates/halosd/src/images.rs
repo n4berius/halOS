@@ -64,11 +64,11 @@ fn size_of(m: &Model) -> (u64, u64) {
     }
 }
 
-fn changes(m: &Model) -> bool {
+pub(crate) fn changes(m: &Model) -> bool {
     m.tags.iter().any(|t| t == CHANGES_PICTURES)
 }
 
-fn makes(m: &Model) -> bool {
+pub(crate) fn makes(m: &Model) -> bool {
     m.tags.iter().any(|t| t == PICTURES)
 }
 

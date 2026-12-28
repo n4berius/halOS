@@ -1,4 +1,5 @@
 // The new frame: one registry of places, a sidebar with groups, Chat / Server modes, a settings window and search.
+import { makersFor } from './pick'
 import type { ComponentChildren, ComponentType } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Overview, SavedChat, System } from './api'
@@ -131,9 +132,9 @@ export function Palette({ places, close }: { places: Place[]; close: () => void 
 
 const SIDE: [string, string, string, (o: Overview | null) => boolean][] = [
   ['artifacts', 'Artifacts', ICON.artifacts, () => true],
-  ['pictures', 'Pictures', ICON.pictures, (o) => !!o?.images.length],
-  ['sounds', 'Music & sounds', ICON.sounds, (o) => !!o?.audio.length],
-  ['speech', 'Speech', ICON.speech, (o) => !!o?.audio.length],
+  ['pictures', 'Pictures', ICON.pictures, (o) => !!makersFor(o?.makers, 'pictures').length],
+  ['sounds', 'Music & sounds', ICON.sounds, (o) => !!makersFor(o?.makers, 'music', 'sounds').length],
+  ['speech', 'Speech', ICON.speech, (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length],
 ]
 
 export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void }) {

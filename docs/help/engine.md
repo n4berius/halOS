@@ -47,7 +47,7 @@ A setup is a set of settings you can choose with one click, under **Setups** on 
 
 ## GPU and NPU
 
-The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.
+The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. They are listed by what they do. Where Halogen runs only one model of a kind, turning one on turns the other off. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.
 
 ## Switch models on request
 
