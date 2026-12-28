@@ -17,7 +17,7 @@ Custom nodes add new steps to ComfyUI. Add them inside ComfyUI, in its **Manager
 
 **They are programs written by strangers.** ComfyUI runs in a box of its own, so they can't read halOS's settings, passwords, chats or other models. But a bad one can take or change everything in ComfyUI, reach the internet and your local network, and use up this machine. Only add ones you trust.
 
-If one breaks ComfyUI, press **Stop**, then **Start without them**, or **Remove** it.
+If one breaks ComfyUI, press **Stop**, then **Start without them**, or **Remove** it. Starting without them is a way back into ComfyUI, not a protection against a bad node: what it left behind can still run.
 
 ## Memory
 

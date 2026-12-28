@@ -5,6 +5,7 @@
 //! The gate has a port of its own, so that ComfyUI's pages and those of its custom nodes are not
 //! halOS's pages to the browser. The sign-in cookie is sent to that port too, and stops here.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream as Std};
@@ -88,9 +89,15 @@ fn data(app: &App) -> PathBuf {
 /// Its folders, made for the account that runs containers.
 fn folders(app: &App) -> Result<PathBuf> {
     let data = data(app);
+    // Before anything is made in it. A path without a slash at its end: with one, a link is followed.
+    anyhow::ensure!(
+        !fs::symlink_metadata(&data).is_ok_and(|m| m.is_symlink()),
+        "{} isn't a folder",
+        data.display()
+    );
     fs::create_dir_all(&data)?;
-    for name in [""].into_iter().chain(comfyui::FOLDERS) {
-        let at = data.join(name);
+    let inside = comfyui::FOLDERS.iter().map(|name| data.join(name));
+    for at in std::iter::once(data.clone()).chain(inside) {
         if let Err(e) = fs::create_dir(&at)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
@@ -241,6 +248,9 @@ fn nodes(app: &App) -> Vec<Value> {
         .collect()
 }
 
+/// The most output files that are remembered as copied.
+const MOST_KEPT: usize = 5000;
+
 /// What Artifacts can show, by a file's ending.
 fn kind_of(ending: &str) -> Option<Kind> {
     match ending {
@@ -260,14 +270,16 @@ fn keep_outputs(app: &App) {
     let Ok(all) = fs::read_dir(data(app).join("output")) else {
         return;
     };
-    let mut here = Vec::new();
+    let mut here = HashSet::new();
+    let known: HashSet<String> = s.kept.iter().cloned().collect();
     let mut changed = false;
     for e in all.flatten() {
         let Some((key, path, ending, size)) = output(&e) else {
             continue;
         };
-        here.push(key.clone());
-        if s.kept.contains(&key) {
+        here.insert(key.clone());
+        // A custom node can fill the folder: only so many are remembered, and the rest are left.
+        if known.contains(&key) || s.kept.len() >= MOST_KEPT {
             continue;
         }
         let Some(kind) = kind_of(&ending) else {
