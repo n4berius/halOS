@@ -49,6 +49,8 @@ A setup is a set of settings you can choose with one click, under **Setups** on 
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. They are listed by what they do. Where Halogen runs only one model of a kind, turning one on turns the other off. Without the NPU you can turn off the **IOMMU**, which makes the GPU read a little faster and protects the machine less. The page says what you give up before you choose.
 
+The NPU needs the IOMMU. If it can't be used, the page says why. A machine that has the IOMMU turned off in its firmware (BIOS) settings has to have it turned on there: halOS can't do that for you.
+
 ## Switch models on request
 
 Normally the model you chose answers every request, whatever name an app sends. Turn on **Switch models on request** on the Engines page, and an app that names another model on this machine gets that one: halOS loads it, on the engine it needs. The list of models at `/v1/models` then shows everything that can be asked for, so apps such as Open WebUI offer them all. It is off until you turn it on.

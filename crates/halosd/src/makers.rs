@@ -96,6 +96,10 @@ fn helpers_on(app: &App) -> Vec<(std::sync::Arc<Engine>, Model, &'static Maker)>
     let Some(picked) = conf.engines.get(&e.id).map(|c| c.npu_models.clone()) else {
         return Vec::new();
     };
+    // Without an NPU the engine starts without them, so no page offers one.
+    if !app.env.dev() && !e.npu_reachable() {
+        return Vec::new();
+    }
     picked
         .iter()
         .filter_map(|id| {

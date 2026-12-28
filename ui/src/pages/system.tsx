@@ -14,7 +14,7 @@ export function About({ s }: { s: System }) {
             ['Processor', s.chip],
             ['Memory', <>{s.memory_gib} GB installed, {Math.round(s.usable_gib)} GB usable</>],
             ['GPU', s.gpu.present ? <>{s.gpu.name} {s.gpu.supported ? <Chip kind="ok">Ready</Chip> : <Chip kind="wa">Not supported</Chip>}</> : 'Not found'],
-            ['NPU', s.npu.present ? <Chip kind="ok">Ready</Chip> : 'Not found'],
+            ['NPU', s.npu.present ? <Chip kind="ok">Ready</Chip> : <>Not ready<p class="mut sm">{s.npu.why}</p></>],
           ] as const).map(([k, v]) => <div key={k} class="r"><dt class="mut" style={{ width: '110px' }}>{k}</dt><dd class="fill">{v}</dd></div>)}
         </dl>
       </section>
