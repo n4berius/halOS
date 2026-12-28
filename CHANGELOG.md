@@ -3,6 +3,7 @@
 ## 0.2.3
 
 - **Connect an app** has a new tab, **All addresses**: every address an app can call on this machine, such as chat, search, decisions, pictures and speech, with what answers it right now. Which engine and small model answers each one comes from their documentation; only tried on stand-ins.
+- Halogen's music and sound effect packages show under **Models** without pressing **Show all**, and searching for their maker, **wenis**, finds them.
 
 ## 0.2.2
 
