@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.5
+
+- The choice to turn the IOMMU off has moved to **Settings** → **GPU and NPU**, because it counts for the whole machine and every engine. What you chose before stays as it is.
+
 ## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.

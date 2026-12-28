@@ -62,7 +62,7 @@ pub fn npu_problem(npu: bool) -> Option<&'static str> {
 
 fn why_no_npu(off_by_halos: bool, active: bool) -> &'static str {
     if off_by_halos {
-        "The NPU is off because the IOMMU was turned off in halOS. To turn it on again, open Engines, then Halogen, then GPU and NPU, and choose Graphics chip and NPU."
+        "The NPU is off because the IOMMU was turned off in halOS. To turn it on again, open Settings, then GPU and NPU, and choose GPU and NPU."
     } else if !active {
         "The NPU can't start because the IOMMU is off. Turn IOMMU on in the machine's firmware (BIOS) settings, then start the machine again."
     } else {
