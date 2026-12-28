@@ -1,6 +1,6 @@
 // The engine page. Changes stay in a draft until "Restart and apply", also while you visit another page.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type Updates } from '../api'
+import { post, put, type Config, type EngineDetail, type Estimate, type Iommu, type InstalledModel, type Models, type NpuModel, type Setting, type System, type Updates } from '../api'
 import { Progress, StartStop, WentBack, restart, use, wakeTime } from '../engine'
 import { gib, num } from '../format'
 import { activeJobs, ask, explain, go, refresh, say, set, useGet, useStore, signingOut } from '../store'
@@ -258,6 +258,8 @@ function Extra({ config, saved, edit, known }: { config: Config; saved: Config; 
 function Hardware({ data, config, edit, changed }: { data: EngineDetail; config: Config; edit: (c: Partial<Config>) => void; changed: () => void }) {
   const { overview } = useStore()
   const iommu = useGet<Iommu>('/iommu', '', 10000)
+  const system = useGet<System>('/system')
+  const noNpu = data.modes.some((m) => m.npu) ? system.data?.npu.why : null
   const [turn, setTurn] = useState<'off' | 'on' | null>(null)
   const io = iommu.data
   const waits = !!io && io.off !== io.off_next
@@ -271,6 +273,7 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
       <div class="g3" role="group" aria-label="What the engine runs on">{data.modes.map((m) => <button key={m.id} type="button" class="pick" aria-pressed={!io?.off && m.id === config.mode} onClick={() => io?.off ? setTurn('on') : edit({ mode: m.id })}><h2>{m.name}</h2><span class="mut sm">{m.text}</span></button>)}
         {(io?.can_change || io?.off) && <button type="button" class="pick" aria-pressed={io.off} onClick={() => { if (!io.off) setTurn('off') }}><h2>Graphics chip only, IOMMU off</h2><span class="mut sm">The model reads long prompts faster. The NPU can’t be used, and the machine has to restart.</span></button>}
       </div>
+      {noNpu && !waits && <p class="note wa">{noNpu}</p>}
       {waits && <section class="note wa c"><p><b>The IOMMU is turned {io.off_next ? 'off' : 'on'} at the next restart of the machine.</b> {io.restart_at && `It restarts ${day(io.restart_at)}.`}</p>
         <div class="r"><button type="button" class="b" onClick={() => setTurn(io.off_next ? 'off' : 'on')}>{io.restart_at ? 'Change when' : 'Restart'}</button>
           <Btn run={async () => { await put('/iommu', { off: io.off }); done(); say('The IOMMU stays ' + (io.off ? 'off' : 'on')) }}>Don’t change it</Btn></div></section>}

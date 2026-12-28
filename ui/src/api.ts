@@ -237,7 +237,7 @@ export interface System {
   memory_gib: number // installed, rounded to a real module size: 64, 128, 192
   usable_gib: number // what the system sees
   gpu: { present: boolean; name: string; supported: boolean }
-  npu: { present: boolean }
+  npu: { present: boolean; why: string | null /* why it can’t be used */ }
   disk: { total: number; free: number; models: number; cache: number /* conversations an engine keeps on the drive */; room: number /* the most that is free on one drive */ }
   drives: Drive[] // the NVMe drives that tell their health
   addresses: string[] // "http://halos.local", "http://192.168.1.40"

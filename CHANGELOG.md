@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.4
+
+- When the NPU can't be used, halOS now says why and what to do: on **Engines** → **Halogen** → **GPU and NPU**, under **System** → **About**, in the self-test and in the report you can download. Only tried on stand-ins.
+
 ## 0.2.3
 
 - **Connect an app** has a new tab, **All addresses**: every address an app can call on this machine, such as chat, search, decisions, pictures and speech, with what answers it right now. Which engine and small model answers each one comes from their documentation; only tried on stand-ins.

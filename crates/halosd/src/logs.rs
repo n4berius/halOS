@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use halos::{audio, images, unit};
+use halos::{audio, images, iommu, unit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -422,6 +422,11 @@ fn report_text(app: &App) -> String {
         halos::version(),
         app.memory_gib()
     );
+    // The kernel says little about an IOMMU that is off, and the NPU needs it.
+    if !app.env.dev() {
+        let npu = std::path::Path::new("/dev/accel/accel0").exists();
+        all += &format!("NPU: {}\n", iommu::npu_problem(npu).unwrap_or("found"));
+    }
     for (id, name) in SOURCES {
         let (debug, lines) = match id {
             "halos" | "engine" | "audio" => (true, 300),
