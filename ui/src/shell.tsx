@@ -22,13 +22,14 @@ import { GlancePanel } from './pages/core'
 import { SshPanel } from './pages/ssh'
 import { PowerPanel, UpdatesPanel } from './pages/updates'
 import { About, PowerOff, Recovery } from './pages/system'
+import { ChipsPanel } from './pages/chips'
 import { Tour, startTour, isMain } from './tour'
 
 export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
 export const ICON = {
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4', gear: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4',
   plus: 'M12 5v14M5 12h14', chat: 'M4 5h16v11h-9l-5 4v-4H4z', server: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.500h.01M8 16.500h.01',
-  artifacts: 'M6 3h9l4 4v14H6zM14 3v5h5', comfyui: 'M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a3 3 0 013 3v4', pictures: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9.500h.01', sounds: 'M9 18V6l10-2v11M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 15a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z', speech: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3', folder: 'M3 6h7l2 2h9v11H3z',
+  artifacts: 'M6 3h9l4 4v14H6zM14 3v5h5', comfyui: 'M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a3 3 0 013 3v4', memories: 'M6 3h12v18l-6-4-6 4z', pictures: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9.500h.01', sounds: 'M9 18V6l10-2v11M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 15a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z', speech: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3', folder: 'M3 6h7l2 2h9v11H3z',
 }
 
 export interface Place { id: string; name: string; icon: string; group: string; page: ComponentType<{ sub: string[] }> }
@@ -62,6 +63,7 @@ function BackupSection() {
 }
 export const SECTIONS: Section[] = [
   { id: 'about', group: 'This machine', name: 'About', words: 'processor memory gpu npu version address name', body: AboutSection },
+  { id: 'chips', group: 'This machine', name: 'GPU and NPU', words: 'iommu npu gpu graphics', body: ChipsPanel },
   { id: 'appearance', group: 'This machine', name: 'Appearance', words: 'theme dark light seasonal tour', body: Look },
   { id: 'updates', group: 'This machine', name: 'Updates', words: 'version release engine update', body: () => <UpdatesPanel /> },
   { id: 'power', group: 'This machine', name: 'Power', words: 'restart shut down performance quiet balanced watts', body: () => <><PowerPanel /><PowerOff /></> },
@@ -132,6 +134,7 @@ export function Palette({ places, close }: { places: Place[]; close: () => void 
 
 const SIDE: [string, string, string, (o: Overview | null) => boolean][] = [
   ['artifacts', 'Artifacts', ICON.artifacts, () => true],
+  ['memories', 'Memories', ICON.memories, () => true],
   ['pictures', 'Pictures', ICON.pictures, (o) => !!makersFor(o?.makers, 'pictures').length],
   ['sounds', 'Music & sounds', ICON.sounds, (o) => !!makersFor(o?.makers, 'music', 'sounds').length],
   ['speech', 'Speech', ICON.speech, (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length],

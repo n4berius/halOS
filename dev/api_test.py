@@ -181,11 +181,12 @@ ROUTES = {
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
-    GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file
+    GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
+    GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}
     """,
     "admin": """
     GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
-    DELETE /users/{name}, PUT /keys/{id}, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
+    DELETE /users/{name}, PUT /keys/{id}, GET /memory-room, PUT /memory-room, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
@@ -667,6 +668,68 @@ class Test:
         a.api("POST", "/users", {"name": "sam", "password": "another sams password", "role": "user"})
         sam.api("POST", "/login", {"name": "sam", "password": "another sams password"})
         check(sam.api("GET", "/chats") == [], "a new user gets the chats of an old one with that name")
+        a.api("DELETE", "/users/sam")
+
+    def memories(self):
+        a = self.admin
+        step("Memories: a person's own, and the keys that may use them")
+        a.api("POST", "/users", {"name": "sam", "password": "sams long password", "role": "user"})
+        sam = Client(self.base)
+        sam.api("POST", "/login", {"name": "sam", "password": "sams long password"})
+        a.api("POST", "/keys", {"name": "spy", "kind": "user", "owner": "sam", "memory": "read"}, expect=403)
+        a.api("POST", "/keys", {"name": "proxy", "kind": "service", "memory": "read"}, expect=403)
+        key = lambda name, **more: sam.api("POST", "/keys", {"name": name, "kind": "user", **more})["secret"]
+        none, read, write = key("no memories"), key("reader", memory="read"), key("laptop", memory="write")
+
+        def app(secret, method, path, body=None, headers=None):
+            auth = {"Authorization": "Bearer " + secret} if secret else {}
+            r = Client(self.base).raw(method, path, body, {**auth, **(headers or {})})
+            text = r.read()
+            return r.status, json.loads(text) if text else None
+
+        note = {"title": "Tests", "text": "Run cargo test", "project": "halos"}
+        for secret, want in ((None, 401), (none, 403), (read, 403)):
+            check((got := app(secret, "POST", "/v1/memories", note))[0] == want, f"saving with this key: {got}")
+        sam.api("GET", "/memories")
+        check(sam.raw("GET", "/v1/memories").status == 401, "/v1/memories takes only a key, not the browser's sign-in")
+        status, saved = app(write, "POST", "/v1/memories", note)
+        check(status == 200 and saved["by"] == "laptop", f"saving: {status} {saved}")
+        status, found = app(read, "GET", "/v1/memories?q=cargo")
+        check(status == 200 and [m["id"] for m in found["memories"]] == [saved["id"]], f"search: {status} {found}")
+        status, changed = app(write, "PUT", "/v1/memories/" + saved["id"], {**note, "text": "Run cargo test --locked"})
+        check(status == 200 and changed["created"] == saved["created"], f"change: {status} {changed}")
+        check(app(read, "DELETE", "/v1/memories/" + saved["id"])[0] == 403, "a key that reads deleted something")
+        mine = sam.api("GET", "/memories")
+        check(mine["count"] == 1 and mine["projects"] == ["halos"] and 0 < mine["used"] < mine["most"] == 100_000_000, f"sam's page: {mine}")
+        check(a.api("GET", "/memories")["items"] == [], "an admin sees another person's memories")
+        a.api("PUT", "/memories/" + saved["id"], note, expect=404)
+        a.api("DELETE", "/memories/" + saved["id"], expect=404)
+        r = sam.raw("GET", "/api/memories/download")
+        check("attachment" in r.headers["Content-Disposition"] and json.loads(r.read())[0]["title"] == "Tests", "download")
+
+        step("Memories over MCP")
+        rpc = lambda method, params={}: {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+        status, r = app(read, "POST", "/v1/mcp", rpc("initialize", {"protocolVersion": "2025-06-18"}))
+        check(status == 200 and r["result"]["serverInfo"]["name"] == "halos-memories", f"initialize: {status} {r}")
+        status, r = app(write, "POST", "/v1/mcp", rpc("tools/call", {"name": "memory_search", "arguments": {"query": "locked"}}))
+        check(status == 200 and saved["id"] in r["result"]["content"][0]["text"], f"search: {status} {r}")
+        check(app(none, "POST", "/v1/mcp", rpc("tools/list"))[0] == 403, "a key without memories listed the tools")
+        check(app(write, "POST", "/v1/mcp", rpc("tools/list"), {"Origin": "http://evil.example"})[0] == 403, "a page of elsewhere")
+        check(app(write, "GET", "/v1/mcp")[0] == 405, "halOS has no stream to GET")
+
+        step("Room for memories")
+        sam.api("GET", "/memory-room", expect=403)
+        room = a.api("GET", "/memory-room")
+        check(room["each_mb"] == 100 and room["all_mb"] == 1000 and all("title" not in p for p in room["people"]), f"room: {room}")
+        a.api("PUT", "/users/sam", {"memory_mb": 0})
+        status, r = app(write, "POST", "/v1/memories", note)
+        check(status == 507 and "Delete some" in r["error"], f"a full room: {status} {r}")
+        a.api("PUT", "/users/sam", {"memory_mb": None})
+        check(app(write, "POST", "/v1/memories", note)[0] == 200, "room again")
+        a.api("DELETE", "/users/sam")
+        a.api("POST", "/users", {"name": "sam", "password": "another sams password", "role": "user"})
+        sam.api("POST", "/login", {"name": "sam", "password": "another sams password"})
+        check(sam.api("GET", "/memories")["count"] == 0, "a new user gets the memories of an old one with that name")
         a.api("DELETE", "/users/sam")
 
     def sleep(self):
@@ -1980,7 +2043,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

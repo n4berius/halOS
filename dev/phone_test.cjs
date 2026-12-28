@@ -27,17 +27,17 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'chat/comfyui', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'chat/memories', 'chat/comfyui', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'settings/chips', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
-  'credentials/huggingface', 'connect', 'connect/endpoints', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
+  'credentials/huggingface', 'connect', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'settings/appearance', 'settings/power', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]
-const USER_PAGES = ['chat', 'connect', 'connect/endpoints', 'access', 'help']
+const USER_PAGES = ['chat', 'chat/memories', 'connect', 'connect/endpoints', 'connect/memories', 'access', 'help']
 // Buttons that are not pressed in the search for dialogs: they leave the page, take the sign-in away, or
 // put away what the other pages should show.
 const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Install )/
@@ -258,6 +258,7 @@ async function main() {
     await api('POST', '/users', { ...USER, role: 'user' })
     await api('POST', '/keys', { name: 'Open WebUI on the living room computer', kind: 'user', limit: { tokens: 20000000, every: 'month' } })
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
+    await api('POST', '/memories', { title: 'Where the Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2 weights came from', project: 'a-project-with-a-very-long-name-and-no-spaces-in-it', text: 'https://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/switching', { on: true, admins_only: false, keep: 5, off: {} })

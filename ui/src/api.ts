@@ -689,6 +689,7 @@ export interface User {
   totp: boolean
   last_login: number | null // here in the browser
   limit: UsedLimit | null // for chats and all their keys together
+  memory_mb: number | null // their own room for memories. null: the same as everybody
 }
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
@@ -734,6 +735,7 @@ export interface Key {
   expires: number | null // null: never
   limit: UsedLimit | null
   limit_by_admin: boolean // an admin chose the limit: only an admin can revoke the key
+  memory: MemoryAccess // what it may do with its owner's memories
   tokens_month: number
   cost_month: number // millionths of a US dollar
 }
@@ -958,6 +960,37 @@ export interface Switching {
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = <T = unknown>(p: string) => api<T>('DELETE', p)
+
+// Memories: what a person's apps remember for them. Each person gets only their own, admins too.
+// GET /api/memories?q=&project=&offset= -> Memories (100 at once)     DELETE /api/memories -> {}
+// POST /api/memories {title, text, project} -> Memory      PUT, DELETE /api/memories/{id}
+// GET /api/memories/download: all of one's own, as a file
+// GET /api/memory-room -> MemoryRoom     PUT {each_mb, all_mb}   (admin)
+// A key gets `memory` in POST /api/keys, only from its owner. Apps use /v1/memories and /v1/mcp.
+export type MemoryAccess = 'none' | 'read' | 'write'
+export interface Memory {
+  id: string
+  title: string
+  text: string
+  project: string // empty: none
+  by: string // the key that saved it. Empty: written on the web page
+  created: number
+  updated: number
+}
+export interface Memories {
+  items: Memory[]
+  total: number // that match
+  count: number // all of one's own
+  used: number // bytes
+  most: number // bytes
+  projects: string[]
+}
+export interface MemoryRoom {
+  each_mb: number
+  all_mb: number
+  free: number | null // on the drive with the settings
+  people: { name: string; used: number; most: number; own: boolean }[]
+}
 
 // GET /api/self-test (admin) -> SelfTest. POST {sleep, sound, engines} starts it, which takes a few
 // minutes.

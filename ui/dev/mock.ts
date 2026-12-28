@@ -101,9 +101,9 @@ function scene(name: string) {
     { id: 'j4', kind: 'model', title: 'Turn speech into text', state: 'failed', done: 0.4 * GB, total: 1.4 * GB, rate: 0, message: 'The connection to Hugging Face was lost.', model: 'npu-asr', updated: now() - 9999 },
     { id: 'j5', kind: 'image', title: 'Halogen 0.24.1', state: 'done', done: 6 * GB, total: 6 * GB, rate: 0, message: '', updated: now() - 90000 },
   ]
-  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, passkeys: 0, totp: true })
+  w.users.push({ name: 'maria', role: 'admin', main: false, tokens_month: 9.8e6, created: now(), last_login: now() - 7200, limit: null, memory_mb: null, passkeys: 1, totp: false }, { name: 'sam', role: 'user', main: false, tokens_month: 410000, created: now(), last_login: now() - 3 * 86400, limit: null, memory_mb: null, passkeys: 0, totp: true })
   Object.assign(w.users.find((u) => u.name === 'sam')!, { limit: used({ preset: 'Standard' }, 2.1e6, 870000) })
-  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, cost_month: last ? 41000 : 0, limit: null, limit_by_admin: false })
+  const key = (id: string, n: string, owner: string, kind: Key['kind'], scope: Key['scope'], last: number | null): Key => ({ id, name: n, kind, owner, scope, hint: 'hal_' + id + '…9f', created: now(), last_used: last, expires: id === '7Qd2' ? now() + 4 * 86400 : null, tokens_month: last ? 1234567 : 0, cost_month: last ? 41000 : 0, limit: null, limit_by_admin: false, memory: 'none' })
   w.keys = [key('7Qd2', 'Coding agent', 'maria', 'user', 'models', now() - 120), key('bM4x', 'Laptop', 'sam', 'user', 'models', now() - 4000), key('4vRm', 'LiteLLM proxy', 'halos_admin', 'service', 'models', now() - 10), key('Kc8a', 'Prometheus', 'halos_admin', 'service', 'metrics', null)]
   if (name === 'asleep') Object.assign(w.engine, { state: 'asleep', since: now() - 5400 })
   if (name !== 'user') { w.asks = ['user:sam']; w.users.find((u) => u.name === 'sam')!.limit!.asked = 'waiting' }
@@ -200,13 +200,18 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     nodes: ['ComfyUI-GGUF', 'ComfyUI-VideoHelperSuite', 'comfyui_a_very_long_custom_node_name_that_must_still_fit_a_phone'].map((name) => ({ name, added: now() - 172800 })) }
   if (r === 'GET /keys') return admin ? w.keys : w.keys.filter((k) => k.owner === w.user!.name)
   if (r === 'POST /keys') {
-    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, cost_month: 0, limit: used(b.limit, 0), limit_by_admin: !!b.limit && admin }
+    const key: Key = { id: 'k' + Date.now(), name: b.name, kind: b.kind, owner: b.owner ?? w.user.name, scope: b.scope ?? 'models', hint: 'hal_ab12…9f', created: now(), last_used: null, expires: b.expires ?? null, tokens_month: 0, cost_month: 0, limit: used(b.limit, 0), limit_by_admin: !!b.limit && admin, memory: b.memory ?? 'none' }
     w.keys.push(key)
     return { secret: 'hal_SAMPLEnotarealkey0123456789abcdef', key }
   }
   let m: RegExpMatchArray | null
   if (admin && (m = r.match(/^PUT \/keys\/(.+)$/))) { const k = w.keys.find((k) => k.id === m![1])!; k.limit = used(b.limit, k.limit?.used ?? 0); return {} }
   if ((m = r.match(/^DELETE \/keys\/(.+)$/))) { w.keys = w.keys.filter((k) => k.id !== m![1]); return {} }
+  if (r === 'GET /memories') {
+    const all = w.scene === 'first' || w.scene === 'empty' ? [] : ([['How I like answers', 'Short, with the result first. British spelling.', '', 'OpenCode on laptop'], ['Test command for the shop site', 'Run npm run test:e2e with the dev server on port 4000.', 'shop-site', 'Claude Code on desktop'], ['Home network', 'The printer is at 192.168.1.20.', '', '']]).map(([title, text, project, by], i) => ({ id: 'm' + i, title, text, project, by, created: now() - 86400 * (i + 1), updated: now() - 7200 * (i + 1) }))
+    return { items: all, total: all.length, count: all.length, used: all.length * 800, most: 100e6, projects: all.length ? ['shop-site'] : [] }
+  }
+  if (/^\w+ \/memories/.test(r)) return {}
   if (r === 'GET /limits') return { plans: w.plans, model: { name: 'Qwen3.8-Flash-Next', price: { input: 0.2, output: 0.8 }, known: true } }
   if (r === 'POST /usage/ask') { const l = b.key ? w.keys.find((k) => k.id === b.key)!.limit! : w.users.find((u) => u.name === w.user!.name)!.limit!; l.asked = 'waiting'; return {} }
   if (r === 'GET /money') return { default: 'USD', own: null, rates: { USD: 1, EUR: 0.86 }, read: { USD: 1, EUR: 0.86 } }
@@ -310,9 +315,11 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /models/from') return { from: 'huggingface', vpn: null }
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
+  if (r === 'GET /memory-room') return { each_mb: 100, all_mb: 1000, free: 41 * GB, people: w.users.map((u, i) => ({ name: u.name, used: [2.4e6, 83e6, 1e5][i % 3], most: 100e6, own: false })) }
+  if (r === 'PUT /memory-room') return {}
   if (r === 'GET /users') return w.users
   if (r === 'GET /me/factors') return { passkeys: [], https: null, totp: false, recovery_left: 0 }
-  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, limit: null, passkeys: 0, totp: false }); return {} }
+  if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, limit: null, memory_mb: null, passkeys: 0, totp: false }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else { const u = w.users.find((u) => u.name === m![2])!; if (b.role) u.role = b.role; if ('limit' in b) u.limit = used(b.limit, u.tokens_month) } return {} }
   if (r === 'GET /chats') return w.chats.map(({ messages: _, ...c }: any) => c)
   if (r === 'DELETE /chats') { w.chats = []; return {} }
