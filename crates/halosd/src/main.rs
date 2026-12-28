@@ -17,6 +17,7 @@ mod copies;
 mod costs;
 mod dns;
 mod drives;
+mod endpoints;
 mod engines;
 mod estimate;
 mod factors;
@@ -120,6 +121,7 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/endpoints", get(endpoints::get))
         .route("/glance", get(glance::get))
         .route("/glance/show", get(glance::setting).put(glance::set))
         .route("/setup", post(auth::setup))

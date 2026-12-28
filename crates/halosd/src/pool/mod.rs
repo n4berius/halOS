@@ -904,7 +904,7 @@ pub async fn command(
 }
 
 /// Models by the names apps use, on the workers that answer.
-fn worker_models(app: &App) -> BTreeMap<String, ()> {
+pub(crate) fn worker_models(app: &App) -> BTreeMap<String, ()> {
     lock(&app.pool.seen)
         .values()
         .filter_map(|s| s.status.as_ref())
