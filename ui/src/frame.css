@@ -80,7 +80,8 @@ h2 { font-size: 15px; } h3 { font-size: 14px; }
 .app:has(.chatbody) .main { padding-bottom: 0; }
 
 /* Panels are sections of a page, told apart by a line and room, not by boxes. */
-.body .pn, .dock .pn, .scontent .pn { background: transparent; border: 0; border-radius: 0; padding: 0; }
+/* Popups are .pn too and sit inside these parts: they keep their own paint. :where adds no weight, so the rules below still win. */
+.body .pn:where(:not(dialog)), .dock .pn:where(:not(dialog)), .scontent .pn:where(:not(dialog)) { background: transparent; border: 0; border-radius: 0; padding: 0; }
 .body > section.pn + section.pn, .body > .flow > section.pn, .scontent > section.pn + section.pn { border-top: 1px solid var(--ln); padding-top: 20px; }
 .body > .flow > section.pn:first-child { border-top: 0; padding-top: 0; }
 .flow, .flow.wide { columns: 1; margin-bottom: 0; } .flow > * { margin-bottom: 24px; }
