@@ -1,0 +1,29 @@
+# ComfyUI for halOS, built for the graphics of AMD's Strix Halo (gfx1151). AMD's own ComfyUI image is
+# built only for their data-center cards. See crates/halos/src/comfyui.rs for how it is run.
+FROM docker.io/library/python:3.12-slim-trixie@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+
+ARG COMFYUI_VERSION=0.46.0
+ARG COMFYUI_COMMIT=a277b5bf213e8a44fa34817b7770b54f86ef4cea
+ARG TORCH_VERSION=2.14.0+rocm10.1.0
+ARG TORCH_INDEX=https://stable.repo.amd.com/rocm/whl-next/
+
+# git: custom nodes are fetched with it. libgl1 and libglib: many of them draw with OpenCV.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends git libgl1 libglib2.0-0t64 && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir --index-url "$TORCH_INDEX" --extra-index-url https://pypi.org/simple \
+      "torch[device-gfx1151]==$TORCH_VERSION" "torchvision[device-gfx1151]" torchaudio
+
+RUN git clone --depth 1 --branch "v$COMFYUI_VERSION" https://github.com/Comfy-Org/ComfyUI /opt/comfyui && \
+    test "$(git -C /opt/comfyui rev-parse HEAD)" = "$COMFYUI_COMMIT" && \
+    pip install --no-cache-dir -r /opt/comfyui/requirements.txt -r /opt/comfyui/manager_requirements.txt && \
+    python -c 'import torch, sys; sys.exit("rocm" not in torch.__version__)'
+
+COPY start.sh /usr/local/bin/halos-comfyui
+# halOS mounts a folder of the models' drive on each of these. Everything else is read-only.
+RUN mkdir -p /data/custom_nodes /data/home /data/input /data/models /data/output /data/temp /data/user /data/venv
+LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS
+ENV HOME=/data/home TMPDIR=/data/temp PYTHONUNBUFFERED=1
+EXPOSE 8188
+ENTRYPOINT ["/usr/local/bin/halos-comfyui"]

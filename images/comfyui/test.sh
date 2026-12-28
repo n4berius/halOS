@@ -1,0 +1,56 @@
+#!/bin/bash
+# Tries the image without a graphics card: ComfyUI starts, a custom node loads from the mounted
+# folder, and pip installs into the folder that is kept. Usage: images/comfyui/test.sh IMAGE
+set -euo pipefail
+image=$1
+data=$(mktemp -d)
+name=comfyui-test
+trap 'docker logs $name 2>&1 | tail -80; docker rm -f $name >/dev/null 2>&1 || true; sudo rm -rf "$data"' EXIT
+
+mounts=()
+for f in custom_nodes home input models output temp user venv; do
+  mkdir "$data/$f"
+  mounts+=(--volume "$data/$f:/data/$f")
+done
+mkdir "$data/custom_nodes/halos_test"
+cat > "$data/custom_nodes/halos_test/__init__.py" <<'P'
+class HalosTest:
+    CATEGORY = "halos"
+    FUNCTION = "run"
+    RETURN_TYPES = ("STRING",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {}}
+
+    def run(self):
+        return ("ok",)
+
+
+NODE_CLASS_MAPPINGS = {"HalosTest": HalosTest}
+P
+
+start() {
+  docker rm -f $name >/dev/null 2>&1 || true
+  docker run -d --name $name --read-only --cap-drop=all --security-opt=no-new-privileges --user "0:0" \
+    --publish 127.0.0.1:8188:8188 "${mounts[@]}" "$image" --cpu "$@" >/dev/null
+  for _ in $(seq 120); do
+    curl -fsS http://127.0.0.1:8188/system_stats >/dev/null 2>&1 && return
+    sleep 2
+  done
+  echo "ComfyUI didn't answer" >&2
+  return 1
+}
+# Without capabilities, root in the container writes only what belongs to it.
+sudo chown -R 0:0 "$data"
+
+start
+curl -fsS http://127.0.0.1:8188/object_info/HalosTest | grep -q HalosTest
+docker logs $name 2>&1 | grep -i 'ComfyUI-Manager'
+curl -fsS http://127.0.0.1:8188/v2/manager/version
+grep -q personal_cloud <(sudo cat "$data/user/__manager/config.ini")
+docker exec $name /data/venv/bin/python -m pip install --no-cache-dir six==1.17.0
+start --disable-all-custom-nodes
+! curl -fsS http://127.0.0.1:8188/object_info/HalosTest | grep -q HalosTest
+docker exec $name /data/venv/bin/python -c 'import six'
+echo "All good."
