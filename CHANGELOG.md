@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.5
+
+- Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
+
 ## 0.2.4
 
 - Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
