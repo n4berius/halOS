@@ -206,7 +206,7 @@ fn engine_to_start(
 
 /// Puts the settings back. Returns the models they need that aren't on this machine, and the
 /// engine versions that were left out.
-fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
+fn put_back(app: &Shared, c: Content, who: &str) -> Answer<Value> {
     // Everything is read before anything changes.
     let files = engine_files(&c, &app.engines(), updates::is_approved).map_err(bad)?;
     let skipped: Vec<_> = files
@@ -294,11 +294,14 @@ fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
     app.change_config(|x| *x = conf)?;
     let remembered = c.remembered;
     crate::recall::change(app, |r| r.merge(remembered))?;
+    let mut web = c.web;
+    let here = app.web(|w| w.keys.clone())?;
+    crate::memories::guard_restore(who, &here, web.keys_mut());
     app.change_web(|w| {
         let proxy = w.proxy.clone();
-        w.put_back(c.web);
+        w.put_back(web);
         // Only halos_admin says which proxy is believed, also by way of a backup.
-        if !main {
+        if who != ADMIN {
             w.proxy = proxy;
         }
         Ok(())
@@ -309,7 +312,7 @@ fn put_back(app: &Shared, c: Content, main: bool) -> Answer<Value> {
     crate::usage::sweep(app)?;
     // Nor HTTPS, which says where halos_admin's passkey works.
     if let Some(h) = c.https
-        && (main || https::may_change(app, "")?)
+        && (who == ADMIN || https::may_change(app, "")?)
     {
         https::write(app, &h)?;
         https::load(app)?;
@@ -377,7 +380,7 @@ pub async fn restore(
             return refuse(StatusCode::BAD_REQUEST, "That isn't a halOS backup file.");
         };
         let content = open(&sealed, &b.password).map_err(bad)?;
-        Ok(Json(put_back(&app, content, me.name == ADMIN)?))
+        Ok(Json(put_back(&app, content, &me.name)?))
     })
     .await
 }
