@@ -32,7 +32,7 @@ const METRICS: &str = "/metrics";
 /// Whether an engine documents this address. An engine halOS knows nothing of is taken to chat.
 fn documents(engine: &str, path: &str) -> bool {
     match engine {
-        "halogen" | "llama" => true,
+        "halogen" | "llama" | "gufo" => true,
         "tessera" => path == CHAT || path == MESSAGES,
         _ => path == CHAT,
     }

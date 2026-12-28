@@ -156,6 +156,10 @@ pub struct MemorySettings {
     pub context: String,
     pub pool: String,
     pub slots: String,
+    /// Each request at once keeps memory for a whole conversation of its own, and there is no
+    /// setting for what is kept ready: `pool` then names no setting.
+    #[serde(default)]
+    pub per_slot: bool,
     #[serde(default)]
     pub compact: Option<String>,
     #[serde(default)]
@@ -1042,6 +1046,8 @@ pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
             }
         }
     }
+    // Experimental ones last: where halOS has to pick one by itself, it takes the first.
+    engines.sort_by(|a, b| (a.experimental, &a.id).cmp(&(b.experimental, &b.id)));
     engines
 }
 

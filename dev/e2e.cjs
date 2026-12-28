@@ -925,7 +925,8 @@ async function main() {
       let answers = 0
       await page.route('**/api/overview', async (r) => {
         const answer = await r.fetch()
-        await r.fulfill({ response: answer, json: { ...await answer.json(), ...(!answers++ && { version: '9.9.9' }) } })
+        // The page reloads meanwhile, and Playwright can have answered this one itself by then.
+        await r.fulfill({ response: answer, json: { ...await answer.json(), ...(!answers++ && { version: '9.9.9' }) } }).catch(() => {})
       })
       await page.waitForFunction(() => !window.before)
       await page.unroute('**/api/overview')
@@ -941,7 +942,9 @@ async function main() {
       await page.getByRole('searchbox').fill('flash-next')
       await button(page, 'Search').click()
       await visible(page.getByText(/You already have/).first())
-      check(await button(page, 'Download ' + 'Qwen3.8-Flash-Next').count() === 0, 'It is offered again')
+      // Another engine's model of the same name is another download, so only Halogen's part counts.
+      const halogen = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Halogen' }) })
+      check(await halogen.getByRole('button', { name: 'Download Qwen3.8-Flash-Next' }).count() === 0, 'It is offered again')
       await shot('find-here')
       await button(page, /^Show what you have/).first().click()
       await button(page, 'Other versions of ' + repo).click()
