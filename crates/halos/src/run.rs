@@ -112,10 +112,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     still_wanted(&conf, &e)?;
     let mut choice = conf.engines.get(id).cloned().unwrap_or_default();
     // Gone while the IOMMU is off. The main model works without it.
-    if let Some(npu) = &e.npu
-        && !choice.npu_models.is_empty()
-        && !npu.devices.iter().all(|d| Path::new(d).exists())
-    {
+    if e.npu.is_some() && !choice.npu_models.is_empty() && !e.npu_reachable() {
         println!(
             "The NPU isn't available now, so {} starts without its models",
             e.name

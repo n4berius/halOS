@@ -769,6 +769,13 @@ impl Engine {
             .chain(self.npu.iter().flat_map(|n| &n.models))
     }
 
+    /// Whether the NPU is there for this engine's small models. It isn't while the IOMMU is off.
+    pub fn npu_reachable(&self) -> bool {
+        self.npu
+            .as_ref()
+            .is_some_and(|n| n.devices.iter().all(|d| std::path::Path::new(d).exists()))
+    }
+
     pub fn npu_model(&self, id: &str) -> Result<&Model> {
         self.npu
             .iter()
@@ -1198,6 +1205,19 @@ pub mod tests {
         let m = e.model("mine").unwrap();
         assert_eq!(m.name, "Some Model");
         assert!(m.tags.iter().any(|t| t == REFUSALS_REMOVED));
+    }
+
+    #[test]
+    fn small_models_need_the_npu_devices() {
+        let mut e = halogen();
+        e.npu.as_mut().unwrap().devices = vec!["/dev/null".into()];
+        assert!(e.npu_reachable());
+        e.npu
+            .as_mut()
+            .unwrap()
+            .devices
+            .push("/dev/no-such-npu".into());
+        assert!(!e.npu_reachable());
     }
 
     #[test]
