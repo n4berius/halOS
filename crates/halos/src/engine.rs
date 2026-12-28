@@ -172,6 +172,10 @@ pub struct MemorySettings {
     /// The factor that takes a model past the context it was trained for (YaRN).
     #[serde(default)]
     pub stretch: Option<String>,
+    /// For an engine that takes the memory for conversations in bytes and not in tokens: the
+    /// variable for that. halOS works it out from `pool` and what the model takes for each token.
+    #[serde(default)]
+    pub pool_bytes: Option<String>,
 }
 
 /// How long one conversation can get, in tokens.
@@ -658,6 +662,12 @@ impl Engine {
             if let Some(v) = &s.start {
                 s.check_value(v)?;
             }
+        }
+        if let Some(v) = self.memory.as_ref().and_then(|m| m.pool_bytes.as_ref()) {
+            ensure!(
+                is_env_name(v) && !self.env.contains_key(v) && !seen.contains(v),
+                "bad memory variable {v:?}"
+            );
         }
         if let Some(g) = &self.gguf {
             for v in [&g.model, &g.images, &g.name] {

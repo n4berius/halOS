@@ -36,6 +36,7 @@ fn documents(engine: &str, path: &str) -> bool {
     match engine {
         "halogen" | "llama" | "gufo" => true,
         "tessera" => path == CHAT || path == MESSAGES,
+        "vllm" => [CHAT, MESSAGES, "/v1/responses", "/v1/completions"].contains(&path),
         _ => path == CHAT,
     }
 }

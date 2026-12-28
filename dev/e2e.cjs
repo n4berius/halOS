@@ -915,7 +915,8 @@ async function main() {
         await r.fulfill({ response: answer, json: { ...await answer.json(), restarting: true } })
       })
       await visible(page.getByRole('heading', { name: 'Restarting' }))
-      await page.unroute('**/api/overview')
+      // Waits for an answer that is on its way: without that, it fails on a slow machine.
+      await page.unrouteAll({ behavior: 'wait' })
       await page.reload()
     })
 
@@ -930,7 +931,8 @@ async function main() {
         await r.fulfill({ response: answer, json: { ...await answer.json(), ...(!answers++ && { version: '9.9.9' }) } }).catch(() => {})
       })
       await page.waitForFunction(() => !window.before)
-      await page.unroute('**/api/overview')
+      // Waits for an answer that is on its way: without that, it fails on a slow machine.
+      await page.unrouteAll({ behavior: 'wait' })
       await visible(page.getByLabel('Your message'))
       check(await page.getByLabel('Your message').inputValue() === 'Half a thought', 'The message is gone')
       await page.getByLabel('Your message').fill('')
