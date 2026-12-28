@@ -6,13 +6,13 @@ halOS makes songs and sound effects from a description. There are two ways. A se
 
 1. Open **Chat**, then **Music & sounds**. Only admins can download.
 2. Download **ACE Music V1 Flash** for songs, **MOSS SoundEffect v2.0** for sound effects, or both. ACE Music asks you to accept its terms first. The first download also brings audio.cpp.
-3. Describe what you want and press **Make music** or **Make sound**.
+3. Choose **Music** or **Sound effects**, the **Engine** and the **Model**. Describe what you want and press **Make music** or **Make sound**.
 
 ## Or let Halogen make them
 
 1. Open **Models** and download a package marked **Music** or **Sound effects**. The music one asks you to accept ACE Music's terms first.
 2. Use it, as you would a chat model. Chat waits from now on.
-3. Open **Chat**, then **Music & sounds**. If you also have audio.cpp's models, pick under **What to make** which one makes the sound.
+3. Open **Chat**, then **Music & sounds**. Halogen is chosen under **Engine**. If you also have audio.cpp's models, you can choose audio.cpp there instead.
 4. To chat again, switch back to a chat model under **Models**.
 
 These packages are new, and halOS hasn't tried them on real hardware yet. In the list under Good to know, the points on time and memory are about audio.cpp.

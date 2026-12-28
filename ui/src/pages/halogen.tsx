@@ -266,7 +266,9 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
   const done = () => { iommu.reload(); changed() }
   const mode = data.modes.find((m) => m.id === config.mode)
   const jobFor = (n: NpuModel) => activeJobs(overview).find((j) => j.model === n.id || j.title.includes(n.name))
-  const flip = (n: NpuModel, on: boolean) => edit({ npu_models: on ? [...config.npu_models, n.id] : config.npu_models.filter((x) => x !== n.id) })
+  // Where the engine runs one model of a job at a time, turning one on turns the others off.
+  const off = (n: NpuModel) => data.npu_models.filter((x) => x.id === n.id || (n.one && x.job === n.job)).map((x) => x.id)
+  const flip = (n: NpuModel, on: boolean) => edit({ npu_models: on ? [...config.npu_models.filter((x) => !off(n).includes(x)), n.id] : config.npu_models.filter((x) => x !== n.id) })
   return (
     <>
       <p class="mut lead">{data.modes.some((m) => m.npu) ? 'The GPU runs the main model. The NPU is a second, low-power chip for small helper models. Changing between the first two restarts the engine.' : data.name + ' runs the model on the GPU. It doesn’t use the NPU.'}</p>
@@ -280,7 +282,10 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
       {turn && <TurnIommu off={turn === 'off'} engine={data.name} measured={data.modes.some((m) => m.npu)} close={() => setTurn(null)} done={done} />}
       {mode?.npu && !io?.off && (
         <section class="pn"><h2>Models on the NPU</h2><p class="mut" style={{ margin: '4px 0 14px' }}>Each one keeps some memory for itself. Turn on only what you use.</p>
-          <div class="rows">{data.npu_models.map((n) => {
+          {HELPERS.filter(([job]) => data.npu_models.some((n) => n.job === job)).map(([job, title, what]) => { const its = data.npu_models.filter((n) => n.job === job); return <div key={job} class="c" style={{ paddingBlock: '14px' }}>
+          <div><h3>{title}</h3><p class="mut sm">{what}{its[0].one && its.length > 1 ? ' ' + data.name + ' runs one of these at a time.' : ''}</p></div>
+          <label class="f">Engine<select class="in"><option>{data.name}, on the NPU</option></select></label>
+          <div class="rows">{its.map((n) => {
             const j = jobFor(n)
             return (
               <div key={n.id} class="r">
@@ -291,11 +296,25 @@ function Hardware({ data, config, edit, changed }: { data: EngineDetail; config:
               </div>
             )
           })}</div>
+          </div> })}
         </section>
       )}
     </>
   )
 }
+
+/** The small models on the NPU, by what they are for. */
+const HELPERS = [
+  ['embed', 'Search: embeddings', 'Turns text into numbers, so that an app can search your documents.'],
+  ['rerank', 'Search: reranking', 'Puts search results in order, best first.'],
+  ['safety', 'Safety check', 'Says whether a text is safe.'],
+  ['decide', 'Fixed-choice answers', 'Answers questions that have a set of options.'],
+  ['short', 'Short jobs', 'Summaries and other small tasks.'],
+  ['transcribe', 'Write down recordings', 'Also on the Speech page under Chat.'],
+  ['speak', 'Read text aloud', 'Also on the Speech page under Chat.'],
+  ['pictures', 'Pictures', 'Also on the Pictures page under Chat.'],
+  ['other', 'Other', 'Small models for apps.'],
+] as const
 
 function TurnIommu({ off, engine, measured, close, done }: { off: boolean; engine: string; measured: boolean; close: () => void; done: () => void }) {
   const [at, setAt] = useState<string | null>(null)

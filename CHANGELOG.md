@@ -2,6 +2,9 @@
 
 ## 0.2.4
 
+- Pictures, Music & sounds and Speech work the same way: choose the engine, then one of its models, then the options of that model.
+- Halogen's small NPU models for pictures, reading aloud and writing down recordings can be used on those pages once you turn them on. Before, only apps could use them. Only tried on stand-ins, not yet on real hardware.
+- The models on the NPU are listed by what they do, under **Engines**, **Halogen**, **GPU and NPU**.
 - When the NPU can't be used, halOS now says why and what to do: on **Engines** → **Halogen** → **GPU and NPU**, under **System** → **About**, in the self-test and in the report you can download. Only tried on stand-ins.
 
 ## 0.2.3

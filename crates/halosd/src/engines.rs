@@ -1412,9 +1412,13 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
         .iter()
         .flat_map(|n| &n.models)
         .map(|m| {
+            let (job, one) = crate::makers::helper_job(&e, &m.id).unwrap_or(("other", false));
             json!({
                 "id": m.id,
-                "name": format!("{} ({})", m.about.trim_end_matches('.'), m.name),
+                "name": m.name,
+                "about": m.about,
+                "job": job,
+                "one": one,
                 "memory_gib": m.download_gib,
                 "installed": models::installed(app, &e, m),
             })

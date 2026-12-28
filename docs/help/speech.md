@@ -10,15 +10,17 @@ halOS reads text aloud, and writes down what a recording says. audio.cpp does th
 
 The first download also brings audio.cpp.
 
+Halogen can do both on the NPU as well. Turn on one of its speech models under **Engines**, **Halogen**, **GPU and NPU**, and Halogen is offered as an engine on this page. halOS hasn't tried these on real hardware yet.
+
 ## Read text aloud
 
-Type or paste the text, choose a voice and the language of the text, and press **Read aloud**. You can listen and save it as an MP3 file.
+Choose the **Engine** and the **Model**. Type or paste the text, choose a voice and the language of the text, and press **Read aloud**. You can listen and save it: audio.cpp gives an MP3 file, Halogen a WAV file. Halogen takes at most 4,096 letters at a time.
 
-The ten voices are the model's own. halOS offers no way to copy a real person's voice.
+The voices are each model's own. halOS offers no way to copy a real person's voice.
 
 ## Write down a recording
 
-Press **Choose a file** and pick sound or video, or press **Record** to use your microphone. Then press **Write it down**. You can copy the words or save them as a text file.
+Choose the **Engine** and the **Model**. Press **Choose a file** and pick sound or video, or press **Record** to use your microphone. Then press **Write it down**. You can copy the words or save them as a text file. With Halogen, your browser turns the recording into a form Halogen reads, which works for about 13 minutes of sound.
 
 A browser gives a page the microphone only over HTTPS. Turn it on under **Settings**, **HTTPS**, or choose a file instead.
 

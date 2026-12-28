@@ -100,6 +100,26 @@ export interface NewTotp {
 }
 
 // GET /api/overview: everything that changes by itself. Poll every 2 seconds. For role "user", jobs and alerts are empty.
+/** An option of a model. `into`: where in the request it goes, when not at the top. */
+export interface MakerField {
+  key: string; label: string
+  kind: 'choice' | 'language' | 'number' | 'text' | 'long' | 'fixed'
+  choices?: (string | [string | number, string])[]
+  default?: string | number; placeholder?: string; min?: number; max?: number
+  into?: 'options' | 'input'; after?: string; always?: boolean
+}
+/** A model that is ready for a job, with its engine. See crates/halosd/src/makes.json. */
+export interface Maker {
+  job: 'pictures' | 'music' | 'sounds' | 'speak' | 'transcribe'
+  engine: string; engine_name: string
+  how: 'beside' | 'instead' | 'npu'
+  id: string; name: string
+  fields?: MakerField[]
+  longest?: number // the most letters of text
+  wav?: boolean // it reads only WAV recordings
+  sizes?: string[]; custom?: boolean; new_pictures?: boolean; changes?: boolean // pictures
+}
+
 export interface Overview {
   engines: EngineSummary[]
   failed_start: FailedStart | null // admins
@@ -107,6 +127,7 @@ export interface Overview {
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures
   picture_engine: SoundEngine // stable-diffusion.cpp, in the same form
+  makers: Maker[] // what can be chosen on the pages that make something, the one to take first
   jobs: Job[] // running and paused first, then the most recent finished ones
   alerts: Alert[]
   now: Metrics | null
@@ -349,7 +370,10 @@ export interface Mode {
 }
 export interface NpuModel {
   id: string
-  name: string // what it does, "Search your documents"
+  name: string
+  about: string
+  job: string // 'embed', 'rerank', 'speak' …
+  one: boolean // the engine runs one model of this job at a time
   memory_gib: number
   installed: boolean // when false, POST /api/models/download {catalog: id} fetches it
 }
