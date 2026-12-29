@@ -153,10 +153,10 @@ fn program(app: &Shared, e: &Engine, p: &Package) -> Result<Program> {
         .files
         .iter()
         .filter(|(path, _)| belongs(path))
-        .map(|(path, f)| ModelFile {
+        .map(|(path, _)| ModelFile {
             path: path.clone(),
-            // Only large files have a published hash. The others get theirs at the download.
-            sha256: f.sha256.clone().unwrap_or_default(),
+            // Read at the download: before an account has access, the list doesn't give them.
+            sha256: String::new(),
             from: None,
             convert: None,
         })
@@ -208,13 +208,13 @@ fn program(app: &Shared, e: &Engine, p: &Package) -> Result<Program> {
     })
 }
 
-/// The model with the hash of every file, ready to download. Reading the small ones needs an
-/// account that has accepted the terms.
+/// The model with the hash of every file, ready to download. They are asked for now, with the
+/// token there is now, and need an account that has accepted the terms.
 pub fn ready(app: &Shared, p: &Program) -> Result<Model> {
     let mut m = p.model.clone();
     let hub = hub(app);
     let t = hub.tree(&m.repo, Some(&m.revision))?;
-    for f in m.files.iter_mut().filter(|f| f.sha256.is_empty()) {
+    for f in &mut m.files {
         f.sha256 = hub.sha256(&t, &f.path)?;
     }
     Ok(m)

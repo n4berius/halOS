@@ -31,7 +31,7 @@ const PAGES = [
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
-  'credentials/huggingface', 'connect', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/web', 'settings/web', 'connect/claudecode', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
+  'credentials/huggingface', 'connect', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/web', 'settings/web', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'settings/appearance', 'settings/power', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',

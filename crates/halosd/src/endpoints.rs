@@ -27,6 +27,12 @@ const EMBEDDINGS: &str = "/v1/embeddings";
 const RERANK: &str = "/v1/rerank";
 const DECIDE: &str = "/v1/systemone";
 const MODERATE: &str = "/v1/moderations";
+const OLLAMA: [(&str, &str); 4] = [
+    ("/api/chat", CHAT),
+    ("/api/generate", CHAT),
+    ("/api/tags", LIST),
+    ("/api/embed", EMBEDDINGS),
+];
 const METRICS: &str = "/metrics";
 /// halOS answers these itself, engine or not.
 const MEMORIES: [&str; 2] = ["/v1/memories", "/v1/mcp"];
@@ -207,6 +213,14 @@ fn rows(f: &Facts) -> Vec<Row> {
                 names.join(", ")
             }
         };
+        out.push(Row { path, state, by });
+    }
+    // Ollama's addresses lead to the ones above, so they are as those are.
+    for (path, like) in OLLAMA {
+        let Some(row) = out.iter().find(|r| r.path == like) else {
+            continue;
+        };
+        let (state, by) = (row.state, row.by.clone());
         out.push(Row { path, state, by });
     }
     for path in MEMORIES {
