@@ -353,7 +353,7 @@ mod tests {
         let unit = quadlet(&e, Some(m), &choice, &env, "/x.env", &[]).unwrap();
         let exec = unit.lines().find(|l| l.starts_with("Exec=")).unwrap();
         for part in [
-            "gufo serve --host 0.0.0.0 --port 8737 --no-download llm ",
+            "gufo serve --host 0.0.0.0 --port 8740 --no-download llm ",
             "--model /models/qwen4-35b-a3b-gufo/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
             "--served-model-name qwen4-35b-a3b",
             "--mmproj /models/qwen4-35b-a3b-gufo/mmproj-BF16.gguf",

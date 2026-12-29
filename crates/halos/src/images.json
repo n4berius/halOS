@@ -7,7 +7,7 @@
   "licence_url": "https://github.com/leejet/stable-diffusion.cpp/blob/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b/LICENSE",
   "docs_url": "https://github.com/leejet/stable-diffusion.cpp/tree/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b/examples/server",
   "notes_url": "https://github.com/leejet/stable-diffusion.cpp/commit/eaff304fb488b9e88cbbd2bd1fbea2d005b5737b",
-  "port": 8738,
+  "port": 8734,
   "health": {
     "path": "/v1/models",
     "timeout_s": 120
