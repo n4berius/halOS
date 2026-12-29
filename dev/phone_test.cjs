@@ -27,7 +27,7 @@ const SHOTS = process.env.E2E_SHOTS
 const MODELS = ['johnlockejrr/Qwen3.8-Flash-Next-HGN', 'johnlockejrr/Qwen4-35B-A3B-loom', 'peonist-ai/halogen-qwen3.8-flash-next', 'peonist-ai/halogen-qwen3.8-27b-ht4']
 const SEARCHED = 'qwen'
 const PAGES = [
-  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/artifacts', 'chat/memories', 'chat/comfyui', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'settings/chips', 'engines/halogen/loom',
+  'dashboard', 'chat', 'chat/sounds', 'chat/speech', 'chat/pictures', 'chat/3d', 'chat/artifacts', 'chat/memories', 'chat/comfyui', 'engines', 'engines/halogen/settings', 'engines/halogen/hardware', 'settings/chips', 'engines/halogen/loom',
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
@@ -40,7 +40,7 @@ const PAGES = [
 const USER_PAGES = ['chat', 'chat/memories', 'connect', 'connect/endpoints', 'connect/memories', 'access', 'help']
 // Buttons that are not pressed in the search for dialogs: they leave the page, take the sign-in away, or
 // put away what the other pages should show.
-const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Install )/
+const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Load it|Install )/
 
 /** Runs in the page: what is wrong with how it is laid out now. */
 function faults() {
@@ -295,6 +295,16 @@ async function main() {
     await page.getByRole('button', { name: 'Copy' }).waitFor({ timeout: 60000 })
     await atEveryWidth('speech and words', (where) => look(page, where))
 
+    // Two of the packages that make 3D models. The third stays, so that its download can be looked at.
+    const threed = () => api('GET', '/models').then((m) => m.recommended.filter((x) => x.makes === '3D models'))
+    await until('the 3D packages', async () => (await threed()).length === 3)
+    const mesh = (await threed()).filter((m) => m.name !== 'TRELLIS.2')
+    for (const m of mesh) {
+      await api('POST', '/models/accept', { repo: 'terms:' + m.terms })
+      await api('POST', '/models/download', { catalog: m.id })
+    }
+    await until('the 3D downloads', async () => (await overview()).jobs.every((j) => j.state !== 'running'))
+
     const seen = []
     for (const to of PAGES) {
       console.log(to)
@@ -310,6 +320,29 @@ async function main() {
     await page.locator('.tile').first().click()
     await page.locator('.viewer .md, .viewer .shown p').first().waitFor()
     await atEveryWidth('chat/artifacts, one open', (where) => look(page, where))
+
+    console.log('3D models: one loaded, one made and turned, and several pictures asked for')
+    const chat = (await api('GET', '/engines/halogen')).config.model
+    for (const m of mesh) {
+      await api('POST', '/engines/halogen/use', { model: m.id })
+      await until('the 3D model maker', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
+      await visit(page, base, 'chat/3d')
+      await page.getByRole('button', { name: /^Go back to chat/ }).waitFor()
+      const files = page.locator('main input[type=file]')
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC', 'base64')
+      for (let i = 0; i < await files.count(); i++) await files.nth(i).setInputFiles({ name: 'grandmothers_favourite_rocking_chair_from_the_attic_photographed_in_2026.png', mimeType: 'image/png', buffer: png })
+      await page.getByRole('button', { name: 'Make 3D model' }).click()
+      await page.getByText('Drag to turn it.').waitFor({ timeout: 60000 })
+      await page.locator('.turn3d canvas').waitFor()
+      await atEveryWidth('chat/3d, one made with ' + m.name, (where) => look(page, where))
+    }
+    await visit(page, base, 'chat/artifacts')
+    await page.getByLabel('Show').selectOption('mesh')
+    await page.locator('.tile').first().click()
+    await page.getByText('Drag to turn it.').waitFor({ timeout: 60000 })
+    await atEveryWidth('chat/artifacts, a 3D model open', (where) => look(page, where))
+    await api('POST', '/engines/halogen/use', { model: chat })
+    await until('the chat model again', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
 
     console.log('A search for models, the menu and what the buttons at the top open')
     await visit(page, base, 'models/get')

@@ -1217,6 +1217,60 @@ class Test:
         check(r.status == 200, f"{path}: {r.status} {text[:300]}")
         return base64.b64decode(json.loads(text)["data"][0]["b64_json"])
 
+    def threed(self):
+        a = self.admin
+        step("3D models: the licence first, then the download")
+        listed = lambda: {m["name"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"] == "3D models"}
+        wait("the 3D packages", lambda: len(listed()) == 3, 30)
+        one, views = listed()["Pixal3D"], listed()["Pixal3D, several pictures"]
+        a.api("PUT", "/settings", {"hf_token": "hf_test"})
+        e = a.api("POST", "/models/download", {"catalog": one["id"]}, expect=428)["error"]
+        check("terms" in e, e)
+        terms = a.api("GET", "/models/terms?repo=" + one["terms"])
+        check("DINOv3" in terms["text"] and "military" in terms["text"] and terms["page"].endswith(one["terms"]), f"terms: {terms}")
+        for m in (one, views):
+            a.api("POST", "/models/accept", {"repo": "terms:" + m["terms"]})
+        a.api("PUT", "/settings", {"hf_token": "hf_stranger"})
+        a.api("POST", "/models/download", {"catalog": one["id"]}, expect=(400, 403))
+        a.api("PUT", "/settings", {"hf_token": "hf_test"})
+        for m in (one, views):
+            self.finish(a.api("POST", "/models/download", {"catalog": m["id"]})["job"])
+        step("3D models: loaded in place of chat, asked by the page and by an app, and chat brought back")
+        makers = lambda: {m["id"]: m for m in a.api("GET", "/overview")["makers"] if m["job"] == "mesh"}
+        check(set(makers()) == {one["id"], views["id"]} and not makers()[one["id"]]["loaded"] and makers()[views["id"]]["views"], f"makers: {makers()}")
+        before = self.engine()["model"]["id"]
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": one["id"]})
+        self.running(after=t)
+        m = makers()[one["id"]]
+        check(m["loaded"] and m["back"]["id"] == before, f"loaded: {m}")
+        check(self.engine()["model"]["makes"] == "3D models", f"engine: {self.engine()['model']}")
+        png = b"\x89PNG\r\n\x1a\n" + bytes(64)
+        picture = base64.b64encode(png).decode()
+        page = {"x-halos-patient": "1", "x-halos-ref": "mesh1"}
+        ask = lambda body, headers=page: a.raw("POST", "/v1/3d/generations", body, headers)
+        r = ask({"model": one["id"], "image": picture, "options": {"resolution": 512}, "title": "a chair"})
+        made = r.read()
+        check(r.status == 200 and made.strip()[:4] == b"glTF" and r.headers["Content-Type"] == "application/octet-stream", f"made: {r.status} {made[:200]}")
+        kept = [x for x in a.api("GET", "/artifacts")["items"] if x["kind"] == "mesh"]
+        check([(x["ending"], x["title"]) for x in kept] == [("glb", "a chair")], f"kept: {kept}")
+        r = a.raw("GET", f"/api/artifacts/{kept[0]['id']}/file")
+        check(r.headers["Content-Type"] == "model/gltf-binary" and "attachment" in r.headers.get("Content-Disposition", "attachment"), f"the file: {r.headers}")
+        for wrong in ({"model": one["id"], "image": base64.b64encode(b"<svg/>").decode()}, {"model": one["id"]}, {"model": one["id"], "image": picture, "program": "x"}, {"model": views["id"], "image": picture}):
+            r = ask(wrong)
+            said = r.read()
+            check(b"error" in said and said.strip()[:4] != b"glTF", f"{wrong.keys()}: {r.status} {said[:200]}")
+        key = a.api("POST", "/keys", {"name": "3d app", "kind": "user"})["secret"]
+        r = Client(self.base).raw("POST", "/v1/3d/generations", {"image": picture}, {"Authorization": "Bearer " + key})
+        check(r.status == 200 and r.read()[:4] == b"glTF", f"an app: {r.status}")
+        check(len([x for x in a.api("GET", "/artifacts")["items"] if x["kind"] == "mesh"]) == 1, "what an app makes is not kept")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
+        a.api("DELETE", f"/artifacts/{kept[0]['id']}")
+        for m in (one, views):
+            a.api("DELETE", "/models/" + m["id"])
+
     def more(self):
         a = self.admin
         repo = lambda r: a.api("GET", f"/models/repo?source=huggingface&repo={r}")
@@ -1359,7 +1413,7 @@ class Test:
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
         step("Packages that make audio: converted here, their terms first, and used like any model")
-        sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+        sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"] in ("Music", "Sound effects")}
         wait("the sound packages", lambda: len(sounds()) == 2, 20)
         song, effect = sounds()["Music"], sounds()["Sound effects"]
         check(song["terms"] == "ACE-Music/ACE-Music-V1-Flash" and effect["terms"] is None, f"terms: {sounds()}")
@@ -1402,6 +1456,7 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
+        self.threed()
         step("The self-test swaps a sound model in, and the user's back out")
         config = a.api("GET", "/engines/halogen")["config"]
         check(a.api("GET", "/self-test")["swap_for_sound"], "no sound model to swap in")
@@ -2009,7 +2064,7 @@ def where_the_engine_makes_no_audio():
             t.setup()
             step("An engine that can't make audio: says so, and offers no such model")
             a = t.admin
-            sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"]}
+            sounds = lambda: {m["makes"]: m for m in a.api("GET", "/models")["recommended"] if m["makes"] in ("Music", "Sound effects")}
             wait("the sound packages", lambda: len(sounds()) == 2, 20)
             effect = sounds()["Sound effects"]
             t.finish(a.api("POST", "/models/download", {"catalog": effect["id"]})["job"])

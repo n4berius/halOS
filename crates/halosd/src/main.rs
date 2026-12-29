@@ -45,6 +45,7 @@ mod mail;
 mod makers;
 mod mcp;
 mod memories;
+mod mesh;
 mod models;
 mod network;
 mod newer;
@@ -411,8 +412,8 @@ fn from_other_port(headers: &HeaderMap) -> bool {
 }
 
 /// The pages load nothing from elsewhere, and no script that isn't one of their files.
-const POLICY: &str = "default-src 'self'; img-src 'self' data:; font-src 'self' data:; \
-     media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' http:; object-src 'none'; \
+const POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; \
+     media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' http: blob:; object-src 'none'; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 async fn safe_headers(mut req: Request, next: Next) -> Response {

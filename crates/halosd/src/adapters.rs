@@ -117,8 +117,7 @@ fn why_not(app: &App, e: &Engine, m: &Model) -> Option<String> {
         return Some(format!("{} can't put adapters on a Loom package.", e.name));
     }
     let checkpoint = e.checkpoint(m);
-    let (false, false, Some((_, file))) = (e.is_npu_model(&m.id), m.makes_audio(), checkpoint)
-    else {
+    let (false, false, Some((_, file))) = (e.is_npu_model(&m.id), !m.writes(), checkpoint) else {
         return Some("Adapters can't be put on this kind of model.".into());
     };
     if spec.checkpoint.is_empty() {
@@ -222,8 +221,8 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
                 continue;
             }
             for m in e.all_models() {
-                // Helpers on the NPU, sounds and another engine's packages have no part for it.
-                if m.borrowed || e.is_npu_model(&m.id) || m.makes_audio() {
+                // Helpers on the NPU, sounds, 3D models and another engine's packages have no part for it.
+                if m.borrowed || e.is_npu_model(&m.id) || !m.writes() {
                     continue;
                 }
                 if models::installed(&app, &e, m) {

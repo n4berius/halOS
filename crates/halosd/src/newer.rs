@@ -222,6 +222,10 @@ fn newest(app: &Shared, hub: &Hub, e: &Arc<Engine>, m: &Model) -> Result<Option<
         };
         (m.clone(), what, None)
     } else if let Some(p) = app.programs.find(&m.id) {
+        // halOS names these at one version of their files, and moves it itself.
+        if p.model.makes_mesh() && p.model.revision == m.revision {
+            return Ok(None);
+        }
         changes = format!(
             "https://github.com/peonist-ai/textiles/commits/main/{}",
             p.folder

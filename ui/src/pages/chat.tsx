@@ -265,6 +265,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   const e = theEngine(overview)
   // While it sleeps, a message wakes it. The reply then waits, and the page stays as it is.
   const audio = !!e?.model?.makes
+  const mesh = e?.model?.makes === '3D models'
   const ready = !audio && (e?.state === 'running' || e?.state === 'asleep' || (!!talk.abort && e?.state === 'starting'))
   // Ready to type at once, except in the panel, which must not take the focus from the page, and on a touch screen where that would open the keyboard.
   useEffect(() => { if (ready && !inDock && matchMedia('(hover: hover)').matches) box.current?.focus({ preventScroll: true }) }, [ready])
@@ -287,7 +288,8 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.files?.map((f, n) => <FileCard key={n} file={f} />)}{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
-      {audio && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It makes audio{e!.audio ? '' : ', which ' + e!.name + ' can’t do yet'}. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p>{(isAdmin() || overview.audio.some((m) => m.makes === 'Music' || m.makes === 'Sound effects')) && <a class="b p" href="#/chat/sounds">Open Music &amp; sounds</a>}</section>}
+      {mesh && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It makes 3D models. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p><a class="b p" href="#/chat/3d">Open 3D models</a></section>}
+      {audio && !mesh && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It makes audio{e!.audio ? '' : ', which ' + e!.name + ' can’t do yet'}. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p>{(isAdmin() || overview.audio.some((m) => m.makes === 'Music' || m.makes === 'Sound effects')) && <a class="b p" href="#/chat/sounds">Open Music &amp; sounds</a>}</section>}
       {!ready && !audio && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {!ready && talk.list.length > 0 && <Use most={null} />}
       {ready && <div class="ask" data-tour="chat">

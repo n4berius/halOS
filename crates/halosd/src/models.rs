@@ -153,6 +153,9 @@ fn list(app: &Shared) -> Answer<Value> {
         if m.makes_audio() && !here && !crate::engines::can_make_audio(app, &e) {
             continue;
         }
+        if m.makes_mesh() && !here && !crate::mesh::serves(&e) {
+            continue;
+        }
         let used = conf.engines.get(&e.id).and_then(|c| c.model.as_deref()) == Some(&m.id);
         let state = match (here, used) {
             (true, true) => "in_use",
@@ -258,7 +261,7 @@ fn once(app: &Shared, conf: &Config, list: &mut Vec<Value>, here: bool) -> Answe
 
 /// The repository whose terms still have to be read and accepted.
 fn unaccepted(app: &App, repo: &str) -> Answer<Option<String>> {
-    let needed = crate::sounds::has_terms(repo)
+    let needed = (crate::sounds::has_terms(repo) || crate::mesh::has_terms(repo))
         && crate::accept::accepted(app, &crate::accept::terms_key(repo))?.is_none();
     Ok(needed.then(|| repo.to_owned()))
 }
@@ -267,6 +270,9 @@ fn unaccepted(app: &App, repo: &str) -> Answer<Option<String>> {
 pub async fn terms(State(app): State<Shared>, _: Admin, Query(q): Query<Search>) -> Json_ {
     blocking(move || {
         let repo = q.repo.unwrap_or_default();
+        if crate::mesh::has_terms(&repo) {
+            return Ok(Json(crate::mesh::terms(&repo)));
+        }
         let Some(revision) = crate::sounds::terms_at(&repo) else {
             return refuse(StatusCode::NOT_FOUND, "That model has no terms to accept.");
         };
@@ -439,6 +445,12 @@ pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Downloa
             && !crate::engines::can_make_audio(&app, &e)
         {
             return refuse(StatusCode::CONFLICT, crate::engines::no_audio(&e));
+        }
+        // Said at once, not by a job that fails: the account may not have access yet.
+        if let Some(p) = &program
+            && p.model.makes_mesh()
+        {
+            crate::mesh::can_download(&app, p)?;
         }
         let (what, title) = if let Some(p) = program {
             crate::accept::check(&app, &p.model)?;

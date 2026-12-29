@@ -70,6 +70,9 @@ pub struct Web {
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
     pub hf_token: String,
+    /// The chat model that ran before one that makes 3D models took its place: engine and model.
+    #[serde(default)]
+    pub chat_before: Option<(String, String)>,
     /// Where models come from, and the VPN file for the sites other than Hugging Face.
     pub download_from: crate::torrent::Site,
     pub vpn: String,

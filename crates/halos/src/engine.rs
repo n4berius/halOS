@@ -346,6 +346,9 @@ pub const READS_IMAGES: &str = "Reads images";
 pub const MUSIC: &str = "Music";
 pub const SOUND_EFFECTS: &str = "Sound effects";
 
+/// The tag of the models that make 3D models out of pictures, instead of text.
+pub const MESH: &str = "3D models";
+
 /// The tags of the models that read text aloud, and of those that write down what is said.
 pub const SPEECH: &str = "Read aloud";
 pub const TRANSCRIPTION: &str = "Transcription";
@@ -436,14 +439,23 @@ pub fn share_loom(engines: &mut [Engine]) {
 }
 
 impl Model {
-    /// What it makes, when that is audio and not text.
+    /// What it makes, when that isn't text.
     pub fn makes(&self) -> Option<&'static str> {
         let tag = |t: &&str| self.format == Format::Loom && self.tags.iter().any(|x| x == t);
-        [MUSIC, SOUND_EFFECTS].into_iter().find(tag)
+        [MUSIC, SOUND_EFFECTS, MESH].into_iter().find(tag)
     }
 
     pub fn makes_audio(&self) -> bool {
-        self.makes().is_some()
+        matches!(self.makes(), Some(MUSIC | SOUND_EFFECTS))
+    }
+
+    pub fn makes_mesh(&self) -> bool {
+        self.makes() == Some(MESH)
+    }
+
+    /// Whether it writes text: what can chat, and takes the settings about writing.
+    pub fn writes(&self) -> bool {
+        self.makes().is_none()
     }
 
     pub fn refusals_removed(&self) -> bool {

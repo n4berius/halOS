@@ -71,12 +71,13 @@ const Credit = () => <p class="mut sm">Music is made with <a href="https://acemu
 
 /** A maker's terms, to read and accept before the download. */
 export function Terms({ model, close, then }: { model: Pick<CatalogModel, 'id' | 'name' | 'terms' | 'download'>; close: () => void; then?: () => Promise<void> }) {
-  const { data, error, reload } = useGet<{ text: string; url: string }>('/models/terms?repo=' + encodeURIComponent(model.terms!))
+  const { data, error, reload } = useGet<{ text: string; url: string; page?: string }>('/models/terms?repo=' + encodeURIComponent(model.terms!))
   const [yes, setYes] = useState(false)
   return (
     <Dialog title={'Terms of ' + model.name} close={close}>
       {!data ? <Wait error={error} retry={reload} /> : <>
-        <p class="mut">Its maker allows its use only under these terms. <a href={data.url} target="_blank" rel="noreferrer">Read them on Hugging Face</a></p>
+        <p class="mut">Its maker allows its use only under these terms. <a href={data.url} target="_blank" rel="noreferrer">{data.page ? 'Read the licence' : 'Read them on Hugging Face'}</a></p>
+        {data.page && <p class="mut">Then <a href={data.page} target="_blank" rel="noreferrer">press Agree on its Hugging Face page</a>.</p>}
         <div class="terms box sm" tabIndex={0} role="region" aria-label="The terms">{data.text}</div>
         <Form ok={'Accept and download ' + bytes(model.download)} busy="Starting" disabled={!yes} onCancel={close} run={async () => {
           await post('/models/accept', { repo: 'terms:' + model.terms })

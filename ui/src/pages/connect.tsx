@@ -126,6 +126,9 @@ const GROUPS: [string, [string, string, string][]][] = [
     ['/v1/images/generations', 'Make a picture', 'models/get/pictures'],
     ['/v1/images/edits', 'Change a picture', 'models/get/pictures'],
   ]],
+  ['3D models', [
+    ['/v1/3d/generations', 'Make a 3D model from a picture', 'chat/3d'],
+  ]],
   ['Speech and sound', [
     ['/v1/audio/speech', 'Read text aloud, make music and sounds', 'chat/speech'],
     ['/v1/audio/transcriptions', 'Write down what is said', 'chat/speech'],

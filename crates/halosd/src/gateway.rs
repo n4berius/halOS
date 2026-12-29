@@ -26,7 +26,9 @@ use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::room::Room;
 use crate::usage::{Named, Over, Sum, Turn};
-use crate::{audio, costs, engines, idle, images, line, makers, pool, report, speech, switch};
+use crate::{
+    audio, costs, engines, idle, images, line, makers, mesh, pool, report, speech, switch,
+};
 
 /// The longest answer that is read whole to see how many tokens it took, and what is kept of the
 /// end of a longer one.
@@ -98,6 +100,7 @@ fn answering(app: &App, path: &str) -> Named {
     // one makes audio.
     if writes.iter().any(|w| rest.starts_with(w))
         || (rest == "audio/speech" && engines::makes_audio(app))
+        || rest == "3d/generations"
     {
         return engines::chosen(app).unwrap_or_default();
     }
@@ -636,6 +639,19 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         );
         let body = body.await?;
         return Ok(makers::answer(app, who, path, kind, engine, reference, body, turn).await);
+    }
+    // halOS's own page asks for a 3D model. What it sends is checked, and what comes back kept.
+    if who.key.is_none()
+        && req.method() == Method::POST
+        && req.uri().path() == mesh::PATH
+        && req.headers().contains_key("x-halos-patient")
+        && is_json(req.headers())
+    {
+        let reference = artifacts::reference(req.headers());
+        let body = req.into_body();
+        let too_large = "Those pictures are too large.";
+        let body = read_upload(&app, &who, body, mesh::LARGEST, too_large).await?;
+        return Ok(mesh::answer(app, who, reference, body, turn).await);
     }
     // Sounds are made beside the engine, which they neither wake nor wait for.
     let mut req = req;

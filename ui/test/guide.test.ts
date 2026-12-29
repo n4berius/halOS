@@ -15,7 +15,7 @@ test('every help file is in the list, and every listed one is there', () => {
 
 test('the links between help files go somewhere', () => {
   const users = new Set(ARTICLES.filter((a) => a.users).map((a) => a.id))
-  for (const f of files) for (const [, to] of readFileSync(new URL(f, docs), 'utf8').matchAll(/\]\(([^)]*\.md)\)/g)) {
+  for (const f of files) for (const [, to] of readFileSync(new URL(f, docs), 'utf8').matchAll(/\]\((?!https?:)([^)]*\.md)\)/g)) {
     assert.ok(files.includes(to), f + ' links to ' + to)
     if (users.has(f.slice(0, -3))) assert.ok(users.has(to.slice(0, -3)), `${f} is for users, ${to} is not`)
   }
