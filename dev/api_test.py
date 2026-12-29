@@ -179,13 +179,13 @@ ROUTES = {
     "someone": """
     GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, DELETE /apps/{id},
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
-    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
+    POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /made/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
     GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}
     """,
     "admin": """
-    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
     DELETE /users/{name}, PUT /keys/{id}, GET /memory-room, PUT /memory-room, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
@@ -1264,6 +1264,14 @@ class Test:
         r = Client(self.base).raw("POST", "/v1/3d/generations", {"image": picture}, {"Authorization": "Bearer " + key})
         check(r.status == 200 and r.read()[:4] == b"glTF", f"an app: {r.status}")
         check(len([x for x in a.api("GET", "/artifacts")["items"] if x["kind"] == "mesh"]) == 1, "what an app makes is not kept")
+        # What was made is counted, the app's too, and what was refused at the door isn't.
+        made = a.api("GET", "/made?range=7d")
+        mesh = next(k for k in made["kinds"] if k["kind"] == "mesh")
+        check((mesh["made"], mesh["failed"]) == (2, 0) and mesh["average_s"] > 0 and mesh["kwh"] > 0, f"counted: {made}")
+        check(any(p["kind"] == "key" and p["name"] == "3d app" and p["made"] == 1 for p in made["people"]), f"the key: {made['people']}")
+        check(kept[0]["took"]["detail"] == "Standard detail" and kept[0]["took"]["seconds"] > 0, f"what it took: {kept}")
+        check(a.api("GET", "/made/me")["made"] >= 1, "what you made yourself")
+        check("chair" not in json.dumps(made), "what was asked for is in the numbers")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
