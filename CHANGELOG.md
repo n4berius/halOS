@@ -2,6 +2,8 @@
 
 ## 0.2.8
 
+- **Adapters on Loom models.** Halogen 0.27.0 can put LoRA adapters on many Loom packages, and halOS now lets you add them under **Models** → **My models**, as for other models. They work while the model runs on Halogen. Only tried on stand-ins, not yet on real hardware.
+- halOS no longer empties a Loom package's own adapters folder when it starts the engine.
 - The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
 
 ## 0.2.7

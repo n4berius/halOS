@@ -182,11 +182,17 @@ pub fn command(
 /// Says what has to change where the engine wouldn't start with the adapters that are on.
 pub fn check_adapters(
     engine: &Engine,
+    model: Option<&Model>,
     env: &BTreeMap<String, String>,
     adapters: &[&Adapter],
 ) -> Result<()> {
     let spec = engine.adapters.as_ref().filter(|_| !adapters.is_empty());
-    if let Some(rule) = spec.and_then(|s| adapters::in_the_way(s, env)) {
+    let package = model.is_some_and(|m| m.format == Format::Loom);
+    let rule = spec.and_then(|s| match &s.loom {
+        Some(l) if package => adapters::in_the_way(&l.not_with, env),
+        _ => adapters::in_the_way(&s.not_with, env),
+    });
+    if let Some(rule) = rule {
         anyhow::bail!(
             "{} can't use adapters while {rule} is set. Change that setting, or turn the adapters off",
             engine.name

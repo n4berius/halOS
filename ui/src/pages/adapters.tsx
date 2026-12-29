@@ -26,12 +26,14 @@ export function ModelAdapters({ model, all, reload }: { model: InstalledModel; a
   if (able.why) return <div class="adapters"><h4>Adapters</h4><p class="mut sm">{able.why}</p></div>
   const now = theEngine(overview)
   // What apps send as "model", as far as it is known: only the engine that runs says it.
-  const served = model.in_use && now?.id === model.engine ? now.model_name : ''
+  const served = model.in_use && now?.id === able.engine ? now.model_name : ''
+  // A Loom package also runs on the Loom engine, which takes none.
+  const elsewhere = (model.engines?.length ?? 0) > 1
   const mine = all.adapters.filter((a) => a.fits.includes(model.id))
   return (
     <div class="adapters">
       <h4>Adapters</h4>
-      <p class="mut sm">Small add-ons (LoRA) that change how this model answers. An app gets one by asking for {served ? <>the model <code class="mono">{served}:adapter-name</code></> : 'the model’s name, a colon and the adapter’s name'}. Without that, the model answers as before.{model.in_use && ' Turning one on or off restarts the engine.'}</p>
+      <p class="mut sm">Small add-ons (LoRA) that change how this model answers. An app gets one by asking for {served ? <>the model <code class="mono">{served}:adapter-name</code></> : 'the model’s name, a colon and the adapter’s name'}. Without that, the model answers as before.{elsewhere && ' They work while this model runs on Halogen, not on Loom.'}{model.in_use && ' Turning one on or off restarts the engine.'}</p>
       {mine.length > 0 && <ul class="ml">{mine.map((a) => <One key={a.id} a={a} model={model} strength={!!able.strength} served={served} reload={reload} />)}</ul>}
       {all.getting.map((g) => (
         <div key={g.id} class="r">
