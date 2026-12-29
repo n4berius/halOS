@@ -79,6 +79,34 @@ function check(ok, what) { console.log(`${ok ? 'ok   ' : 'FAIL '} ${what}`); if 
   fs.appendFileSync(file, '\n')
   check(run('mine', 'engine-missing', file).trim() === file, 'a changed engine file needs a new approval')
 
+  // A release asks whether every engine file it takes along has its approval.
+  const all = path.join(dir, 'engines')
+  fs.mkdirSync(all)
+  const one = path.join(all, 'one.json'), two = path.join(all, 'two.json')
+  const sure = () => {
+    try { execFileSync(path.join(__dirname, 'engines-approved.sh'), [all], { env: { ...process.env, KEYS: path.join(dir, 'mine') }, encoding: 'utf8', stdio: 'pipe' }); return '' } catch (e) { return e.stdout || 'failed' }
+  }
+  check(/no engine files/.test(sure()), 'a release without engine files is stopped')
+  for (const [f, id] of [[one, 'one'], [two, 'two']]) {
+    fs.writeFileSync(f, `{"id": "${id}", "version": "1"}\n`)
+    run('mine', 'engine', f, withSecret(mine.main, 'sign', run('mine', 'request', 'engine', f).trim()))
+  }
+  check(sure() === '', 'approved engine files may be released')
+  const kept = fs.readFileSync(`${two}.sig`)
+  fs.rmSync(`${two}.sig`)
+  check(sure().includes(two) && !sure().includes(one), 'an engine file without an approval stops a release')
+  fs.copyFileSync(`${one}.sig`, `${two}.sig`)
+  check(sure().includes(two), 'so does the approval of another file')
+  fs.writeFileSync(`${two}.sig`, 'not an approval')
+  check(/can't be read/.test(sure()), 'and one that can\'t be read')
+  fs.writeFileSync(`${two}.sig`, kept)
+  fs.appendFileSync(two, ' ')
+  check(sure().includes(two), 'and a file changed after its approval')
+  fs.writeFileSync(two, '{"id": "two", "version": "1"}\n')
+  check(sure() === '', 'the file as it was approved is fine again')
+  const others = () => { try { execFileSync(path.join(__dirname, 'engines-approved.sh'), [all], { env: { ...process.env, KEYS: path.join(dir, 'other') }, stdio: 'pipe' }); return true } catch { return false } }
+  check(!others(), 'and an approval by a key that isn\'t halOS\'s')
+
   // The approval page shows what changed since the last approval that fits, also if that file changed since.
   const repo = path.join(dir, 'repo')
   for (const [from, to] of [['../scripts/engine-diff.sh', 'scripts/engine-diff.sh'], ['approval.py', 'signing/approval.py']]) {
