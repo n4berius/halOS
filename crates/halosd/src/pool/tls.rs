@@ -143,6 +143,17 @@ impl ClientCertVerifier for Anyone {
     }
 }
 
+/// A server that anybody may connect to, who then says who they are with each request.
+pub fn open(me: &Identity) -> Result<ServerConfig> {
+    let (certs, key) = me.pair();
+    let mut c = ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)?;
+    c.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(c)
+}
+
 /// A worker's side.
 pub fn server(me: &Identity) -> Result<ServerConfig> {
     let (certs, key) = me.pair();

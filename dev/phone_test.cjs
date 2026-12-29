@@ -31,13 +31,13 @@ const PAGES = [
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
-  'credentials/huggingface', 'connect', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
+  'credentials/huggingface', 'connect', 'connect/halos', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'settings/appearance', 'settings/power', 'settings/folding', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
 ]
-const USER_PAGES = ['chat', 'chat/memories', 'connect', 'connect/endpoints', 'connect/memories', 'access', 'help']
+const USER_PAGES = ['chat', 'chat/memories', 'connect', 'connect/halos', 'connect/endpoints', 'connect/memories', 'access', 'help']
 // Buttons that are not pressed in the search for dialogs: they leave the page, take the sign-in away, or
 // put away what the other pages should show.
 const LEAVE = /^(Sign out|Lock|Menu|Stop|Leave|Join another halOS|Dismiss|Load it|Install )/
