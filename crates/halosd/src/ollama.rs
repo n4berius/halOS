@@ -108,8 +108,15 @@ fn with_key(headers: &mut HeaderMap, key: &str) -> Answer<()> {
     Ok(())
 }
 
+/// Whether `api_caller` reads a key here. With anything else, such as Basic, it would take the
+/// browser's sign-in instead.
 fn has_key(headers: &HeaderMap) -> bool {
-    headers.contains_key(header::AUTHORIZATION) || headers.contains_key("x-api-key")
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case("bearer"));
+    bearer || headers.contains_key("x-api-key")
 }
 
 async fn answer(State(app): State<Shared>, req: Request) -> Response {

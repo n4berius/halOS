@@ -90,7 +90,9 @@ def run(test):
         headers = app.headers if address == "/ollama/v1" else {"Authorization": "Bearer "}
         r = Client(base).raw("POST", address + "/chat/completions", body, headers)
         check(r.status == 200 and json.loads(r.read())["choices"][0]["message"]["content"], f"{address}: {r.status}")
-    check(a.raw("GET", "/ollama/v1/models").status == 401, "the browser's sign-in doesn't count")
+    for path in ("/api/tags", "/ollama/v1/models"):
+        for headers in ({}, {"Authorization": "Basic eDp5"}):
+            check(a.raw("GET", path, headers=headers).status == 401, f"{path} {headers}: the browser's sign-in doesn't count")
 
     step("The empty request that loads a model changes nothing")
     for path in ("/api/chat", "/api/generate"):

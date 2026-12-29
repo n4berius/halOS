@@ -18,7 +18,7 @@ Some apps only offer **Ollama** in their settings. halOS answers them as Ollama 
 
 - **Home Assistant** (2026.4 or newer): add its **Ollama** integration with the address of this machine and an API key.
 - **Other apps with a key field:** give them the address of this machine, without `/v1`, and the key.
-- **Apps with only an address field:** use `http://halos.local/ollama/YOUR_KEY`, with this machine's address and your key in place of the example. Treat that address like a password.
+- **Apps with only an address field:** use `http://halos.local/ollama/YOUR_KEY`, with this machine's address and your key in place of the example. Treat that address like a password: while HTTPS is off others on your network can read it, and a proxy in front of halOS may write it into its log. Give such an app a key of its own, with a limit, so that you can remove it alone.
 
 **Connect an app** has both filled in for this machine. These apps can list and use models. They can't download or delete any.
 
