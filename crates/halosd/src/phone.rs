@@ -190,10 +190,11 @@ pub fn look(app: &Shared) {
         app.phone.outbox.worked();
     }
     // Also those of a kind that is off, so that turning it on doesn't send old news.
-    let _ = app.change_web(|w| {
+    let noted = app.change_web(|w| {
         Outbox::remember(&mut w.phoned, &alerts, &new);
         Ok(())
     });
+    crate::app::logged("noting which alerts were sent", noted);
 }
 
 /// Why alerts don't reach the phone.

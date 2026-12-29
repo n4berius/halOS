@@ -20,6 +20,7 @@ use tower_http::services::ServeFile;
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
 use crate::auth::{Caller, Role, Someone};
+use crate::made::Took;
 use crate::{Body, Shared, chats};
 
 /// What one person may keep. Nothing is deleted for it: the person chooses what goes.
@@ -63,6 +64,9 @@ pub struct Entry {
     /// The request that made it, so that its page finds it again.
     #[serde(default)]
     r#ref: String,
+    /// What it took to make. Not for a document, or what ComfyUI made. Since 0.2.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took: Option<Took>,
 }
 
 /// Something that was just made.
@@ -72,6 +76,7 @@ pub struct New<'a> {
     pub model: &'a str,
     pub ending: &'a str,
     pub r#ref: &'a str,
+    pub took: Option<Took>,
 }
 
 /// The page's name for its request.
@@ -183,6 +188,7 @@ pub fn keep(app: &App, user: &str, new: New, bytes: &[u8]) -> Result<Entry, Stri
         owner: user.to_owned(),
         ending: new.ending.to_owned(),
         r#ref: new.r#ref.to_owned(),
+        took: new.took,
     };
     let file = folder.join(format!("{}.{}", entry.id, entry.ending));
     write_file(&file, bytes, 0o600).map_err(failed)?;
@@ -246,6 +252,17 @@ pub async fn list(
         // One byte more, to say so before the next thing is made.
         let why = full(used, mine.len(), 1, free_bytes(&app.env.secure).ok());
         let items = if which.all { everybody(&app) } else { mine };
+        let shown = crate::made::shown(&app)?;
+        let items: Vec<Value> = items
+            .into_iter()
+            .map(|e| {
+                let mut item = json!(e);
+                if let Some(t) = &e.took {
+                    item["took"] = shown(t);
+                }
+                item
+            })
+            .collect();
         Ok(Json(json!({
             "items": items, "used": used, "limit": TOGETHER, "full": why,
         })))
@@ -349,6 +366,7 @@ pub async fn add_document(
             model: "",
             ending: "md",
             r#ref: "",
+            took: None,
         };
         match keep(&app, &me.name, new, d.text.as_bytes()) {
             Ok(e) => Ok(Json(json!(e))),
@@ -380,6 +398,7 @@ mod tests {
             model: "m",
             ending: "wav",
             r#ref: "",
+            took: None,
         }
     }
 
@@ -422,6 +441,7 @@ mod tests {
             model: "m",
             ending: "glb",
             r#ref: "",
+            took: None,
         };
         keep(&app, ADMIN, chair, b"glTF").unwrap();
         let mine = folder(&app, ADMIN);

@@ -466,7 +466,7 @@ def supervise(name, cid):
     if "/audio.cpp" in c["Image"]:
         api, program = 8733, "fake_audiocpp.py"
     if "/stable-diffusion.cpp" in c["Image"]:
-        api, program = 8738, "fake_sdserver.py"
+        api, program = 8734, "fake_sdserver.py"
     if "/searxng/searxng" in c["Image"]:
         api, program = 8080, "fake_searxng.py"
     if "/halos-folding" in c["Image"]:

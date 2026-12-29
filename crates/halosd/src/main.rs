@@ -43,6 +43,7 @@ mod live;
 mod logs;
 mod loom;
 mod machine;
+mod made;
 mod mail;
 mod makers;
 mod making;
@@ -57,6 +58,8 @@ mod outbox;
 mod own;
 mod phone;
 mod pool;
+#[cfg(test)]
+mod ports;
 mod proxy;
 mod recall;
 mod recovery;
@@ -155,6 +158,8 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/made", get(made::get))
+        .route("/made/me", get(made::mine))
         .route("/usage/ask", post(asks::ask))
         .route("/usage/answer", post(asks::answer))
         .route("/limits", get(limits::get).put(limits::set))
@@ -554,7 +559,7 @@ async fn main() -> Result<()> {
             jobs::load(a);
             pool::load(a);
             selftest::recover(a);
-            let _ = https::load(a);
+            app::logged("reading the HTTPS certificate", https::load(a));
         }
     });
     pool::settle(&app).await;

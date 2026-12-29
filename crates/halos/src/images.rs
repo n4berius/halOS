@@ -5,6 +5,8 @@
 //! Its server holds one model, so asking for the other one starts it again. It runs once somebody
 //! asks for a picture, and gives the model's memory back after a while.
 
+use std::sync::LazyLock;
+
 use anyhow::Result;
 
 use crate::addon;
@@ -20,7 +22,11 @@ const IDLE_S: u32 = 5 * 60;
 
 /// What it is and the models it has, in the form of an engine file.
 pub fn engine() -> Engine {
-    Engine::parse(include_str!("images.json")).expect("halOS's own file is right")
+    // The file is part of the program, so it is read once.
+    static OWN: LazyLock<Engine> = LazyLock::new(|| {
+        Engine::parse(include_str!("images.json")).expect("halOS's own file is right")
+    });
+    OWN.clone()
 }
 
 /// The arguments after the image's name, for serving this model. Its folder is `/models/<id>`.
@@ -87,7 +93,7 @@ mod tests {
         let e = engine();
         let m = e.model("z-image-turbo").unwrap();
         let u = quadlet(&e, m).unwrap();
-        assert!(u.contains("PublishPort=127.0.0.1:8738:8738\n"));
+        assert!(u.contains("PublishPort=127.0.0.1:8734:8734\n"));
         assert!(u.contains("Network=halos-engine.network\n"));
         assert!(u.contains("Entrypoint=/sd-server\n"));
         // It stops when asked to, and that isn't a failure.
