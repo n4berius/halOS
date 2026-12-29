@@ -14,7 +14,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{FromRequestParts, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use halos::searxng;
 use serde::{Deserialize, Serialize};
@@ -414,6 +415,18 @@ pub fn read(app: &App, key: &str, s: &Settings, url: &str, offset: u64) -> Answe
 
 // ---- Apps -----------------------------------------------------------------------------------------
 
+/// A request with a key that may use the web: the key and the settings. Asked before the
+/// request's body is read, so that only somebody with a key makes halOS read one.
+pub struct FromKey(String, Settings);
+
+impl FromRequestParts<Shared> for FromKey {
+    type Rejection = Fail;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<FromKey> {
+        let (app, headers) = (app.clone(), parts.headers.clone());
+        blocking(move || app_caller(&app, &headers).map(|(key, s)| FromKey(key, s))).await
+    }
+}
+
 #[derive(Deserialize)]
 pub struct AskSearch {
     query: String,
@@ -422,14 +435,10 @@ pub struct AskSearch {
 
 pub async fn app_search(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    FromKey(key, s): FromKey,
     Body(b): Body<AskSearch>,
 ) -> Answer<Json<Value>> {
-    blocking(move || {
-        let (key, s) = app_caller(&app, &headers)?;
-        Ok(Json(search(&app, &key, &s, &b.query, b.count)?))
-    })
-    .await
+    blocking(move || Ok(Json(search(&app, &key, &s, &b.query, b.count)?))).await
 }
 
 #[derive(Deserialize)]
@@ -441,14 +450,10 @@ pub struct AskRead {
 
 pub async fn app_read(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    FromKey(key, s): FromKey,
     Body(b): Body<AskRead>,
 ) -> Answer<Json<Value>> {
-    blocking(move || {
-        let (key, s) = app_caller(&app, &headers)?;
-        Ok(Json(read(&app, &key, &s, &b.url, b.offset)?))
-    })
-    .await
+    blocking(move || Ok(Json(read(&app, &key, &s, &b.url, b.offset)?))).await
 }
 
 // ---- The add-on -----------------------------------------------------------------------------------

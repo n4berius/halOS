@@ -16,7 +16,8 @@ use std::time::Duration;
 use anyhow::Context;
 
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::model::free_bytes;
@@ -25,7 +26,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::app::{Answer, App, blocking, lock, now, refuse};
+use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::{Admin, Caller, Key, Someone, api_caller};
 use crate::{Body, Shared, chats};
 
@@ -702,13 +703,21 @@ impl Agent {
     }
 }
 
+/// Asked before the request's body is read, so that only somebody with a key makes halOS read one.
+impl FromRequestParts<Shared> for Agent {
+    type Rejection = Fail;
+    async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Answer<Agent> {
+        let (app, headers) = (app.clone(), parts.headers.clone());
+        blocking(move || app_caller(&app, &headers)).await
+    }
+}
+
 pub async fn app_list(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    who: Agent,
     Query(asked): Query<Asked>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
-        let who = app_caller(&app, &headers)?;
         let (items, total) = find(&app, &who.user, &asked)?;
         Ok(Json(json!({ "memories": items, "total": total })))
     })
@@ -717,23 +726,18 @@ pub async fn app_list(
 
 pub async fn app_read(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    who: Agent,
     Path(id): Path<String>,
 ) -> Answer<Json<Memory>> {
-    blocking(move || {
-        let who = app_caller(&app, &headers)?;
-        Ok(Json(read(&app, &who.user, &id)?))
-    })
-    .await
+    blocking(move || Ok(Json(read(&app, &who.user, &id)?))).await
 }
 
 pub async fn app_add(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    who: Agent,
     Body(new): Body<New>,
 ) -> Answer<Json<Memory>> {
     blocking(move || {
-        let who = app_caller(&app, &headers)?;
         who.may_write()?;
         Ok(Json(save(&app, &who.user, None, &who.key, new)?))
     })
@@ -742,12 +746,11 @@ pub async fn app_add(
 
 pub async fn app_change(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    who: Agent,
     Path(id): Path<String>,
     Body(new): Body<New>,
 ) -> Answer<Json<Memory>> {
     blocking(move || {
-        let who = app_caller(&app, &headers)?;
         who.may_write()?;
         Ok(Json(save(&app, &who.user, Some(&id), &who.key, new)?))
     })
@@ -756,11 +759,10 @@ pub async fn app_change(
 
 pub async fn app_remove(
     State(app): State<Shared>,
-    headers: HeaderMap,
+    who: Agent,
     Path(id): Path<String>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
-        let who = app_caller(&app, &headers)?;
         who.may_write()?;
         delete(&app, &who.user, &id)?;
         Ok(Json(json!({})))
