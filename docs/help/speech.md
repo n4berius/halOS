@@ -29,6 +29,7 @@ A browser gives a page the microphone only over HTTPS. Turn it on under **Settin
 - A long recording takes a while.
 - One piece of speech or sound is made at a time. Others wait.
 - The memory comes back five minutes after the last use. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
+- You can leave the page, load it again or switch to another app on your phone: halOS finishes what you asked for, and shows it when you come back. **Stop** ends it.
 - Speech and written-down words are also kept under **Chat**, **Artifacts**. What an app makes with an API key is not kept.
 
 ## Use it from an app or a script

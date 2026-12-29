@@ -12,6 +12,7 @@ import json
 import os
 import re
 import struct
+import time
 import sys
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,6 +70,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        time.sleep(float(os.environ.get("FAKE_PICTURE_S", "0")))  # as if it took a while
         if self.path == "/v1/images/generations":
             r = json.loads(body)
             return self.send(200, pictures(r["prompt"], r["size"], r["n"], r["output_format"]))

@@ -27,7 +27,7 @@ To change a picture, pick one of yours under **Or change a picture of yours**, o
 - This is new. halOS hasn't tried it on real hardware yet.
 - The memory a model takes comes back five minutes after the last picture. If there isn't enough beside your chat model, halOS says so: choose a smaller chat model, or stop the engine under **Engines**.
 - One request is made at a time. Others wait.
-- **Stop waiting** takes the page's request back, but a picture that has started is still made.
+- You can leave the page, load it again or switch to another app on your phone: the picture is still made, and shows when you come back. **Stop** ends it.
 - Pictures you make on this page are kept under **Chat**, then **Artifacts**. Admins can see them. Pictures an app makes with an API key are not kept.
 - The files don't carry your description or the settings.
 
