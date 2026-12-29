@@ -74,6 +74,13 @@ def check_all(t, state):
     check(get()["state"] != "folding", get())
     wait("folding again", lambda: get()["state"] == "folding", 60)
 
+    step("A science program that doesn't start is said, and nothing counts as folding")
+    open(os.path.join(folder, "fail-core"), "w").close()
+    f = wait("the page to say so", lambda: (x := get())["no_program"] and x, 30)
+    check(f["state"] != "folding" and f["progress"] is None and f["watts"] is None, f)
+    os.remove(os.path.join(folder, "fail-core"))
+    wait("folding again", lambda: (x := get())["state"] == "folding" and not x["no_program"], 30)
+
     step("Loading a model waits until the client is gone")
     a.api("POST", "/engines/halogen/start")
     check(not there(), "the client still holds memory while a model loads")

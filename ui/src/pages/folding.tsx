@@ -82,7 +82,8 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
       <section class="pn c">
         {head}
         {!f.installed || f.installing ? <Installing id="folding" name="Folding@home" installing={f.installing} error={f.install_error} />
-          : <p class="note"><Now f={f} /></p>}
+          : !f.no_program && <p class="note"><Now f={f} /></p>}
+        {f.no_program && <p class="note er"><b>Not folding.</b> Folding@home downloaded its science program, but the program doesn’t start on this machine. An update of halOS may be needed.</p>}
         {f.failed && <p class="note er">Folding@home didn’t start: {f.failed}</p>}
         {f.no_gpu && <p class="note wa">Folding@home found no graphics chip it can use, so it does nothing.</p>}
         {f.state === 'folding' && f.progress !== null && <div>

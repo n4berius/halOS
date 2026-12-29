@@ -798,6 +798,7 @@ export interface Folding {
   per_kwh: number | null // in that currency
   currency: string
   no_gpu: boolean
+  no_program: boolean // its science program doesn't start on this machine
   failed: string
   sleeps: boolean // "Sleep when idle" is on
   installed: boolean

@@ -219,7 +219,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, cost_month: 14000, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
-  if (r === 'GET /folding') return { offered: true, on: true, state: 'folding', minutes: 15, user: 'Ada', team: 0, has_passkey: true, paused_until: 0, progress: 0.42, ppd: 1288660, watts: 131, month_wh: 31000, month_units: 12, per_kwh: 0.3, currency: 'USD', no_gpu: false, failed: '', sleeps: true, installed: true, installing: false, install_error: '' }
+  if (r === 'GET /folding') return { offered: true, on: true, state: 'folding', minutes: 15, user: 'Ada', team: 0, has_passkey: true, paused_until: 0, progress: 0.42, ppd: 1288660, watts: 131, month_wh: 31000, month_units: 12, per_kwh: 0.3, currency: 'USD', no_gpu: false, no_program: false, failed: '', sleeps: true, installed: true, installing: false, install_error: '' }
   if (r === 'GET /sleep') return { minutes: w.sleep }
   if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }
   if (r === 'GET /usage') {
