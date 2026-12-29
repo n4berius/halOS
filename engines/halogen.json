@@ -419,7 +419,13 @@
       "HALOGEN_HT_INT",
       "HALOGEN_COMPOSABLE_CONTEXT=1",
       "HALOGEN_LORA"
-    ]
+    ],
+    "loom": {
+      "rank": 128,
+      "not_with": [
+        "HALOGEN_LOOM_SAMPLER=0"
+      ]
+    }
   },
   "memory": {
     "context": "HALOGEN_CTX",

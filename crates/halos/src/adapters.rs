@@ -11,13 +11,15 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::engine::{AdapterFormat, Adapters, Engine, Model};
-use crate::system;
+use crate::engine::{AdapterFormat, Adapters, Engine, Format, Model};
+use crate::{loom, system};
 
 /// The folder beside the models that holds them.
 pub const FOLDER: &str = ".adapters";
 /// The folder in a model's own folder that Halogen reads at its start.
 const BESIDE: &str = "adapters";
+/// Marks a folder there that halOS made: a Loom package may bring folders of its own.
+const OURS: &str = ".halos";
 pub const GGUF_FILE: &str = "adapter.gguf";
 pub const PEFT_CONFIG: &str = "adapter_config.json";
 pub const PEFT_WEIGHTS: &str = "adapter_model.safetensors";
@@ -73,11 +75,68 @@ pub fn save(secure: &Path, all: &[Adapter]) -> Result<()> {
     system::write_file(&list_file(secure), &serde_json::to_vec_pretty(all)?, 0o600)
 }
 
+/// Why a Loom package takes no added adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRules {
+    /// This version of the engine puts none on any Loom package.
+    Engine,
+    /// It doesn't write text.
+    Kind,
+    /// It brings its own, and then the engine adds none.
+    ItsOwn,
+    /// It wasn't built in the way the engine can add to.
+    Built,
+}
+
+/// What the engine takes for one model. `folder` is the model's: a Loom package's own card says
+/// more about it than the engine file can.
+pub fn rules(engine: &Engine, model: &Model, folder: &Path) -> Result<Adapters, NoRules> {
+    let Some(spec) = &engine.adapters else {
+        return Err(NoRules::Engine);
+    };
+    if model.format != Format::Loom {
+        return Ok(spec.clone());
+    }
+    let package = spec.loom.as_ref().ok_or(NoRules::Engine)?;
+    if !model.writes() {
+        return Err(NoRules::Kind);
+    }
+    let card = loom::card(folder).unwrap_or_default();
+    let services = card["services"].as_object();
+    let own = services.is_some_and(|all| all.values().any(|s| !s["x-adapters"].is_null()));
+    if own {
+        return Err(NoRules::ItsOwn);
+    }
+    // The engine adds adapters by editing this program, which Loom's usual packages have.
+    if !folder.join("program/llm.loom").is_file() {
+        return Err(NoRules::Built);
+    }
+    let made_from = [
+        &card["model"]["id"],
+        &card["origins"]["checkpoint"]["repository"],
+    ];
+    Ok(Adapters {
+        base: made_from
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(str::to_owned)
+            .collect(),
+        checkpoint: String::new(),
+        not_with: package.not_with.clone(),
+        loom: None,
+        package_rank: Some(package.rank),
+        ..spec.clone()
+    })
+}
+
 /// The ones the engine starts with for a model, in the order it is given them.
 pub fn on_for<'a>(all: &'a [Adapter], engine: &Engine, model: Option<&Model>) -> Vec<&'a Adapter> {
     let (Some(spec), Some(model)) = (&engine.adapters, model) else {
         return Vec::new();
     };
+    if model.format == Format::Loom && (spec.loom.is_none() || !model.writes()) {
+        return Vec::new();
+    }
     let mut on: Vec<&Adapter> = all
         .iter()
         .filter(|a| a.format == spec.format && a.on.contains_key(&model.id))
@@ -134,21 +193,27 @@ pub fn id_for(repo: &str, taken: &[Adapter]) -> String {
 
 /// Puts the adapters that are on beside the model, which is what the engine's container sees, and
 /// takes the others away. Hard links take no room; across drives they are copies.
-pub fn place(models: &Path, model_dir: &Path, engine: &Engine, on: &[&Adapter]) -> Result<()> {
+pub fn place(
+    models: &Path,
+    model_dir: &Path,
+    engine: &Engine,
+    model: &Model,
+    on: &[&Adapter],
+) -> Result<()> {
     if engine.adapters.is_none() {
         return Ok(());
     }
     // As the account that the models belong to: a link there gets it no further.
     system::as_owner(models, || {
         let beside = model_dir.join(BESIDE);
-        match fs::remove_dir_all(&beside) {
-            Err(e) if e.kind() != ErrorKind::NotFound => {
-                return Err(e).context("the model's adapters couldn't be changed");
-            }
-            _ => {}
-        }
+        let package = model.format == Format::Loom;
+        take_away(&beside, package).context("the model's adapters couldn't be changed")?;
         for a in on {
             let to = beside.join(&a.id);
+            // The package's own folder of that name stays as it is.
+            if package && to.symlink_metadata().is_ok() {
+                continue;
+            }
             fs::create_dir_all(&to)?;
             for file in files(a.format) {
                 let from = dir(models, &a.id).join(file);
@@ -157,9 +222,36 @@ pub fn place(models: &Path, model_dir: &Path, engine: &Engine, on: &[&Adapter]) 
                         .with_context(|| format!("a file of the adapter {} is missing", a.name))?;
                 }
             }
+            if package {
+                fs::write(to.join(OURS), "")?;
+            }
         }
         Ok(())
     })
+}
+
+/// Takes away what was put beside a model: in a Loom package, only what halOS put there.
+fn take_away(beside: &Path, package: bool) -> std::io::Result<()> {
+    let gone = |e: std::io::Error| match e.kind() {
+        ErrorKind::NotFound => Ok(()),
+        _ => Err(e),
+    };
+    if !package {
+        return fs::remove_dir_all(beside).or_else(gone);
+    }
+    let entries = match fs::read_dir(beside) {
+        Ok(e) => e,
+        Err(e) => return gone(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() && entry.path().join(OURS).is_file() {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
+    // Empty now, unless the package brought something.
+    let _ = fs::remove_dir(beside);
+    Ok(())
 }
 
 /// What the engine is told on its command line.
@@ -183,8 +275,8 @@ pub fn arguments(engine: &Engine, model: Option<&Model>, on: &[&Adapter]) -> Vec
 }
 
 /// A setting that the engine refuses to start with beside adapters, if one is chosen.
-pub fn in_the_way<'a>(spec: &'a Adapters, env: &BTreeMap<String, String>) -> Option<&'a str> {
-    spec.not_with
+pub fn in_the_way<'a>(rules: &'a [String], env: &BTreeMap<String, String>) -> Option<&'a str> {
+    rules
         .iter()
         .map(String::as_str)
         .find(|rule| match rule.split_once('=') {
@@ -224,6 +316,47 @@ const MORE_THAN_LORA: [&str; 17] = [
     "exclude_modules",
 ];
 
+/// The name of the model an adapter or a package says it was made from, without the endings that
+/// copies of the same weights carry.
+fn base_name(name: &str) -> String {
+    let mut name = last_part(name);
+    for ending in ["-gguf", "-unsloth-bnb-4bit", "-bnb-4bit", "-unsloth"] {
+        if let Some(n) = name.strip_suffix(ending) {
+            name.truncate(n.len());
+        }
+    }
+    name
+}
+
+/// Where in a layer of the language model a tensor of a PEFT adapter for a Loom package goes:
+/// its side, "A" or "B". Models name the way to their layers differently.
+fn package_side(key: &str) -> Option<&str> {
+    let mut rest = key;
+    for start in ["base_model.model.", "model.", "language_model.", "model."] {
+        rest = rest.strip_prefix(start).unwrap_or(rest);
+    }
+    let (layer, rest) = rest.strip_prefix("layers.")?.split_once('.')?;
+    layer.parse::<u32>().ok()?;
+    let rest = rest.strip_suffix(".weight")?;
+    let rest = rest.strip_suffix(".default").unwrap_or(rest);
+    let (target, side) = rest.rsplit_once(".lora_")?;
+    (TARGETS[..7].contains(&target) && matches!(side, "A" | "B")).then_some(side)
+}
+
+/// Parts of a model that reads pictures or sound, which the engine passes over.
+fn not_language(key: &str) -> bool {
+    [
+        "vision_tower",
+        "audio_tower",
+        ".visual.",
+        "embed_audio",
+        "embed_vision",
+        "multi_modal_projector",
+    ]
+    .iter()
+    .any(|p| key.contains(p))
+}
+
 fn last_part(name: &str) -> String {
     let trimmed = name.trim_end_matches(['/', '\\']);
     trimmed
@@ -233,7 +366,7 @@ fn last_part(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Whether Halogen's converter will take a PEFT adapter, as far as its config and the list of its
+/// Whether Halogen will take a PEFT adapter, as far as its config and the list of its
 /// tensors say. `tensors` is the header of the safetensors file.
 pub fn check_peft(spec: &Adapters, config: &Value, tensors: &Value) -> Result<()> {
     ensure!(
@@ -259,27 +392,51 @@ pub fn check_peft(spec: &Adapters, config: &Value, tensors: &Value) -> Result<()
     let base = config["base_model_name_or_path"]
         .as_str()
         .unwrap_or_default();
+    let package = spec.package_rank;
+    if package.is_some() {
+        if let Some(key) = ["rank_pattern", "alpha_pattern"]
+            .iter()
+            .find(|k| set(&config[**k]))
+        {
+            bail!("it uses {key}, which the engine can't apply");
+        }
+        ensure!(
+            config["lora_alpha"].is_number(),
+            "its settings don't say lora_alpha"
+        );
+    }
     ensure!(
-        spec.base.iter().any(|b| last_part(b) == last_part(base)),
+        (package.is_some() && spec.base.is_empty())
+            || spec.base.iter().any(|b| match package {
+                Some(_) => base_name(b) == base_name(base),
+                None => last_part(b) == last_part(base),
+            }),
         "it was trained on {}, and this model is {}",
         if base.is_empty() {
             "an unnamed model"
         } else {
             base
         },
-        spec.base.join(" or ")
+        spec.base.first().map_or("another one", String::as_str)
     );
     let tensors = tensors.as_object().context("its weights can't be read")?;
     let mut pairs: BTreeMap<&str, u8> = BTreeMap::new();
+    let most = package.unwrap_or(64);
     for (key, t) in tensors.iter().filter(|(k, _)| *k != "__metadata__") {
-        let inner = key
-            .strip_prefix("base_model.model.model.language_model.layers.")
-            .and_then(|k| k.split_once('.'));
-        let part = inner.and_then(|(layer, rest)| {
-            layer.parse::<u32>().ok()?;
-            let (target, side) = rest.strip_suffix(".weight")?.rsplit_once(".lora_")?;
-            TARGETS.contains(&target).then_some(side)
-        });
+        if package.is_some() && not_language(key) {
+            continue;
+        }
+        let part = if package.is_some() {
+            package_side(key)
+        } else {
+            key.strip_prefix("base_model.model.model.language_model.layers.")
+                .and_then(|k| k.split_once('.'))
+                .and_then(|(layer, rest)| {
+                    layer.parse::<u32>().ok()?;
+                    let (target, side) = rest.strip_suffix(".weight")?.rsplit_once(".lora_")?;
+                    TARGETS.contains(&target).then_some(side)
+                })
+        };
         let Some(side) = part else {
             bail!("it changes {key}, a part of the model the engine can't apply an adapter to");
         };
@@ -288,17 +445,17 @@ pub fn check_peft(spec: &Adapters, config: &Value, tensors: &Value) -> Result<()
         if side == "A" {
             let rank = shape[0].as_u64().unwrap_or(u64::MAX);
             ensure!(
-                rank <= 64,
-                "its rank is {rank}, and the engine takes up to 64"
+                rank <= most,
+                "its rank is {rank}, and the engine takes up to {most}"
             );
         }
         ensure!(
             matches!(t["dtype"].as_str(), Some("F32" | "F16" | "BF16")),
             "its weights are in a form the engine can't read"
         );
-        let name = key.strip_suffix(".lora_A.weight");
-        let name = name.or_else(|| key.strip_suffix(".lora_B.weight"));
-        *pairs.entry(name.unwrap_or(key)).or_default() += 1;
+        // The two halves of one layer differ only in this letter.
+        let name = key.rsplit_once(".lora_").map_or(key.as_str(), |(n, _)| n);
+        *pairs.entry(name).or_default() += 1;
     }
     ensure!(!pairs.is_empty(), "it holds no weights");
     ensure!(
@@ -501,6 +658,8 @@ mod tests {
             flag: None,
             off: String::new(),
             not_with: vec!["HALOGEN_CONC_MODE=1".into(), "HALOGEN_HT_INT".into()],
+            loom: None,
+            package_rank: None,
         }
     }
 
@@ -529,13 +688,16 @@ mod tests {
     fn settings_that_stop_the_engine_are_named() {
         let env = |k: &str, v: &str| BTreeMap::from([(k.to_owned(), v.to_owned())]);
         let s = spec();
-        assert_eq!(in_the_way(&s, &env("HALOGEN_CONC_MODE", "0")), None);
-        assert_eq!(in_the_way(&s, &env("HALOGEN_HT_INT", "0")), None);
         assert_eq!(
-            in_the_way(&s, &env("HALOGEN_HT_INT", "3")),
+            in_the_way(&s.not_with, &env("HALOGEN_CONC_MODE", "0")),
+            None
+        );
+        assert_eq!(in_the_way(&s.not_with, &env("HALOGEN_HT_INT", "0")), None);
+        assert_eq!(
+            in_the_way(&s.not_with, &env("HALOGEN_HT_INT", "3")),
             Some("HALOGEN_HT_INT")
         );
-        assert!(in_the_way(&s, &env("HALOGEN_CONC_MODE", "1")).is_some());
+        assert!(in_the_way(&s.not_with, &env("HALOGEN_CONC_MODE", "1")).is_some());
     }
 
     #[test]
@@ -554,6 +716,114 @@ mod tests {
         assert_eq!(id_for("me/My Style: v2", &[]), "my-style--v2");
         assert_eq!(id_for("me/_..", &[]), "adapter");
         assert_eq!(id_for("you/x", &[a("x"), a("x-2")]), "x-3");
+    }
+
+    fn halogen() -> Engine {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
+        let mut all = crate::engine::load_all(&[dir.into()]);
+        crate::engine::share_loom(&mut all);
+        all.into_iter().find(|e| e.id == "halogen").unwrap()
+    }
+
+    /// An empty folder of its own for a test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("halos-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("program")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_loom_package_says_for_itself_whether_it_takes_adapters() {
+        let engine = halogen();
+        let model = engine.model("loom-qwen3-0.6b").unwrap();
+        let folder = scratch("rules");
+        let card = |text: &str| fs::write(folder.join("model.json"), text).unwrap();
+        let why = |e: &Engine| rules(e, model, &folder).unwrap_err();
+        card(
+            r#"{"model":{"id":"Qwen/Qwen3-4B"},"services":{"chat":{"kind":"text"}},
+                "origins":{"checkpoint":{"repository":"ggml-org/Qwen3-4B-GGUF"}}}"#,
+        );
+        assert_eq!(why(&engine), NoRules::Built);
+        fs::write(folder.join("program/llm.loom"), "").unwrap();
+        let spec = rules(&engine, model, &folder).unwrap();
+        assert_eq!(spec.base, ["Qwen/Qwen3-4B", "ggml-org/Qwen3-4B-GGUF"]);
+        assert_eq!((spec.package_rank, spec.most), (Some(128), 8));
+        // Halogen's own settings stop its own adapters, not these.
+        assert_eq!(spec.not_with, ["HALOGEN_LOOM_SAMPLER=0"]);
+
+        let mut old = engine.clone();
+        old.adapters.as_mut().unwrap().loom = None;
+        assert_eq!(why(&old), NoRules::Engine);
+        card(r#"{"services":{"chat":{"kind":"text","x-adapters":[{"name":"own"}]}}}"#);
+        assert_eq!(why(&engine), NoRules::ItsOwn);
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_loom_package_takes_what_its_own_rules_say() {
+        let mut spec = spec();
+        spec.base = vec!["Qwen/Qwen3-4B".into(), "ggml-org/Qwen3-4B-GGUF".into()];
+        spec.package_rank = Some(128);
+        let config = json!({"peft_type": "LORA", "lora_alpha": 16,
+                            "base_model_name_or_path": "unsloth/Qwen3-4B-unsloth-bnb-4bit"});
+        let t = json!({"shape": [128, 100], "dtype": "F32"});
+        let pair = |key: &str| json!({ format!("{key}.lora_A.weight"): t, format!("{key}.lora_B.weight"): t });
+        for key in [
+            "base_model.model.model.layers.0.self_attn.q_proj",
+            "base_model.model.model.language_model.layers.41.mlp.down_proj",
+        ] {
+            check_peft(&spec, &config, &pair(key)).unwrap();
+        }
+        let good = pair("base_model.model.model.layers.0.self_attn.q_proj");
+        let why = |c: &Value, t: &Value| check_peft(&spec, c, t).unwrap_err().to_string();
+        assert!(why(&config, &pair("base_model.model.lm_head")).contains("lm_head"));
+        let mut other = config.clone();
+        other["base_model_name_or_path"] = json!("Qwen/Qwen3-8B");
+        assert!(why(&other, &good).contains("Qwen/Qwen3-4B"));
+        let mut patterned = config.clone();
+        patterned["rank_pattern"] = json!({"q_proj": 4});
+        assert!(why(&patterned, &good).contains("rank_pattern"));
+        let t = json!({"shape": [129, 100], "dtype": "F32"});
+        let key = "base_model.model.model.layers.0.self_attn.q_proj";
+        let big = json!({ format!("{key}.lora_A.weight"): t, format!("{key}.lora_B.weight"): t });
+        assert!(why(&config, &big).contains("up to 128"));
+    }
+
+    #[test]
+    fn a_package_keeps_the_adapters_it_brought() {
+        let engine = halogen();
+        let model = engine.model("loom-qwen3-0.6b").unwrap();
+        let models = scratch("place");
+        let folder = models.join(&model.id);
+        let brought = folder.join("adapters/theirs/adapter_config.json");
+        fs::create_dir_all(brought.parent().unwrap()).unwrap();
+        fs::write(&brought, "theirs").unwrap();
+        let of = |id: &str| {
+            fs::create_dir_all(dir(&models, id)).unwrap();
+            for file in files(AdapterFormat::Peft) {
+                fs::write(dir(&models, id).join(file), "ours").unwrap();
+            }
+            Adapter {
+                id: id.into(),
+                format: AdapterFormat::Peft,
+                name: id.into(),
+                repo: String::new(),
+                revision: String::new(),
+                base: String::new(),
+                refusals_removed: false,
+                size: 0,
+                on: BTreeMap::from([(model.id.clone(), 1.0)]),
+            }
+        };
+        let (ours, same_name) = (of("ours"), of("theirs"));
+        place(&models, &folder, &engine, model, &[&ours, &same_name]).unwrap();
+        assert!(folder.join("adapters/ours").join(PEFT_WEIGHTS).is_file());
+        assert_eq!(fs::read_to_string(&brought).unwrap(), "theirs");
+        place(&models, &folder, &engine, model, &[]).unwrap();
+        assert!(!folder.join("adapters/ours").exists());
+        assert_eq!(fs::read_to_string(&brought).unwrap(), "theirs");
+        fs::remove_dir_all(&models).unwrap();
     }
 
     /// A GGUF file with text values and tensors of these sizes.

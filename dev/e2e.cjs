@@ -678,6 +678,20 @@ async function main() {
       await button(page, 'Delete Qwen3.8-27B-pirate-talk-lora').click()
       await at.dialogOk(page, 'Delete').click()
       await use.waitFor({ state: 'detached' })
+      // A Loom package takes them too, the same way.
+      await button(page, 'Details of Qwen3-4B-loom').click()
+      await button(page, 'Add an adapter to Qwen3-4B-loom').click()
+      const small = 'halos-test/Qwen3-4B-pirate-talk-lora'
+      await button(dialog(page), 'Look at ' + small).click()
+      await button(dialog(page), 'Download ' + small).click()
+      const its = page.getByRole('switch', { name: 'Use Qwen3-4B-pirate-talk-lora' })
+      await visible(its)
+      await its.click()
+      await visible(page.getByText('1 adapter on'))
+      await shot('adapters-loom')
+      await button(page, 'Delete Qwen3-4B-pirate-talk-lora').click()
+      await at.dialogOk(page, 'Delete').click()
+      await its.waitFor({ state: 'detached' })
       // A model that can't take one says why.
       await button(page, /^Details of .*Flash-Next/i).first().click()
       await visible(page.getByText('takes adapters for Qwen3.8-27B only'))

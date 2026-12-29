@@ -147,7 +147,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     }
     let all = adapters::load(Path::new(SECURE))?;
     let on = adapters::on_for(&all, &e, m);
-    unit::check_adapters(&e, &env, &on)?;
+    unit::check_adapters(&e, m, &env, &on)?;
 
     install(&e)?;
     // The download can take long, and it may have been uninstalled meanwhile.
@@ -168,7 +168,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     if let Some(m) = m {
         let models = Path::new(MODELS);
         let folder = model::folder_in(models, &e, m);
-        adapters::place(models, &folder, &e, &on)?;
+        adapters::place(models, &folder, &e, m, &on)?;
     }
     let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(

@@ -13,8 +13,12 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
-use halos::adapters::{self as store, Adapter, GGUF_FILE, GgufIndex, PEFT_CONFIG, PEFT_WEIGHTS};
-use halos::engine::{AdapterFormat, Engine, Format, Model, ModelFile, refusals_removed};
+use halos::adapters::{
+    self as store, Adapter, GGUF_FILE, GgufIndex, NoRules, PEFT_CONFIG, PEFT_WEIGHTS,
+};
+use halos::engine::{
+    AdapterFormat, Adapters as Rules, Engine, Format, Model, ModelFile, refusals_removed,
+};
 use halos::model::{self, bytes_in, folder_in, free_bytes};
 use halos::system::as_owner;
 use halos::unit;
@@ -113,8 +117,17 @@ fn why_not(app: &App, e: &Engine, m: &Model) -> Option<String> {
             e.name, e.version
         ));
     };
-    if m.format != Format::Native {
-        return Some(format!("{} can't put adapters on a Loom package.", e.name));
+    if m.format == Format::Loom {
+        let folder = folder_in(&app.env.models, e, m);
+        return store::rules(e, m, &folder).err().map(|why| match why {
+            NoRules::Engine => format!(
+                "{} {} can't put adapters on a Loom package. A newer version on the Engines page may.",
+                e.name, e.version
+            ),
+            NoRules::Kind => "Adapters can't be put on this kind of model.".into(),
+            NoRules::ItsOwn => "This Loom package brings its own adapters, so no others can be added. Apps find them in the list of models while it runs.".into(),
+            NoRules::Built => "This Loom package wasn't built in a way that takes added adapters.".into(),
+        });
     }
     let checkpoint = e.checkpoint(m);
     let (false, false, Some((_, file))) = (e.is_npu_model(&m.id), !m.writes(), checkpoint) else {
@@ -145,6 +158,13 @@ fn why_not(app: &App, e: &Engine, m: &Model) -> Option<String> {
             only.unwrap_or(&spec.checkpoint)
         )
     })
+}
+
+/// What the engine takes for this model, where it takes anything.
+fn rules_for(app: &App, e: &Engine, m: &Model) -> Result<Rules> {
+    store::rules(e, m, &folder_in(&app.env.models, e, m))
+        .ok()
+        .with_context(|| format!("{} takes no adapters", m.name))
 }
 
 /// What the model's GGUF files say, which each adapter is compared with.
@@ -183,12 +203,9 @@ impl Bases {
 
 /// Whether an adapter on this machine fits a model, and if not, why.
 fn fits(app: &App, bases: &mut Bases, a: &Adapter, e: &Engine, m: &Model) -> Result<()> {
-    let spec = e
-        .adapters
-        .as_ref()
-        .context("this engine takes no adapters")?;
+    let spec = &rules_for(app, e, m)?;
     ensure!(
-        spec.format == a.format && takes(app, e, m),
+        takes(app, e, m) && spec.format == a.format,
         "{} doesn't take this kind of adapter",
         m.name
     );
@@ -221,8 +238,10 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Json_ {
                 continue;
             }
             for m in e.all_models() {
-                // Helpers on the NPU, sounds, 3D models and another engine's packages have no part for it.
-                if m.borrowed || e.is_npu_model(&m.id) || !m.writes() {
+                // Helpers on the NPU, sounds and 3D models have no part for it. A Loom package is
+                // listed once, under the engine that takes adapters, whichever engine's it is.
+                let other = m.borrowed && m.format != Format::Loom;
+                if other || e.is_npu_model(&m.id) || !m.writes() {
                     continue;
                 }
                 if models::installed(&app, &e, m) {
@@ -311,8 +330,8 @@ fn repo_in(url: &str) -> Option<String> {
 
 /// The model on Hugging Face that adapters for this one name as theirs.
 fn made_on(app: &Shared, e: &Engine, m: &Model) -> Option<String> {
-    let spec = e.adapters.as_ref()?;
-    if let Some(base) = spec.base.first() {
+    let spec = rules_for(app, e, m).ok()?;
+    if let Some(base) = spec.base.first().filter(|b| is_repo(b)) {
         return Some(base.clone());
     }
     let index = base_of(app, e, m).ok()?;
@@ -394,14 +413,10 @@ fn offers(t: &Tree, format: AdapterFormat) -> Vec<Offer> {
 fn check_there(
     hub: &Hub,
     t: &Tree,
-    e: &Engine,
+    spec: &Rules,
     base: Option<&GgufIndex>,
     offer: &Offer,
 ) -> Result<String> {
-    let spec = e
-        .adapters
-        .as_ref()
-        .context("this engine takes no adapters")?;
     let path = |name: &str| {
         let found = offer.files.iter().find(|f| f.0 == name);
         found.map(|f| f.1.as_str()).context("a file is missing")
@@ -461,11 +476,12 @@ pub async fn repo(State(app): State<Shared>, _: Admin, Query(q): Query<Repo>) ->
         let hub = hub(&app);
         let t = hub.tree(&q.repo, None).map_err(bad)?;
         let base = base_of(&app, &e, &m).ok();
+        let spec = rules_for(&app, &e, &m).map_err(bad)?;
         let found: Vec<Value> = offers(&t, format)
             .iter()
             .take(20)
             .map(|o| {
-                let why = check_there(&hub, &t, &e, base.as_ref(), o).err();
+                let why = check_there(&hub, &t, &spec, base.as_ref(), o).err();
                 json!({ "path": o.path, "size": o.size, "why": why.map(|w| sentence(&w)) })
             })
             .collect();
@@ -504,7 +520,8 @@ pub async fn add(State(app): State<Shared>, _: Admin, Body(w): Body<Add>) -> Jso
             return refuse(StatusCode::NOT_FOUND, "There is no such adapter there.");
         };
         let base = base_of(&app, &e, &m).ok();
-        let trained_on = check_there(&hub, &t, &e, base.as_ref(), &offer).map_err(bad)?;
+        let spec = rules_for(&app, &e, &m).map_err(bad)?;
+        let trained_on = check_there(&hub, &t, &spec, base.as_ref(), &offer).map_err(bad)?;
         let removed =
             t.refusals_removed || refusals_removed(&repo) || refusals_removed(&trained_on);
         if removed {
@@ -640,7 +657,12 @@ fn restart_for(app: &Shared, model: &str) -> Answer<bool> {
     let Some(id) = conf.active.as_deref() else {
         return Ok(false);
     };
-    let runs = conf.engines.get(id).and_then(|c| c.model.as_deref()) == Some(model);
+    // Another engine can run the same Loom package, and takes none.
+    let runs = conf.engines.get(id).and_then(|c| c.model.as_deref()) == Some(model)
+        && app
+            .engines()
+            .iter()
+            .any(|e| e.id == id && e.adapters.is_some());
     // A sleeping engine takes them when it wakes.
     if !runs || idle::asleep(app) {
         return Ok(false);
@@ -701,7 +723,7 @@ pub async fn set(
                 .unwrap_or_default();
             choice.model = Some(m.id.clone());
             let env = unit::variables(&e, Some(&m), &choice, "", app.memory_gib()).map_err(bad)?;
-            unit::check_adapters(&e, &env, &[&list[i]]).map_err(bad)?;
+            unit::check_adapters(&e, Some(&m), &env, &[&list[i]]).map_err(bad)?;
             // Where the engine takes no strength, there is none to keep.
             let strength = if spec.flag.is_some() { strength } else { 1.0 };
             list[i].on.insert(m.id.clone(), strength);
@@ -821,14 +843,14 @@ pub async fn copy(
     blocking(move || {
         let from = reading(&app, &share, &w.path)?;
         let (e, m) = target(&app, &w.model)?;
-        let spec = e.adapters.as_ref().context("no adapters")?;
-        let format = spec.format;
         if !takes(&app, &e, &m) {
             return refuse(
                 StatusCode::BAD_REQUEST,
                 format!("{} takes no adapters.", m.name),
             );
         }
+        let spec = &rules_for(&app, &e, &m).map_err(bad)?;
+        let format = spec.format;
         let Some((path, _, size)) = on_share(&from)
             .map_err(bad)?
             .into_iter()

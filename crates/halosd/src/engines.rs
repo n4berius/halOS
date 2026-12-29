@@ -731,10 +731,10 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     }
     let all = adapters::load(&app.env.secure)?;
     let on = adapters::on_for(&all, e, m);
-    unit::check_adapters(e, &env, &on)?;
+    unit::check_adapters(e, m, &env, &on)?;
     if let Some(m) = m {
         let folder = model::folder_in(&app.env.models, e, m);
-        adapters::place(&app.env.models, &folder, e, &on)?;
+        adapters::place(&app.env.models, &folder, e, m, &on)?;
     }
     model::prepare_cache(&app.env.models, &e.id, unit::keeps_cache(e, &choice))?;
     let file = app.env.secure.join("engine.env");
