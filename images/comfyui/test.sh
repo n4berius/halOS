@@ -33,7 +33,8 @@ P
 start() {
   docker rm -f $name >/dev/null 2>&1 || true
   docker run -d --name $name --read-only --cap-drop=all --security-opt=no-new-privileges --user "0:0" \
-    --publish 127.0.0.1:8188:8188 "${mounts[@]}" "$image" --cpu "$@" >/dev/null
+    --stop-signal=SIGINT --publish 127.0.0.1:8188:8188 "${mounts[@]}" "$image" --cpu \
+    --temp-directory /data/temp "$@" >/dev/null
   for _ in $(seq 120); do
     curl -fsS http://127.0.0.1:8188/system_stats >/dev/null 2>&1 && return
     sleep 2
@@ -49,7 +50,26 @@ grep -q HalosTest <<< "$(curl -fsS http://127.0.0.1:8188/object_info/HalosTest)"
 docker logs $name 2>&1 | grep -i 'ComfyUI-Manager'
 curl -fsS http://127.0.0.1:8188/v2/manager/version
 grep -q personal_cloud <(sudo cat "$data/user/__manager/config.ini")
+# A picture without any model, previewed and saved: both folders take it.
+curl -fsS -H 'Content-Type: application/json' http://127.0.0.1:8188/prompt -d '{"prompt":{
+  "1":{"class_type":"EmptyImage","inputs":{"width":64,"height":64,"batch_size":1,"color":255}},
+  "2":{"class_type":"PreviewImage","inputs":{"images":["1",0]}},
+  "3":{"class_type":"SaveImage","inputs":{"images":["1",0],"filename_prefix":"halos"}}}}' >/dev/null
+made() { [ -n "$(sudo find "$data/output" "$data/temp/temp" -name "$1")" ]; }
+for _ in $(seq 60); do made 'halos_*.png' && made 'ComfyUI_temp_*.png' && break; sleep 1; done
+made 'halos_*.png'
+made 'ComfyUI_temp_*.png'
 docker exec $name /data/venv/bin/python -m pip install --no-cache-dir six==1.17.0
+# It stops by itself, and soon, and empties its temporary folder without complaining.
+docker stop --time 20 $name >/dev/null
+if [ "$(docker inspect --format '{{.State.ExitCode}}' $name)" != 0 ]; then
+  echo "ComfyUI didn't stop by itself" >&2
+  exit 1
+fi
+if grep -q "Failed to remove temp directory" <<< "$(docker logs $name 2>&1)"; then
+  echo "ComfyUI couldn't empty its temporary folder" >&2
+  exit 1
+fi
 start --disable-all-custom-nodes
 if grep -q HalosTest <<< "$(curl -fsS http://127.0.0.1:8188/object_info/HalosTest)"; then
   echo "The custom node was loaded although they are turned off" >&2
