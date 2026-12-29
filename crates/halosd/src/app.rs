@@ -197,6 +197,7 @@ pub struct App {
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
     pub comfy: crate::comfyui::Comfy,
+    pub folding: crate::folding::Folding,
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
@@ -250,6 +251,7 @@ impl App {
             audio: Default::default(),
             images: Default::default(),
             comfy: Default::default(),
+            folding: Default::default(),
             uploads: crate::room::Rooms::new(
                 crate::room::UPLOADS_TOGETHER,
                 crate::room::UPLOADS_EACH,

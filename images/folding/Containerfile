@@ -1,0 +1,32 @@
+# The Folding@home client for halOS, with what it needs to compute on AMD's Strix Halo (gfx1151).
+# The programs that do the science are not in here: the client downloads them from Folding@home
+# once an admin turns folding on. See crates/halos/src/folding.rs for how it is run.
+FROM docker.io/library/ubuntu:26.04
+
+ARG FAH_VERSION=8.5.6
+ARG FAH_SHA256=27de4698d2759f05e8f61642a4719417e1c2c9c8ead02ee2e668b02881600ec1
+
+# Ubuntu's own ROCm: HIP for the newest of Folding@home's programs, OpenCL for the others.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates bzip2 wget \
+      iproute2 ocl-icd-libopencl1 rocm-opencl-icd libamdhip64-7 libhsa-runtime64-1
+
+# The client looks for these by their short names too.
+RUN test -e /usr/lib/x86_64-linux-gnu/libOpenCL.so || \
+      ln -s libOpenCL.so.1 /usr/lib/x86_64-linux-gnu/libOpenCL.so
+
+RUN wget -q -O /tmp/fah.tar.bz2 "https://download.foldingathome.org/releases/public/fah-client/debian-10-64bit/release/fah-client_${FAH_VERSION}-64bit-release.tar.bz2" && \
+    echo "$FAH_SHA256  /tmp/fah.tar.bz2" | sha256sum -c && \
+    mkdir -p /opt/fah /tmp/x /data && tar -xjf /tmp/fah.tar.bz2 -C /tmp/x --strip-components=1 && \
+    install -m 755 /tmp/x/fah-client /opt/fah/fah-client && \
+    install -m 644 /tmp/x/LICENSE /opt/fah/LICENSE && \
+    echo "Source: https://github.com/FoldingAtHome/fah-client-bastet/tree/v$FAH_VERSION" > /opt/fah/SOURCE && \
+    rm -rf /tmp/fah.tar.bz2 /tmp/x && apt-get purge -y bzip2 wget && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+
+COPY start.sh /usr/local/bin/halos-folding
+LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS
+# Everything it keeps is here: work in progress and Folding@home's programs.
+WORKDIR /data
+EXPOSE 7396
+# It is reached only through the port halOS publishes on this machine. See start.sh.
+ENTRYPOINT ["/usr/local/bin/halos-folding"]
