@@ -168,6 +168,26 @@ impl Env {
 
 type Stamp = Vec<Option<SystemTime>>;
 
+/// What tells one state of a file from the next: each save makes a new file in its place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FileStamp {
+    changed: SystemTime,
+    size: u64,
+    inode: u64,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<FileStamp> {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp {
+            changed: m.modified().ok()?,
+            size: m.len(),
+            inode: m.ino(),
+        })
+    }
+}
+
 pub struct App {
     pub env: Env,
     pub web: Mutex<Option<auth::Web>>,
@@ -219,6 +239,7 @@ pub struct App {
     pub installed: crate::installed::Installed,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
+    config_kept: Mutex<Option<(Option<FileStamp>, Config)>>,
     engines: Mutex<Option<(Stamp, Vec<Arc<Engine>>)>>,
     fake_files: Mutex<HashMap<String, models::Tree>>,
 }
@@ -282,6 +303,7 @@ impl App {
                 .redirect(reqwest::redirect::Policy::none())
                 .build()?,
             config_lock: Mutex::new(()),
+            config_kept: Mutex::new(None),
             engines: Mutex::new(None),
             fake_files: Default::default(),
         })
@@ -291,12 +313,25 @@ impl App {
         self.env.secure.join("halos.json")
     }
 
+    /// The engine settings. Read again only when the file changed: the `halos` command writes
+    /// it too, so what is kept goes by the file, not by what halosd itself wrote.
     pub fn config(&self) -> Result<Config> {
-        if self.env.dev() {
-            config::read(&self.config_file())
+        let path = if self.env.dev() {
+            self.config_file()
         } else {
-            config::load()
+            config::check_open()?;
+            config::path()
+        };
+        let stamp = FileStamp::of(&path);
+        if let Some((s, c)) = &*lock(&self.config_kept)
+            && stamp.is_some()
+            && *s == stamp
+        {
+            return Ok(c.clone());
         }
+        let c = config::read(&path)?;
+        *lock(&self.config_kept) = Some((stamp, c.clone()));
+        Ok(c)
     }
 
     pub fn change_config<T>(&self, change: impl FnOnce(&mut Config) -> T) -> Result<T> {
@@ -388,5 +423,28 @@ pub async fn blocking<T: Send + 'static>(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Something went wrong inside halOS. Try again.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::idle::test_app;
+
+    #[test]
+    fn the_engine_settings_are_read_again_when_the_file_changed() {
+        let app = test_app("config-kept");
+        assert_eq!(app.config().unwrap().active, None);
+        app.change_config(|c| c.active = Some("halogen".into()))
+            .unwrap();
+        assert_eq!(app.config().unwrap().active.as_deref(), Some("halogen"));
+        // The `halos` command writes the file too, without telling halosd.
+        let mut c = app.config().unwrap();
+        c.active = Some("llama".into());
+        let text = serde_json::to_vec_pretty(&c).unwrap();
+        halos::system::write_file(&app.env.secure.join("halos.json"), &text, 0o600).unwrap();
+        assert_eq!(app.config().unwrap().active.as_deref(), Some("llama"));
+        // A damaged file is an error, and what was read before doesn't stand in for it.
+        std::fs::write(app.env.secure.join("halos.json"), "{").unwrap();
+        assert!(app.config().is_err());
     }
 }
