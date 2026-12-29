@@ -74,10 +74,31 @@ def check_all(t, state):
     check(get()["state"] != "folding", get())
     wait("folding again", lambda: get()["state"] == "folding", 60)
 
+    step("A science program that doesn't start is said, and nothing counts as folding")
+    open(os.path.join(folder, "fail-core"), "w").close()
+    f = wait("the page to say so", lambda: (x := get())["no_program"] and x, 30)
+    check(f["state"] != "folding" and f["progress"] is None and f["watts"] is None, f)
+    os.remove(os.path.join(folder, "fail-core"))
+    wait("folding again", lambda: (x := get())["state"] == "folding" and not x["no_program"], 30)
+
     step("Loading a model waits until the client is gone")
     a.api("POST", "/engines/halogen/start")
     check(not there(), "the client still holds memory while a model loads")
     t.running()
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+
+    step("A newer container, such as after an update of halOS, is fetched by itself")
+    images = os.path.join(container, "images.json")
+    with open(images) as k:
+        have = json.load(k)
+    with open(images, "w") as k:
+        json.dump({n: i for n, i in have.items() if "halos-folding" not in n}, k)
+
+    def fetched():
+        with open(images) as k:
+            return any("halos-folding" in n for n in json.load(k))
+
+    wait("the container to come back", fetched, 60)
     wait("folding again", lambda: get()["state"] == "folding", 60)
 
     step("Paused, it stays away")

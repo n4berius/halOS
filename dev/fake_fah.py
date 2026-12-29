@@ -24,8 +24,11 @@ def kept():
 def state(k):
     folding = not k["group"]["paused"] and k["group"]["gpus"].get(GPU, {}).get("enabled")
     unit = {"id": "unit-1", "state": "RUN", "wu_progress": 0.42, "ppd": 1288660}
+    units = [unit] if folding else []
+    if folding and os.path.exists(os.path.join(DATA, "fail-core")):
+        units = [{"id": "unit-1", "state": "CORE", "retries": 1, "progress": 1.0}]
     return {"info": {"version": "8.5.6", "gpus": {GPU: {"supported": True, "description": "Strix Halo"}}},
-            "config": k["config"], "groups": {"": {"config": k["group"]}}, "units": [unit] if folding else []}
+            "config": k["config"], "groups": {"": {"config": k["group"]}}, "units": units}
 
 
 class Handler(BaseHTTPRequestHandler):

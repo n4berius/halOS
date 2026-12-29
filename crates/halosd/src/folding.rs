@@ -49,6 +49,8 @@ struct Now {
     ppd: Option<u64>,
     /// It reports no graphics chip that it can use.
     no_gpu: bool,
+    /// Its science program doesn't start here. See `program_failed`.
+    no_program: bool,
     /// Why it couldn't start the last time.
     failed: String,
     /// Units that were about finished when last seen, by their id.
@@ -266,6 +268,9 @@ pub fn look(app: &Shared) {
     } else {
         in_the_way(app, &s)
     };
+    if blocked == Some("downloading") {
+        fetch(app);
+    }
     let _turn = lock(&app.folding.turn);
     if blocked.is_some() {
         return halt(app);
@@ -299,6 +304,19 @@ pub fn look(app: &Shared) {
     }
 }
 
+/// A new halOS can name a newer container than the machine has. It is turned on, so it is fetched.
+/// After a download that failed it waits for somebody to press Save.
+fn fetch(app: &Shared) {
+    let (going, failed) = installed::progress(app, folding::ID);
+    let engine = folding::engine();
+    if going || !failed.is_empty() || engines::has_image(app, &engine) {
+        return;
+    }
+    if let Err(e) = installed::install(app, Arc::new(engine)) {
+        eprintln!("halosd: Folding@home: {e:#}");
+    }
+}
+
 /// Takes in what the client says, and counts the power it used since the last look.
 fn note(app: &App, mut s: Saved, state: &Value) {
     let month = month_of(now());
@@ -313,9 +331,10 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     n.counted = Some(Instant::now());
     // After a long gap nobody knows what it used meanwhile.
     s.watt_hours += watts.unwrap_or(0.0) * passed.min(30.0) / 3600.0;
-    let unit = running.or(units.first());
-    n.progress = unit.and_then(|u| u["wu_progress"].as_f64().or(u["progress"].as_f64()));
-    n.ppd = unit.and_then(|u| u["ppd"].as_u64());
+    // Only a unit that runs counts as folding: one that is still being fetched has a progress too.
+    n.progress = running.map(|u| u["wu_progress"].as_f64().unwrap_or(0.0));
+    n.ppd = running.and_then(|u| u["ppd"].as_u64());
+    n.no_program = running.is_none() && units.iter().any(program_failed);
     n.no_gpu = state["info"]["gpus"]
         .as_object()
         .is_some_and(|g| g.is_empty());
@@ -341,6 +360,14 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     if let Err(e) = save(app, &kept) {
         eprintln!("halosd: Folding@home: {e:#}");
     }
+}
+
+/// The client fetched the science program and couldn't start it. It doesn't try again: the unit
+/// waits at "CORE", its program done with, until the client is started anew.
+fn program_failed(unit: &Value) -> bool {
+    unit["state"] == "CORE"
+        && unit["retries"].as_u64().is_some_and(|r| r > 0)
+        && unit["progress"].as_f64().is_some_and(|p| p >= 1.0)
 }
 
 /// The year and month of a time in Unix seconds, in UTC, as 202612.
@@ -544,7 +571,7 @@ fn page(app: &App) -> Answer<Value> {
         "month_wh": if this_month { s.watt_hours } else { 0.0 },
         "month_units": if this_month { s.units } else { 0 },
         "per_kwh": settings.per_kwh, "currency": settings.currency,
-        "no_gpu": n.no_gpu, "failed": n.failed,
+        "no_gpu": n.no_gpu, "no_program": n.no_program, "failed": n.failed,
         "sleeps": app.web(|w| w.sleep_minutes)? > 0,
     });
     drop(n);
@@ -617,6 +644,8 @@ pub async fn set(
             s.paused_until = 0;
         }
         save(&app, &s)?;
+        // Said again if it is still so.
+        lock(&app.folding.now).no_program = false;
         if !s.on {
             release(&app);
         } else if turned_on || !engines::has_image(&app, &folding::engine()) {
@@ -728,6 +757,20 @@ mod tests {
             let said = talk_at(at, &Saved::default(), Duration::from_millis(500));
             assert!(said.is_err());
             assert!(began.elapsed() < Duration::from_secs(2), "{upgraded}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_doesnt_start_is_told_from_one_being_fetched() {
+        // As the client has it after "Core test failed": the unit waits to try again, for ever.
+        let failed = json!({ "state": "CORE", "retries": 1, "progress": 1.0 });
+        assert!(program_failed(&failed));
+        for other in [
+            json!({ "state": "CORE", "progress": 1.0 }),
+            json!({ "state": "CORE", "retries": 1, "progress": 0.7 }),
+            json!({ "state": "RUN", "retries": 1, "wu_progress": 0.1, "progress": 1.0 }),
+        ] {
+            assert!(!program_failed(&other), "{other}");
         }
     }
 
