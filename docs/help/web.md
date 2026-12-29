@@ -42,11 +42,15 @@ It reads only the public internet, on the usual web ports: never this machine, y
 
 While HTTPS is off, others on your network could read what an app sends. An admin can turn HTTPS on.
 
+## Backups
+
+A settings backup holds these settings, with your Brave or Tavily key. Keep the file safe.
+
 ## Trust
 
 A page or a search result is written by strangers, and can contain words meant to steer your agent. halOS tells the agent that it comes from the web, but that can't stop a model from believing it.
 
-A tricked agent could send private things out, inside a search or an address. If the same key may write memories, it could also save a false one. Give a key only what the app needs, and use separate keys for the web and for your memories if you can.
+A tricked agent could send private things out, inside a search or an address. A page can ask the app to send what it remembers to another address. If the same key may write memories, it could also save a false one. Give a key only what the app needs, and use separate keys for the web and for your memories if you can.
 
 ## For your own programs
 

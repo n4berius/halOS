@@ -10,6 +10,7 @@ mod text;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -24,6 +25,35 @@ const SOCKET: &str = "/run/halos-web/web.sock";
 const AT_ONCE: usize = 4;
 /// The longest one page takes, redirects and waiting included.
 const PATIENCE: Duration = Duration::from_secs(45);
+/// The longest the text of one page or PDF is worked out.
+const PARSE: Duration = Duration::from_secs(20);
+
+/// Does `work` on a thread of its own, and calls `stuck` if it isn't done in `limit`. A thread
+/// can't be stopped, so the watch is a thread too: it stays when the one who asked has given up.
+fn watched<T: Send + 'static>(
+    limit: Duration,
+    stuck: impl FnOnce() + Send + 'static,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(move || {
+        let (done, wait) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                stuck();
+            }
+        });
+        let out = work();
+        drop(done);
+        out
+    })
+}
+
+/// A file that never ends being read would keep its thread for good, and in time all of them. So
+/// the service ends, and systemd starts a clean one.
+fn give_up() {
+    eprintln!("halos-web: working out a page's text didn't end; starting again");
+    std::process::exit(1);
+}
 
 #[derive(Deserialize)]
 struct Asked {
@@ -39,7 +69,8 @@ async fn read(fetcher: &fetch::Fetcher, asked: Asked) -> Result<Value> {
     let at = page.url.to_string();
     let found = at.clone();
     // A file made to be hard to read must not take the service with it.
-    let t = tokio::task::spawn_blocking(move || text::read(&page.kind, &page.body, &found))
+    let parse = move || text::read(&page.kind, &page.body, &found);
+    let t = watched(PARSE, give_up, parse)
         .await
         .map_err(|_| anyhow!("That page can't be read."))??;
     let (part, more) = text::part(&t.text, asked.offset);
@@ -92,5 +123,34 @@ async fn main() -> Result<()> {
             }
             drop(turn);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_parse_that_never_ends_is_noticed_also_after_the_caller_left() {
+        let (tell, told) = mpsc::channel();
+        let (release, held) = mpsc::channel::<()>();
+        let slow = watched(
+            Duration::from_millis(50),
+            move || tell.send(()).unwrap(),
+            move || held.recv(),
+        );
+        drop(slow);
+        told.recv_timeout(Duration::from_secs(5)).unwrap();
+        release.send(()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_parse_that_ends_is_left_alone() {
+        let (tell, told) = mpsc::channel();
+        let quick = watched(Duration::from_secs(5), move || tell.send(()).unwrap(), || 1);
+        assert_eq!(quick.await.unwrap(), 1);
+        // The watch ends without calling, which drops its end.
+        let left = told.recv_timeout(Duration::from_secs(2));
+        assert_eq!(left, Err(RecvTimeoutError::Disconnected));
     }
 }
