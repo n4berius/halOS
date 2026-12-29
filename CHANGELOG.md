@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- Stopping **ComfyUI** is quick and no longer counts as a failure in the logs, and it can clear its temporary files. Tried with ComfyUI's package without a graphics card.
 - **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet. Only tried on stand-ins; opening and closing the port in the firewall wasn't tried on a real machine.
 - The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.

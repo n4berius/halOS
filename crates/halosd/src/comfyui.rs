@@ -174,10 +174,9 @@ fn start_container(app: &App, safe: bool) -> Result<()> {
     for f in comfyui::FOLDERS {
         args.push(format!("--volume={}:/data/{f}:rw", data.join(f).display()));
     }
+    args.push(format!("--stop-signal={}", comfyui::STOP_SIGNAL));
     args.push(e.image.clone());
-    if safe {
-        args.push(comfyui::SAFE.into());
-    }
+    args.extend(comfyui::args(safe).into_iter().map(String::from));
     run(engines::podman(app).args(&args))?;
     Ok(())
 }

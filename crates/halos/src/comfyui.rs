@@ -35,6 +35,20 @@ pub const FOLDERS: [&str; 8] = [
 pub const HOME: &str = "_comfyui";
 /// Starts it without any custom node, to get back in when one broke it.
 pub const SAFE: &str = "--disable-all-custom-nodes";
+/// ComfyUI empties its temporary folder when it starts and stops. It can't remove a mounted folder,
+/// so it gets one inside: it puts a "temp" of its own in the folder it is given.
+const TEMP: [&str; 2] = ["--temp-directory", "/data/temp"];
+/// It runs as the container's first program, which ignores SIGTERM. On SIGINT it stops by itself.
+pub const STOP_SIGNAL: &str = "SIGINT";
+
+/// What ComfyUI is started with, after what the image passes.
+pub fn args(safe: bool) -> Vec<&'static str> {
+    let mut args = TEMP.to_vec();
+    if safe {
+        args.push(SAFE);
+    }
+    args
+}
 
 /// What it is, in the form of an engine file.
 pub fn engine() -> Engine {
@@ -71,6 +85,7 @@ pub fn quadlet(engine: &Engine, data: &Path, safe: bool) -> Result<String> {
          Tmpfs=/run\n\
          ShmSize=8g\n\
          PodmanArgs=--group-add=keep-groups\n\
+         PodmanArgs=--stop-signal={STOP_SIGNAL}\n\
          StopTimeout=20\n",
         image = engine.image,
         port = engine.port,
@@ -81,10 +96,8 @@ pub fn quadlet(engine: &Engine, data: &Path, safe: bool) -> Result<String> {
     for f in FOLDERS {
         writeln!(u, "Volume={}/{f}:/data/{f}:rw,z", data.display())?;
     }
-    if safe {
-        writeln!(u, "Exec={SAFE}")?;
-    }
-    u += "\n[Service]\nRestart=on-failure\nRestartSec=10\nTimeoutStartSec=300\nTimeoutStopSec=40\n";
+    writeln!(u, "Exec={}", args(safe).join(" "))?;
+    u += "\n[Service]\nRestart=on-failure\nRestartSec=10\nTimeoutStartSec=300\nTimeoutStopSec=40\nSuccessExitStatus=130\n";
     Ok(u)
 }
 
@@ -126,8 +139,16 @@ mod tests {
         let volumes: Vec<&str> = u.lines().filter(|l| l.starts_with("Volume=")).collect();
         assert_eq!(volumes.len(), FOLDERS.len());
         assert!(volumes.iter().all(|v| v.starts_with("Volume=/data/x/")));
-        assert!(!u.contains("Exec="));
+        assert!(!u.contains(SAFE));
+    }
+
+    #[test]
+    fn it_stops_cleanly_and_can_empty_its_temporary_folder() {
+        let u = quadlet(&engine(), Path::new("/data/x"), false).unwrap();
+        assert!(u.contains("PodmanArgs=--stop-signal=SIGINT\n"));
+        assert!(u.contains("SuccessExitStatus=130\n"));
+        assert!(u.contains("Exec=--temp-directory /data/temp\n"));
         let safe = quadlet(&engine(), Path::new("/data/x"), true).unwrap();
-        assert!(safe.contains("Exec=--disable-all-custom-nodes\n"));
+        assert!(safe.contains("Exec=--temp-directory /data/temp --disable-all-custom-nodes\n"));
     }
 }
