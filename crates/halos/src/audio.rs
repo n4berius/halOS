@@ -7,6 +7,7 @@
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use serde_json::json;
@@ -27,7 +28,11 @@ const SETTINGS: &str = "/halos/server.json";
 
 /// What it is and the models it has, in the form of an engine file.
 pub fn engine() -> Engine {
-    Engine::parse(include_str!("audio.json")).expect("halOS's own file is right")
+    // The file is part of the program, so it is read once.
+    static OWN: LazyLock<Engine> = LazyLock::new(|| {
+        Engine::parse(include_str!("audio.json")).expect("halOS's own file is right")
+    });
+    OWN.clone()
 }
 
 /// What audio.cpp calls the program a model needs, and the work it does.

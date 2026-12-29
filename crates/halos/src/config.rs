@@ -85,15 +85,21 @@ impl Config {
     }
 }
 
-fn path() -> PathBuf {
+pub fn path() -> PathBuf {
     Path::new(SECURE).join("halos.json")
 }
 
-pub fn load() -> Result<Config> {
+/// The settings can only be read while their encrypted area is open.
+pub fn check_open() -> Result<()> {
     ensure!(
         system::is_mounted(SECURE),
         "the encrypted settings are locked. Unlock them with: sudo halos vault unlock"
     );
+    Ok(())
+}
+
+pub fn load() -> Result<Config> {
+    check_open()?;
     read(&path())
 }
 

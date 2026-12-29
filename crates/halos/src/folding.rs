@@ -8,6 +8,7 @@
 
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
 
@@ -25,7 +26,11 @@ pub const HOME: &str = "_folding";
 
 /// What it is, in the form of an engine file.
 pub fn engine() -> Engine {
-    Engine::parse(include_str!("folding.json")).expect("halOS's own file is right")
+    // The file is part of the program, so it is read once.
+    static OWN: LazyLock<Engine> = LazyLock::new(|| {
+        Engine::parse(include_str!("folding.json")).expect("halOS's own file is right")
+    });
+    OWN.clone()
 }
 
 /// Whether there is a container to download: none until halOS's file names one.

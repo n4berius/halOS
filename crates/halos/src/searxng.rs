@@ -4,6 +4,7 @@
 
 use std::fmt::Write;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use anyhow::Result;
 
@@ -27,7 +28,11 @@ const SETTINGS_AT: &str = "/run/halos-searxng/settings.yml";
 
 /// What it is, in the form of an engine file.
 pub fn engine() -> Engine {
-    Engine::parse(include_str!("searxng.json")).expect("halOS's own file is right")
+    // The file is part of the program, so it is read once.
+    static OWN: LazyLock<Engine> = LazyLock::new(|| {
+        Engine::parse(include_str!("searxng.json")).expect("halOS's own file is right")
+    });
+    OWN.clone()
 }
 
 /// The unit that runs it. `secret` signs what it hands out, and is new at each start.
