@@ -25,7 +25,8 @@ use crate::auth::Someone;
 
 /// How long an answer waits for its page.
 const WAITS: Duration = Duration::from_secs(24 * 60 * 60);
-/// Answers that wait, of one person, and the bytes of everybody's together.
+/// Finished answers that wait, of one person, and the bytes of everybody's together. What is still
+/// being made isn't counted here: how many requests a person has at once bounds it.
 const EACH: usize = 8;
 const ALL: usize = 512 << 20;
 /// The largest answer that is held.

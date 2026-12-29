@@ -81,7 +81,8 @@ export async function follow<T>(ref: string, ask: ((signal: AbortSignal) => Prom
       if (stop.aborted) throw e
       if (e instanceof Gone) throw new Error(LOST)
       // Only a broken connection is asked for again. Everything else is the answer.
-      if (!(e instanceof TypeError) && !back) { drop(ref); throw e }
+      // The connection is closed and the work ended: nobody reads the rest.
+      if (!(e instanceof TypeError) && !back) { drop(ref); end(); throw e }
       if (!await has(ref, stop)) throw new Error(LOST)
       open = replay
       again = true

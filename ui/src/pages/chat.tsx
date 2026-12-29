@@ -139,8 +139,6 @@ async function answer(model: string, sees: boolean, earlier = NONE, was?: string
     if (abort.signal.aborted) me.stopped = true
     else {
       me.error = e instanceof TypeError ? 'The connection to halOS was lost.' : (e as Error).message
-      // Nobody reads the rest, so the engine can stop writing it.
-      drop(ref)
     }
   }
   if (!me.count && earlier !== NONE) me.count = { ...earlier, used: 0 }
