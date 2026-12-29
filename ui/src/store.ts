@@ -96,6 +96,8 @@ export const loadMoney = () => get<Money>('/money').then((money) => set({ money 
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let polling = false
+/** How often in a row halOS didn’t answer. */
+let missed = 0
 export async function refresh() {
   if (polling || state.session?.state !== 'ready' || state.power) return
   polling = true
@@ -110,6 +112,7 @@ export async function refresh() {
       // Someone else signed in at this browser, in another tab: what is on this page is the last person's.
       if (state.session.user && o.me !== state.session.user.name) { leaving.forEach((f) => f()); return location.reload() }
       const before = state.overview?.jobs ?? []
+      missed = 0
       set({ overview: o, lost: false })
       if (o.restarting) return set({ power: 'restart' })
       for (const j of o.jobs) {
@@ -122,11 +125,12 @@ export async function refresh() {
   } catch (e) {
     if (state.session?.user?.name !== asker) return
     if (e instanceof ApiError && e.status === 401) signedOut()
-    else set({ lost: true })
+    // Once is nothing: a page that was out of sight often finds its connection closed.
+    else if (++missed > 1) set({ lost: true })
   } finally {
     polling = false
     clearTimeout(timer)
-    if (!document.hidden) timer = setTimeout(refresh, 2000)
+    if (!document.hidden) timer = setTimeout(refresh, missed === 1 ? 500 : 2000)
   }
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh() })

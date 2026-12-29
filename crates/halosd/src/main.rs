@@ -45,6 +45,7 @@ mod loom;
 mod machine;
 mod mail;
 mod makers;
+mod making;
 mod mcp;
 mod memories;
 mod mesh;
@@ -286,6 +287,8 @@ fn routes(app: Shared) -> Router {
             get(speed::get).post(speed::start).delete(speed::clear),
         )
         .route("/self-test", get(selftest::get).post(selftest::start))
+        .route("/making", get(making::get))
+        .route("/making/{id}", get(making::read).delete(making::remove))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/adapters", get(adapters::get).post(adapters::add))
