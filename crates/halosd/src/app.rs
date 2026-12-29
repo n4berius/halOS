@@ -415,6 +415,13 @@ impl App {
     }
 }
 
+/// For a step that nothing waits for: what comes after it goes on, and the log says what went
+/// wrong. `what` names the step, such as "noting which alerts were sent".
+pub fn logged<T>(what: &str, done: std::result::Result<T, impl Into<Fail>>) -> Option<T> {
+    done.map_err(|e| eprintln!("halosd: {what}: {}", e.into().1))
+        .ok()
+}
+
 /// Runs work that waits for the disk or another program away from the request threads.
 pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Answer<T> + Send + 'static,

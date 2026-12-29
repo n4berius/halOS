@@ -133,10 +133,11 @@ pub fn look(app: &Shared) {
         }
         app.mail.outbox.worked();
     }
-    let _ = app.change_web(|w| {
+    let noted = app.change_web(|w| {
         Outbox::remember(&mut w.mailed, &alerts, &wanted);
         Ok(())
     });
+    crate::app::logged("noting which alerts were sent", noted);
 }
 
 /// Why alerts don't go out.

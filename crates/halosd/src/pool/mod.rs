@@ -216,7 +216,8 @@ pub async fn settle(app: &Shared) {
     let want = app.env.open() && (code.is_some() || works_for(app).is_some());
     match &code {
         Some(c) => {
-            let _ = system::write_file(&code_file(app), c.as_bytes(), 0o600);
+            let wrote = system::write_file(&code_file(app), c.as_bytes(), 0o600);
+            crate::app::logged("writing the code for the display menu", wrote);
         }
         None => {
             let _ = fs::remove_file(code_file(app));
