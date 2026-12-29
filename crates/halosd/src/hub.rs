@@ -130,6 +130,14 @@ fn enc(s: &str) -> String {
         .collect()
 }
 
+/// A large file's hash, as a list of files gives it. Without access to a gated repository the
+/// list is still open, and has stars in the place of every hash.
+fn published(oid: &Value) -> Option<String> {
+    oid.as_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
+}
+
 impl Hub {
     pub fn new(base: &str, token: Option<String>) -> Hub {
         Hub {
@@ -284,7 +292,7 @@ impl Hub {
                         path.to_owned(),
                         Entry {
                             size: f["size"].as_u64().unwrap_or(0),
-                            sha256: f["lfs"]["oid"].as_str().map(str::to_owned),
+                            sha256: published(&f["lfs"]["oid"]),
                         },
                     );
                 }
@@ -1007,6 +1015,14 @@ fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stars_in_a_list_are_no_hash() {
+        let hash = "ab".repeat(32);
+        assert_eq!(published(&json!(hash)), Some(hash));
+        assert_eq!(published(&json!("*".repeat(64))), None);
+        assert_eq!(published(&Value::Null), None);
+    }
 
     #[test]
     fn only_halogen_takes_halogen_files() {

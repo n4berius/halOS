@@ -726,7 +726,12 @@ fn work(app: &Shared, j: &Job) -> Result<()> {
     }
     // One at a time from choosing the names to holding them, so that two can't choose the same.
     static PLANNING: Mutex<()> = Mutex::new(());
-    let ready = lock(&j.info).plan.clone();
+    // A list made without the hash of every file is made again, not tried again.
+    let hashed = |p: &Plan| {
+        let mut files = p.models.iter().flat_map(|m| &m.files);
+        files.all(|f| f.sha256.len() == 64 && f.sha256.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let ready = lock(&j.info).plan.clone().filter(hashed);
     let plan = match ready {
         Some(p) => p,
         None => {
