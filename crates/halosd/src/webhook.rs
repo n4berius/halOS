@@ -65,31 +65,17 @@ pub fn look(app: &Shared) {
     let Ok((Some(settings), sent)) = app.web(|w| (w.hook.clone(), w.hooked.clone())) else {
         return;
     };
-    let alerts = machine::alerts(app);
-    let Some(new) = app.webhook.outbox.due(&alerts, &sent) else {
-        return;
+    // Those with "webhook-" are of no use there.
+    let wants =
+        |a: &Value| !outbox::id(a).starts_with("webhook-") && settings.kinds.wants(outbox::id(a));
+    let send = |wanted: &[&Value]| {
+        let wanted: Vec<Value> = wanted.iter().copied().cloned().collect();
+        send(&settings, &body(&machine::hostname(), &wanted))
     };
-    let wanted: Vec<Value> = new
-        .iter()
-        .copied()
-        // Of no use there.
-        .filter(|a| !outbox::id(a).starts_with("webhook-"))
-        .filter(|a| settings.kinds.wants(outbox::id(a)))
-        .cloned()
-        .collect();
-    if !wanted.is_empty() {
-        if let Err(e) = send(&settings, &body(&machine::hostname(), &wanted)) {
-            eprintln!("halosd: no alert to the webhook: {e:#}");
-            app.webhook.outbox.failed(&e, app.env.dev());
-            return;
-        }
-        app.webhook.outbox.worked();
-    }
-    let noted = app.change_web(|w| {
-        Outbox::remember(&mut w.hooked, &alerts, &new);
-        Ok(())
+    let outbox = &app.webhook.outbox;
+    outbox.deliver(app, "alert to the webhook", &sent, wants, send, |w| {
+        &mut w.hooked
     });
-    crate::app::logged("noting which alerts were sent", noted);
 }
 
 /// Why alerts don't reach the webhook.

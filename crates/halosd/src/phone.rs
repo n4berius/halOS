@@ -167,34 +167,19 @@ pub fn look(app: &Shared) {
     let Ok((Some(settings), sent)) = app.web(|w| (w.phone.clone(), w.phoned.clone())) else {
         return;
     };
-    let alerts = machine::alerts(app);
-    let Some(new) = app.phone.outbox.due(&alerts, &sent) else {
-        return;
-    };
-    let wanted: Vec<&Value> = new
-        .iter()
-        .copied()
-        // Of no use on the phone.
-        .filter(|a| !outbox::id(a).starts_with("phone-"))
-        .filter(|a| settings.kinds.wants(outbox::id(a)))
-        .collect();
-    if !wanted.is_empty() {
+    // Those with "phone-" are of no use on the phone.
+    let wants =
+        |a: &Value| !outbox::id(a).starts_with("phone-") && settings.kinds.wants(outbox::id(a));
+    let send = |wanted: &[&Value]| {
         let text: Vec<&str> = wanted.iter().map(|a| headline(a)).collect();
         let urgent = wanted.iter().any(|a| a["level"] == "error");
         let title = format!("halOS on {}", machine::hostname());
-        if let Err(e) = send(app, &settings, &title, &text.join("\n"), urgent) {
-            eprintln!("halosd: no alert to the phone: {e:#}");
-            app.phone.outbox.failed(&e, app.env.dev());
-            return;
-        }
-        app.phone.outbox.worked();
-    }
-    // Also those of a kind that is off, so that turning it on doesn't send old news.
-    let noted = app.change_web(|w| {
-        Outbox::remember(&mut w.phoned, &alerts, &new);
-        Ok(())
+        send(app, &settings, &title, &text.join("\n"), urgent)
+    };
+    let outbox = &app.phone.outbox;
+    outbox.deliver(app, "alert to the phone", &sent, wants, send, |w| {
+        &mut w.phoned
     });
-    crate::app::logged("noting which alerts were sent", noted);
 }
 
 /// Why alerts don't reach the phone.
