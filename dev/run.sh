@@ -14,7 +14,8 @@
 #   HALOS_LISTEN_TLS=ADDRESS      serve HTTPS there too, once it has a certificate. See dev/https_test.py
 #   HALOS_DEV_DIR=DIR             keep the state here (default: a temporary folder, deleted at the end)
 #   HALOS_ENGINES_DIR=DIR         read the engine files from here (default: engines/), for another engine port
-#   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd
+#   HALOSD_BIN=FILE               run this halosd instead of building crates/halosd. halos-web beside it, if
+#                                 there, reads web pages
 #   FAKE_HF_PORT=18090  FAKE_HF_RATE=8000000 (bytes/s for each download, 0 = no limit)  FAKE_HF_FAIL_EVERY=0
 #   FAKE_LOAD_S=6  FAKE_PULL_S=4  and the other FAKE_* settings in dev/podman and dev/fake_halogen.py
 set -eu
@@ -30,6 +31,7 @@ if [ -z "$bin" ]; then
   manifest=$root/crates/halosd/Cargo.toml
   [ -f "$manifest" ] || { say "there is no $manifest yet; set HALOSD_BIN to a halosd to run" >&2; exit 1; }
   cargo build --manifest-path "$manifest" >&2
+  cargo build --manifest-path "$root/crates/halos-web/Cargo.toml" >&2
   bin=$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/halosd
 fi
 [ -x "$bin" ] || { say "$bin is not a program" >&2; exit 1; }
@@ -55,11 +57,11 @@ mkdir -p "$HALOS_STATE_DIR" "$HALOS_MODELS_DIR"
 "$here/bin/nmcli" --start
 [ -e "$HALOS_HOSTNAME_FILE" ] || cat /proc/sys/kernel/hostname > "$HALOS_HOSTNAME_FILE"
 
-hf='' halosd=''
+hf='' halosd='' reader=''
 cleanup() {
   code=$?
   trap - EXIT; trap '' INT TERM HUP
-  for p in $halosd $hf; do kill "$p" 2>/dev/null || true; done
+  for p in $halosd $hf $reader; do kill "$p" 2>/dev/null || true; done
   # halosd gets a moment to finish; then it has to go.
   for _ in $(seq 50); do [ -n "$halosd" ] && kill -0 "$halosd" 2>/dev/null || break; sleep 0.1; done
   [ -z "$halosd" ] || kill -9 "$halosd" 2>/dev/null || true
@@ -71,6 +73,9 @@ trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
 
 python3 "$here/fake_hf.py" --port "$port" --rate "${FAKE_HF_RATE:-8000000}" --fail-every "${FAKE_HF_FAIL_EVERY:-0}" & hf=$!
+# The reader of web pages, when it was built. It gets its own socket, not the system's.
+export HALOS_WEB_SOCKET=${HALOS_WEB_SOCKET:-$dir/web.sock}
+if [ -x "$(dirname "$bin")/halos-web" ]; then "$(dirname "$bin")/halos-web" & reader=$!; fi
 "$bin" & halosd=$!
 
 ready=

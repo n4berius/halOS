@@ -724,7 +724,23 @@ export interface Plans {
   priority: boolean // higher presets go ahead when the engine is busy
 }
 export interface Limits { plans: Plans; model: { name: string; price: Price; known: boolean /* false: no public price, so a usual one */ } }
+export type WebSource = 'searxng' | 'brave' | 'tavily'
+/** GET /websearch. Someone who isn't an admin gets only `on`. */
+export interface WebSearch {
+  on: boolean
+  source: WebSource
+  has_brave: boolean
+  has_tavily: boolean
+  searches_day: number
+  pages_day: number
+  searches_month: number
+  searched_month: number
+  used: { id: string; name: string; searches: number; pages: number }[]
+  searxng: { running: boolean; installed: boolean; installing: boolean; install_error: string }
+}
+
 export interface Key {
+  web?: boolean // may search the web and read pages
   id: string
   name: string
   kind: 'user' | 'service' // service: for an LLM proxy or Prometheus, admin only

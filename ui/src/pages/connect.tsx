@@ -7,6 +7,7 @@ import { Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
 import { AppsPanel } from './apps'
 import { NewKey } from './keys'
 import { ConnectMemories } from './memories'
+import { ConnectWeb } from './web'
 
 interface Facts { at: string /* without /v1 */; key: string; model: string; name: string; context: number | null; images: boolean }
 interface AppGuide { id: string; name: string; what: string; docs: string; show: (f: Facts) => preact.ComponentChildren }
@@ -166,6 +167,10 @@ const GROUPS: [string, [string, string, string][]][] = [
     ['/v1/memories', 'What your apps remember. Needs a key that may use memories.', ''],
     ['/v1/mcp', 'The same, for apps that speak MCP', ''],
   ]],
+  ['Web search', [
+    ['/v1/web/search', 'Search the web. Needs a key that may use the web.', 'settings/web'],
+    ['/v1/web/read', 'Read a page as plain text', 'settings/web'],
+  ]],
   ['Monitoring', [['/metrics', 'Numbers for Prometheus. Needs a key for metrics.', '']]],
 ]
 const STATES: Record<Endpoint['state'], [string, string]> = { ready: ['ok', 'Ready'], asleep: ['wa', 'Wakes when called'], starting: ['wa', 'Starting'], off: ['', 'Not available'] }
@@ -209,9 +214,10 @@ export function Connect({ sub }: { sub: string[] }) {
   }
   const all = sub[0] === 'endpoints'
   const own = sub[0] === 'halos'
-  const tabs = <Tabs base="/connect" now={sub[0] === 'memories' ? 'memories' : own ? 'halos' : all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['halos', 'halOS app'], ['endpoints', 'All addresses'], ['memories', 'Memories']]} />
+  const tabs = <Tabs base="/connect" now={sub[0] === 'web' ? 'web' : sub[0] === 'memories' ? 'memories' : own ? 'halos' : all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['halos', 'halOS app'], ['endpoints', 'All addresses'], ['memories', 'Memories'], ['web', 'Web search']]} />
   if (own) return <>{tabs}<AppsPanel /></>
   if (sub[0] === 'memories') return <>{tabs}<ConnectMemories app={sub[1]} /></>
+  if (sub[0] === 'web') return <>{tabs}<ConnectWeb app={sub[1]} /></>
   if (all) return <>{tabs}<Addresses admin={admin} /></>
   return (
     <>

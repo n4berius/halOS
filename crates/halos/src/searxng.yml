@@ -1,0 +1,10 @@
+# SearXNG's settings in halOS: its own defaults, asked by programs only.
+use_default_settings: true
+general:
+  instance_name: halOS
+search:
+  formats:
+    - json
+server:
+  limiter: false
+  image_proxy: false
