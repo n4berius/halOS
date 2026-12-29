@@ -622,40 +622,57 @@ impl Caller {
     }
 }
 
-/// The one from signing in with https goes first. See https::secure_cookie.
-fn cookie(headers: &HeaderMap) -> Option<&str> {
-    let find = |start: &str| {
+/// Every sign-in the browser sent. The one from signing in with https goes first. See
+/// https::secure_cookie.
+fn cookies(headers: &HeaderMap) -> Vec<&str> {
+    let find = |start: &'static str| {
         headers
             .get_all(header::COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok())
             .flat_map(|v| v.split(';'))
-            .find_map(|c| {
+            .filter_map(move |c| {
                 let c = c.trim().strip_prefix(start)?;
                 c.strip_prefix(COOKIE)?.strip_prefix('=')
             })
     };
-    find("__Host-").or_else(|| find(""))
+    find("__Host-").chain(find("")).collect()
+}
+
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    cookies(headers).into_iter().next()
 }
 
 const SIGN_IN: Fail = Fail(StatusCode::UNAUTHORIZED, String::new());
 
+/// The one of `found` that counts. A browser can hold more than one sign-in by this name, since
+/// a page at another port of this address may set one too. One that halOS doesn't know is
+/// passed over. Two that are different people's are nobody's.
+fn the_one<T>(found: Vec<(String, T)>) -> Option<T> {
+    let mut found = found.into_iter();
+    let (user, first) = found.next()?;
+    found.all(|(other, _)| other == user).then_some(first)
+}
+
 fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
-    let Some(c) = cookie(headers) else {
+    let ids: Vec<String> = cookies(headers).into_iter().map(sha).collect();
+    if ids.is_empty() {
         return Err(SIGN_IN);
-    };
-    let id = sha(c);
+    }
     let (caller, s) = app
         .web(|w| {
-            let s = w.sessions.get(&id).filter(|s| s.until > now())?;
-            let caller = Caller {
-                name: s.user.clone(),
-                role: w.role(&s.user)?,
-                key: None,
-                kind: "user".into(),
-                scope: "all".into(),
-            };
-            Some((caller, s.clone()))
+            let live = ids.iter().filter_map(|id| {
+                let s = w.sessions.get(id).filter(|s| s.until > now())?;
+                let caller = Caller {
+                    name: s.user.clone(),
+                    role: w.role(&s.user)?,
+                    key: None,
+                    kind: "user".into(),
+                    scope: "all".into(),
+                };
+                Some((s.user.clone(), (caller, s.clone())))
+            });
+            the_one(live.collect())
         })?
         .ok_or(SIGN_IN)?;
     let good = if s.open {
@@ -1721,6 +1738,31 @@ mod tests {
         assert_eq!(cookie(&m), Some("abc"));
         m.insert(header::COOKIE, "halos_session_old=xyz".parse().unwrap());
         assert_eq!(cookie(&m), None);
+        // A second one by the same name, as a page at another port of this address can set.
+        m.insert(
+            header::COOKIE,
+            "halos_session=planted; halos_session=xyz".parse().unwrap(),
+        );
+        assert_eq!(cookies(&m), ["planted", "xyz"]);
+    }
+
+    #[test]
+    fn a_planted_sign_in_takes_nobodys_place() {
+        let live = |users: &[&str]| -> Vec<(String, usize)> {
+            users
+                .iter()
+                .enumerate()
+                .map(|(i, u)| (u.to_string(), i))
+                .collect()
+        };
+        // One that halOS doesn't know never gets this far, so the real one counts.
+        assert_eq!(the_one(live(&["ada"])), Some(0));
+        // The same person twice, as after signing in with and without https.
+        assert_eq!(the_one(live(&["ada", "ada"])), Some(0));
+        // Somebody else's sign-in beside one's own: halOS can't tell which the browser's person
+        // meant, so it is neither.
+        assert_eq!(the_one(live(&["eve", "ada"])), None);
+        assert_eq!(the_one(live(&[])), None);
         assert!(month() > 2026 * 12);
     }
 

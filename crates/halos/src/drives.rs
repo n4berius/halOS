@@ -8,7 +8,7 @@
 
 use std::fs;
 use std::os::unix::fs::{chown, symlink};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result};
@@ -124,8 +124,14 @@ pub fn place(dir: &Path, drive: &Path) -> Result<()> {
 /// drive.
 pub fn target(dir: &Path, drives: &Path) -> Option<PathBuf> {
     let to = fs::read_link(dir).ok()?;
-    let name = to.file_name()?;
-    (Some(name) == dir.file_name() && to.parent()?.parent() == Some(drives) && !to.is_symlink())
+    // Exactly a drive and the model's name below `drives`, with nothing that leads back out.
+    let mut below = to.strip_prefix(drives).ok()?.components();
+    let plain = |c: Option<Component>| match c {
+        Some(Component::Normal(name)) => Some(name.to_owned()),
+        _ => None,
+    };
+    let (_drive, name) = (plain(below.next())?, plain(below.next())?);
+    (below.next().is_none() && Some(name.as_os_str()) == dir.file_name() && !to.is_symlink())
         .then_some(to)
 }
 
@@ -189,6 +195,16 @@ mod tests {
         symlink(&other, models.join("two")).unwrap();
         delete(&models.join("two"), &drives).unwrap();
         assert!(other.is_dir());
+
+        // So does one that names the drives' folder and then leaves it again.
+        let beside = root.join("three");
+        fs::create_dir_all(&beside).unwrap();
+        symlink(drives.join("../three"), models.join("three")).unwrap();
+        assert_eq!(target(&models.join("three"), &drives), None);
+        symlink(drives.join("ab12/../../three"), models.join("3")).unwrap();
+        assert_eq!(target(&models.join("3"), &drives), None);
+        delete(&models.join("three"), &drives).unwrap();
+        assert!(beside.is_dir());
         fs::remove_dir_all(root).unwrap();
     }
 }

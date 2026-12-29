@@ -141,9 +141,29 @@ fn secret_name(name: &str) -> bool {
         .any(|w| name.contains(w))
 }
 
+/// The secret lines of a WireGuard file, which is kept as one text.
+fn in_vpn_file(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.lines()
+        .filter_map(|l| l.split_once('='))
+        .filter(|(name, _)| {
+            let name = name.trim();
+            ["PrivateKey", "PresharedKey"]
+                .iter()
+                .any(|n| name.eq_ignore_ascii_case(n))
+        })
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|v| v.len() >= 6)
+}
+
 fn collect(v: &Value, name: &str, into: &mut Vec<String>) {
     match v {
         Value::String(s) if s.len() >= 6 && secret_name(name) => into.push(s.clone()),
+        Value::String(s) if name == "vpn" => into.extend(in_vpn_file(s)),
+        // Where alerts are sent: the address itself lets anyone send there.
+        Value::Object(o) if name == "hook" => {
+            into.extend(o.get("url").and_then(Value::as_str).map(str::to_owned));
+            o.iter().for_each(|(k, x)| collect(x, k, into));
+        }
         Value::Array(a) => a.iter().for_each(|x| collect(x, name, into)),
         Value::Object(o) => o.iter().for_each(|(k, x)| collect(x, k, into)),
         _ => {}
@@ -185,6 +205,8 @@ fn by_shape(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     // The next word is a secret: it follows "Bearer" or a name that says so.
     let mut next = false;
+    // The word before was such a name, with a space after it.
+    let mut spaced = false;
     for piece in line.split_inclusive([' ', '\t', '"', '\'', ',', '&', ';', '?']) {
         let word = piece.trim_end_matches([' ', '\t', '"', '\'', ',', '&', ';', '?']);
         let end = &piece[word.len()..];
@@ -200,10 +222,28 @@ fn by_shape(line: &str) -> String {
             out.push_str(end);
             continue;
         }
+        // `PrivateKey = x`, as configuration files write it.
+        if std::mem::take(&mut spaced) && matches!(word, ":" | "=") {
+            next = true;
+            out.push_str(word);
+            out.push_str(end);
+            continue;
+        }
         let named = |n: &str| {
             let n = n.trim_start_matches(['-', '{', '(']).to_ascii_lowercase();
             [
-                "token", "password", "secret", "apikey", "api_key", "api-key",
+                "token",
+                "password",
+                "passwd",
+                "passphrase",
+                "secret",
+                "secret_key",
+                "apikey",
+                "api_key",
+                "api-key",
+                "privatekey",
+                "presharedkey",
+                "psk",
             ]
             .iter()
             .any(|w| n.ends_with(w))
@@ -237,6 +277,7 @@ fn by_shape(line: &str) -> String {
         } else {
             // A JSON name, `"password": "x"`, has its quote and colon in pieces of their own.
             next = end.starts_with(['"', '\'']) && named(word);
+            spaced = end.starts_with([' ', '\t']) && named(word);
             out.push_str(word);
         }
         out.push_str(end);
@@ -492,6 +533,33 @@ mod tests {
             assert!(!out.contains(gone), "{gone} is in {out}");
         }
         assert!(out.contains("\"port\": 80") && out.contains("x=1") && out.contains("nas.example"));
+    }
+
+    #[test]
+    fn what_a_settings_file_keeps_is_taken_out_too() {
+        let web = json!({
+            "hook": { "url": "https://hooks.example/services/T0/B0/abcdefgh", "on": true },
+            "vpn": "[Interface]\nPrivateKey = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=\n\
+                    Address = 10.0.0.2/32\n[Peer]\nPresharedKey = bbbbbbbbbbbbbbbbbbbbbbbbbbbbb=\n\
+                    PublicKey = ccccccccccccccccccccccccccccccccccccccccccc=\n",
+        });
+        let mut kept = Vec::new();
+        collect(&web, "", &mut kept);
+        let text = "sending to https://hooks.example/services/T0/B0/abcdefgh failed\n\
+                    wg: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa= bbbbbbbbbbbbbbbbbbbbbbbbbbbbb=\n\
+                    PrivateKey = ddddddddddddddd\nsecret_key: eeeeeeeeeeee\npassphrase = ffffffffff\n";
+        let out = without_secrets(text, &kept);
+        for gone in [
+            "abcdefgh", "aaaaaaa", "bbbbbbb", "ddddddd", "eeeeeee", "fffffff",
+        ] {
+            assert!(!out.contains(gone), "{gone} is in {out}");
+        }
+        // A public key and an address aren't secrets.
+        assert!(
+            !kept
+                .iter()
+                .any(|k| k.starts_with("ccc") || k.starts_with("10."))
+        );
     }
 
     #[test]
