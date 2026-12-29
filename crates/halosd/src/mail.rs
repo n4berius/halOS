@@ -98,17 +98,12 @@ pub fn look(app: &Shared) {
     let Ok((Some(account), mailed)) = app.web(|w| (w.mail.clone(), w.mailed.clone())) else {
         return;
     };
-    let alerts = machine::alerts(app);
-    let Some(new) = app.mail.outbox.due(&alerts, &mailed) else {
-        return;
-    };
-    let wanted: Vec<&Value> = new
-        .iter()
-        .copied()
-        // Of no use by email.
-        .filter(|a| !outbox::id(a).starts_with("mail-"))
-        .collect();
-    if let [first, rest @ ..] = wanted.as_slice() {
+    // Of no use by email.
+    let wants = |a: &Value| !outbox::id(a).starts_with("mail-");
+    let send = |wanted: &[&Value]| {
+        let [first, rest @ ..] = wanted else {
+            return Ok(());
+        };
         let more = match rest.len() {
             0 => String::new(),
             n => format!(" and {n} more"),
@@ -121,23 +116,14 @@ pub fn look(app: &Shared) {
                 format!("{}\n{}", part("title"), part("text"))
             })
             .collect();
-        let sent = send(
+        send(
             &account,
             &format!("{}: {title}{more}", machine::hostname()),
             text.join("\n\n") + &footer(),
-        );
-        if let Err(e) = sent {
-            eprintln!("halosd: no email: {e:#}");
-            app.mail.outbox.failed(&e, app.env.dev());
-            return;
-        }
-        app.mail.outbox.worked();
-    }
-    let noted = app.change_web(|w| {
-        Outbox::remember(&mut w.mailed, &alerts, &wanted);
-        Ok(())
-    });
-    crate::app::logged("noting which alerts were sent", noted);
+        )
+    };
+    let outbox = &app.mail.outbox;
+    outbox.deliver(app, "email", &mailed, wants, send, |w| &mut w.mailed);
 }
 
 /// Why alerts don't go out.

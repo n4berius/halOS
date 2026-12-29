@@ -6,7 +6,8 @@ use std::sync::Mutex;
 use anyhow::Error;
 use serde_json::Value;
 
-use crate::app::{lock, now, sentence};
+use crate::app::{App, lock, now, sentence};
+use crate::auth::Web;
 
 /// After a failed try, so that a wrong password doesn't lock an account.
 const AGAIN_S: u64 = 15 * 60;
@@ -73,6 +74,52 @@ impl Outbox {
         sent.extend(new.iter().map(|a| (counts_as(a).to_owned(), now())));
     }
 
+    /// What every way does once a minute: finds what is new, sends the part this way wants, and
+    /// notes what went out. `way` names it in the log, such as "email".
+    pub fn deliver(
+        &self,
+        app: &App,
+        way: &str,
+        sent: &Sent,
+        wants: impl Fn(&Value) -> bool,
+        send: impl FnOnce(&[&Value]) -> anyhow::Result<()>,
+        kept: impl FnOnce(&mut Web) -> &mut Sent,
+    ) {
+        let alerts = crate::machine::alerts(app);
+        self.deliver_of(app, way, &alerts, sent, wants, send, kept);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_of(
+        &self,
+        app: &App,
+        way: &str,
+        alerts: &[Value],
+        sent: &Sent,
+        wants: impl Fn(&Value) -> bool,
+        send: impl FnOnce(&[&Value]) -> anyhow::Result<()>,
+        kept: impl FnOnce(&mut Web) -> &mut Sent,
+    ) {
+        let Some(new) = self.due(alerts, sent) else {
+            return;
+        };
+        let wanted: Vec<&Value> = new.iter().copied().filter(|a| wants(a)).collect();
+        if !wanted.is_empty() {
+            if let Err(e) = send(&wanted) {
+                eprintln!("halosd: no {way}: {e:#}");
+                self.failed(&e, app.env.dev());
+                return;
+            }
+            self.worked();
+        }
+        // Also those this way doesn't want, so that wanting them later doesn't send old news.
+        let noted = app.change_web(|w| {
+            Outbox::remember(kept(w), alerts, &new);
+            Ok(())
+        });
+        crate::app::logged("noting which alerts were sent", noted);
+    }
+
     pub fn failed(&self, e: &Error, dev: bool) {
         let mut s = lock(&self.0);
         s.error = sentence(e);
@@ -114,6 +161,44 @@ mod tests {
         let new = outbox.due(&alerts, &sent).unwrap();
         Outbox::remember(&mut sent, &alerts, &new);
         assert_eq!(sent.keys().collect::<Vec<_>>(), ["a"]);
+    }
+
+    #[test]
+    fn a_way_sends_what_it_wants_and_notes_all_that_is_new() {
+        let app = crate::idle::test_app("outbox-deliver");
+        let outbox = Outbox::default();
+        let alerts = [json!({ "id": "drive" }), json!({ "id": "mail-broken" })];
+        let wants = |a: &Value| !id(a).starts_with("mail-");
+        let mailed = || app.web(|w| w.mailed.clone()).unwrap();
+        let went = std::cell::RefCell::new(Vec::new());
+        let send = |wanted: &[&Value]| {
+            went.borrow_mut()
+                .extend(wanted.iter().map(|a| id(a).to_owned()));
+            Ok(())
+        };
+        fn kept(w: &mut Web) -> &mut Sent {
+            &mut w.mailed
+        }
+        // Seen once: nothing goes out yet.
+        outbox.deliver_of(&app, "email", &alerts, &mailed(), wants, send, kept);
+        assert!(went.borrow().is_empty());
+        // A try that fails notes nothing, and says why.
+        let fails = |_: &[&Value]| anyhow::bail!("no line");
+        outbox.deliver_of(&app, "email", &alerts, &mailed(), wants, fails, kept);
+        assert!(mailed().is_empty());
+        assert!(outbox.problem().is_some());
+        outbox.reset();
+        outbox.deliver_of(&app, "email", &alerts, &mailed(), wants, send, kept);
+        outbox.deliver_of(&app, "email", &alerts, &mailed(), wants, send, kept);
+        assert_eq!(*went.borrow(), ["drive"]);
+        // What this way doesn't want is noted too, so it isn't looked at every minute.
+        assert_eq!(
+            mailed().keys().collect::<Vec<_>>(),
+            ["drive", "mail-broken"]
+        );
+        outbox.deliver_of(&app, "email", &alerts, &mailed(), wants, send, kept);
+        assert_eq!(went.borrow().len(), 1);
+        assert!(outbox.problem().is_none());
     }
 
     #[test]
