@@ -34,6 +34,8 @@ You don't need to change anything: halOS uses recommended settings for each new 
 
 Changes count when you choose **Restart and apply**. Answers being written then stop.
 
+llama.cpp has **Guessing ahead**, under **Speed**: the next words are guessed first and then only checked, which is quicker than working out each one. **Helper** uses a small extra model that some recommended models have; without one, don't pick a helper choice, or the model won't start. **Copy repeated text** needs none and works with any model. It helps when a reply repeats what is already in the chat, such as an edited file, and does little for ordinary talk.
+
 ## Setups
 
 A setup is a set of settings you can choose with one click, under **Setups** on the settings page.
