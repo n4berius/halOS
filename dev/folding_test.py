@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Tries Folding@home on stand-ins: off until turned on, the client starting once the machine is
+quiet and being told what to do, a request passing while it stops, a model loading only once it is
+gone, the passkey never coming back, pausing, turning off and uninstalling."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+
+from api_test import PASSWORD, Run, Test, check, step, wait
+
+PASSKEY = "0123456789abcdef" * 2
+
+
+def main():
+    state = tempfile.mkdtemp(prefix="halos-folding-")
+    run = Run(HALOS_DEV_DIR=state, FAKE_PULL_S="1", FAKE_LOAD_S="1")
+    try:
+        run.start()
+        check_all(Test(run.base, run.hf, None), state)
+        print("All good.")
+    except Exception:
+        print("".join(run.lines[-30:]))
+        raise
+    finally:
+        run.stop()
+        shutil.rmtree(state, ignore_errors=True)
+
+
+def check_all(t, state):
+    a = t.admin
+    t.setup()
+    t.download()
+    folder = os.path.join(state, "models", "_folding")
+    container = os.path.join(state, "podman")
+
+    def there():
+        return any("halos-folding" in name and name.endswith(".json") for _, _, names in os.walk(container) for name in names)
+
+    def get():
+        return a.api("GET", "/folding")
+
+    def put(on=True, minutes=1, passkey=None, **more):
+        body = {"on": on, "minutes": minutes, "user": "Ada", "team": 7, "passkey": passkey, **more}
+        return a.api("PUT", "/folding", body)
+
+    step("It is off, and nothing of it is there")
+    f = get()
+    check(f["offered"] and not f["on"] and f["state"] == "off" and not f["installed"], f)
+    check(not there() and not os.path.exists(folder), "something is there before it was turned on")
+    a.api("PUT", "/folding", {"on": True, "minutes": 0, "user": "", "team": 0}, expect=400)
+    a.api("PUT", "/folding", {"on": True, "minutes": 1, "user": "", "team": 0, "passkey": "short"}, expect=400)
+
+    step("Start a model")
+    a.api("POST", "/engines/halogen/use", {"model": t.model["id"]})
+    t.running()
+
+    step("Turned on, it starts once the machine is quiet, and is told what to do")
+    put(passkey=PASSKEY)
+    f = wait("folding", lambda: (x := get())["state"] == "folding" and x, 60)
+    check(f["progress"] == 0.42 and f["has_passkey"] and f["user"] == "Ada" and f["team"] == 7, f)
+    check(PASSKEY not in json.dumps(f), "the passkey came back")
+    with open(os.path.join(folder, "kept.json")) as k:
+        kept = json.load(k)
+    check(kept["config"]["passkey"] == PASSKEY and kept["group"]["cpus"] == 0 and not kept["group"]["paused"], kept)
+    wait("its power to be counted", lambda: get()["month_wh"] > 0, 30)
+
+    step("A request is answered, and the client stops beside it")
+    r = a.raw("POST", "/v1/chat/completions", {"model": t.model["name"], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5})
+    check(r.status == 200, (r.status, r.read()))
+    wait("the client to stop", lambda: not there(), 10)
+    check(get()["state"] != "folding", get())
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+
+    step("Loading a model waits until the client is gone")
+    a.api("POST", "/engines/halogen/start")
+    check(not there(), "the client still holds memory while a model loads")
+    t.running()
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+
+    step("Paused, it stays away")
+    a.api("POST", "/folding/pause", {"until": int(time.time()) + 3600})
+    check(not there() and get()["state"] == "paused", get())
+    time.sleep(6)
+    check(not there(), "it started while paused")
+    a.api("POST", "/folding/pause", {"until": 0})
+
+    step("It can't be uninstalled while on; off, it goes with its folder")
+    check(a.api("GET", "/engines/folding/uninstall")["blocked"], "uninstall should be blocked")
+    put(on=False)
+    check(not there() and get()["state"] == "off", get())
+    a.api("POST", "/engines/folding/uninstall", {})
+    check(not get()["installed"] and not os.path.exists(folder), "it left something behind")
+
+    step("Only admins reach it")
+    a.api("POST", "/users", {"name": "sam", "password": PASSWORD + "!", "role": "user"})
+    sam = type(a)(t.base)
+    sam.api("POST", "/login", {"name": "sam", "password": PASSWORD + "!"})
+    sam.api("GET", "/folding", expect=403)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -89,6 +89,9 @@ fn is_list(method: &Method, path: &str) -> bool {
 
 pub fn enter(app: &Shared, method: &Method, path: &str) -> Inside {
     lock(&app.idle.now).inside += 1;
+    if !is_list(method, path) {
+        crate::folding::interrupt(app);
+    }
     Inside {
         app: app.clone(),
         counts: !is_list(method, path),

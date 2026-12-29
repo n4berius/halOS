@@ -7,6 +7,7 @@ import { ask, useGet, useStore, isAdmin, signOut, theEngine } from './store'
 import { useTheme } from './theme'
 import { useSeasonal } from './seasonal'
 import { Toggle, Toasts, Wait, Btn, Dialog } from './ui'
+import { FoldingPanel } from './pages/folding'
 import { Account } from './pages/account'
 import { deleteChat, deleteChats, openChat, newChat } from './pages/chat'
 import { AutoBackupPanel, BackupPanel } from './pages/backup'
@@ -67,6 +68,7 @@ export const SECTIONS: Section[] = [
   { id: 'appearance', group: 'This machine', name: 'Appearance', words: 'theme dark light seasonal tour', body: Look },
   { id: 'updates', group: 'This machine', name: 'Updates', words: 'version release engine update', body: () => <UpdatesPanel /> },
   { id: 'power', group: 'This machine', name: 'Power', words: 'restart shut down performance quiet balanced watts', body: () => <><PowerPanel /><PowerOff /></> },
+  { id: 'folding', group: 'This machine', name: 'Folding@home', words: 'folding research idle donate science', body: () => <FoldingPanel /> },
   { id: 'network', group: 'Network', name: 'Network and address', words: 'ip dns hostname port bond wifi', body: () => <NetworkPanel /> },
   { id: 'https', group: 'Network', name: 'HTTPS', words: 'certificate lets encrypt tls domain', body: () => <HttpsPanel /> },
   { id: 'proxy', group: 'Network', name: 'Reverse proxy', words: 'forwarded headers nginx caddy traefik', body: () => <ProxyPanel /> },
