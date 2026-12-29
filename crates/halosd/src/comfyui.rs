@@ -437,6 +437,7 @@ pub async fn start(
             s.paused = Some(id);
         }
         save(&app, &s)?;
+        crate::folding::release(&app);
         if let Err(e) = start_container(&app, b.safe) {
             let _ = stop(&app);
             return Err(e.into());

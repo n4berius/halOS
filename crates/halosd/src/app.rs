@@ -172,6 +172,7 @@ pub struct App {
     /// Held while a drive is added.
     pub drives: Mutex<()>,
     pub chats: chats::Chats,
+    pub apps: crate::apps::Apps,
     pub artifacts: crate::artifacts::Artifacts,
     pub memories: crate::memories::Memories,
     pub autosave: autosave::Autosave,
@@ -198,6 +199,7 @@ pub struct App {
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
     pub comfy: crate::comfyui::Comfy,
+    pub folding: crate::folding::Folding,
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
@@ -225,6 +227,7 @@ impl App {
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            apps: Default::default(),
             artifacts: Default::default(),
             memories: Default::default(),
             line: Default::default(),
@@ -252,6 +255,7 @@ impl App {
             audio: Default::default(),
             images: Default::default(),
             comfy: Default::default(),
+            folding: Default::default(),
             uploads: crate::room::Rooms::new(
                 crate::room::UPLOADS_TOGETHER,
                 crate::room::UPLOADS_EACH,

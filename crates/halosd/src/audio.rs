@@ -35,6 +35,11 @@ const IMAGE_BYTES: u64 = 1_318_996_941;
 /// A song of ten minutes takes about half an hour.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(60 * 60);
 
+/// Whether a sound is being made.
+pub fn making(app: &App) -> bool {
+    lock(&app.audio.now).is_some()
+}
+
 #[derive(Default)]
 pub struct Audio {
     /// One at a time: sounds and speech share the GPU and the memory.
@@ -447,6 +452,7 @@ fn ensure_up(app: &Shared, e: &Engine) -> anyhow::Result<()> {
         engines::pull(app, e, &Default::default())?;
     }
     stop(app)?;
+    crate::folding::release(app);
     if app.env.dev() {
         start_here(app, e, &here)?;
     } else {

@@ -3,6 +3,7 @@
 mod accept;
 mod adapters;
 mod app;
+mod apps;
 mod artifacts;
 mod asks;
 mod audio;
@@ -24,6 +25,7 @@ mod estimate;
 mod factors;
 mod facts;
 mod family;
+mod folding;
 mod gateway;
 mod gguf;
 mod glance;
@@ -128,6 +130,9 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/apps", get(apps::list))
+        .route("/apps/code", post(apps::code))
+        .route("/apps/{id}", delete(apps::remove))
         .route("/endpoints", get(endpoints::get))
         .route("/glance", get(glance::get))
         .route("/glance/show", get(glance::setting).put(glance::set))
@@ -260,6 +265,8 @@ fn routes(app: Shared) -> Router {
         )
         .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
+        .route("/folding", get(folding::get).put(folding::set))
+        .route("/folding/pause", post(folding::pause))
         .route("/switching", get(switch::get).put(switch::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
@@ -546,6 +553,15 @@ async fn main() -> Result<()> {
         }
     });
     pool::settle(&app).await;
+    apps::settle(&app).await;
+    // A code runs out, and a removed user takes their apps along.
+    let kept = app.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            apps::settle(&kept).await;
+        }
+    });
     tokio::spawn(pool::watch_workers(app.clone()));
     machine::load_history(&app);
     every(&app, Duration::from_secs(30 * 60), |a| {
@@ -600,6 +616,8 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(5), idle::look);
+    folding::load(&app);
+    every(&app, Duration::from_secs(5), folding::look);
     every(&app, Duration::from_secs(30), |a| {
         a.tidy();
         shares::rest(a);

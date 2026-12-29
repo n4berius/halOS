@@ -404,8 +404,50 @@ async fn why_not(order: &mut Order) -> String {
 
 // ---- Serving --------------------------------------------------------------------------------------
 
+pub type Secured = TlsStream<TcpStream>;
+
+/// Takes connections and does their handshakes, at most so many at once. `many` says whether an
+/// address stands for many visitors. It ends when the listener it gives is dropped.
+pub fn accepting(
+    l: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    most: Most,
+    many: impl Fn(std::net::IpAddr) -> bool + Send + 'static,
+) -> std::io::Result<Tls> {
+    let address = l.local_addr()?;
+    let (send, ready) = tokio::sync::mpsc::channel(64);
+    let handshakes = Open::new(most);
+    tokio::spawn(async move {
+        loop {
+            let taken = tokio::select! {
+                taken = l.accept() => taken,
+                // Nobody listens any more, so the port is free again.
+                _ = send.closed() => return,
+            };
+            let Ok((c, from)) = taken else {
+                // Too many open files, for example. It passes.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            };
+            let many = || many(from.ip().to_canonical());
+            let Some(place) = handshakes.place(from.ip(), many) else {
+                continue;
+            };
+            let (acceptor, send) = (acceptor.clone(), send.clone());
+            tokio::spawn(async move {
+                let _place = place;
+                let hello = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(c));
+                if let Ok(Ok(c)) = hello.await {
+                    let _ = send.send((c, from)).await;
+                }
+            });
+        }
+    });
+    Ok(Tls { ready, address })
+}
+
 /// Connections whose handshake is done. A slow visitor holds up nobody else.
-struct Tls {
+pub struct Tls {
     ready: tokio::sync::mpsc::Receiver<(TlsStream<TcpStream>, std::net::SocketAddr)>,
     address: std::net::SocketAddr,
 }
@@ -491,38 +533,18 @@ pub fn acceptor(app: &App) -> Result<tokio_rustls::TlsAcceptor> {
 
 pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
     let acceptor = acceptor(&app)?;
-    let address = l.local_addr()?;
-    let (send, ready) = tokio::sync::mpsc::channel(64);
     // Handshakes under way are bounded too.
-    let handshakes = Open::new(Most {
+    let most = Most {
         each: 64,
         all: 1024,
-    });
+    };
     let (settings, proxies) = (app.clone(), app.clone());
-    tokio::spawn(async move {
-        loop {
-            let Ok((c, from)) = l.accept().await else {
-                // Too many open files, for example. It passes.
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                continue;
-            };
-            let many = || crate::stands_for_many(&settings, from.ip().to_canonical());
-            let Some(place) = handshakes.place(from.ip(), many) else {
-                continue;
-            };
-            let (acceptor, send) = (acceptor.clone(), send.clone());
-            tokio::spawn(async move {
-                let _place = place;
-                let hello = tokio::time::timeout(Duration::from_secs(10), acceptor.accept(c));
-                if let Ok(Ok(c)) = hello.await {
-                    let _ = send.send((c, from)).await;
-                }
-            });
-        }
-    });
+    let listener = accepting(l, acceptor, most, move |from| {
+        crate::stands_for_many(&settings, from)
+    })?;
     let pages = pages.layer(middleware::map_response(secure_cookie));
     crate::serve::serve(
-        Tls { ready, address },
+        listener,
         pages,
         |c: &TlsStream<TcpStream>, from| Visitor::new(from, c.get_ref().0.local_addr()),
         move |from| crate::stands_for_many(&proxies, from),

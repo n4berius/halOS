@@ -177,7 +177,7 @@ ROUTES = {
     GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
     """,
     "someone": """
-    GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id},
+    GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, DELETE /apps/{id},
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
@@ -197,7 +197,7 @@ ROUTES = {
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, POST /engines/{id}/install, DELETE /engines/{id}/install,
-    GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    GET /folding, PUT /folding, POST /folding/pause, GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}, POST /engines/{id}/saves, DELETE /engines/{id}/saves/{save}, POST /failed-start/dismiss, POST /failed-start/retry
     """,
 }

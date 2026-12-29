@@ -20,8 +20,9 @@ use tokio::sync::{Semaphore, mpsc};
 
 use crate::Shared;
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
+use crate::apps::FromApp;
 use crate::artifacts;
-use crate::auth::{Caller, api_caller};
+use crate::auth::{Caller, Role, api_caller};
 use crate::making::{self, Makings};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
@@ -568,6 +569,7 @@ fn is_form(headers: &HeaderMap) -> bool {
 /// The model API. What halOS's own page asks for and names goes on when its connection is gone.
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     if req.extensions().get::<FromLead>().is_none()
+        && req.extensions().get::<FromApp>().is_none()
         && let Some(named) = making::named(req.method(), req.headers())
         && crate::from_own_page(req.headers())
         && let Ok(who) = api_caller(&app, req.headers())
@@ -597,7 +599,12 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     if !req.method().is_safe() && (path.contains('%') || path.contains("//")) {
         return refuse(StatusCode::NOT_FOUND, "That isn't part of the model API.");
     }
-    let who = api_caller(&app, req.headers())?;
+    let paired = req.extensions().get::<FromApp>().map(|a| a.caller.clone());
+    let from_app = paired.is_some();
+    let who = match paired {
+        Some(who) => who,
+        None => api_caller(&app, req.headers())?,
+    };
     if who.scope == "metrics" {
         return refuse(
             StatusCode::FORBIDDEN,
@@ -606,7 +613,11 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     }
     // The browser's sign-in counts only from halOS's own page, as for the rest of halOS. An app
     // with a key is no page.
-    if who.key.is_none() && !req.method().is_safe() && !crate::from_own_page(req.headers()) {
+    if who.key.is_none()
+        && !from_app
+        && !req.method().is_safe()
+        && !crate::from_own_page(req.headers())
+    {
         return Err(crate::not_own_page());
     }
     if let Some(lead) = pool::works_for(&app) {
@@ -787,7 +798,9 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
         _going: None,
         _using: None,
     };
-    if switch::settings(&app).on {
+    // A paired app of someone who isn't an admin uses what runs, and changes nothing.
+    let reads_only = req.extensions().get::<FromApp>().is_some() && who.role != Role::Admin;
+    if switch::settings(&app).on && !reads_only {
         let path = req.uri().path();
         if req.method() == Method::GET
             && (path == "/v1/models" || path.starts_with("/v1/models/"))

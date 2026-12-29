@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::app::{Answer, App, Fail, bad, blocking, lock, now, refuse};
+use crate::apps::FromApp;
 use crate::factors::{self, Factors};
 use crate::limits::{Limit, Plans, Saved};
 use crate::memories::{self, Access, Room};
@@ -66,6 +67,8 @@ pub struct Web {
     pub admin: Option<Hash>,
     pub users: BTreeMap<String, User>,
     pub keys: Vec<Key>,
+    /// Apps that were paired. Not in a backup: like a sign-in.
+    pub apps: Vec<crate::apps::Paired>,
     /// By the hash of the cookie.
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
@@ -326,6 +329,7 @@ impl Web {
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);
+        self.apps.retain(|a| a.owner == ADMIN);
     }
 
     fn usage(&self, id: &str) -> Usage {
@@ -344,7 +348,7 @@ impl Web {
             mine.map(|s| s.until.saturating_sub(SESSION_S)).max()
         })
     }
-    fn role(&self, name: &str) -> Option<Role> {
+    pub fn role(&self, name: &str) -> Option<Role> {
         if name == ADMIN {
             return Some(Role::Admin);
         }
@@ -367,12 +371,14 @@ impl Web {
     }
     pub fn forget_logins(&mut self, user: &str) {
         self.sessions.retain(|_, s| s.user != user);
+        self.apps.retain(|a| a.owner != user);
     }
     /// All but the one that this request came with.
     pub fn forget_other_logins(&mut self, user: &str, headers: &HeaderMap) {
         let this = cookie(headers).map(sha);
         self.sessions
             .retain(|id, s| s.user != user || Some(id) == this.as_ref());
+        self.apps.retain(|a| a.owner != user);
     }
 }
 
@@ -394,7 +400,7 @@ fn linux_password(password: &str) -> bool {
 }
 
 /// halos_admin has no password yet.
-fn no_password(app: &App) -> Answer<bool> {
+pub fn no_password(app: &App) -> Answer<bool> {
     if linux_admin() {
         return Ok(halos::admin::needs_setup()?);
     }
@@ -402,7 +408,7 @@ fn no_password(app: &App) -> Answer<bool> {
 }
 
 /// Which password halos_admin has now. Empty: none.
-fn admin_password(app: &App) -> Answer<String> {
+pub fn admin_password(app: &App) -> Answer<String> {
     if linux_admin() {
         return Ok(halos::admin::fingerprint()?.unwrap_or_default());
     }
@@ -726,6 +732,10 @@ impl FromRequestParts<Shared> for Someone {
                 kind: String::new(),
                 scope: String::new(),
             }));
+        }
+        // A paired app: see apps.rs, which alone can mark a request so.
+        if let Some(from) = parts.extensions.get::<FromApp>() {
+            return Ok(Someone(from.caller.clone()));
         }
         from_cookie(app, &parts.headers)
             .map(Someone)
