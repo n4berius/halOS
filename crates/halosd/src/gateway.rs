@@ -827,7 +827,7 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
 
 /// A file to work on, or a request that may carry one. It takes room of its account's share until
 /// the last of it is let go.
-async fn read_upload(
+pub(crate) async fn read_upload(
     app: &App,
     who: &Caller,
     body: Body,

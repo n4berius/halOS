@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.7
+
+- **Home Assistant and other Ollama apps** can use the model on this machine, with the same API keys, limits and costs as other apps. An app without a field for a key takes an address with the key in it. They can't download or delete models. **Connect an app** shows the settings. Tried with Home Assistant 2026.12 and Ollama's own Python and JavaScript libraries against a stand-in, not yet on real hardware.
+
 ## 0.2.6
 
 - **3D models** (new), under **Chat**: give a picture of an object, or 4 to 8 pictures from all around it, and get a `.glb` file you can turn on the page and save. It needs Halogen 0.26.0 or newer and one of three downloads of 15 to 17 GB, each with licence terms you accept first. Chat waits while one is loaded. Apps can ask at `/v1/3d/generations`. Only tried on stand-ins, not yet on real hardware.
