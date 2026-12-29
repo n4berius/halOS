@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb signing/environment.sh image/files/usr/libexec/halos/live-disk tests/vm/*.sh tests/netboot/*.sh images/comfyui/*.sh
+      - run: shellcheck -x installer/plan installer/setup-data scripts/*.sh netboot/build.sh netboot/pack netboot/usb signing/environment.sh image/files/usr/libexec/halos/live-disk tests/vm/*.sh tests/netboot/*.sh images/comfyui/*.sh images/folding/*.sh
       - run: python3 tests/installer/questions.py
       - run: python3 tests/installer/data.py
       - run: python3 tests/installer/drive.py
@@ -133,6 +133,10 @@ jobs:
         if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/comfyui_test.py
+      - name: Folding@home on stand-ins
+        if: matrix.group == 'settings'
+        timeout-minutes: 10
+        run: python3 dev/folding_test.py
       - name: Behind a reverse proxy
         if: matrix.group == 'settings'
         timeout-minutes: 10

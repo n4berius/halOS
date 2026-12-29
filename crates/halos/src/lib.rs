@@ -10,6 +10,7 @@ pub mod drives;
 pub mod engine;
 pub mod fallback;
 pub mod firmware;
+pub mod folding;
 pub mod images;
 pub mod iommu;
 pub mod live;

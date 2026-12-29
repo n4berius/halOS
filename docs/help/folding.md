@@ -1,0 +1,29 @@
+# Folding@home
+
+[Folding@home](https://foldingathome.org) is a research project that studies diseases such as cancer and Alzheimer's on computers that volunteers lend it. halOS can lend it your machine's graphics chip while nobody is using it. It is off until you turn it on, and only admins can.
+
+## Turn it on
+
+1. Open **Settings**, then **Folding@home**.
+2. Read what it costs.
+3. Press **Turn on Folding@home**. halOS downloads the program, and it starts once the machine has been quiet for the time you chose.
+
+Your name, team number and passkey are optional. With them, Folding@home counts the work as yours. You don't need a Folding@home account.
+
+## Chat and apps come first
+
+Folding stops as soon as someone sends a request, and the request doesn't wait for it. Loading a model waits a few seconds until folding has given back its memory. Work that is half done is kept and goes on later. A piece of work that isn't finished by Folding@home's deadline is wasted, so a machine that is busy most of the day may not finish much.
+
+## What it costs
+
+A folding chip uses much more power than a resting one: expect about 100 watts more, and louder fans. The page shows what the chip used this month, and what that costs if you have set your price of electricity under **Reporting** → **Costs**.
+
+With **Sleep when idle** on, the model's memory is still freed, but the machine no longer saves power while it folds.
+
+To stop for a while, press **Pause until tomorrow**.
+
+## Outside software
+
+Folding@home is not part of halOS. halOS downloads its program when you turn it on, and that program then downloads the science programs from Folding@home and runs them. They run in a box of their own: they can't read halOS's settings, passwords, chats or models. They can reach the internet and your local network.
+
+To remove everything of it, turn it off, then press **Uninstall**.

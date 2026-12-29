@@ -503,6 +503,8 @@ fn begin_as(app: &Shared, id: &str, asked: bool, fallback: Fallback) -> Answer<A
     if asked {
         installed::wanted(app, id)?;
     }
+    // A model needs the memory that Folding@home may hold.
+    crate::folding::release(app);
     let op = Arc::new(Op {
         engine: id.into(),
         cancelled: AtomicBool::new(false),

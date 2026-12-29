@@ -761,6 +761,34 @@ export interface UsageRow {
 }
 // GET /api/usage/me -> {tokens_month, requests_month, limit: UsedLimit | null}
 
+// GET /api/folding -> Folding    PUT /api/folding { on, minutes, user, team, passkey } -> Folding    (admin)
+// passkey: null keeps the saved one, "" removes it. It is never sent back.
+// POST /api/folding/pause { until } -> Folding. until: Unix seconds, 0 to fold again
+export interface Folding {
+  offered: boolean
+  on: boolean
+  // waiting: for the machine to be quiet. busy: something else uses the chip
+  state: 'off' | 'downloading' | 'paused' | 'busy' | 'waiting' | 'starting' | 'folding'
+  minutes: number
+  user: string
+  team: number // 0: none
+  has_passkey: boolean
+  paused_until: number
+  progress: number | null // of the piece of work, 0 to 1
+  ppd: number | null // Folding@home's points a day
+  watts: number | null // the chip's, while it folds
+  month_wh: number
+  month_units: number
+  per_kwh: number | null // in that currency
+  currency: string
+  no_gpu: boolean
+  failed: string
+  sleeps: boolean // "Sleep when idle" is on
+  installed: boolean
+  installing: boolean
+  install_error: string
+}
+
 // GET /api/money -> Money    PUT /api/money {currency: "EUR" | null} -> {}   the currency this person sees
 export interface Money {
   default: string // halOS's currency, which the admin chose

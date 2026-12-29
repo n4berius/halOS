@@ -244,6 +244,7 @@ fn ensure_up(app: &Shared, e: &Engine, m: &Model) -> anyhow::Result<()> {
         engines::pull(app, e, &Default::default())?;
     }
     stop(app)?;
+    crate::folding::release(app);
     if app.env.dev() {
         start_here(app, e, m)?;
     } else {
