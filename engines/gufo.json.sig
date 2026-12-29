@@ -1,4 +1,4 @@
 {
-  "text": "{\"type\":\"halOS engine file\",\"id\":\"gufo\",\"version\":\"0.45.0\",\"sha256\":\"5e08d3a5761ed021317969134481462caf9f990987473d44ee39329f2efd653b\"}",
-  "signature": "3046022100807e9457eb7986c0b080289237c03bf86173b2f6f679235405c26686f0d8a1a6022100b9c26881d2a0e1de40cc85f42a0d7da2a9c457709540e1cb292b8b8bddaeb9d4"
+  "text": "{\"type\":\"halOS engine file\",\"id\":\"gufo\",\"version\":\"0.45.0.1\",\"sha256\":\"e77986a87e377a64fd896a006801627b0bc4e634ed51fa59e1ce4d1e3278b5ee\"}",
+  "signature": "30450220715b2f0c4c00f10d42a923c0b7932bb04008c0266e3a5028ede533b9ddb34476022100f98bf20219ac96bdabcb853a9578fea9660cfbe3667a87488ab9807d9e22474f"
 }
