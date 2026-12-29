@@ -131,6 +131,9 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
     };
     let talk = |pool: u64| pool as f64 * position / GIB + slots as f64 * SLOT_GIB;
     n.pool = num(&s.pool).unwrap_or_else(|| {
+        if s.per_slot {
+            return context.saturating_mul(slots);
+        }
         // Left alone, the engine takes twice the context, or as much of it as fits.
         let most = (context * 2).min(MAX_POOL).max(context);
         let room = memory as f64 - n.reserve - n.used() - slots as f64 * SLOT_GIB;
@@ -162,22 +165,37 @@ fn fix(
     } else {
         &[false, true]
     };
-    for &small in batches {
+    // With memory of its own for each request, fewer at once is the other way to make room.
+    let slots: &[u64] = if s.per_slot && now.slots > 1 {
+        &[now.slots, 1]
+    } else {
+        &[now.slots]
+    };
+    for (&small, &slots) in batches
+        .iter()
+        .flat_map(|b| slots.iter().map(move |n| (b, n)))
+    {
         for context in std::iter::once(now.context).chain(
             SIZES
                 .into_iter()
                 .filter(|c| *c < now.context && *c >= 32768),
         ) {
             for pool in std::iter::once(now.pool).chain(SIZES) {
-                if pool > now.pool || pool < context {
+                // Nothing to set there: it follows from the two above.
+                if (s.per_slot && pool != now.pool)
+                    || (!s.per_slot && (pool > now.pool || pool < context))
+                {
                     continue;
                 }
                 let mut change = BTreeMap::new();
-                if pool != now.pool {
+                if pool != now.pool && !s.per_slot {
                     change.insert(s.pool.clone(), pool.to_string());
                 }
                 if context != now.context {
                     change.insert(s.context.clone(), context.to_string());
+                }
+                if slots != now.slots {
+                    change.insert(s.slots.clone(), slots.to_string());
                 }
                 if let Some(batch) = s.batch.as_ref().filter(|_| small && !now.small_batch) {
                     change.insert(batch.clone(), SMALL_BATCH.to_string());
@@ -440,6 +458,46 @@ mod tests {
                 .unwrap()
         };
         assert!(more("1048576") > more("262144") + 9.0);
+    }
+
+    #[test]
+    fn memory_of_its_own_for_each_request() {
+        let e = Engine::parse(include_str!("../../../engines/gufo.json")).unwrap();
+        let at = |model: &str, set: &[(&str, &str)], gib| {
+            let c = Choice {
+                settings: set
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect(),
+                ..Default::default()
+            };
+            estimate(&e, Some(e.model(model).unwrap()), &c, gib)
+        };
+        for m in &e.models {
+            assert_eq!(at(&m.id, &[], 125)["verdict"], "fits", "{}", m.id);
+            // A machine sold with 64 GB shows 62 GiB.
+            let small = if m.id == "qwen3.8-flash-next-gufo" {
+                "too_big"
+            } else {
+                "fits"
+            };
+            assert_eq!(at(&m.id, &[], 62)["verdict"], small, "{}", m.id);
+        }
+        let big = "qwen3.8-27b-gufo";
+        let used = |set| at(big, set, 62)["used_gib"].as_f64().unwrap();
+        let (one, four) = (used(&[("ARG_SLOTS", "1")]), used(&[("ARG_SLOTS", "4")]));
+        // Three more conversations of 65,536 tokens at 64 KiB each.
+        assert!((four - one - 12.4).abs() < 0.5, "{one} {four}");
+        let set = [("ARG_CONTEXT", "262144"), ("ARG_SLOTS", "8")];
+        let e1 = at(big, &set, 62);
+        assert_eq!(e1["verdict"], "too_big", "{e1}");
+        // What it offers to change are settings, and with them it fits.
+        let fix = e1["fix"].as_object().unwrap();
+        assert!(fix.keys().all(|k| e.setting(k).is_ok()), "{e1}");
+        let mut fixed: std::collections::BTreeMap<_, _> = set.into_iter().collect();
+        fixed.extend(fix.iter().map(|(k, v)| (k.as_str(), v.as_str().unwrap())));
+        let fixed: Vec<_> = fixed.into_iter().collect();
+        assert_eq!(at(big, &fixed, 62)["verdict"], "fits", "{fix:?}");
     }
 
     #[test]

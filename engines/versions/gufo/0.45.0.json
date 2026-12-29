@@ -1,0 +1,438 @@
+{
+  "id": "gufo",
+  "name": "Gufo",
+  "about": "A fast, young engine written for AMD Ryzen AI chips. New in halOS and not yet tried on real hardware here. It runs a few chosen models.",
+  "version": "0.45.0",
+  "experimental": true,
+  "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:1a01863b63d4342e5c0f2ca0fc2be33e152421cee1f3f1ffc2b1a37603d25946",
+  "licence_url": "https://github.com/gufo-org/gufo/blob/v0.45.0/LICENSE",
+  "docs_url": "https://github.com/gufo-org/gufo/tree/v0.45.0",
+  "notes_url": "https://github.com/gufo-org/gufo/releases/tag/v0.45.0",
+  "port": 8737,
+  "health": {
+    "path": "/ready",
+    "timeout_s": 900
+  },
+  "devices": [
+    "/dev/kfd",
+    "/dev/dri"
+  ],
+  "unlimited_memlock": true,
+  "writable": [
+    "/home/gufo",
+    "/tmp"
+  ],
+  "command": [
+    "gufo",
+    "serve",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "8737",
+    "--no-download",
+    "llm"
+  ],
+  "arguments": {
+    "ARG_MODEL": "--model",
+    "ARG_NAME": "--served-model-name",
+    "ARG_MMPROJ": "--mmproj",
+    "ARG_DRAFT": "--dflash-model",
+    "ARG_CONTEXT": "--context",
+    "ARG_SLOTS": "--sessions",
+    "ARG_CACHE": "--cache-ram-bytes",
+    "ARG_THINK": "--think",
+    "ARG_EFFORT": "--reasoning-effort",
+    "ARG_TEMPERATURE": "--temperature",
+    "ARG_TOP_P": "--top-p",
+    "ARG_MAX_TOKENS": "--max-tokens"
+  },
+  "model_required": true,
+  "memory": {
+    "context": "ARG_CONTEXT",
+    "pool": "ARG_POOL",
+    "slots": "ARG_SLOTS",
+    "per_slot": true
+  },
+  "settings": [
+    {
+      "env": "ARG_CONTEXT",
+      "group": "Conversations and memory",
+      "label": "Longest conversation",
+      "help": "The most tokens one request may use, prompt and reply together.",
+      "type": "int",
+      "min": 4096,
+      "max": 262144,
+      "start": "65536",
+      "presets": [
+        {
+          "value": "16384",
+          "label": "16,384 tokens"
+        },
+        {
+          "value": "32768",
+          "label": "32,768 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        },
+        {
+          "value": "131072",
+          "label": "131,072 tokens"
+        },
+        {
+          "value": "262144",
+          "label": "262,144 tokens"
+        }
+      ]
+    },
+    {
+      "env": "ARG_SLOTS",
+      "group": "Conversations and memory",
+      "label": "Requests at once",
+      "help": "How many requests are answered at the same time. Others wait. Each one keeps memory for a whole conversation.",
+      "type": "int",
+      "min": 1,
+      "max": 16,
+      "start": "2",
+      "presets": [
+        {
+          "value": "1",
+          "label": "1"
+        },
+        {
+          "value": "2",
+          "label": "2"
+        },
+        {
+          "value": "4",
+          "label": "4"
+        },
+        {
+          "value": "8",
+          "label": "8"
+        }
+      ]
+    },
+    {
+      "env": "ARG_CACHE",
+      "group": "Conversations and memory",
+      "label": "Memory for earlier conversations",
+      "help": "Lets a follow-up skip the part already read. The engine gives it back when the machine runs short.",
+      "type": "choice",
+      "choices": [
+        "off",
+        "4294967296",
+        "8589934592",
+        "17179869184",
+        "34359738368"
+      ],
+      "labels": [
+        "Off",
+        "4 GB",
+        "8 GB",
+        "16 GB",
+        "32 GB"
+      ],
+      "default": "half of the free memory, at most 32 GB"
+    },
+    {
+      "env": "ARG_THINK",
+      "group": "Answers",
+      "label": "Thinking",
+      "help": "Whether the model thinks before it answers. Apps can still ask for something else.",
+      "type": "choice",
+      "choices": [
+        "on",
+        "off"
+      ],
+      "labels": [
+        "On",
+        "Off"
+      ],
+      "default": "as the model does it"
+    },
+    {
+      "env": "ARG_EFFORT",
+      "group": "Answers",
+      "label": "How hard it thinks",
+      "help": "More thinking takes longer.",
+      "type": "choice",
+      "choices": [
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "labels": [
+        "Low",
+        "Medium",
+        "High",
+        "Extra high"
+      ],
+      "default": "as the model does it"
+    },
+    {
+      "env": "ARG_TEMPERATURE",
+      "group": "Answers",
+      "label": "Temperature",
+      "help": "Higher makes answers more varied. 0 always picks the likeliest word.",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "default": "the model's own"
+    },
+    {
+      "env": "ARG_TOP_P",
+      "group": "Answers",
+      "label": "Top P",
+      "help": "Lower keeps only the likelier words.",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "default": "the model's own"
+    },
+    {
+      "env": "ARG_MAX_TOKENS",
+      "group": "Answers",
+      "label": "Longest answer",
+      "help": "The most tokens in one answer, when an app doesn't say.",
+      "type": "int",
+      "min": 1,
+      "max": 262144,
+      "default": "until the model stops",
+      "presets": [
+        {
+          "value": "4096",
+          "label": "4,096 tokens"
+        },
+        {
+          "value": "16384",
+          "label": "16,384 tokens"
+        },
+        {
+          "value": "65536",
+          "label": "65,536 tokens"
+        }
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen4-35b-a3b-gufo",
+      "name": "Qwen4-35B-A3B",
+      "about": "Quick all-round model for writing and code. Reads images.",
+      "min_memory_gib": 56,
+      "download_gib": 35,
+      "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "revision": "400b9113d44de8dfb8541a690aebbeaf8f597d3b",
+      "env": {
+        "ARG_MODEL": "{dir}/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+        "ARG_NAME": "qwen4-35b-a3b",
+        "ARG_MMPROJ": "{dir}/mmproj-BF16.gguf",
+        "ARG_DRAFT": "{dir}/Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"
+      },
+      "memory": {
+        "weights_gib": 34.8,
+        "position_bytes": 20480,
+        "position_bytes_compact": 20480,
+        "work_gib": 2,
+        "work_small_gib": 2,
+        "reserve_gib": 8,
+        "slots": 2
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+          "sha256": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6"
+        },
+        {
+          "path": "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
+        },
+        {
+          "path": "mmproj-BF16.gguf",
+          "sha256": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"
+        },
+        {
+          "path": "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf",
+          "sha256": "a03cca1d7211e663fd032689fe8c128c7d7e8cb47f19632747875fa75cee0cac",
+          "from": {
+            "repo": "gufo-org/Qwen4-35B-A3B-DFlash2-GGUF",
+            "revision": "66d7eb473e4a26ce6331e7cf78a2551b439e341a",
+            "path": "Qwen4-35B-A3B-DFlash2-Q4_K_M.gguf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-27b-gufo",
+      "name": "Qwen3.8-27B",
+      "about": "Careful model for harder questions. Reads images.",
+      "min_memory_gib": 48,
+      "download_gib": 19,
+      "repo": "unsloth/Qwen3.8-27B-GGUF",
+      "revision": "ce331efc48d5722b4b8041f72793e530eae18d9b",
+      "env": {
+        "ARG_MODEL": "{dir}/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        "ARG_NAME": "qwen3.8-27b",
+        "ARG_MMPROJ": "{dir}/mmproj-BF16.gguf",
+        "ARG_DRAFT": "{dir}/Qwen3.8-27B-DFlash2-Q4_K_M.gguf"
+      },
+      "memory": {
+        "weights_gib": 18.4,
+        "position_bytes": 65536,
+        "position_bytes_compact": 65536,
+        "work_gib": 3,
+        "work_small_gib": 3,
+        "reserve_gib": 8,
+        "slots": 2
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+          "sha256": "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211"
+        },
+        {
+          "path": "mmproj-BF16.gguf",
+          "sha256": "83ee4f4f205fa514161778c41df1ea14144faa0f713510893b63c2395f5c2d53"
+        },
+        {
+          "path": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf",
+          "sha256": "1a25c56858e1ebe93f2718ac1d49d1151f9323325c1bbfd6209370f4db131ebd",
+          "from": {
+            "repo": "z-lab/Qwen3.8-27B-DFlash2-GGUF",
+            "revision": "2d9571f8ce46e151f61c6499c99dee6079e1d610",
+            "path": "Qwen3.8-27B-DFlash2-Q4_K_M.gguf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "inkling-2-mini-gufo",
+      "name": "Inkling-2-Mini",
+      "about": "Mid-sized model from Thinking Machines. Reads images.",
+      "min_memory_gib": 56,
+      "download_gib": 18,
+      "repo": "unsloth/Inkling-2-Mini-GGUF",
+      "revision": "8078d149286eec7193795413b9e0643da6d11fa1",
+      "env": {
+        "ARG_MODEL": "{dir}/Inkling-2-Mini-UD-Q4_K_XL.gguf",
+        "ARG_NAME": "inkling-2-mini",
+        "ARG_MMPROJ": "{dir}/mmproj-BF16.gguf",
+        "ARG_DRAFT": "{dir}/Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
+      },
+      "memory": {
+        "weights_gib": 17.3,
+        "position_bytes": 65536,
+        "position_bytes_compact": 65536,
+        "work_gib": 6,
+        "work_small_gib": 6,
+        "reserve_gib": 8,
+        "slots": 2
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "Inkling-2-Mini-UD-Q4_K_XL.gguf",
+          "sha256": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3"
+        },
+        {
+          "path": "mmproj-BF16.gguf",
+          "sha256": "2c165c78790e78a3f45a2d1e9e931083e52ee69d45ff2a0dc9c281fdf1a666e7"
+        },
+        {
+          "path": "Inkling-2-Mini-DFlash2-Q4_K_M.gguf",
+          "sha256": "cdc7f89ee6e257a3639ec2a2eec202931ad83ef5c757d7885f6f32b4173ed421",
+          "from": {
+            "repo": "gufo-org/Inkling-2-Mini-DFlash2-GGUF",
+            "revision": "96e03104870e60b3ac1220ed24150bba9c4eb5a6",
+            "path": "Inkling-2-Mini-DFlash2-Q4_K_M.gguf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-flash-next-gufo",
+      "name": "Qwen3.8-Flash-Next",
+      "about": "Large model for the hardest work. Reads images.",
+      "min_memory_gib": 100,
+      "download_gib": 105,
+      "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
+      "revision": "d96201194f103c906994f283f504209dc8d2a10c",
+      "env": {
+        "ARG_MODEL": "{dir}/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+        "ARG_NAME": "qwen3.8-flash-next",
+        "ARG_MMPROJ": "{dir}/mmproj-BF16.gguf",
+        "ARG_DRAFT": "{dir}/Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf"
+      },
+      "memory": {
+        "weights_gib": 82,
+        "position_bytes": 30000,
+        "position_bytes_compact": 30000,
+        "work_gib": 4,
+        "work_small_gib": 4,
+        "reserve_gib": 8,
+        "slots": 2
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images"
+      ],
+      "files": [
+        {
+          "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf",
+          "sha256": "acc44040f74d0e55fb89c3967056cce5dbda1bcc52e909c3ba6fc72b5e9c0858"
+        },
+        {
+          "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00002-of-00004.gguf",
+          "sha256": "45792ae869072d8229384c51c7c73dd959e191505252b41dd71852d9746f5ce4"
+        },
+        {
+          "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00003-of-00004.gguf",
+          "sha256": "8c76e79d444b16a663d9c8db54e585ed3b1da13eebd2619c37b0c355da803c82"
+        },
+        {
+          "path": "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf",
+          "sha256": "5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36"
+        },
+        {
+          "path": "mmproj-BF16.gguf",
+          "sha256": "2e788f8c511d8093c7b43cb87b2fd7e14228340318057f8fb20c86df2efe2355"
+        },
+        {
+          "path": "Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf",
+          "sha256": "2f174e593998c77df0eb7ca13961915a26f25f7944d784a1838e1856e857ff0d",
+          "from": {
+            "repo": "incoai/Qwen3.8-Flash-Next-DFlash2-GGUF",
+            "revision": "4f5a39be8f0a9e9a573ac9824251830a8f4096d9",
+            "path": "Qwen3.8-Flash-Next-DFlash2-Q4_K_M.gguf"
+          }
+        }
+      ]
+    }
+  ]
+}

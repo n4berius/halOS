@@ -1,0 +1,4 @@
+{
+  "text": "{\"type\":\"halOS engine file\",\"id\":\"gufo\",\"version\":\"0.45.0\",\"sha256\":\"5e08d3a5761ed021317969134481462caf9f990987473d44ee39329f2efd653b\"}",
+  "signature": "3046022100807e9457eb7986c0b080289237c03bf86173b2f6f679235405c26686f0d8a1a6022100b9c26881d2a0e1de40cc85f42a0d7da2a9c457709540e1cb292b8b8bddaeb9d4"
+}

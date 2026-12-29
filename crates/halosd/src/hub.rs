@@ -917,8 +917,9 @@ pub fn title(card: &str) -> Option<&str> {
 /// run on such an engine only.
 pub fn checkpoint_env(e: &Engine) -> Option<String> {
     let own = e.gguf.is_none();
-    let found = e.models.iter().find_map(|m| e.checkpoint(m));
-    found.filter(|_| own).map(|c| c.0)
+    // Halogen's files are .hgn. Another engine that names a file, such as a GGUF, isn't one.
+    let mut files = e.models.iter().filter_map(|m| e.checkpoint(m));
+    files.find(|c| own && c.1.ends_with(".hgn")).map(|c| c.0)
 }
 
 /// Every { path, origin } in a Loom package's card.
@@ -1006,6 +1007,23 @@ fn looks_right(engines: &[std::sync::Arc<Engine>], repo: &str, tags: &Value) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_halogen_takes_halogen_files() {
+        let engines =
+            halos::engine::load_all(
+                &[concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines").into()],
+            );
+        let takes: Vec<_> = engines
+            .iter()
+            .filter(|e| checkpoint_env(e).is_some())
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(takes, ["halogen"]);
+        // A new engine that isn't proven never comes before one that is.
+        assert_eq!(engines[0].id, "halogen");
+        assert!(engines.is_sorted_by_key(|e| e.experimental));
+    }
 
     #[test]
     fn a_model_from_another_site_is_known_by_what_was_written_of_it() {
