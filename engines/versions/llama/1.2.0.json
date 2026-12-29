@@ -369,15 +369,19 @@
     {
       "env": "LLAMA_ARG_SPEC_TYPE",
       "group": "Speed",
-      "label": "Helper that guesses ahead",
-      "help": "A small extra model guesses the next words and the main one checks them, so replies come faster. On for recommended models that have one; other models can't use it. Turn it off if many requests at once get slower.",
+      "label": "Guessing ahead",
+      "help": "Replies come faster when the next words are guessed first and then only checked. A helper is a small extra model that some recommended models have. Without one, don't pick a helper choice: the model won't start. Copying repeated text works with any model, and helps replies that repeat the chat, such as an edited file. Turn it off if many requests at once get slower.",
       "type": "choice",
       "choices": [
         "draft-mtp",
+        "draft-mtp,ngram-mod",
+        "ngram-mod",
         "none"
       ],
       "labels": [
-        "On",
+        "Helper",
+        "Helper and copy repeated text",
+        "Copy repeated text",
         "Off"
       ]
     },

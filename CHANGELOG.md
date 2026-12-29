@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
 - **Folding@home** (new), under **Settings**, for admins: lend the graphics chip to medical research while nobody uses the machine. It is off until you turn it on, and nothing is downloaded before that. Chat and apps come first: folding stops as soon as a request arrives. Expect about 100 W more power while it folds. Only tried on stand-ins and without a graphics card, not yet on real hardware.
 
 ## 0.2.6
