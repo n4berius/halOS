@@ -7,7 +7,8 @@
 //! halOS's own page sends pictures. They are checked, the engine is asked in its own words, and the
 //! `.glb` file that comes back is kept in Artifacts. Apps ask the engine as it is.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use axum::body::Bytes;
@@ -441,6 +442,27 @@ async fn made(app: Shared, who: Caller, reference: String, body: Bytes) -> Answe
     Ok(out)
 }
 
+/// Who has one being made. Each is held in memory whole, so a person has one at a time.
+static BUSY: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+struct Making(String);
+
+impl Making {
+    fn start(name: &str) -> Option<Making> {
+        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        busy.insert(name.to_owned())
+            .then(|| Making(name.to_owned()))
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        BUSY.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
 /// Answers halOS's own page. The answer begins at once, however long the work takes.
 pub async fn answer(
     app: Shared,
@@ -449,8 +471,15 @@ pub async fn answer(
     body: Bytes,
     turn: Turn,
 ) -> Response {
+    let Some(making) = Making::start(&who.name) else {
+        return Fail(
+            StatusCode::TOO_MANY_REQUESTS,
+            "You already have a 3D model being made. Wait for it to finish.".into(),
+        )
+        .into_response();
+    };
     let work = async move {
-        let _turn = turn;
+        let (_turn, _making) = (turn, making);
         match made(app, who, reference, body).await {
             Ok(out) => out,
             Err(f) => Bytes::from(in_their_form(&f).to_string()),
@@ -478,6 +507,15 @@ mod tests {
 
     fn png() -> String {
         BASE64.encode(b"\x89PNG\r\n\x1a\nrest")
+    }
+
+    #[test]
+    fn a_person_has_one_being_made_at_a_time() {
+        let first = Making::start("sam").unwrap();
+        assert!(Making::start("sam").is_none());
+        assert!(Making::start("robin").is_some());
+        drop(first);
+        assert!(Making::start("sam").is_some());
     }
 
     #[test]
