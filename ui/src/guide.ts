@@ -3,7 +3,7 @@
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
-  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'speech', users: true }, { id: 'artifacts', users: true }, { id: 'memories', users: true }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
+  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: 'speech', users: true }, { id: 'artifacts', users: true }, { id: 'memories', users: true }, { id: 'comfyui' }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
   { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'proxy' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
@@ -14,6 +14,7 @@ export function helpFor([page, sub]: string[]): string {
   if (page === 'chat' && sub === 'sounds') return 'sounds'
   if (page === 'chat' && sub === 'speech') return 'speech'
   if (page === 'chat' && sub === 'artifacts') return 'artifacts'
+  if (page === 'chat' && sub === 'comfyui') return 'comfyui'
   if ((page === 'chat' || page === 'connect') && sub === 'memories') return 'memories'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',

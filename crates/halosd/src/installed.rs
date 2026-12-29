@@ -149,6 +149,7 @@ fn known_as(app: &App, id: &str) -> Vec<String> {
     match id {
         halos::audio::ID => vec![halos::audio::engine().image],
         halos::images::ID => vec![halos::images::engine().image],
+        halos::comfyui::ID => vec![halos::comfyui::engine().image],
         BENCH => bench::IMAGES.map(String::from).to_vec(),
         _ => {
             let mut all: Vec<String> = app
@@ -169,19 +170,24 @@ fn known_as(app: &App, id: &str) -> Vec<String> {
 fn needed_by_others(app: &App, id: &str, gone: &BTreeSet<String>) -> BTreeSet<String> {
     let engines = app.engines();
     let own = engines.iter().map(|e| e.id.as_str());
-    own.chain([halos::audio::ID, halos::images::ID, BENCH])
-        .filter(|other| *other != id && !gone.contains(*other))
-        .flat_map(|other| match engines.iter().find(|e| e.id == other) {
-            Some(e) => {
-                let previous = updates::previous_image(app, other);
-                [Some(e.image.clone()), previous]
-                    .into_iter()
-                    .flatten()
-                    .collect()
-            }
-            None => known_as(app, other),
-        })
-        .collect()
+    own.chain([
+        halos::audio::ID,
+        halos::images::ID,
+        halos::comfyui::ID,
+        BENCH,
+    ])
+    .filter(|other| *other != id && !gone.contains(*other))
+    .flat_map(|other| match engines.iter().find(|e| e.id == other) {
+        Some(e) => {
+            let previous = updates::previous_image(app, other);
+            [Some(e.image.clone()), previous]
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        None => known_as(app, other),
+    })
+    .collect()
 }
 
 fn ask_podman(app: &App) -> Result<Vec<Image>> {
@@ -230,7 +236,7 @@ pub fn presence(app: &App, id: &str) -> Presence {
 /// The containers halOS would start now.
 fn current(app: &App, id: &str) -> Vec<String> {
     match id {
-        halos::audio::ID | halos::images::ID | BENCH => known_as(app, id),
+        halos::audio::ID | halos::images::ID | halos::comfyui::ID | BENCH => known_as(app, id),
         _ => app
             .engine(id)
             .map(|e| e.image.clone())
@@ -323,7 +329,12 @@ pub fn tidy(app: &Shared) {
     }
     let engines = app.engines();
     let ids = engines.iter().map(|e| e.id.as_str());
-    for id in ids.chain([halos::audio::ID, halos::images::ID, BENCH]) {
+    for id in ids.chain([
+        halos::audio::ID,
+        halos::images::ID,
+        halos::comfyui::ID,
+        BENCH,
+    ]) {
         if let Err(e) = trim(app, id) {
             eprintln!("halosd: {id}: old versions stay: {e:#}");
         }
@@ -474,6 +485,7 @@ enum Program {
     Chat(Arc<Engine>),
     Sounds,
     Pictures,
+    Comfy,
     Bench,
 }
 
@@ -481,6 +493,7 @@ fn program(app: &App, id: &str) -> Answer<Program> {
     Ok(match id {
         halos::audio::ID => Program::Sounds,
         halos::images::ID => Program::Pictures,
+        halos::comfyui::ID if crate::comfyui::offered(app) => Program::Comfy,
         BENCH => Program::Bench,
         _ => match app.engine(id) {
             Ok(e) => Program::Chat(e),
@@ -528,6 +541,9 @@ fn blocked(app: &Shared, id: &str, p: &Program) -> Option<&'static str> {
         Program::Sounds => downloading(halos::audio::engine()).then_some(model),
         Program::Pictures if app.images.turn.try_lock().is_err() => Some(making),
         Program::Pictures => downloading(halos::images::engine()).then_some(model),
+        Program::Comfy => {
+            crate::comfyui::is_running(app).then_some("It is running. Stop it first.")
+        }
         Program::Bench => bench::runs(app).then_some("A benchmark is running. Stop it first."),
     }
 }
@@ -564,7 +580,8 @@ fn left_alone(app: &App, p: &Program) -> Vec<String> {
             .into_iter()
             .map(|m| m.1)
             .collect(),
-        Program::Bench => Vec::new(),
+        // Its models are its own, and stay.
+        Program::Comfy | Program::Bench => Vec::new(),
     }
 }
 
@@ -601,6 +618,13 @@ fn uninstall(app: &Shared, id: &str) -> Answer<u64> {
             crate::images::stop(app)?;
             (None, None, Some(turn))
         }
+        Program::Comfy => {
+            let Ok(_turn) = app.comfy.turn.try_lock() else {
+                return refuse(StatusCode::CONFLICT, meanwhile);
+            };
+            crate::comfyui::stop(app)?;
+            (None, None, None)
+        }
         Program::Bench => (None, None, None),
     };
     let free = drive(app).1;
@@ -632,6 +656,7 @@ fn remove(app: &Shared, id: &str) -> Result<()> {
     let container = match id {
         halos::audio::ID => Some(halos::audio::CONTAINER),
         halos::images::ID => Some(halos::images::CONTAINER),
+        halos::comfyui::ID => Some(halos::comfyui::CONTAINER),
         BENCH => None,
         // All chat engines' containers have this one name. Another's is left alone.
         _ => app
@@ -663,6 +688,9 @@ pub async fn install_route(
             Program::Chat(e) => e,
             Program::Sounds => Arc::new(halos::audio::engine()),
             Program::Pictures => Arc::new(halos::images::engine()),
+            Program::Comfy => {
+                return refuse(StatusCode::BAD_REQUEST, "Download it under Chat, ComfyUI.");
+            }
             Program::Bench => {
                 return refuse(
                     StatusCode::BAD_REQUEST,

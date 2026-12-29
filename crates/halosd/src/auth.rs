@@ -655,6 +655,13 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
     Ok(caller)
 }
 
+/// Whether the browser's sign-in is an admin's, on a halOS with a password. For what stands in
+/// front of another program's pages (see comfyui).
+pub fn admin_by_cookie(app: &App, headers: &HeaderMap) -> bool {
+    from_cookie(app, headers).is_ok_and(|c| c.role == Role::Admin)
+        && no_password(app).is_ok_and(|none| !none)
+}
+
 /// An API key, or else the browser's sign-in.
 pub fn api_caller(app: &App, headers: &HeaderMap) -> Answer<Caller> {
     let text = |h: &str| headers.get(h).and_then(|v| v.to_str().ok());

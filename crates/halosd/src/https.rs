@@ -479,13 +479,18 @@ pub fn secure_cookie_of(r: &mut Response) {
     }
 }
 
-pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
+/// Takes HTTPS connections with halOS's certificate, whenever there is one.
+pub fn acceptor(app: &App) -> Result<tokio_rustls::TlsAcceptor> {
     let mut config = ServerConfig::builder_with_provider(aws_lc_rs::default_provider().into())
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_cert_resolver(app.https.shown.clone());
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    Ok(tokio_rustls::TlsAcceptor::from(Arc::new(config)))
+}
+
+pub async fn serve(app: Shared, l: TcpListener, pages: Router) -> Result<()> {
+    let acceptor = acceptor(&app)?;
     let address = l.local_addr()?;
     let (send, ready) = tokio::sync::mpsc::channel(64);
     // Handshakes under way are bounded too.

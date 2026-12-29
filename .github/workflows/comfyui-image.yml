@@ -1,0 +1,44 @@
+name: ComfyUI image
+# Builds the container that runs ComfyUI, tries it, and on main publishes it. No machine runs it
+# until crates/halos/src/comfyui.json names its digest.
+on:
+  pull_request:
+    paths: ["images/comfyui/**", ".github/workflows/comfyui-image.yml"]
+  push:
+    branches: [main]
+    paths: ["images/comfyui/**", ".github/workflows/comfyui-image.yml"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The image is large and the runner's disk is mostly taken by tools this job doesn't use.
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - run: docker build -f images/comfyui/Containerfile -t comfyui images/comfyui
+      - run: images/comfyui/test.sh comfyui
+      - name: Say how large it is
+        run: |
+          echo "On disk: $(docker image inspect --format '{{.Size}}' comfyui) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "To download: $(docker save comfyui | gzip -1 | wc -c) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint pip comfyui freeze
+      - name: Publish
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/halos-comfyui
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          docker tag comfyui "$IMAGE:1"
+          docker push "$IMAGE:1"
+          # comfyui.json names the image by this.
+          echo "\`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:1")\`" >> "$GITHUB_STEP_SUMMARY"

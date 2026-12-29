@@ -1042,6 +1042,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "images": crate::images::ready(&app),
             "makers": crate::makers::ready(&app),
             "picture_engine": crate::installed::for_viewer(crate::images::program(&app), admin),
+            "comfyui": admin && crate::comfyui::offered(&app),
             "bench_tools": if admin { crate::installed::bench_tools(&app) } else { Value::Null },
             "system_drive": if admin { crate::installed::drive_json(&app) } else { Value::Null },
             "jobs": if admin { app.jobs.json() } else { vec![] },

@@ -42,6 +42,7 @@ pub enum Kind {
     Sound,
     Speech,
     Document,
+    Video,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,6 +241,9 @@ fn content_type(ending: &str) -> &'static str {
         "webp" => "image/webp",
         "wav" => "audio/wav",
         "mp3" => "audio/mpeg",
+        "flac" => "audio/flac",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
         "md" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }

@@ -22,11 +22,12 @@ use crate::engines;
 const HIDDEN: &str = "[hidden]";
 
 /// (id, name) in the order the page shows them.
-const SOURCES: [(&str, &str); 7] = [
+const SOURCES: [(&str, &str); 8] = [
     ("halos", "halOS"),
     ("engine", "Engine"),
     ("audio", "Music and sounds"),
     ("images", "Pictures"),
+    ("comfyui", "ComfyUI"),
     ("system", "System"),
     ("kernel", "Kernel"),
     ("updates", "Updates"),
@@ -99,6 +100,7 @@ fn read(app: &App, source: &str, debug: bool, lines: usize) -> String {
         "engine" => container(app, unit::NAME, far),
         "audio" => container(app, audio::CONTAINER, far),
         "images" => container(app, images::CONTAINER, far),
+        "comfyui" => container(app, halos::comfyui::CONTAINER, far),
         "system" if debug => journal(lines, &["-b"]),
         "system" => journal(lines, &["-b", "-p", "warning"]),
         "kernel" if debug => journal(lines, &["-k", "-b"]),
