@@ -150,6 +150,7 @@ fn known_as(app: &App, id: &str) -> Vec<String> {
         halos::audio::ID => vec![halos::audio::engine().image],
         halos::images::ID => vec![halos::images::engine().image],
         halos::comfyui::ID => vec![halos::comfyui::engine().image],
+        halos::searxng::ID => vec![halos::searxng::engine().image],
         halos::folding::ID => vec![halos::folding::engine().image],
         BENCH => bench::IMAGES.map(String::from).to_vec(),
         _ => {
@@ -175,6 +176,7 @@ fn needed_by_others(app: &App, id: &str, gone: &BTreeSet<String>) -> BTreeSet<St
         halos::audio::ID,
         halos::images::ID,
         halos::comfyui::ID,
+        halos::searxng::ID,
         halos::folding::ID,
         BENCH,
     ])
@@ -238,9 +240,12 @@ pub fn presence(app: &App, id: &str) -> Presence {
 /// The containers halOS would start now.
 fn current(app: &App, id: &str) -> Vec<String> {
     match id {
-        halos::audio::ID | halos::images::ID | halos::comfyui::ID | halos::folding::ID | BENCH => {
-            known_as(app, id)
-        }
+        halos::audio::ID
+        | halos::images::ID
+        | halos::comfyui::ID
+        | halos::searxng::ID
+        | halos::folding::ID
+        | BENCH => known_as(app, id),
         _ => app
             .engine(id)
             .map(|e| e.image.clone())
@@ -337,6 +342,7 @@ pub fn tidy(app: &Shared) {
         halos::audio::ID,
         halos::images::ID,
         halos::comfyui::ID,
+        halos::searxng::ID,
         halos::folding::ID,
         BENCH,
     ]) {
@@ -491,6 +497,7 @@ enum Program {
     Sounds,
     Pictures,
     Comfy,
+    WebSearch,
     Folding,
     Bench,
 }
@@ -500,6 +507,7 @@ fn program(app: &App, id: &str) -> Answer<Program> {
         halos::audio::ID => Program::Sounds,
         halos::images::ID => Program::Pictures,
         halos::comfyui::ID if crate::comfyui::offered(app) => Program::Comfy,
+        halos::searxng::ID => Program::WebSearch,
         halos::folding::ID if crate::folding::offered(app) => Program::Folding,
         BENCH => Program::Bench,
         _ => match app.engine(id) {
@@ -551,6 +559,8 @@ fn blocked(app: &Shared, id: &str, p: &Program) -> Option<&'static str> {
         Program::Comfy => {
             crate::comfyui::is_running(app).then_some("It is running. Stop it first.")
         }
+        // It is stopped on the way.
+        Program::WebSearch => None,
         Program::Folding => {
             crate::folding::is_on(app).then_some("It is turned on. Turn it off first.")
         }
@@ -591,7 +601,7 @@ fn left_alone(app: &App, p: &Program) -> Vec<String> {
             .map(|m| m.1)
             .collect(),
         // Its models are its own, and stay.
-        Program::Comfy | Program::Folding | Program::Bench => Vec::new(),
+        Program::Comfy | Program::WebSearch | Program::Folding | Program::Bench => Vec::new(),
     }
 }
 
@@ -635,6 +645,13 @@ fn uninstall(app: &Shared, id: &str) -> Answer<u64> {
             crate::comfyui::stop(app)?;
             (None, None, None)
         }
+        Program::WebSearch => {
+            let Some(done) = crate::websearch::stop(app) else {
+                return refuse(StatusCode::CONFLICT, meanwhile);
+            };
+            done?;
+            (None, None, None)
+        }
         Program::Folding => {
             crate::folding::release(app);
             (None, None, None)
@@ -674,6 +691,7 @@ fn remove(app: &Shared, id: &str) -> Result<()> {
         halos::audio::ID => Some(halos::audio::CONTAINER),
         halos::images::ID => Some(halos::images::CONTAINER),
         halos::comfyui::ID => Some(halos::comfyui::CONTAINER),
+        halos::searxng::ID => Some(halos::searxng::CONTAINER),
         halos::folding::ID => Some(halos::folding::CONTAINER),
         BENCH => None,
         // All chat engines' containers have this one name. Another's is left alone.
@@ -709,6 +727,7 @@ pub async fn install_route(
             Program::Comfy => {
                 return refuse(StatusCode::BAD_REQUEST, "Download it under Chat, ComfyUI.");
             }
+            Program::WebSearch => Arc::new(halos::searxng::engine()),
             Program::Folding => {
                 return refuse(
                     StatusCode::BAD_REQUEST,

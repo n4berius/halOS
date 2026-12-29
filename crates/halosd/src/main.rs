@@ -45,6 +45,7 @@ mod loom;
 mod machine;
 mod mail;
 mod makers;
+mod making;
 mod mcp;
 mod memories;
 mod mesh;
@@ -80,6 +81,7 @@ mod usb;
 mod visitor;
 mod vpn;
 mod webhook;
+mod websearch;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -286,6 +288,8 @@ fn routes(app: Shared) -> Router {
             get(speed::get).post(speed::start).delete(speed::clear),
         )
         .route("/self-test", get(selftest::get).post(selftest::start))
+        .route("/making", get(making::get))
+        .route("/making/{id}", get(making::read).delete(making::remove))
         .route("/jobs/{id}/{action}", post(jobs::act))
         .route("/jobs/{id}", delete(jobs::clear))
         .route("/adapters", get(adapters::get).post(adapters::add))
@@ -341,6 +345,8 @@ fn routes(app: Shared) -> Router {
             get(installed::preview).post(installed::uninstall_route),
         )
         .route("/engines/{id}/{action}", post(engines::act))
+        .route("/websearch", get(websearch::get).put(websearch::set))
+        .route("/websearch/try", post(websearch::try_search))
         .layer(middleware::from_fn(same_page))
         .fallback(|| async {
             Fail(
@@ -368,6 +374,8 @@ fn routes(app: Shared) -> Router {
                 .delete(memories::app_remove),
         )
         .route("/v1/mcp", post(mcp::post))
+        .route("/v1/web/search", post(websearch::app_search))
+        .route("/v1/web/read", post(websearch::app_read))
         .route(
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),
@@ -622,6 +630,7 @@ async fn main() -> Result<()> {
 
     // What ComfyUI made, and whether it still runs.
     every(&app, Duration::from_secs(10), comfyui::look);
+    every(&app, Duration::from_secs(10), websearch::look);
     // While developing only when asked for, like HTTPS.
     if comfyui::offered(&app) && (!app.env.dev() || std::env::var("HALOS_LISTEN_COMFY").is_ok()) {
         match listen("HALOS_LISTEN_COMFY", comfyui::PORT).await {

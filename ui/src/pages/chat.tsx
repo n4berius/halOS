@@ -1,8 +1,9 @@
 // A chat with the running model. halOS keeps each conversation for the person who had it.
 import { Ico, Menu, ModelPick, P, Ring } from '../composer'
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
-import { api, get, OWN, post, type EngineSummary, type Models, type SavedChat } from '../api'
+import { api, ApiError, get, OWN, post, type EngineSummary, type Models, type SavedChat } from '../api'
 import { Progress, start, use, wakeTime } from '../engine'
+import { drop, follow as answered, named, newRef, waiting } from '../making'
 import { content, kindOf, PAGE_TOKENS, room, textTokens, type Attached } from '../attach'
 import { ago, bytes, num, short } from '../format'
 import { Markdown } from '../markdown'
@@ -28,7 +29,7 @@ function total(list: Message[]) {
 }
 
 // Kept outside the component so that a reply goes on while you look at another page.
-const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], files: [] as Attached[], reading: '', owner: '', abort: null as AbortController | null, redraw: () => {} }
+const talk = { id: '', list: [] as Message[], draft: '', images: [] as string[], files: [] as Attached[], reading: '', owner: '', abort: null as AbortController | null, ref: '', redraw: () => {} }
 let queued = false
 const redraw = () => { if (!queued) { queued = true; setTimeout(() => { queued = false; talk.redraw() }, 40) } }
 
@@ -43,7 +44,8 @@ function keepUnsent() {
 addEventListener('pagehide', keepUnsent)
 // Signing out ends the reply being written and takes the conversation off the page, also when the chat isn't on
 // screen: the next person at this tab must not get it. A message being written waits for its writer.
-leaving.add(() => { keepUnsent(); clear(); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = '' })
+// The reply itself goes on in halOS: its writer finds it when they sign in again.
+leaving.add(() => { keepUnsent(); clear(false); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = '' })
 async function unsent(owner: string) {
   let kept: { owner: string; id: string; draft: string; images: string[]; files?: Attached[] }
   try { kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null'); sessionStorage.removeItem(KEPT) } catch { return }
@@ -70,7 +72,8 @@ async function send(model: string, sees: boolean) {
   talk.files = []
   await answer(model, sees)
 }
-async function answer(model: string, sees: boolean, earlier = NONE) {
+// `was`: a reply that halOS went on writing while this page was away. It is taken up, not asked for.
+async function answer(model: string, sees: boolean, earlier = NONE, was?: string) {
   const messages = talk.list.filter(has).map((m) => ({ role: m.role, content: content(m, sees) }))
   talk.id ||= newId()
   // Until the engine tells the real numbers, and if the reply is stopped before that: one token for each part, and four letters a token.
@@ -84,9 +87,11 @@ async function answer(model: string, sees: boolean, earlier = NONE) {
   const me: Message = { role: 'assistant', text: '', thinking: '' }
   talk.list.push(me)
   const abort = (talk.abort = new AbortController())
+  const ref = (talk.ref = was ?? newRef())
   redraw()
-  try {
-    const r = await fetch('/v1/chat/completions', { method: 'POST', signal: abort.signal, headers: { ...OWN, 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) })
+  const read = async (r: Response, again: boolean) => {
+    // From its start, after a lost connection. It comes all at once, so only the engine can tell its speed.
+    if (again) { Object.assign(me, { text: '', thinking: '', cut: false, speed: undefined, count: undefined }); parts = began = last = 0; timed = false }
     if (r.status === 401) signedOut()
     if (!r.ok || !r.body) throw new Error(words((await r.json().catch(() => ({}))).error) || 'The engine did not answer (' + r.status + ').')
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -106,13 +111,13 @@ async function answer(model: string, sees: boolean, earlier = NONE) {
         last = performance.now()
         began ||= last
         const s = (last - began) / 1000
-        if (s > 0.5) me.speed = parts / s
+        if (!again && s > 0.5) me.speed = parts / s
         set(guess, 0, parts, true)
       }
       const t = d.timings, u = d.usage
       if (t?.predicted_per_second) { me.speed = t.predicted_per_second; timed = true }
       // A part can hold several tokens. Where the engine gives no speed, its count of them is better.
-      else if (!timed && u?.completion_tokens > 1 && last - began > 500) me.speed = (u.completion_tokens - 1) / ((last - began) / 1000)
+      else if (!again && !timed && u?.completion_tokens > 1 && last - began > 500) me.speed = (u.completion_tokens - 1) / ((last - began) / 1000)
       if (u?.prompt_tokens) set(u.prompt_tokens, u.prompt_tokens_details?.cached_tokens ?? 0, u.completion_tokens ?? parts)
       else if (t?.predicted_n) set((t.prompt_n ?? 0) + (t.cache_n ?? 0), t.cache_n ?? 0, t.predicted_n)
       redraw()
@@ -125,12 +130,15 @@ async function answer(model: string, sees: boolean, earlier = NONE) {
       if (done) break
     }
     if (!me.text && !me.thinking) me.error = 'The model sent an empty reply.'
+  }
+  try {
+    // The question is kept before the reply, so that the chat is there when the page loads again.
+    if (!was) await save({ ...kept, list: kept.list.slice(0, -1) })
+    await answered(ref, was ? null : (signal) => fetch('/v1/chat/completions', { method: 'POST', signal, headers: { ...OWN, ...named('chat', ref, kept.id), 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) }), abort.signal, read)
   } catch (e) {
     if (abort.signal.aborted) me.stopped = true
     else {
       me.error = e instanceof TypeError ? 'The connection to halOS was lost.' : (e as Error).message
-      // Nobody reads the rest, so the engine can stop writing it.
-      abort.abort()
     }
   }
   if (!me.count && earlier !== NONE) me.count = { ...earlier, used: 0 }
@@ -138,7 +146,25 @@ async function answer(model: string, sees: boolean, earlier = NONE) {
   redraw()
   await save(kept)
 }
-export const clear = () => { talk.abort?.abort(); talk.abort = null; talk.reading = ''; opened++; talk.id = ''; talk.list = []; redraw() }
+const stop = () => { if (talk.abort) drop(talk.ref); talk.abort?.abort() }
+/** Takes the conversation off the page. Its reply stops, unless halOS is to go on with it. */
+export const clear = (stopping = true) => { if (stopping) stop(); else talk.abort?.abort(); talk.abort = null; talk.reading = ''; opened++; talk.id = ''; talk.list = []; redraw() }
+
+/** The reply that was being written when the page was loaded again, or closed. */
+async function resume(owner: string) {
+  await unsent(owner)
+  const w = (await waiting('chat')).at(-1)
+  const free = () => talk.owner === owner && !talk.abort && (!talk.list.length || talk.id === w?.about)
+  if (!w || !free()) return
+  let c: { messages: Message[] }
+  try { c = await get('/chats/' + w.about) } catch (e) { if (e instanceof ApiError && e.status === 404) drop(w.id); return }
+  if (!free()) return
+  // Saved already: only halOS didn't hear that the page had it.
+  if (c.messages.at(-1)?.role !== 'user') return drop(w.id)
+  talk.id = w.about
+  talk.list = c.messages
+  await answer('', false, NONE, w.id)
+}
 
 // Not crypto.randomUUID: browsers offer that only over HTTPS.
 const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
@@ -226,7 +252,7 @@ const TOUCH = matchMedia('(hover: none)')
 export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's chat.
-  if (session?.user && talk.owner !== session.user.name) { clear(); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = session.user.name; unsent(talk.owner) }
+  if (session?.user && talk.owner !== session.user.name) { clear(false); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = session.user.name; resume(talk.owner) }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const [past, setPast] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -314,7 +340,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
             <ModelPick />
             <span class="sp" />
             <button type="button" class="cbtn icon" aria-label="Use your voice" title="Use your voice" onClick={() => go('/chat/speech')}><Ico d={P.mic} s={18} /></button>
-            {busy ? <button type="button" class="send" aria-label="Stop" title="Stop (Esc)" onClick={() => talk.abort?.abort()}><Ico d={P.stop} /></button> : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!waits || !!talk.reading}><Ico d={P.up} s={18} /></button>}
+            {busy ? <button type="button" class="send" aria-label="Stop" title="Stop (Esc)" onClick={stop}><Ico d={P.stop} /></button> : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!waits || !!talk.reading}><Ico d={P.up} s={18} /></button>}
           </div>
         </form>
         <div class="under"><span class="mut sm">{e.model?.accepted && <RemovedMark accepted={e.model.accepted} />}</span><span class="sp" /><Use most={e.context} /></div>

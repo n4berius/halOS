@@ -3,7 +3,8 @@
 import { useEffect, useReducer, useState } from 'preact/hooks'
 import { del, post, type CatalogModel, type Maker, type Models } from '../api'
 import { bytes } from '../format'
-import { deleteKept, keptOf, newRef } from '../kept'
+import { deleteKept, keptOf } from '../kept'
+import { drop, named, newRef, waiting, whole } from '../making'
 import { bodyOf, current, Fields, makersFor, nothingPicked, Picker } from '../pick'
 import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { Btn, Chip, Wait } from '../ui'
@@ -21,7 +22,7 @@ const SIDES: Record<number, string[]> = {
 interface Made { id: number; title: string; url: string; file: string; kept?: string /* its id in Artifacts */ }
 // Kept outside the page, so that a model goes on being made while you look at another one.
 const made = {
-  owner: '', models: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
+  owner: '', models: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController; ref: string }, error: '',
   one: '', views: [] as string[], sides: 4, name: '', picked: nothingPicked(), unkept: '',
   redraw: () => {},
 }
@@ -36,20 +37,24 @@ const plain = (data: string) => data.slice(data.indexOf(',') + 1)
 
 async function make(m: Maker) {
   if (made.busy) return
-  const abort = new AbortController()
-  const mine = (made.busy = { since: Date.now(), abort })
-  made.error = ''
-  made.unkept = ''
-  made.redraw()
-  try {
     const title = made.name || '3D model'
     const body: Record<string, unknown> = { ...bodyOf(made.picked, m, ''), title }
     delete body.input
     if (m.views) body.images = made.views.slice(0, made.sides).map(plain)
     else body.image = plain(made.one)
-    // x-halos-patient: the answer begins at once, however long the model takes.
     const ref = newRef()
-    const r = await fetch('/v1/3d/generations', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json', 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref }, body: JSON.stringify(body) })
+    await take(ref, title, 0, (signal) => fetch('/v1/3d/generations', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-halos': '1', ...named('mesh', ref, title) }, body: JSON.stringify(body) }))
+}
+
+/** Waits for the model of a request and shows it. `ask` is null when the page didn't send it. */
+async function take(ref: string, title: string, seconds: number, ask: ((signal: AbortSignal) => Promise<Response>) | null) {
+  const abort = new AbortController()
+  const mine = (made.busy = { since: Date.now() - seconds * 1000, abort, ref })
+  made.error = ''
+  made.unkept = ''
+  made.redraw()
+  try {
+    const r = await whole(ref, ask, abort.signal)
     if (r.status === 401) signedOut()
     const answer = await r.blob()
     if (!r.ok || await answer.slice(0, 4).text() !== 'glTF') {
@@ -64,10 +69,18 @@ async function make(m: Maker) {
     made.models = [{ id: ++made.count, title, url, file: name + '.glb', kept: ids[0] }, ...made.models]
   } catch (x) {
     if (made.busy !== mine) return
-    if (!abort.signal.aborted) made.error = x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
+    if (!abort.signal.aborted) made.error = (x as Error).message
   }
   made.busy = null
   made.redraw()
+}
+
+/** Takes up what halOS went on making while the page was away. */
+async function resume() {
+  for (const w of await waiting('mesh')) {
+    if (made.busy) return
+    await take(w.id, w.about, w.seconds, null)
+  }
 }
 
 /** For an admin: the models that make 3D models, to download or to delete. */
@@ -125,7 +138,7 @@ export function ThreeD() {
   // Someone else signed in on this tab: they must not see the last person's models.
   if (session?.user && made.owner !== session.user.name) { forget(); made.owner = session.user.name }
   const [, tick] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
+  useEffect(() => { made.redraw = () => tick(undefined as never); resume(); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
   const models = makersFor(overview.makers, 'mesh')
   // Without a choice, the one that is loaded.
@@ -161,10 +174,10 @@ export function ThreeD() {
             <div class="r">{made.one && <img class="source" src={made.one} alt="The object" />}<span class="mut sm grow">The whole object, on a plain background, works best. You can also make one under <a href="#/chat/pictures">Pictures</a> first.</span></div>
           </>}
           <Fields p={made.picked} m={m} set={(values) => set('picked', { ...made.picked, values })} wide={false} />
-          {made.busy ? <div class="r" role="status">
+          {made.busy ? <div key="busy" class="r" role="status">
             <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.</span>
-            <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop waiting</button>
-          </div> : <div class="r"><button class="b p" disabled={!ready}>Make 3D model</button></div>}
+            <button type="button" class="b" onClick={() => { if (made.busy) drop(made.busy.ref); made.busy?.abort.abort(); set('busy', null) }}>Stop</button>
+          </div> : <div key="go" class="r"><button class="b p" disabled={!ready}>Make 3D model</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
         </form>
       </section>}
