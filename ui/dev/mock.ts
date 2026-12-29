@@ -315,6 +315,9 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /models/from') return { from: 'huggingface', vpn: null }
   if (r === 'GET /settings') return { hf_token_set: w.hf }
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
+  if (r === 'GET /websearch') return { on: true, source: 'brave', has_brave: true, has_tavily: false, searches_day: 100, pages_day: 300, searches_month: 1000, searched_month: 312, used: [{ id: 'a', name: 'Office laptop agent (halos_admin)', searches: 14, pages: 52 }, { id: 'b', name: 'Home Assistant (sam)', searches: 3, pages: 1 }], searxng: { running: false, installed: false, installing: false, install_error: '' } }
+  if (r === 'PUT /websearch') return {}
+  if (r === 'POST /websearch/try') return { found: 5, no_answer_from: null }
   if (r === 'GET /memory-room') return { each_mb: 100, all_mb: 1000, free: 41 * GB, people: w.users.map((u, i) => ({ name: u.name, used: [2.4e6, 83e6, 1e5][i % 3], most: 100e6, own: false })) }
   if (r === 'PUT /memory-room') return {}
   if (r === 'GET /users') return w.users

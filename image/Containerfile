@@ -10,7 +10,7 @@ COPY crates crates
 COPY engines engines
 COPY setups setups
 RUN cargo build --release --locked --workspace && \
-    mkdir /out && for p in halos halosd; do if [ -e target/release/$p ]; then cp target/release/$p /out/; fi; done && \
+    mkdir /out && for p in halos halosd halos-web; do if [ -e target/release/$p ]; then cp target/release/$p /out/; fi; done && \
     for e in engines/*.json; do /out/halos engine check "$e"; done
 
 FROM ${NODE_IMAGE} AS ui
@@ -61,7 +61,7 @@ RUN set -eu; \
     [ "$(firewall-offline-cmd --get-default-zone)" = public ] || firewall-offline-cmd --set-default-zone=public; \
     if [ -e /usr/bin/halosd ]; then \
       cp /tmp/crates/halosd/dist/*.service /usr/lib/systemd/system/; \
-      systemctl enable halosd.service; \
+      systemctl enable halosd.service halos-web.service; \
       firewall-offline-cmd --add-service=http --add-service=https; \
     fi; \
     rm -rf /tmp/crates; \

@@ -62,6 +62,8 @@ combine() { # failover or speed
 }
 export -f combine
 ok "the web service runs" "systemctl is-active halosd"
+ok "the page reader runs, apart from halosd" "systemctl is-active halos-web && [ -S /run/halos-web/web.sock ]"
+ok "the page reader keeps off the machine itself" "python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect(\"/run/halos-web/web.sock\"); s.sendall(b\"{\\\"url\\\":\\\"http://127.0.0.1/\\\"}\\n\"); assert b\"error\" in s.recv(4096)'"
 ok "USB drives can be read" "modinfo exfat ntfs3 vfat ext4"
 ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"

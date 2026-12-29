@@ -467,6 +467,8 @@ def supervise(name, cid):
         api, program = 8733, "fake_audiocpp.py"
     if "/stable-diffusion.cpp" in c["Image"]:
         api, program = 8738, "fake_sdserver.py"
+    if "/searxng/searxng" in c["Image"]:
+        api, program = 8080, "fake_searxng.py"
     if "/halos-comfyui" in c["Image"]:
         api, program = 8188, "fake_comfyui.py"
     listen = [f"{p['host_ip'] or '0.0.0.0'}:{p['host_port']}" for p in c["Ports"] if p["container_port"] == api]

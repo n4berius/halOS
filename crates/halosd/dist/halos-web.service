@@ -1,0 +1,51 @@
+[Unit]
+Description=halOS page reader for apps
+After=systemd-resolved.service network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/halos-web
+Restart=always
+RestartSec=2
+# It reads pages from anywhere, so it is kept apart: a user of its own that owns nothing, ...
+DynamicUser=yes
+RuntimeDirectory=halos-web
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# ... none of halOS's files, ...
+InaccessiblePaths=-/var/lib/halos -/var/halos
+# ... a limit on what one bad page can take, ...
+MemoryMax=768M
+TasksMax=64
+# ... and no way to this machine or the local network, whatever it is asked. Only the system's
+# own name lookup is let through. halos-web refuses these itself too, and this machine's other
+# networks, which only it can tell.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressAllow=127.0.0.53/32 127.0.0.54/32
+IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 198.18.0.0/15 240.0.0.0/4 fc00::/7 64:ff9b::/96 2002::/16
+SocketBindDeny=any
+
+[Install]
+WantedBy=multi-user.target
