@@ -1,9 +1,12 @@
 # What's new
 
+## 0.2.6
+
+- **ComfyUI** (experimental), under **Chat**, for admins: build your own steps for pictures, video and sound, and add custom nodes. It is an optional download of about 3 GB, runs in a box of its own and opens behind your halOS sign-in. Custom nodes are programs written by strangers, so add only ones you trust. Only tried on stand-ins and without a graphics card, not yet on real hardware.
+
 ## 0.2.5
 
 - **Memories:** the apps you connect, such as coding assistants, can keep notes on this machine and share them, over MCP or plain web addresses with your API key. Read, change and delete yours under **Chat** → **Memories**. A key gets this only if you choose it when you make the key, and only you can see your memories. Admins set how much room there is under **Users and keys** → **Limits**. Only tried on stand-ins, not yet with a real app.
-- **ComfyUI** (experimental), under **Chat**, for admins: build your own steps for pictures, video and sound, and add custom nodes. It is an optional download of about 3 GB, runs in a box of its own and opens behind your halOS sign-in. Custom nodes are programs written by strangers, so add only ones you trust. Only tried on stand-ins and without a graphics card, not yet on real hardware.
 - Popups such as **Create an API key** have a solid background again. Since 0.2.0 the page behind showed through them, which made them hard to read.
 - Right after signing in, the page could now and then ignore a link or bookmark to another place, such as Settings. One likely cause is fixed. We couldn't make it happen on purpose, so it may not be the only one.
 - The choice to turn the IOMMU off has moved to **Settings** → **GPU and NPU**, because it counts for the whole machine and every engine. What you chose before stays as it is.
