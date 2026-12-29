@@ -4,6 +4,7 @@
 
 - **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
+- **Home Assistant and other Ollama apps** can use the model on this machine, with the same API keys, limits and costs as other apps. An app without a field for a key takes an address with the key in it. They can't download or delete models. **Connect an app** shows the settings. Tried with Home Assistant 2026.12 and Ollama's own Python and JavaScript libraries against a stand-in, not yet on real hardware.
 
 ## 0.2.6
 

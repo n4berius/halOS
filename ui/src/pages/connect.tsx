@@ -28,6 +28,17 @@ const APPS: AppGuide[] = [
     </>,
   },
   {
+    id: 'homeassistant', name: 'Home Assistant', what: 'Talk to your smart home with the model on this machine.', docs: 'https://www.home-assistant.io/integrations/ollama/',
+    show: (f) => <>
+      <Do n={1}>In Home Assistant, open <b>Settings</b>, then <b>Devices &amp; services</b>. Press <b>Add integration</b> and pick <b>Ollama</b>.</Do>
+      <Do n={2}>Fill in these, then press Submit. It needs Home Assistant 2026.4 or newer.</Do>
+      <Values list={[['URL', f.at], ['API key', f.key]]} />
+      <Do n={3}>On the Ollama page that appears, press <b>Add conversation agent</b>. Choose the model <b>{f.model}</b>. To let it switch things on and off, tick <b>Assist</b> under <b>Control Home Assistant</b>.</Do>
+      <Do n={4}>Under <b>Settings</b>, <b>Voice assistants</b>, choose the new agent as your assistant’s conversation agent.</Do>
+      <p class="mut sm">Home Assistant’s context window setting does nothing here: an admin sets it in halOS.</p>
+    </>,
+  },
+  {
     id: 'claudecode', name: 'Claude Code', what: 'A coding assistant in the terminal and in editors.', docs: 'https://code.claude.com/docs/en/llm-gateway-connect',
     show: (f) => <>
       <Do n={1}>Open the file <span class="mono">~/.claude/settings.json</span> on your computer. Create it if it isn’t there.</Do>
@@ -95,6 +106,17 @@ models:
     </>,
   },
   {
+    id: 'ollama', name: 'Ollama apps', what: 'For apps that only offer “Ollama” in their settings. halOS answers them as Ollama would.', docs: '',
+    show: (f) => <>
+      <Do n={1}>If the app has a field for an API key or token, fill in these.</Do>
+      <Values list={[['Address (also called host or URL)', f.at], ['API key', f.key], ['Model', f.model]]} />
+      <Do n={2}>If it has only an address field, such as GitHub Copilot in VS Code or JetBrains AI Assistant, use this one. The key is part of it.</Do>
+      <Values list={[['Address with your key', f.at + '/ollama/' + f.key]]} />
+      <p class="note sm">Treat that address like a password: whoever has it can use your key. Give each app its own key, so you can remove one without the others.</p>
+      <p class="mut sm">Apps can list models and use them. They can’t download or delete any.</p>
+    </>,
+  },
+  {
     id: 'other', name: 'Any other app', what: 'Most apps that let you set an address for OpenAI or Anthropic work.', docs: '',
     show: (f) => <>
       <p class="lead">Look for a setting called base URL, API address or endpoint, and choose “OpenAI compatible” if the app asks for a type.</p>
@@ -118,6 +140,12 @@ const GROUPS: [string, [string, string, string][]][] = [
   ['Search your own texts', [
     ['/v1/embeddings', 'Turn text into numbers for search', 'engines/halogen/hardware'],
     ['/v1/rerank', 'Put search results in order', 'engines/halogen/hardware'],
+  ]],
+  ['Apps that speak Ollama', [
+    ['/api/chat', 'Chat, as Ollama takes it', 'engines'],
+    ['/api/generate', 'Continue or answer one piece of text', 'engines'],
+    ['/api/tags', 'The list of models', 'engines'],
+    ['/api/embed', 'Turn text into numbers for search', 'engines/halogen/hardware'],
   ]],
   ['Decisions and safety', [
     ['/v1/systemone', 'Answer questions that have set options', 'engines/halogen/hardware'],
