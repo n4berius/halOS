@@ -1,0 +1,4 @@
+# Folding@home's own network. It has a way out, to fetch work and send results, and nothing else is
+# on it.
+[Network]
+NetworkName=halos-folding

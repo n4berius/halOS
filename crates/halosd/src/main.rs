@@ -24,6 +24,7 @@ mod estimate;
 mod factors;
 mod facts;
 mod family;
+mod folding;
 mod gateway;
 mod gguf;
 mod glance;
@@ -260,6 +261,8 @@ fn routes(app: Shared) -> Router {
         )
         .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
+        .route("/folding", get(folding::get).put(folding::set))
+        .route("/folding/pause", post(folding::pause))
         .route("/switching", get(switch::get).put(switch::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
@@ -602,6 +605,8 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(5), idle::look);
+    folding::load(&app);
+    every(&app, Duration::from_secs(5), folding::look);
     every(&app, Duration::from_secs(30), |a| {
         a.tidy();
         shares::rest(a);

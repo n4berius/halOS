@@ -1,0 +1,19 @@
+{
+  "id": "folding",
+  "name": "Folding@home",
+  "about": "Lends the graphics chip to medical research while nobody uses the machine.",
+  "version": "8.5.6",
+  "image": "ghcr.io/n4berius/halos-folding@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "licence_url": "https://github.com/FoldingAtHome/fah-client-bastet/blob/v8.5.6/LICENSE",
+  "docs_url": "https://foldingathome.org/faq",
+  "notes_url": "https://github.com/FoldingAtHome/fah-client-bastet/blob/v8.5.6/CHANGELOG.md",
+  "port": 7396,
+  "health": {
+    "path": "/",
+    "timeout_s": 120
+  },
+  "devices": [
+    "/dev/kfd",
+    "/dev/dri"
+  ]
+}
