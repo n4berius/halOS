@@ -3,6 +3,7 @@
 ## 0.2.7
 
 - **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet.
+- llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
 
 ## 0.2.6
 
