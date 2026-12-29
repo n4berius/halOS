@@ -554,7 +554,7 @@ async fn main() -> Result<()> {
             jobs::load(a);
             pool::load(a);
             selftest::recover(a);
-            let _ = https::load(a);
+            app::logged("reading the HTTPS certificate", https::load(a));
         }
     });
     pool::settle(&app).await;

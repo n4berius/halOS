@@ -85,10 +85,11 @@ pub fn look(app: &Shared) {
         }
         app.webhook.outbox.worked();
     }
-    let _ = app.change_web(|w| {
+    let noted = app.change_web(|w| {
         Outbox::remember(&mut w.hooked, &alerts, &new);
         Ok(())
     });
+    crate::app::logged("noting which alerts were sent", noted);
 }
 
 /// Why alerts don't reach the webhook.

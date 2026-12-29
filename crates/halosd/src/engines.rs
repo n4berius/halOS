@@ -425,6 +425,7 @@ fn take_turn<'a>(app: &'a App, op: Option<&Op>) -> Option<std::sync::MutexGuard<
             Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
             Err(_) => {}
         }
+        // Tried again in a moment, so a failure isn't written down each time.
         let _ = stop_container(app);
         std::thread::sleep(Duration::from_millis(500));
     }
@@ -560,7 +561,7 @@ fn begin_as(app: &Shared, id: &str, asked: bool, fallback: Fallback) -> Answer<A
             }
             if op.cancelled.load(Ordering::Relaxed) {
                 if op.own.load(Ordering::Relaxed) {
-                    let _ = stop_container(&app);
+                    crate::app::logged("stopping the engine", stop_container(&app));
                 }
             } else if r.is_ok()
                 && let Some(model) = app.config().ok().and_then(|mut c| {
@@ -570,10 +571,11 @@ fn begin_as(app: &Shared, id: &str, asked: bool, fallback: Fallback) -> Answer<A
                 && let Some(began) = *lock(&op.began)
             {
                 let took = began.elapsed().as_secs().max(1);
-                let _ = app.change_web(|w| {
+                let noted = app.change_web(|w| {
                     w.load_seconds.insert(model, took);
                     Ok(())
                 });
+                crate::app::logged("noting how long the model took to load", noted);
             }
             r
         })();
