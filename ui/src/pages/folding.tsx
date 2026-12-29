@@ -65,7 +65,7 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
         <h2>Before you turn it on</h2>
         <p><b>Electricity:</b> about {WATTS} W more while it folds. Around the clock that is about {num(round / 1000, 0)} kWh a month{cost(round) && <>, about <b>{cost(round)}</b> at your price of electricity</>}.</p>
         <p class="mut sm">An estimate from reviews of these computers. Once it has folded, halOS shows what the chip used. The fans will be louder. {f.per_kwh === null && <>Set your electricity price on <a href="#/reporting/costs">the costs page</a> to see it in money.</>}</p>
-        <p><b>Outside software:</b> halOS downloads Folding@home, and Folding@home then downloads its own science programs. They run closed off from your models, chats and passwords, but they can reach the internet and your local network.</p>
+        <p><b>Outside software:</b> halOS downloads Folding@home, and Folding@home then downloads its own science programs. They run closed off from your models, chats and passwords, and reach the internet but not your local network.</p>
       </section>
       <section class="pn c">
         {fields}

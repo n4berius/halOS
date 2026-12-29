@@ -9,7 +9,7 @@ ARG FAH_SHA256=27de4698d2759f05e8f61642a4719417e1c2c9c8ead02ee2e668b02881600ec1
 # Ubuntu's own ROCm: HIP for the newest of Folding@home's programs, OpenCL for the others.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates bzip2 wget \
-      ocl-icd-libopencl1 rocm-opencl-icd libamdhip64-7 libhsa-runtime64-1
+      iproute2 ocl-icd-libopencl1 rocm-opencl-icd libamdhip64-7 libhsa-runtime64-1
 
 # The client looks for these by their short names too.
 RUN test -e /usr/lib/x86_64-linux-gnu/libOpenCL.so || \
@@ -23,9 +23,10 @@ RUN wget -q -O /tmp/fah.tar.bz2 "https://download.foldingathome.org/releases/pub
     echo "Source: https://github.com/FoldingAtHome/fah-client-bastet/tree/v$FAH_VERSION" > /opt/fah/SOURCE && \
     rm -rf /tmp/fah.tar.bz2 /tmp/x && apt-get purge -y bzip2 wget && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 
+COPY start.sh /usr/local/bin/halos-folding
 LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS
 # Everything it keeps is here: work in progress and Folding@home's programs.
 WORKDIR /data
 EXPOSE 7396
-# It is reached only through the port halOS publishes on this machine. cpus=0: the graphics chip only.
-ENTRYPOINT ["/opt/fah/fah-client", "--http-addresses=0.0.0.0:7396", "--allow=0/0", "--cpus=0", "--log-color=false", "--log-to-screen=true", "--log-rotate-max=3"]
+# It is reached only through the port halOS publishes on this machine. See start.sh.
+ENTRYPOINT ["/usr/local/bin/halos-folding"]

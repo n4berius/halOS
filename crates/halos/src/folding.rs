@@ -1,6 +1,7 @@
 //! The extra that runs the Folding@home client, which lends the graphics chip to research while the
 //! machine is idle. The client downloads programs of its own and runs them, so it has a container
-//! and a network of its own: it sees one folder, its own, and can't reach the engines.
+//! and a network of its own: it sees one folder, its own, and reaches the internet but not the
+//! engines, this machine or the local network (see images/folding/start.sh).
 //!
 //! It is controlled over a port that is published on this machine only. halosd starts it when
 //! nobody uses the machine and stops it as soon as somebody does.
@@ -52,6 +53,7 @@ pub fn quadlet(engine: &Engine, data: &Path) -> Result<String> {
          User=0\n\
          Group=0\n\
          DropCapability=all\n\
+         AddCapability=NET_ADMIN SETPCAP\n\
          NoNewPrivileges=true\n\
          ReadOnly=true\n\
          Tmpfs=/run\n\
@@ -101,6 +103,8 @@ mod tests {
         ] {
             assert!(u.contains(line), "{line}");
         }
+        // Only what the image needs to close the local networks before it gives everything up.
+        assert!(u.contains("AddCapability=NET_ADMIN SETPCAP\n"));
         // Nothing of halOS's but its own folder, and it never starts by itself.
         assert_eq!(u.matches("Volume=").count(), 1);
         assert!(u.contains("Volume=/data/x:/data:rw,z\n"));

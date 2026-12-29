@@ -451,13 +451,53 @@ fn orders(s: &Saved, state: &Value) -> Vec<Value> {
     all
 }
 
+/// The longest that one whole talk with the client may take. The turn is held meanwhile, and a model
+/// that wants to load waits for it, so a client that answers slowly, or keeps sending, is cut off.
+const TALK: Duration = Duration::from_secs(5);
+
+/// A connection that stops working at one time, however much or little came through it.
+struct Until {
+    c: TcpStream,
+    end: Instant,
+}
+
+impl Until {
+    fn left(&self) -> io::Result<Duration> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(left)
+    }
+}
+
+impl Read for Until {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.c.set_read_timeout(Some(self.left()?))?;
+        self.c.read(buf)
+    }
+}
+
+impl Write for Until {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.c.set_write_timeout(Some(self.left()?))?;
+        self.c.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.c.flush()
+    }
+}
+
 /// Asks the client how it is, and tells it what is missing.
 fn talk(s: &Saved) -> Result<Value> {
-    let at = SocketAddr::from(([127, 0, 0, 1], folding::PORT));
-    let short = Duration::from_secs(2);
-    let mut c = TcpStream::connect_timeout(&at, short)?;
-    c.set_read_timeout(Some(short))?;
-    c.set_write_timeout(Some(short))?;
+    talk_at(SocketAddr::from(([127, 0, 0, 1], folding::PORT)), s, TALK)
+}
+
+fn talk_at(at: SocketAddr, s: &Saved, limit: Duration) -> Result<Value> {
+    let end = Instant::now() + limit;
+    let c = TcpStream::connect_timeout(&at, limit.min(Duration::from_secs(2)))?;
+    let mut c = Until { c, end };
     c.write_all(
         b"GET /api/websocket HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n\
           Connection: Upgrade\r\nSec-WebSocket-Key: aGFsT1MgYXNrcyBGQUghIQ==\r\n\
@@ -664,6 +704,31 @@ mod tests {
         plain.extend((body.len() as u16).to_be_bytes());
         plain.extend(body);
         assert_eq!(read_message(&mut plain.as_slice()).unwrap(), value);
+    }
+
+    #[test]
+    fn a_client_that_drips_is_cut_off() {
+        // It sends its answer a byte at a time, then messages of no use without end.
+        for upgraded in [false, true] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let at = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let (mut c, _) = listener.accept().unwrap();
+                if upgraded {
+                    c.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+                        .unwrap();
+                }
+                // A ping of no length, or one more byte of a header that never ends.
+                let drip: &[u8] = if upgraded { &[0x89, 0] } else { b"x" };
+                while c.write_all(drip).is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let began = Instant::now();
+            let said = talk_at(at, &Saved::default(), Duration::from_millis(500));
+            assert!(said.is_err());
+            assert!(began.elapsed() < Duration::from_secs(2), "{upgraded}");
+        }
     }
 
     #[test]
