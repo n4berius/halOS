@@ -77,8 +77,8 @@ pub struct Apps {
     listening: Mutex<Option<watch::Sender<()>>>,
     /// The certificate's fingerprint, while listening.
     fingerprint: Mutex<String>,
-    /// One change to the listener at a time.
-    settling: tokio::sync::Mutex<()>,
+    /// One change to the listener at a time. True once the first one was made.
+    settling: tokio::sync::Mutex<bool>,
 }
 
 struct Code {
@@ -530,7 +530,8 @@ async fn listen(app: Shared, stopped: watch::Receiver<()>) -> Result<()> {
 
 /// Opens or closes the apps' port: it is open while there is an app or a code.
 pub async fn settle(app: &Shared) {
-    let _one = app.apps.settling.lock().await;
+    let mut settled = app.apps.settling.lock().await;
+    let first = !std::mem::replace(&mut *settled, true);
     let kept = app.clone();
     let want = blocking(move || {
         let waiting = {
@@ -544,6 +545,10 @@ pub async fn settle(app: &Shared) {
     .await
     .unwrap_or(false);
     if want == lock(&app.apps.listening).is_some() {
+        // A crash or a power cut can leave the port open in the firewall.
+        if first && !want {
+            firewall(app, false);
+        }
         return;
     }
     if !want {
@@ -577,6 +582,7 @@ fn firewall(app: &App, open: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt as _;
 
     /// What an app does, without the connection.
     fn pair(app: &App, typed: &str, saw: &str) -> Answer<Value> {
@@ -652,6 +658,50 @@ mod tests {
             assert!(pair(&app, &wrong(&code), "cert").is_err());
         }
         assert!(pair(&app, &code, "cert").is_err());
+    }
+
+    async fn status(routes: Router, method: &str, path: &str, token: &str) -> StatusCode {
+        let from = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "halos.local")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(crate::OWN_PAGE, "1")
+            .extension(axum::extract::ConnectInfo(Visitor::new(from, Ok(from))))
+            .body(axum::body::Body::from("{}"))
+            .unwrap();
+        routes.oneshot(request).await.unwrap().status()
+    }
+
+    /// An app's token opens the apps' port and nothing else, and that port only what is listed.
+    #[tokio::test]
+    async fn a_token_works_only_on_the_apps_port_and_only_for_the_list() {
+        let app = ready("apps-edges");
+        let code = new_code(&app, "sam").unwrap();
+        let token = pair(&app, &code, "cert").unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let main = crate::routes(app.clone());
+        for (method, path) in [("GET", "/api/chats"), ("POST", "/v1/chat/completions")] {
+            let got = status(main.clone(), method, path, &token).await;
+            assert_eq!(got, StatusCode::UNAUTHORIZED, "{path}");
+        }
+        let apps = routes(app.clone());
+        let ok = status(apps.clone(), "GET", "/api/chats", &token).await;
+        assert_eq!(ok, StatusCode::OK);
+        for (method, path) in [
+            ("GET", "/api/users"),
+            ("GET", "/api/keys"),
+            ("GET", "/api/apps"),
+            ("POST", "/v1/embeddings"),
+            ("GET", "/"),
+        ] {
+            let got = status(apps.clone(), method, path, &token).await;
+            assert_eq!(got, StatusCode::NOT_FOUND, "{path}");
+        }
     }
 
     #[test]

@@ -34,6 +34,8 @@ To pair it, open **Connect an app**, then **halOS app**, and press **Pair an app
 
 A paired app is signed in as you, and counts against your limits. It can chat and see your chats. It can't change the machine. Remove it in the same place to sign it out. Changing your password or how you sign in removes your apps too.
 
+A paired app can read and delete your chats, so remove it if the phone or computer is lost. While an app is paired, anyone on your network can see that port 8739 is open, but it answers only paired apps and someone with a fresh code.
+
 ## All addresses
 
 **Connect an app**, then **All addresses**, lists every address an app can call on this machine, such as chat, search, pictures and speech. Each says what answers it right now:
