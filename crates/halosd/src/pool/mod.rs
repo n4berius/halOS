@@ -228,29 +228,16 @@ pub async fn settle(app: &Shared) {
     }
     if !want {
         *lock(&app.pool.listening) = None;
-        firewall(app, false);
+        crate::app::firewall(app, PORT, false);
         return;
     }
     let (stop, stopped) = watch::channel(());
     match link::listen(app.clone(), stopped).await {
         Ok(()) => {
             *lock(&app.pool.listening) = Some(stop);
-            firewall(app, true);
+            crate::app::firewall(app, PORT, true);
         }
         Err(e) => eprintln!("halosd: can't listen for a lead: {e:#}"),
-    }
-}
-
-fn firewall(app: &App, open: bool) {
-    if app.env.dev() {
-        return;
-    }
-    let what = format!("--{}-port={PORT}/tcp", if open { "add" } else { "remove" });
-    for keep in [&["--permanent"][..], &[]] {
-        let mut c = std::process::Command::new("firewall-cmd");
-        if let Err(e) = system::run(c.args(keep).arg(&what)) {
-            eprintln!("halosd: the firewall: {e:#}");
-        }
     }
 }
 

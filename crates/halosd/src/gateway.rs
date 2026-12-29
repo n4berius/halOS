@@ -603,11 +603,12 @@ pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
         && let Ok(who) = api_caller(&app, req.headers())
         && who.key.is_none()
     {
-        let work = answer_for(app.clone(), req);
+        let work = Box::pin(answer_for(app.clone(), req));
         let work = async move { work.await.into_response() };
         return Ok(Makings::run(app, who.name, named, work).await);
     }
-    answer_for(app, req).await
+    // On the heap: the work for one request is large, and is passed along a few times.
+    Box::pin(answer_for(app, req)).await
 }
 
 async fn answer_for(app: Shared, req: Request) -> Answer<Response> {

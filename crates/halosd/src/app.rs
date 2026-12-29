@@ -422,6 +422,20 @@ pub fn logged<T>(what: &str, done: std::result::Result<T, impl Into<Fail>>) -> O
         .ok()
 }
 
+/// Opens or closes a port of this machine for the networks around it, now and after a restart.
+pub fn firewall(app: &App, port: u16, open: bool) {
+    if app.env.dev() {
+        return;
+    }
+    let what = format!("--{}-port={port}/tcp", if open { "add" } else { "remove" });
+    for keep in [&["--permanent"][..], &[]] {
+        let mut c = std::process::Command::new("firewall-cmd");
+        if let Err(e) = halos::system::run(c.args(keep).arg(&what)) {
+            eprintln!("halosd: the firewall: {e:#}");
+        }
+    }
+}
+
 /// Runs work that waits for the disk or another program away from the request threads.
 pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Answer<T> + Send + 'static,

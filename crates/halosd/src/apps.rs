@@ -547,35 +547,22 @@ pub async fn settle(app: &Shared) {
     if want == lock(&app.apps.listening).is_some() {
         // A crash or a power cut can leave the port open in the firewall.
         if first && !want {
-            firewall(app, false);
+            crate::app::firewall(app, PORT, false);
         }
         return;
     }
     if !want {
         *lock(&app.apps.listening) = None;
-        firewall(app, false);
+        crate::app::firewall(app, PORT, false);
         return;
     }
     let (stop, stopped) = watch::channel(());
     match listen(app.clone(), stopped).await {
         Ok(()) => {
             *lock(&app.apps.listening) = Some(stop);
-            firewall(app, true);
+            crate::app::firewall(app, PORT, true);
         }
         Err(e) => eprintln!("halosd: can't listen for apps: {e:#}"),
-    }
-}
-
-fn firewall(app: &App, open: bool) {
-    if app.env.dev() {
-        return;
-    }
-    let what = format!("--{}-port={PORT}/tcp", if open { "add" } else { "remove" });
-    for keep in [&["--permanent"][..], &[]] {
-        let mut c = std::process::Command::new("firewall-cmd");
-        if let Err(e) = system::run(c.args(keep).arg(&what)) {
-            eprintln!("halosd: the firewall: {e:#}");
-        }
     }
 }
 

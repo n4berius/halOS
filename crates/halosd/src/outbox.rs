@@ -1,4 +1,4 @@
-//! Which alerts still have to go out, for each way they are sent: email and phone.
+//! Which alerts still have to go out, for each way they are sent: email, phone and webhook.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;

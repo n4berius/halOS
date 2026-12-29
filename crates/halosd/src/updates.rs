@@ -105,11 +105,7 @@ struct Approved {
 /// Checks that halOS's maker approved exactly this engine file. It says which program runs here.
 pub(crate) fn approved(keys: &[String], file: &str, approval: &str) -> Result<()> {
     let a: Approval = serde_json::from_str(approval)?;
-    let bytes = a.signature.as_bytes();
-    let signature = bytes
-        .chunks(2)
-        .map(|c| Ok(u8::from_str_radix(std::str::from_utf8(c)?, 16)?))
-        .collect::<Result<Vec<u8>>>()?;
+    let signature = halos::system::unhex(&a.signature).context("the approval can't be read")?;
     let known = keys.iter().any(|pem| {
         let Ok((_, key)) = x509_parser::pem::parse_x509_pem(pem.as_bytes()) else {
             return false;
