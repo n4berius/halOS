@@ -23,6 +23,7 @@ pub mod power;
 pub mod remember;
 pub mod run;
 pub mod said;
+pub mod searxng;
 pub mod ssh;
 pub mod system;
 pub mod unit;

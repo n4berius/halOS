@@ -37,6 +37,9 @@ const METRICS: &str = "/metrics";
 /// halOS answers these itself, engine or not.
 const MEMORIES: [&str; 2] = ["/v1/memories", "/v1/mcp"];
 
+/// And these, for keys an admin allows, once web search is on.
+const WEB: [&str; 2] = ["/v1/web/search", "/v1/web/read"];
+
 /// Whether an engine documents this address. An engine halOS knows nothing of is taken to chat.
 fn documents(engine: &str, path: &str) -> bool {
     match engine {
@@ -111,6 +114,8 @@ struct Facts {
     /// Sound and speech models: name, whether it writes down recordings, whether the engine runs it.
     sounds: Vec<(String, bool, bool)>,
     admin: bool,
+    /// Web search is on.
+    web: bool,
 }
 
 fn rows(f: &Facts) -> Vec<Row> {
@@ -225,6 +230,16 @@ fn rows(f: &Facts) -> Vec<Row> {
             by: "halOS".into(),
         });
     }
+    for path in WEB {
+        out.push(Row {
+            path,
+            state: if f.web { Status::Ready } else { Status::Off },
+            by: match f.web {
+                true => "halOS".into(),
+                false => "Web search is off".into(),
+            },
+        });
+    }
     if f.admin {
         out.push(Row {
             path: METRICS,
@@ -302,6 +317,7 @@ fn facts(app: &App, who: &Caller) -> Answer<Facts> {
         pictures,
         sounds,
         admin: who.role == Role::Admin,
+        web: app.web(|w| w.websearch.on)?,
     })
 }
 

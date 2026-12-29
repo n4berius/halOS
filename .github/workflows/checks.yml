@@ -100,7 +100,7 @@ jobs:
       - name: Install the Rust that rust-toolchain.toml names
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal -c rustfmt,clippy
       - name: Build halosd
-        run: cargo build --locked -p halosd
+        run: cargo build --locked -p halosd -p halos-web
       - name: Build the web page
         working-directory: ui
         run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
@@ -137,6 +137,10 @@ jobs:
         if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/comfyui_test.py
+      - name: Web search and reading pages
+        if: matrix.group == 'settings'
+        timeout-minutes: 10
+        run: python3 dev/web_test.py
       - name: Folding@home on stand-ins
         if: matrix.group == 'settings'
         timeout-minutes: 10

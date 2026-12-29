@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{Answer, App, blocking, lock, now, refuse};
-use crate::auth::{Admin, Key, Someone, api_caller};
+use crate::auth::{Admin, Caller, Key, Someone, api_caller};
 use crate::{Body, Shared, chats};
 
 /// What one person may keep, unless an admin says otherwise. In MB of a million bytes.
@@ -668,8 +668,12 @@ pub struct Agent {
 
 /// Only an API key counts here, never the browser's sign-in.
 pub fn app_caller(app: &App, headers: &HeaderMap) -> Answer<Agent> {
-    let who = api_caller(app, headers)?;
-    let Some(id) = who.key else {
+    agent_of(app, &api_caller(app, headers)?)
+}
+
+/// The same, once it is known who asks.
+pub fn agent_of(app: &App, who: &Caller) -> Answer<Agent> {
+    let Some(id) = who.key.clone() else {
         return refuse(StatusCode::UNAUTHORIZED, "Send an API key from halOS.");
     };
     let found = app.web(|w| {
@@ -678,7 +682,7 @@ pub fn app_caller(app: &App, headers: &HeaderMap) -> Answer<Agent> {
     })?;
     match found {
         Some((key, access)) if !access.is_none() => Ok(Agent {
-            user: who.name,
+            user: who.name.clone(),
             key,
             access,
         }),

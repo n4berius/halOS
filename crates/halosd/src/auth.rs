@@ -101,6 +101,8 @@ pub struct Web {
     /// The same for alerts to the phone.
     pub phone: Option<crate::phone::Settings>,
     pub phoned: BTreeMap<String, u64>,
+    /// Web search and page reading for apps.
+    pub websearch: crate::websearch::Settings,
     /// And to the webhook.
     pub hook: Option<crate::webhook::Settings>,
     pub hooked: BTreeMap<String, u64>,
@@ -173,6 +175,9 @@ pub struct Key {
     /// What it may do with its owner's memories. Only the owner gives that.
     #[serde(default, skip_serializing_if = "Access::is_none")]
     pub memory: Access,
+    /// Whether it may search the web and read pages. Only an admin gives that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web: bool,
 }
 
 fn yes() -> bool {
@@ -271,6 +276,8 @@ pub struct Kept {
     sleep_minutes: u64,
     #[serde(default)]
     proxy: crate::proxy::Settings,
+    #[serde(default)]
+    websearch: crate::websearch::Settings,
 }
 
 impl Kept {
@@ -300,6 +307,7 @@ impl Web {
             costs: self.costs.clone(),
             sleep_minutes: self.sleep_minutes,
             proxy: self.proxy.clone(),
+            websearch: self.websearch.clone(),
         }
     }
 
@@ -326,6 +334,7 @@ impl Web {
         self.costs = k.costs;
         self.sleep_minutes = k.sleep_minutes;
         self.proxy = k.proxy;
+        self.websearch = k.websearch;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);
@@ -1419,6 +1428,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "limit": crate::usage::limit_json(app, w, &format!("{kind}:{}", k.id), k.limit.as_ref()),
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
         "memory": k.memory,
+        "web": k.web,
     })
 }
 
@@ -1444,6 +1454,8 @@ pub struct NewKey {
     limit: Option<Limit>,
     #[serde(default)]
     memory: Access,
+    #[serde(default)]
+    web: bool,
 }
 
 pub async fn add_key(
@@ -1491,6 +1503,13 @@ pub async fn add_key(
             "Only the person themselves can let a key use their memories.",
         );
     }
+    // It can cost money, and reaches outside, so it is the admin's to give.
+    if b.web && (service || me.role != Role::Admin) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only an admin can let a key use the web.",
+        );
+    }
     let plans = app.web(|w| w.plans.clone())?;
     let limit = b.limit.map(|l| l.settled(&plans)).transpose()?;
     let secret = format!("hal_{}", random_hex(24)?);
@@ -1508,6 +1527,7 @@ pub async fn add_key(
         limit: limit.map(Saved),
         limit_by_admin: me.role == Role::Admin,
         memory: b.memory,
+        web: b.web,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
@@ -1674,6 +1694,7 @@ pub fn test_key(id: &str, owner: &str, memory: Access) -> Key {
         limit: None,
         limit_by_admin: false,
         memory,
+        web: false,
     }
 }
 

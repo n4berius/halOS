@@ -1,0 +1,4 @@
+# The web search add-on's own network. It has a way out, to ask search sites, and nothing else is
+# on it.
+[Network]
+NetworkName=halos-searxng

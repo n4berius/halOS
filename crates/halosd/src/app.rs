@@ -86,6 +86,10 @@ pub struct Env {
     pub open_face: String,
     pub github_api: String,
     pub github_raw: String,
+    /// Where searches go.
+    pub search: crate::websearch::Services,
+    /// The socket of halos-web, which reads pages.
+    pub web_socket: PathBuf,
     /// The list of public prices. See costs.rs.
     pub prices: String,
     /// The exchange rates. See costs.rs.
@@ -132,6 +136,15 @@ impl Env {
             open_face: var("HALOS_OPENFACE").unwrap_or("https://openface.co".into()),
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
+            search: crate::websearch::Services {
+                brave: var("HALOS_BRAVE_API").unwrap_or("https://api.search.brave.com".into()),
+                tavily: var("HALOS_TAVILY_API").unwrap_or("https://api.tavily.com".into()),
+                searxng: var("HALOS_SEARXNG").unwrap_or_else(|| {
+                    format!("http://127.0.0.1:{}", halos::searxng::engine().port)
+                }),
+            },
+            web_socket: var("HALOS_WEB_SOCKET")
+                .map_or("/run/halos-web/web.sock".into(), Into::into),
             prices: var("HALOS_PRICES").unwrap_or(crate::costs::LIST.into()),
             rates: var("HALOS_RATES").unwrap_or(crate::costs::RATES.into()),
             fake_memory: var("HALOS_FAKE_HARDWARE").and_then(|v| v.parse().ok()),
@@ -195,6 +208,7 @@ pub struct App {
     pub mail: crate::mail::Mail,
     pub phone: crate::phone::Phone,
     pub webhook: crate::webhook::Webhook,
+    pub websearch: crate::websearch::Web,
     pub network: crate::network::Network,
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
@@ -251,6 +265,7 @@ impl App {
             mail: Default::default(),
             phone: Default::default(),
             webhook: Default::default(),
+            websearch: Default::default(),
             network: Default::default(),
             audio: Default::default(),
             images: Default::default(),
@@ -345,6 +360,7 @@ impl App {
         let beside = match id {
             halos::audio::ID => Some(halos::audio::engine()),
             halos::images::ID => Some(halos::images::engine()),
+            halos::searxng::ID => Some(halos::searxng::engine()),
             _ => None,
         };
         if let Some(mut e) = beside {

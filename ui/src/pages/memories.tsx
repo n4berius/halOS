@@ -75,7 +75,7 @@ export function Memories() {
   )
 }
 
-const APPS: [string, string, (at: string, key: string) => string, string][] = [
+export const APPS: [string, string, (at: string, key: string) => string, string][] = [
   ['claudecode', 'Claude Code', (at, key) => `claude mcp add --transport http --scope user halos-memory \\\n  ${at}/v1/mcp \\\n  --header "Authorization: Bearer ${key}"`, 'Run this in a terminal on the computer with Claude Code.'],
   ['codex', 'Codex', (at) => `[mcp_servers.halos-memory]\nurl = "${at}/v1/mcp"\nbearer_token_env_var = "HALOS_API_KEY"`, 'Add this to ~/.codex/config.toml, and set HALOS_API_KEY to your key where you start Codex.'],
   ['opencode', 'OpenCode', (at, key) => JSON.stringify({ mcp: { servers: { 'halos-memory': { type: 'remote', url: at + '/v1/mcp', oauth: false, headers: { Authorization: 'Bearer ' + key } } } } }, null, 2), 'Add this to ~/.config/opencode/opencode.json.'],
