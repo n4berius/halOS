@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Json};
 use halos::admin::factors_file;
-use halos::system::{ADMIN, random_hex, write_file};
+use halos::system::{ADMIN, random_hex, unhex, write_file};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -538,12 +538,6 @@ fn code_at(secret: &[u8], step: u64) -> String {
     format!("{:06}", n % 1_000_000)
 }
 
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len() / 2)
-        .filter_map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok())
-        .collect()
-}
-
 fn base32(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let (mut out, mut have, mut bits) = (String::new(), 0u32, 0);
@@ -563,7 +557,8 @@ fn base32(bytes: &[u8]) -> String {
 
 /// The step the code is for: this one, or its neighbours for a clock that is a little off.
 fn step_of(secret: &str, code: &str, now: u64) -> Option<u64> {
-    let secret = unhex(secret);
+    // A secret that is damaged takes no code: an empty one would take a code anybody can work out.
+    let secret = unhex(secret).filter(|s| !s.is_empty())?;
     let this = now / STEP_S;
     (this.saturating_sub(1)..=this + 1).find(|s| same(&code_at(&secret, *s), code))
 }
@@ -642,7 +637,7 @@ pub async fn begin_totp(
     confirm_password(&app, &me.name, b.password).await?;
     blocking(move || {
         let secret = random_hex(20)?;
-        let text = base32(&unhex(&secret));
+        let text = base32(&unhex(&secret).unwrap_or_default());
         // Tells two machines apart in the app. A host name has no characters that need care here.
         let host = crate::machine::hostname();
         let address = format!(
@@ -770,6 +765,18 @@ mod tests {
         }
         assert_eq!(base32(b"foobar"), "MZXW6YTBOI");
         assert_eq!(base32(SECRET), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    }
+
+    #[test]
+    fn a_damaged_secret_takes_no_code() {
+        let now = 1234567890;
+        // The code that an empty secret would give, which anybody can work out.
+        let of_nothing = code_at(&[], now / STEP_S);
+        for secret in ["", "zz", "abc"] {
+            assert_eq!(step_of(secret, &of_nothing, now), None, "{secret}");
+        }
+        let right = code_at(SECRET, now / STEP_S);
+        assert_eq!(step_of(&hex(SECRET), &right, now), Some(now / STEP_S));
     }
 
     #[test]

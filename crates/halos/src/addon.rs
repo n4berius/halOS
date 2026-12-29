@@ -1,6 +1,6 @@
 //! A program that runs beside the engine that chats, in a small container of its own: audio.cpp for
-//! sounds (see `audio`) and stable-diffusion.cpp for pictures (see `images`). Its settings come with
-//! halOS, not from an engine file.
+//! sounds (see `audio`), stable-diffusion.cpp for pictures (see `images`), and ComfyUI, Folding@home
+//! and SearXNG. Its settings come with halOS, not from an engine file.
 
 use std::fmt::Write;
 use std::path::Path;

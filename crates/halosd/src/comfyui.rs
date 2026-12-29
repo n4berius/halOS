@@ -19,8 +19,8 @@ use axum::Json;
 use axum::body::Body as Out;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use halos::comfyui;
 use halos::system::{ADMIN, ENGINE_ID, run, write_file};
-use halos::{comfyui, system};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
@@ -144,19 +144,6 @@ fn answers() -> bool {
     ask().unwrap_or(false)
 }
 
-fn firewall(app: &App, open: bool) {
-    if app.env.dev() {
-        return;
-    }
-    let what = format!("--{}-port={PORT}/tcp", if open { "add" } else { "remove" });
-    for keep in [&["--permanent"][..], &[]] {
-        let mut c = std::process::Command::new("firewall-cmd");
-        if let Err(e) = system::run(c.args(keep).arg(&what)) {
-            eprintln!("halosd: the firewall: {e:#}");
-        }
-    }
-}
-
 fn start_container(app: &App, safe: bool) -> Result<()> {
     let data = folders(app)?;
     if !app.env.dev() {
@@ -194,7 +181,7 @@ fn stop_container(app: &App) -> Result<()> {
 /// Stops it, and gives back what was stopped for it.
 pub fn stop(app: &Shared) -> Result<()> {
     stop_container(app)?;
-    firewall(app, false);
+    crate::app::firewall(app, PORT, false);
     let mut s = saved(app);
     if let Some(id) = s.paused.take() {
         save(app, &s)?;
@@ -455,7 +442,7 @@ pub async fn start(
             let _ = stop(&app);
             return Err(e.into());
         }
-        firewall(&app, true);
+        crate::app::firewall(&app, PORT, true);
         Ok(Json(json!({})))
     })
     .await

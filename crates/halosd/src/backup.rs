@@ -59,13 +59,7 @@ struct Content {
 }
 
 fn unhex(s: &str) -> Result<Vec<u8>> {
-    ensure!(
-        s.len().is_multiple_of(2) && s.bytes().all(|b| b.is_ascii_hexdigit()),
-        "this backup file is damaged"
-    );
-    Ok((0..s.len() / 2)
-        .map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap_or(0))
-        .collect())
+    halos::system::unhex(s).context("this backup file is damaged")
 }
 
 fn cipher(password: &str, salt: &str) -> Result<XChaCha20Poly1305> {
