@@ -570,7 +570,9 @@ class Handler(BaseHTTPRequestHandler):
             if deep or len(parts) == 1:
                 e = {"type": "file", "oid": f.oid, "size": f.size, "path": path}
                 if f.lfs:
-                    e["lfs"] = {"oid": f.sha256, "size": f.size, "pointerSize": 134}
+                    # As Hugging Face does: a gated repository's list is open, its hashes aren't.
+                    oid = "*" * 64 if r.gated and self.token() != TOKEN else f.sha256
+                    e["lfs"] = {"oid": oid, "size": f.size, "pointerSize": 134}
                 entries.append(e)
         if sub and not entries:
             return self.fail(404, f"{sub} does not exist on \"{rev}\"", "EntryNotFound")

@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
 
 ## 0.2.6
