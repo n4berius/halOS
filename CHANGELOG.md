@@ -3,6 +3,13 @@
 ## 0.2.8
 
 - The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
+- **USB drives** for copying models can be opened: halOS asked for them in a way that only network shares understand, so a real drive was refused. Tried with a drive in a file, not with a real USB drive.
+- **Security**, from a review of the whole code; none of it was known to be used:
+  - A model's folder on a second drive is checked more strictly before halOS hands it to the engine.
+  - A sign-in that another page of this machine, such as a ComfyUI custom node, puts into the browser no longer takes the place of yours.
+  - Replacing the recovery key asks for your password also when halOS can't tell whether there is one already.
+  - An app that speaks Ollama's API with its key in the address is no longer sent on to the HTTPS address.
+  - The report download under **Logs** also hides the address alerts are sent to, and the keys of a VPN.
 
 ## 0.2.7
 
