@@ -51,7 +51,9 @@ With four or more models, you can search and filter them as under **Get models**
 
 ## Adapters
 
-An adapter (LoRA) is a small add-on that changes how a model answers. Open a model under **My models** to see its adapters. A Halogen or llama.cpp model that can't take one says why. Halogen takes them for Qwen3.8-27B only.
+An adapter (LoRA) is a small add-on that changes how a model answers. Open a model under **My models** to see its adapters. A Halogen or llama.cpp model that can't take one says why. Halogen takes them for Qwen3.8-27B and for many Loom packages; llama.cpp for its own models.
+
+On a Loom package, adapters work while the model runs on Halogen, not on the Loom engine. Some packages take none: their maker built them another way, or they bring adapters of their own, which apps find in the list of models. A few accept the switch but Halogen still can't load the adapter; halOS then says so beside it.
 
 **Add an adapter** searches Hugging Face for adapters made for that model, takes the address of one, or copies one from a shared folder or a USB drive. halOS checks that it fits before it downloads or copies it. Many adapters on Hugging Face don't fit, and halOS says why.
 

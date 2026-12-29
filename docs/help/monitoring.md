@@ -6,6 +6,15 @@
 - **Benchmarks** tests how good and how fast a model is: see [Benchmarks](benchmarks.md).
 - **Reporting** has charts of speed, memory, power and temperature, and settings for Prometheus, a monitoring program some people already run.
 
+## What was made
+
+**Reporting**, then **Created**, counts pictures, music, sound effects, speech, written-down recordings and 3D models: how many of each kind, by which model and by whom, the average time, the electricity and its cost, and what didn't work. It counts from the update that added it, and also what apps make with an API key. It never notes what was asked for.
+
+- **Electricity** is an estimate of what the whole machine used while something was made. Whatever else ran then is in it too. For the cost, write your price under **Reporting**, then **Costs**.
+- **Tokens:** the programs that make pictures, sounds and 3D models don't count any. So these don't use up anyone's token limit.
+- **ComfyUI** makes things on its own, so halOS counts them without time or electricity.
+- The chart and the 7 and 30 day views follow days that begin at midnight UTC. **All time** has the chart of the last 30 days.
+
 ## What the engine's numbers mean
 
 The Overview shows a few of them under **Engine**, and **Reporting**, then **Engine**, has a chart of each. An engine that doesn't count something has no chart for it.

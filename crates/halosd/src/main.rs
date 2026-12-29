@@ -43,6 +43,7 @@ mod live;
 mod logs;
 mod loom;
 mod machine;
+mod made;
 mod mail;
 mod makers;
 mod making;
@@ -57,6 +58,8 @@ mod outbox;
 mod own;
 mod phone;
 mod pool;
+#[cfg(test)]
+mod ports;
 mod proxy;
 mod recall;
 mod recovery;
@@ -155,6 +158,8 @@ fn routes(app: Shared) -> Router {
         .route("/users/{name}/factors", delete(factors::remove_all))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
+        .route("/made", get(made::get))
+        .route("/made/me", get(made::mine))
         .route("/usage/ask", post(asks::ask))
         .route("/usage/answer", post(asks::answer))
         .route("/limits", get(limits::get).put(limits::set))
@@ -554,7 +559,7 @@ async fn main() -> Result<()> {
             jobs::load(a);
             pool::load(a);
             selftest::recover(a);
-            let _ = https::load(a);
+            app::logged("reading the HTTPS certificate", https::load(a));
         }
     });
     pool::settle(&app).await;
@@ -736,5 +741,92 @@ mod tests {
             (OWN_PAGE, "1"),
             ("origin", "http://halos.example.org:8731")
         ]));
+    }
+    /// Every address in `routes`, as written there.
+    fn addresses() -> Vec<String> {
+        let source = include_str!("main.rs");
+        let table = source.split("\nfn routes(").nth(1).unwrap();
+        let table = table.split("\n}\n").next().unwrap();
+        let mark = [".route", "("].concat();
+        let mut all: Vec<String> = Vec::new();
+        for line in table.split(&mark).skip(1) {
+            let path = line.trim_start().strip_prefix('"').unwrap();
+            let path = path.split('"').next().unwrap();
+            let own = ["/v1", "/metrics", "/.well-known"];
+            let whole = if own.iter().any(|o| path.starts_with(o)) {
+                path.to_owned()
+            } else {
+                format!("/api{path}")
+            };
+            // A part in braces stands for any name, and the rest of the model API for any path.
+            let parts = whole.split('/').map(|p| match p {
+                "{*path}" => "chat/completions",
+                p if p.starts_with('{') => "x",
+                p => p,
+            });
+            all.push(parts.collect::<Vec<_>>().join("/"));
+        }
+        // The route table writes its addresses one on a line. Fewer means this reads it wrongly.
+        assert!(all.len() > 150, "{}", all.len());
+        all
+    }
+
+    /// What answers somebody who hasn't signed in. All of it is listed here, so that a new address
+    /// is closed unless somebody opens it on purpose.
+    const FOR_ALL: [(&str, &str); 10] = [
+        ("GET", "/api/session"),
+        ("GET", "/api/glance"),
+        ("POST", "/api/setup"),
+        ("POST", "/api/login"),
+        ("POST", "/api/logout"),
+        ("POST", "/api/unlock"),
+        ("POST", "/api/login/passkey"),
+        ("POST", "/api/login/passkey/finish"),
+        ("GET", "/.well-known/acme-challenge/x"),
+        // Its code stands for the admin who changed the network settings.
+        ("POST", "/api/network/keep/x"),
+    ];
+
+    #[tokio::test]
+    async fn no_address_answers_without_a_sign_in_unless_it_is_listed() {
+        use tower::ServiceExt as _;
+        let app = idle::test_app("routes-closed");
+        app.change_web(|w| {
+            w.admin = Some(auth::test_user().password);
+            Ok(())
+        })
+        .unwrap();
+        let routes = routes(app);
+        let from = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
+        let mut open = Vec::new();
+        for path in addresses() {
+            for method in ["GET", "POST", "PUT", "DELETE"] {
+                if FOR_ALL.contains(&(method, path.as_str())) {
+                    continue;
+                }
+                let request = Request::builder()
+                    .method(method)
+                    .uri(&path)
+                    .header(header::HOST, "halos.local")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(OWN_PAGE, "1")
+                    .extension(axum::extract::ConnectInfo(visitor::Visitor::new(
+                        from,
+                        Ok(from),
+                    )))
+                    .body(axum::body::Body::from("{}"))
+                    .unwrap();
+                let status = routes.clone().oneshot(request).await.unwrap().status();
+                let closed = [
+                    StatusCode::UNAUTHORIZED,
+                    StatusCode::FORBIDDEN,
+                    StatusCode::METHOD_NOT_ALLOWED,
+                ];
+                if !closed.contains(&status) {
+                    open.push(format!("{method} {path}: {status}"));
+                }
+            }
+        }
+        assert!(open.is_empty(), "{open:#?}");
     }
 }

@@ -17,6 +17,7 @@ use crate::app::{Answer, App, Fail, refuse};
 use crate::artifacts::Kind;
 use crate::audio::{PATIENCE, in_their_form, keep, ready_for, unanswered};
 use crate::auth::{Caller, Role};
+use crate::made::{self, End, Timer};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines};
 
@@ -346,8 +347,10 @@ async fn written_down(
     m: &Model,
     r: &Recording,
     admin: bool,
+    timer: &mut Timer,
 ) -> Answer<(String, f64)> {
     let _turn = app.audio.turn.lock().await;
+    timer.begin();
     let port = ready_for(app, m, admin).await?;
     let wav = converted(
         app,
@@ -366,6 +369,7 @@ async fn written_down(
     })?;
     // What ffmpeg wrote: a header, then two bytes 16000 times a second.
     let seconds = wav.len().saturating_sub(78) as f64 / 32_000.0;
+    timer.detail(format!("{} seconds of recording", seconds.round()));
     let (kind, body) = form(&m.id, r.language.as_deref(), &wav);
     drop(wav);
     let failed = unanswered("writing it down");
@@ -405,7 +409,14 @@ async fn counted(
     reference: String,
 ) -> Answer<(String, f64)> {
     let admin = who.role == Role::Admin;
-    let out = written_down(&app, &m, &r, admin).await?;
+    let mut timer = Timer::new(&app, &who, made::Kind::Transcript, &m.name, String::new());
+    let out = written_down(&app, &m, &r, admin, &mut timer).await;
+    let end = match &out {
+        Ok(_) => End::Made(1),
+        Err(_) => End::Failed,
+    };
+    let took = timer.end(end);
+    let out = out?;
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -433,6 +444,7 @@ async fn counted(
             "md",
             reference,
             text,
+            took,
         )
         .await?;
     }

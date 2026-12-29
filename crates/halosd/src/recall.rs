@@ -261,7 +261,7 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
     if files {
         keep(app, &tried.engine, &tried.choice);
     }
-    let _ = engines::stop_container(app);
+    crate::app::logged("stopping the engine", engines::stop_container(app));
     let mut report = Report {
         at: now(),
         failed: tried.clone(),
@@ -343,7 +343,7 @@ pub fn recover(app: &Shared, op: &Op, plan: Plan, why: anyhow::Error) -> Result<
         if let Err(e) = started {
             eprintln!("halosd: {engine}: {e:#}");
         }
-        let _ = engines::stop_container(app);
+        crate::app::logged("stopping the engine", engines::stop_container(app));
         if let Ok(undo) = undo {
             let back = crate::adapters::change_all(app, |all| {
                 Ok(app.change_config(|c| fallback::undo(c, all, undo))?)

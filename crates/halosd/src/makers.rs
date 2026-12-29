@@ -23,6 +23,7 @@ use crate::artifacts::{self, Kind, New};
 use crate::audio::{PATIENCE, in_their_form, later, unanswered};
 use crate::auth::{Caller, Role};
 use crate::gateway::HELPERS;
+use crate::made::{self, End, Timer};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, idle, models};
 
@@ -268,30 +269,47 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
         ),
     })
     .await?;
-    let failed = unanswered("making it");
-    let answer = app
-        .http
-        .post(format!("http://127.0.0.1:{port}{}", asked_for.path))
-        .bearer_auth(key)
-        .header(header::CONTENT_TYPE, asked_for.content_type)
-        .timeout(PATIENCE)
-        .body(asked_for.body)
-        .send()
-        .await
-        .map_err(&failed)?;
-    let status = answer.status();
-    let body = answer.bytes().await.map_err(&failed)?;
-    if !status.is_success() {
-        let said: Value = serde_json::from_slice(&body).unwrap_or_default();
-        let message = said["error"]["message"]
-            .as_str()
-            .unwrap_or("it didn't say why");
-        eprintln!("halosd: helper: {status}: {message}");
-        return refuse(
-            StatusCode::BAD_GATEWAY,
-            format!("The engine couldn't make it: {message}"),
-        );
+    let made_kind = match job {
+        "pictures" => made::Kind::Picture,
+        "speak" => made::Kind::Speech,
+        _ => made::Kind::Transcript,
+    };
+    let mut timer = Timer::new(&app, &who, made_kind, &name, String::new());
+    timer.begin();
+    let result: Answer<Bytes> = async {
+        let failed = unanswered("making it");
+        let answer = app
+            .http
+            .post(format!("http://127.0.0.1:{port}{}", asked_for.path))
+            .bearer_auth(key)
+            .header(header::CONTENT_TYPE, asked_for.content_type)
+            .timeout(PATIENCE)
+            .body(asked_for.body)
+            .send()
+            .await
+            .map_err(&failed)?;
+        let status = answer.status();
+        let body = answer.bytes().await.map_err(&failed)?;
+        if !status.is_success() {
+            let said: Value = serde_json::from_slice(&body).unwrap_or_default();
+            let message = said["error"]["message"]
+                .as_str()
+                .unwrap_or("it didn't say why");
+            eprintln!("halosd: helper: {status}: {message}");
+            return refuse(
+                StatusCode::BAD_GATEWAY,
+                format!("The engine couldn't make it: {message}"),
+            );
+        }
+        Ok(body)
     }
+    .await;
+    let end = match &result {
+        Ok(_) => End::Made(1),
+        Err(_) => End::Failed,
+    };
+    let took = timer.end(end);
+    let body = result?;
     let helpers = Named {
         id: HELPERS.into(),
         name: "Small models on the NPU".into(),
@@ -312,6 +330,7 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
                     model: &name,
                     ending,
                     r#ref: &reference,
+                    took: took.clone(),
                 };
                 // It is theirs even when it can't be kept, and the page says why.
                 let _ = artifacts::keep(&app, &who.name, new, &file);

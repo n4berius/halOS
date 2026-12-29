@@ -1,8 +1,9 @@
 // Artifacts: everything made in halOS, kept on the machine. Each person sees their own, and admins
 // see everybody's.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { artifactFile, del, type Artifact, type Artifacts as Kept } from '../api'
-import { ago, bytes, date } from '../format'
+import { artifactFile, del, type Artifact, type Artifacts as Kept, type CreatedTally } from '../api'
+import { ago, bytes, date, energy, plain, took } from '../format'
+import { useMoney } from '../money'
 import { ask, isAdmin, say, useGet, useStore } from '../store'
 import { Markdown } from '../markdown'
 import { Turn3d } from '../turn3d'
@@ -49,6 +50,7 @@ function Text({ id }: { id: string }) {
 /** One artifact, beside the library or over the whole window. */
 function Viewer({ a, by, close, remove }: { a: Artifact; by: string; close: () => void; remove: () => void }) {
   const [full, setFull] = useState(false)
+  const { local } = useMoney()
   const shut = useRef<HTMLButtonElement>(null)
   const leave = useRef(close)
   leave.current = close
@@ -76,6 +78,11 @@ function Viewer({ a, by, close, remove }: { a: Artifact; by: string; close: () =
       </div>
       <footer class="c">
         <span class="mut sm">{kindName(a)}{a.model && ' · ' + a.model} · {date(a.created)} · {bytes(a.size)}{by && ' · by ' + by}</span>
+        {a.took && <dl class="own sm">
+          <div><dt class="mut">Took</dt><dd>{took(a.took.seconds)}</dd></div>
+          {a.took.kwh !== null && <div><dt class="mut">Electricity</dt><dd>about {energy(a.took.kwh)}{a.took.cost !== null && ' (' + local(a.took.cost) + ')'}</dd></div>}
+          {a.took.detail && <div><dt class="mut">Details</dt><dd>{a.took.detail}</dd></div>}
+        </dl>}
         <div class="r">
           <a class="b p" href={artifactFile(a.id)} download={fileName(a)}>Save</a>
           <button type="button" class="b d" onClick={remove}>Delete</button>
@@ -93,6 +100,7 @@ export function Artifacts() {
   const [who, setWho] = useState('')
   const [shown, setShown] = useState(PAGE)
   const [open, setOpen] = useState('')
+  const own = useGet<CreatedTally>('/made/me', me, 30000).data
   const { data, error, reload } = useGet<Kept>('/artifacts' + (admin ? '?all=true' : ''), me, 15000)
   if (!data) return <Wait error={error} retry={reload} />
   const people = [...new Set(data.items.map((a) => a.owner))].sort()
@@ -130,6 +138,7 @@ export function Artifacts() {
         </button>
       ))}</div>}
       {items.length > shown && <div class="r"><button type="button" class="b" onClick={() => setShown(shown + PAGE)}>Show more</button></div>}
+      {own && own.made > 0 && <p class="mut sm">You made {plain(own.made, 'thing')} in the last 30 days{own.seconds > 0 && ': ' + took(own.seconds) + ' of this machine’s time'}{own.kwh !== null && ', about ' + energy(own.kwh) + ' of electricity'}.</p>}
       {data.used > 0 && <p class="mut sm">Yours take {bytes(data.used)} of the {bytes(data.limit)} each person has. They are kept encrypted on this machine, and settings backups leave them out.</p>}
       {one && <Viewer key={one.id} a={one} by={by(one)} close={() => setOpen('')} remove={() => remove(one)} />}
     </>

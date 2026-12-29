@@ -32,7 +32,7 @@ const PAGES = [
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
   'credentials/huggingface', 'connect', 'connect/halos', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/web', 'settings/web', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
-  'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
+  'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/created', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'settings/appearance', 'settings/power', 'settings/folding', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
   'machines', 'help', ...fs.readdirSync(path.join(__dirname, '../docs/help')).map((f) => 'help/' + f.replace(/\.md$/, '')),
@@ -344,6 +344,9 @@ async function main() {
     await page.locator('.tile').first().click()
     await page.getByText('Drag to turn it.').waitFor({ timeout: 60000 })
     await atEveryWidth('chat/artifacts, a 3D model open', (where) => look(page, where))
+    await visit(page, base, 'reporting/created')
+    await page.getByText('By model').waitFor()
+    await atEveryWidth('reporting/created, with numbers', (where) => look(page, where))
     await api('POST', '/engines/halogen/use', { model: chat })
     await until('the chat model again', async () => (await overview()).engines.find((e) => e.id === 'halogen').state === 'running')
 

@@ -194,6 +194,7 @@ pub struct App {
     /// Requests counted since the last save. See auth::Web.
     pub usage_changed: AtomicBool,
     pub usage: crate::usage::Usage,
+    pub made: crate::made::Made,
     pub costs: crate::costs::Costs,
     pub own: crate::own::Own,
     pub jobs: jobs::Jobs,
@@ -253,6 +254,7 @@ impl App {
             web: Mutex::new(None),
             usage_changed: AtomicBool::new(false),
             usage: Default::default(),
+            made: Default::default(),
             costs: Default::default(),
             own: Default::default(),
             adapters: Default::default(),
@@ -411,6 +413,13 @@ impl App {
         *lock(&self.engines) = None;
         Ok(())
     }
+}
+
+/// For a step that nothing waits for: what comes after it goes on, and the log says what went
+/// wrong. `what` names the step, such as "noting which alerts were sent".
+pub fn logged<T>(what: &str, done: std::result::Result<T, impl Into<Fail>>) -> Option<T> {
+    done.map_err(|e| eprintln!("halosd: {what}: {}", e.into().1))
+        .ok()
 }
 
 /// Runs work that waits for the disk or another program away from the request threads.

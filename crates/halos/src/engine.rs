@@ -116,6 +116,20 @@ pub struct Adapters {
     /// Variables the engine can't start with beside adapters, as NAME or NAME=value.
     #[serde(default)]
     pub not_with: Vec<String>,
+    /// Set where the engine also takes PEFT folders on Loom packages, which have rules of their own.
+    #[serde(default)]
+    pub loom: Option<LoomAdapters>,
+    /// Set in what `adapters::rules` returns for a Loom package: the highest rank it takes.
+    #[serde(skip)]
+    pub package_rank: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(test, serde(deny_unknown_fields))]
+pub struct LoomAdapters {
+    pub rank: u64,
+    #[serde(default)]
+    pub not_with: Vec<String>,
 }
 
 /// The variables that take a GGUF model.

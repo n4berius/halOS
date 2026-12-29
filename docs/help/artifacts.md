@@ -22,6 +22,10 @@ Press one to open it beside the list. **Full screen** gives it the whole window,
 
 **Save** downloads a copy to your device. **Delete** removes it from the machine, and that can't be undone. An admin who removes a user removes that user's artifacts too.
 
+## What it took
+
+Open something to see how long it took to make, about how much electricity that was, and its size or length. The line under the list adds up what you made in the last 30 days. Things made before halOS kept count, and what ComfyUI made, have none of this.
+
 ## Room
 
 Each person has 2 GB, and 1000 items. A minute of music takes about 12 MB, and a picture one or two. When your room is used up, or the drive is nearly full, new things are not kept: the page where you made them says so, and you can still save them from there. Nothing old is deleted to make room.

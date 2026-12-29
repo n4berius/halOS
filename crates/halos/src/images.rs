@@ -93,7 +93,7 @@ mod tests {
         let e = engine();
         let m = e.model("z-image-turbo").unwrap();
         let u = quadlet(&e, m).unwrap();
-        assert!(u.contains("PublishPort=127.0.0.1:8738:8738\n"));
+        assert!(u.contains("PublishPort=127.0.0.1:8734:8734\n"));
         assert!(u.contains("Network=halos-engine.network\n"));
         assert!(u.contains("Entrypoint=/sd-server\n"));
         // It stops when asked to, and that isn't a failure.

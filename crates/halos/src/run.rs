@@ -106,7 +106,9 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     // One who waits for an earlier start to be over leaves it alone from now on.
     note_starter(&starter_file(), &me());
     // Until the container runs, this start says nothing about the engine's files. See never_ran.
-    let _ = system::write_file(&unstarted_file(), b"", 0o600);
+    if let Err(e) = system::write_file(&unstarted_file(), b"", 0o600) {
+        eprintln!("halos: couldn't note that the engine is starting: {e:#}");
+    }
     let e = find(id)?;
     let mut conf = config::load()?;
     still_wanted(&conf, &e)?;
@@ -145,7 +147,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     }
     let all = adapters::load(Path::new(SECURE))?;
     let on = adapters::on_for(&all, &e, m);
-    unit::check_adapters(&e, &env, &on)?;
+    unit::check_adapters(&e, m, &env, &on)?;
 
     install(&e)?;
     // The download can take long, and it may have been uninstalled meanwhile.
@@ -166,7 +168,7 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     if let Some(m) = m {
         let models = Path::new(MODELS);
         let folder = model::folder_in(models, &e, m);
-        adapters::place(models, &folder, &e, &on)?;
+        adapters::place(models, &folder, &e, m, &on)?;
     }
     let quadlet = unit::quadlet(&e, m, &choice, &env, &env_path.to_string_lossy(), &on)?;
     system::write_file(
@@ -656,7 +658,9 @@ fn me() -> String {
 
 /// Notes who started the engine last, or that it was stopped since.
 fn note_starter(file: &Path, who: &str) {
-    let _ = system::write_file(file, who.as_bytes(), 0o600);
+    if let Err(e) = system::write_file(file, who.as_bytes(), 0o600) {
+        eprintln!("halos: couldn't note who started the engine: {e:#}");
+    }
 }
 
 fn stopped(file: &Path) -> bool {

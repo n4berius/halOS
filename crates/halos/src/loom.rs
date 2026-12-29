@@ -32,9 +32,14 @@ fn plain(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && name.chars().all(fits)
 }
 
+/// The card of the package in this folder. None: it can't be read.
+pub fn card(folder: &Path) -> Option<Value> {
+    serde_json::from_slice(&fs::read(folder.join("model.json")).ok()?).ok()
+}
+
 /// The presets of the package in this folder. None: its card can't be read.
 pub fn presets(folder: &Path) -> Option<Vec<Preset>> {
-    let card: Value = serde_json::from_slice(&fs::read(folder.join("model.json")).ok()?).ok()?;
+    let card = card(folder)?;
     let all = card["presets"].as_object();
     Some(
         all.into_iter()
