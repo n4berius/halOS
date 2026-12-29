@@ -230,8 +230,13 @@ fn error(status: StatusCode, id: &Value, code: i32, message: &str, data: Value) 
         .into_response()
 }
 
-fn server() -> Value {
-    json!({ "name": "halos", "title": "halOS", "version": halos::version() })
+/// A key for memories alone is greeted as it always was.
+fn server(who: &Who) -> Value {
+    let (name, title) = match who.web {
+        None => ("halos-memories", "halOS memories"),
+        Some(_) => ("halos", "halOS"),
+    };
+    json!({ "name": name, "title": title, "version": halos::version() })
 }
 
 /// One message from an app, and what goes back.
@@ -291,7 +296,7 @@ fn answer(app: &App, who: &Who, headers: &HeaderMap, message: &Value) -> Respons
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
             let version = EARLIER.iter().find(|v| **v == asked).unwrap_or(&EARLIER[2]);
             json!({ "protocolVersion": version, "capabilities": { "tools": {} },
-                    "serverInfo": server(), "instructions": instructions() })
+                    "serverInfo": server(who), "instructions": instructions() })
         }
         "server/discover" if modern => json!({
             "supportedVersions": [MODERN], "capabilities": { "tools": {} },
@@ -333,7 +338,7 @@ fn answer(app: &App, who: &Who, headers: &HeaderMap, message: &Value) -> Respons
     };
     if modern {
         result["resultType"] = json!("complete");
-        result["_meta"] = json!({ "io.modelcontextprotocol/serverInfo": server() });
+        result["_meta"] = json!({ "io.modelcontextprotocol/serverInfo": server(who) });
     }
     Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
 }
