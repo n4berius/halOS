@@ -24,6 +24,6 @@ To stop for a while, press **Pause until tomorrow**.
 
 ## Outside software
 
-Folding@home is not part of halOS, and its programs come from Folding@home, not from halOS. halOS downloads its program when you turn it on, and that program then downloads the science programs from Folding@home and runs them. They run in a box of their own: they can't read halOS's settings, passwords, chats or models. They reach the internet, but not this machine or your local network. That goes for the usual home network addresses, such as ones that start with 192.168 or 10. A network that uses public addresses inside is not covered.
+Folding@home is not part of halOS, and its programs come from Folding@home, not from halOS. halOS downloads its program when you turn it on, and that program then downloads the science programs from Folding@home and runs them. They run in a box of their own: they can't read halOS's settings, passwords, chats or models. They reach the internet, but not the private addresses of your network, such as ones that start with 192.168 or 10, this machine’s own among them. A network that uses public addresses inside, or IPv6, may not be covered.
 
 To remove everything of it, turn it off, then press **Uninstall**.
