@@ -485,11 +485,17 @@ pub fn site(app: &App) -> Option<String> {
     (*until > now() as i64).then(|| name.clone())
 }
 
+/// Whether a browser's person opens this address, not an app. Apps go on as they are: one that
+/// speaks Ollama's API may have its key in the address, which doesn't belong in an answer.
+fn is_page(path: &str) -> bool {
+    !["/api", "/v1", "/ollama", "/metrics", "/.well-known"]
+        .iter()
+        .any(|p| path == *p || path.starts_with(&format!("{p}/")))
+}
+
 fn secure_address(app: &App, req: &Request) -> Option<String> {
     let path = req.uri().path();
-    let page = !["/api/", "/v1/", "/metrics", "/.well-known/"]
-        .iter()
-        .any(|p| path.starts_with(p));
+    let page = is_page(path);
     // A proxy in front of halOS may have taken https off already.
     let proxied = ["x-forwarded-proto", "forwarded"]
         .iter()
@@ -724,6 +730,26 @@ mod tests {
         assert!(!renewal_is_due(0, 6, 3));
         assert!(renewal_is_due(0, 6, 5));
         assert!(renewal_is_due(0, 90, 200));
+    }
+
+    #[test]
+    fn apps_are_not_sent_on_to_https() {
+        for page in ["/", "/index.html", "/assets/app.js", "/apikeys", "/ollamas"] {
+            assert!(is_page(page), "{page}");
+        }
+        for app in [
+            "/api/session",
+            "/api/tags",
+            "/v1/models",
+            "/metrics",
+            "/.well-known/acme-challenge/x",
+            "/ollama",
+            "/ollama/api/tags",
+            "/ollama/hal_0123456789abcdef/api/tags",
+            "/ollama/hal_0123456789abcdef/v1/models",
+        ] {
+            assert!(!is_page(app), "{app}");
+        }
     }
 
     #[test]

@@ -59,6 +59,15 @@ pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
     blocking(move || Ok(Json(json!({ "made": made(&app) })))).await
 }
 
+/// Only where halOS knows that there is no key yet does a new one end nothing. When it can't
+/// tell, there may be one.
+fn needs_password(made: Option<bool>, encrypted: bool) -> bool {
+    match made {
+        Some(yes) => yes,
+        None => encrypted,
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub struct Make {
     #[serde(default)]
@@ -74,7 +83,9 @@ pub async fn make(
     Body(b): Body<Make>,
 ) -> Answer<Json<Value>> {
     let a = app.clone();
-    if blocking(move || Ok(made(&a))).await? == Some(true) {
+    let before = blocking(move || Ok((made(&a), a.env.dev() || encrypted(&a)))).await?;
+    let confirmed = needs_password(before.0, before.1);
+    if confirmed {
         if b.password.is_empty() {
             return refuse(
                 StatusCode::FORBIDDEN,
@@ -85,6 +96,13 @@ pub async fn make(
     }
     blocking(move || {
         let _one = lock(&app.recovery.making);
+        // Somebody else made one meanwhile: theirs isn't ended without the password either.
+        if !confirmed && needs_password(made(&app), true) {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                "Type your password to replace the recovery key.",
+            );
+        }
         let key = if app.env.dev() {
             ["cbdefghi"; 8].join("-")
         } else if !encrypted(&app) {
@@ -99,4 +117,19 @@ pub async fn make(
         Ok(Json(json!({ "key": key })))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_password;
+
+    #[test]
+    fn a_key_that_may_be_there_takes_the_password() {
+        assert!(needs_password(Some(true), true));
+        assert!(!needs_password(Some(false), true));
+        // halOS couldn't read whether there is one.
+        assert!(needs_password(None, true));
+        // Nothing is encrypted: there is no key to end, and the request is refused for that.
+        assert!(!needs_password(None, false));
+    }
 }
