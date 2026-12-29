@@ -87,6 +87,20 @@ def check_all(t, state):
     t.running()
     wait("folding again", lambda: get()["state"] == "folding", 60)
 
+    step("A newer container, such as after an update of halOS, is fetched by itself")
+    images = os.path.join(container, "images.json")
+    with open(images) as k:
+        have = json.load(k)
+    with open(images, "w") as k:
+        json.dump({n: i for n, i in have.items() if "halos-folding" not in n}, k)
+
+    def fetched():
+        with open(images) as k:
+            return any("halos-folding" in n for n in json.load(k))
+
+    wait("the container to come back", fetched, 60)
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+
     step("Paused, it stays away")
     a.api("POST", "/folding/pause", {"until": int(time.time()) + 3600})
     check(not there() and get()["state"] == "paused", get())

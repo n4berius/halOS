@@ -268,6 +268,9 @@ pub fn look(app: &Shared) {
     } else {
         in_the_way(app, &s)
     };
+    if blocked == Some("downloading") {
+        fetch(app);
+    }
     let _turn = lock(&app.folding.turn);
     if blocked.is_some() {
         return halt(app);
@@ -298,6 +301,19 @@ pub fn look(app: &Shared) {
         Ok(state) => note(app, s, &state),
         // It takes a moment to answer after its start.
         Err(e) => eprintln!("halosd: Folding@home doesn't answer yet: {e:#}"),
+    }
+}
+
+/// A new halOS can name a newer container than the machine has. It is turned on, so it is fetched.
+/// After a download that failed it waits for somebody to press Save.
+fn fetch(app: &Shared) {
+    let (going, failed) = installed::progress(app, folding::ID);
+    let engine = folding::engine();
+    if going || !failed.is_empty() || engines::has_image(app, &engine) {
+        return;
+    }
+    if let Err(e) = installed::install(app, Arc::new(engine)) {
+        eprintln!("halosd: Folding@home: {e:#}");
     }
 }
 

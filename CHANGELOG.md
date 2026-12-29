@@ -2,7 +2,7 @@
 
 ## 0.2.8
 
-- **Folding@home** says so when its science program doesn't start, instead of looking busy. Only tried on stand-ins.
+- **Folding@home** works now: the science program it downloads didn't start, because a part it needs was missing. If it is on, halOS fetches the new version by itself. If the program ever fails to start again, the page says so instead of looking busy. The program now starts in a test without a graphics card; folding on real hardware is still untried.
 - The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
 - **USB drives** for copying models can be opened: halOS asked for them in a way that only network shares understand, so a real drive was refused. Tried with a drive in a file, not with a real USB drive.
 - **Security**, from a review of the whole code; none of it was known to be used:
