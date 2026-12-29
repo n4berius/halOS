@@ -137,7 +137,7 @@ fn named_by_a_person(m: &Model) -> bool {
 fn small_model<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
     e.models
         .iter()
-        .filter(|m| !m.makes_audio() && !e.is_npu_model(&m.id) && !named_by_a_person(m))
+        .filter(|m| m.writes() && !e.is_npu_model(&m.id) && !named_by_a_person(m))
         .filter(|m| models::installed(app, e, m) && crate::accept::check(app, m).is_ok())
         .min_by_key(|m| (m.format != Format::Native, m.download_gib))
 }
@@ -695,9 +695,9 @@ impl Run<'_> {
                 "Chat",
                 "No model is chosen. Start one under Engines, then test again.",
             ),
-            Some((e, _)) if chosen(app, e).is_some_and(Model::makes_audio) => self.skip(
+            Some((e, _)) if chosen(app, e).is_some_and(|m| !m.writes()) => self.skip(
                 "Chat",
-                "The model that is chosen makes audio. Choose one that writes, then test again.",
+                "The model that is chosen doesn't write text. Choose one that does, then test again.",
             ),
             Some((e, "running" | "asleep")) => {
                 let since = now();

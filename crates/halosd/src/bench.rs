@@ -698,10 +698,10 @@ pub async fn start(
                 "No model is running. Start one first.",
             );
         };
-        if engines::makes_audio(&app) {
+        if engines::makes_other(&app).is_some() {
             return refuse(
                 StatusCode::CONFLICT,
-                "The running model makes audio. These tests are for models that write.",
+                "The running model doesn't write text. These tests are for models that write.",
             );
         }
         let summary = engines::summary(&app, &e);

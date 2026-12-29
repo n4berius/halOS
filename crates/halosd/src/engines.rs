@@ -1106,6 +1106,9 @@ fn must_be_able(app: &App, e: &Engine, m: &Model) -> Answer<()> {
     if m.makes_audio() && !can_make_audio(app, e) {
         return refuse(StatusCode::CONFLICT, no_audio(e));
     }
+    if m.makes_mesh() && !crate::mesh::serves(e) {
+        return refuse(StatusCode::CONFLICT, crate::mesh::no_mesh(e));
+    }
     Ok(())
 }
 
@@ -1127,15 +1130,20 @@ pub fn slots(app: &App) -> Option<usize> {
     crate::estimate::slots(&e, m, choice, app.memory_gib())
 }
 
+/// What the model the engine is set to makes, when that isn't text.
+pub fn makes_other(app: &App) -> Option<&'static str> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.active.as_deref()?).ok()?;
+    let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+    m.makes()
+}
+
 /// Whether the model the engine is set to makes audio.
 pub fn makes_audio(app: &App) -> bool {
-    let model = || {
-        let conf = app.config().ok()?;
-        let e = app.engine(conf.active.as_deref()?).ok()?;
-        let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
-        Some(m.makes_audio())
-    };
-    model().unwrap_or(false)
+    matches!(
+        makes_other(app),
+        Some(halos::engine::MUSIC | halos::engine::SOUND_EFFECTS)
+    )
 }
 
 /// The engine that answers requests, if one does.
@@ -1579,6 +1587,7 @@ pub async fn use_model(
         crate::accept::check(&app, m)?;
         recall::keep(&app, &id, &current);
         recall::dismiss(&app);
+        crate::mesh::note_chat_model(&app, m)?;
         app.change_config(|conf| conf.engines.insert(id.clone(), c))?;
         launch(&app, &id)?;
         Ok(Json(json!({})))

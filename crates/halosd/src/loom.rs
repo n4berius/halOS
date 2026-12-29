@@ -25,6 +25,8 @@ const MOST: u64 = 100 << 20;
 #[derive(Default)]
 pub struct Programs {
     all: Mutex<Vec<Program>>,
+    /// The packages that make 3D models, which halOS names itself. See `mesh`.
+    mesh: Mutex<Vec<Program>>,
 }
 
 /// One program with one version of its weights.
@@ -34,7 +36,7 @@ pub struct Program {
     pub model: Model,
     pub size: u64,
     /// Files on GitHub: path in the model's folder.
-    own: Vec<String>,
+    pub own: Vec<String>,
     pub folder: String,
     pub commit: String,
 }
@@ -100,6 +102,9 @@ pub fn look(app: &Shared) -> Result<()> {
     else {
         return Ok(());
     };
+    // On its own: it doesn't need the catalog on GitHub.
+    let found = crate::mesh::look(app, &e, &app.programs.mesh_found());
+    *lock(&app.programs.mesh) = found;
     let (api, raw) = (&app.env.github_api, &app.env.github_raw);
     let json = |url: &str| -> Result<Value> { Ok(serde_json::from_slice(&get(url)?)?) };
     let head = json(&format!("{api}/repos/{CATALOG}/commits/main"))?;
@@ -413,7 +418,13 @@ pub fn loom_memory(weights: f64) -> ModelMemory {
 
 impl Programs {
     pub fn all(&self) -> Vec<Program> {
-        lock(&self.all).clone()
+        let mut all = lock(&self.all).clone();
+        all.extend(self.mesh_found());
+        all
+    }
+
+    fn mesh_found(&self) -> Vec<Program> {
+        lock(&self.mesh).clone()
     }
 
     pub fn find(&self, id: &str) -> Option<Program> {
@@ -423,6 +434,9 @@ impl Programs {
 
 /// The model with the hash of every file, ready to download.
 pub fn ready(app: &Shared, p: &Program) -> Result<Model> {
+    if p.model.makes_mesh() {
+        return crate::mesh::ready(app, p);
+    }
     let mut m = p.model.clone();
     for path in &p.own {
         let there = format!("{}/{path}", p.folder);

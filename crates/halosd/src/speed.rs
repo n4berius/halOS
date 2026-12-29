@@ -386,10 +386,10 @@ pub async fn start(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
         if engines::running(&app).is_none() {
             return refuse(StatusCode::CONFLICT, "No model is running. Start one first.");
         }
-        if engines::makes_audio(&app) {
+        if engines::makes_other(&app).is_some() {
             return refuse(
                 StatusCode::CONFLICT,
-                "The running model makes audio. The speed test is for models that write.",
+                "The running model doesn't write text. The speed test is for models that write.",
             );
         }
         if machine::busy(&app) {

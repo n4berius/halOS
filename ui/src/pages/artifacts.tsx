@@ -5,10 +5,11 @@ import { artifactFile, del, type Artifact, type Artifacts as Kept } from '../api
 import { ago, bytes, date } from '../format'
 import { ask, isAdmin, say, useGet, useStore } from '../store'
 import { Markdown } from '../markdown'
+import { Turn3d } from '../turn3d'
 import { Wait } from '../ui'
 
 const KINDS: [Artifact['kind'], string, string][] = [
-  ['picture', 'Picture', 'Pictures'], ['music', 'Music', 'Music'], ['sound', 'Sound effect', 'Sound effects'], ['speech', 'Speech', 'Speech'], ['document', 'Document', 'Documents'], ['video', 'Video', 'Videos'],
+  ['picture', 'Picture', 'Pictures'], ['music', 'Music', 'Music'], ['sound', 'Sound effect', 'Sound effects'], ['speech', 'Speech', 'Speech'], ['document', 'Document', 'Documents'], ['video', 'Video', 'Videos'], ['mesh', '3D model', '3D models'],
 ]
 /** How many are shown at first, and how many more each time. */
 const PAGE = 24
@@ -22,6 +23,7 @@ const ICONS = {
   sound: 'M3 9v6h4l5 5V4L7 9H3Zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z',
   speech: 'M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3ZM5 11a7 7 0 0 0 6 6.9V21h2v-3.1a7 7 0 0 0 6-6.9h-2a5 5 0 0 1-10 0H5Z',
   video: 'M4 5h12v5l5-3v10l-5-3v5H4Z',
+  mesh: 'M12 2 3 7v10l9 5 9-5V7l-9-5Zm0 2.3L18.5 8 12 11.6 5.5 8 12 4.3ZM5 9.7l6 3.3v6.7l-6-3.3V9.7Zm8 10V13l6-3.3v6.7l-6 3.3Z',
   document: 'M6 2h8l6 6v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm7 1.5V9h5.5L13 3.5ZM8 13v2h8v-2H8Zm0 4v2h8v-2H8Z',
 }
 
@@ -67,6 +69,7 @@ function Viewer({ a, by, close, remove }: { a: Artifact; by: string; close: () =
       </header>
       <div class="c shown">
         {a.kind === 'picture' && <img src={artifactFile(a.id)} alt={a.title} />}
+        {a.kind === 'mesh' && <Turn3d url={artifactFile(a.id)} name={a.title} />}
         {a.kind === 'video' && <video controls preload="metadata" src={artifactFile(a.id)} aria-label={a.title} style={{ maxWidth: '100%' }} />}
         {isSound(a) && <audio controls preload="metadata" src={artifactFile(a.id)} aria-label={a.title} />}
         {a.kind === 'document' ? <Text id={a.id} /> : <p>{a.title}</p>}
@@ -104,7 +107,7 @@ export function Artifacts() {
   })
   return (
     <>
-      <p class="mut">What you make in halOS is kept here: pictures, music, sound effects, speech, written-down recordings and the replies you save from Chat.{' '}
+      <p class="mut">What you make in halOS is kept here: pictures, 3D models, music, sound effects, speech, written-down recordings and the replies you save from Chat.{' '}
         {admin ? 'As an admin you also see what everyone else made.' : <b>The admins of this machine can see and delete what you make.</b>}</p>
       {data.full && <p class="err" role="alert">{data.full}</p>}
       {data.items.length === 0 && <section class="pn c"><h2>Nothing yet</h2><p class="mut">Make a picture or a sound, or press <b>Save to Artifacts</b> under a reply in Chat.</p></section>}

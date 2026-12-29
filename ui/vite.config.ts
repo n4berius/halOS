@@ -20,9 +20,21 @@ function pdfFiles(): Plugin {
   }
 }
 
+/** The licence of the library that draws 3D models travels with it. */
+function threeLicence(): Plugin {
+  const from = new URL('./node_modules/three/', import.meta.url)
+  const { version } = JSON.parse(readFileSync(new URL('package.json', from), 'utf8')) as { version: string }
+  return {
+    name: 'three-licence',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: `assets/three-${version}.LICENSE.txt`, source: readFileSync(new URL('LICENSE', from)) })
+    },
+  }
+}
+
 export default defineConfig(async ({ mode }) => ({
   // `npm run dev:mock` answers the API from memory. It never reaches the build.
-  plugins: [pdfFiles(), ...(mode === 'mock' ? [(await import('./dev/mock.ts')).mock()] : [])],
+  plugins: [pdfFiles(), threeLicence(), ...(mode === 'mock' ? [(await import('./dev/mock.ts')).mock()] : [])],
   build: { outDir: 'dist', emptyOutDir: true, assetsInlineLimit: 0 },
   server: {
     fs: { allow: ['..'] }, // the help texts are in ../docs/help

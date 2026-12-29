@@ -32,7 +32,7 @@ const shape = (size: string) => {
 const SIDE = 1536
 
 /** A picture file as a PNG no larger than the server takes, or nothing when the browser can't open it. */
-async function asSource(file: File) {
+export async function asSource(file: File) {
   const from = await createImageBitmap(file)
   const by = Math.min(1, SIDE / Math.max(from.width, from.height))
   const c = document.createElement('canvas')
@@ -122,7 +122,7 @@ function Choose() {
   )
 }
 
-function Seconds({ now }: { now: number }) {
+export function Seconds({ now }: { now: number }) {
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => { const t = setInterval(() => tick(undefined as never), 1000); return () => clearInterval(t) }, [])
   return <>{duration(Math.max(1, Math.round((Date.now() - now) / 1000)))}</>

@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import uuid
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ENV = os.environ
@@ -175,7 +176,9 @@ def loom(c):
         die(1, f"halogen: {d}/model.json names no usable model.id; set HALOGEN_MODEL_ID to the id this server should answer as")
     say(f"halogen: served model id {c.model}")
     c.geom, c.header = "loom", c.model
-    if not isfile(ENV.get("HALOGEN_TOKENIZER", "/tokenizer") + "/tokenizer.json"):
+    # A package that makes 3D models reads no text, so it has no tokenizer.
+    c.mesh = any("mesh" in v.get("services", {}) for v in card.get("variants", {}).values())
+    if not c.mesh and not isfile(ENV.get("HALOGEN_TOKENIZER", "/tokenizer") + "/tokenizer.json"):
         if not isfile(d + "/tokenizer.json"):
             no_tokenizer("/tokenizer")
         say(f"halogen: no /tokenizer mount, using the Loom program's own tokenizer in {d}")
@@ -1034,6 +1037,24 @@ class Handler(BaseHTTPRequestHandler):
         res.sort(key=lambda x: -x["relevance_score"])
         self.reply(200, {"model": name, "results": res[:b.get("top_n") or len(res)], "usage": {"total_tokens": sum(len(d) // 4 for d in docs)}})
 
+    def mesh(self, b):
+        if not getattr(self.st.c, "mesh", False):
+            raise Bad(400, "this model makes no 3D models")
+        pictures = b.get("images") or [b.get("image")]
+        for p in pictures:
+            try:
+                ok = base64.b64decode(p, validate=True).startswith(b"\x89PNG")
+            except (TypeError, ValueError):
+                ok = False
+            if not ok:
+                raise Bad(400, "image must be a PNG, base64 encoded")
+        if "images" in b and b.get("camera_rig") != f"orbit{len(pictures)}":
+            raise Bad(400, "images need camera_rig orbit4, orbit6 or orbit8")
+        if b.get("resolution", 512) not in (512, 1024):
+            raise Bad(400, "resolution must be 512 or 1024")
+        time.sleep(float(ENV.get("FAKE_MESH_S") or 0.5))
+        self.reply(200, cube_glb(), "model/gltf-binary")
+
     def images(self, b):
         self.npu_model(b.get("model"), "image", any_name=True)
         if not isinstance(b.get("prompt"), str) or not b["prompt"]:
@@ -1066,8 +1087,43 @@ class Handler(BaseHTTPRequestHandler):
 
 GETS = {"/v1/models": Handler.models, "/metrics": Handler.metrics, "/cache": Handler.cache, "/slots": Handler.slots, "/props": Handler.props,
         "/halogen/handles": lambda h: h.reply(200, {"handles": []})}
+def cube_glb():
+    """A small real .glb: a cube with its picture inside the file, as the engine's are."""
+    faces = [((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (-1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
+             ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, 1, 0), (1, 0, 0), (0, 0, -1)), ((0, -1, 0), (1, 0, 0), (0, 0, 1))]
+    pos, nor, uv, ind = [], [], [], []
+    for i, (n, u, v) in enumerate(faces):
+        for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            pos += [(n[k] + s * u[k] + t * v[k]) / 2 for k in range(3)]
+            nor += n
+            uv += [(s + 1) / 2, (1 - t) / 2]
+        ind += [4 * i + k for k in (0, 1, 2, 0, 2, 3)]
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    pixels = b"".join(b"\0" + b"".join(bytes((220, 90, 40) if (x // 4 + y // 4) % 2 else (240, 220, 180)) for x in range(16)) for y in range(16))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 16, 16, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b"")
+    parts = [struct.pack(f"<{len(pos)}f", *pos), struct.pack(f"<{len(nor)}f", *nor), struct.pack(f"<{len(uv)}f", *uv), struct.pack(f"<{len(ind)}H", *ind), png]
+    views, blob = [], b""
+    for p in parts:
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(p)})
+        blob += p + b"\0" * (-len(p) % 4)
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2}, "indices": 3, "material": 0}]}],
+           "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 0.8}}],
+           "textures": [{"source": 0}], "images": [{"bufferView": 4, "mimeType": "image/png"}], "buffers": [{"byteLength": len(blob)}], "bufferViews": views,
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [-0.5] * 3, "max": [0.5] * 3},
+                         {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"}, {"bufferView": 2, "componentType": 5126, "count": 24, "type": "VEC2"},
+                         {"bufferView": 3, "componentType": 5123, "count": 36, "type": "SCALAR"}]}
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    body = struct.pack("<I", len(text)) + b"JSON" + text + struct.pack("<I", len(blob)) + b"BIN\0" + blob
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+
 POSTS = {"/v1/chat/completions": Handler.chat, "/v1/completions": Handler.completions, "/v1/messages": Handler.messages, "/v1/messages/count_tokens": Handler.count_tokens, "/v1/responses": Handler.responses_api,
-         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/v1/images/generations": Handler.images, "/tokenize": Handler.tokenize}
+         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/v1/images/generations": Handler.images, "/v1/3d/generations": Handler.mesh, "/tokenize": Handler.tokenize}
 
 
 class Server(ThreadingHTTPServer):

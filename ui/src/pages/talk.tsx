@@ -8,6 +8,7 @@ import { Chat } from './chat'
 import { Pictures } from './pictures'
 import { makersFor } from '../pick'
 import { Sounds } from './sounds'
+import { ThreeD } from './threed'
 import { Speech } from './speech'
 
 /** `works`: a model for it is here. Only an admin can download one, so others see a section only then. */
@@ -15,6 +16,7 @@ interface Side { id: string; name: string; page: ComponentType; works: (o: Overv
 const SIDES: Side[] = [
   { id: 'pictures', name: 'Pictures', page: Pictures, works: (o) => !!makersFor(o?.makers, 'pictures').length },
   { id: 'sounds', name: 'Music & sounds', page: Sounds, works: (o) => !!makersFor(o?.makers, 'music', 'sounds').length },
+  { id: '3d', name: '3D models', page: ThreeD, works: (o) => !!makersFor(o?.makers, 'mesh').length },
   { id: 'speech', name: 'Speech', page: Speech, works: (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length },
   // Always there: a reply in Chat can be saved as a document.
   { id: 'artifacts', name: 'Artifacts', page: Artifacts, works: () => true },

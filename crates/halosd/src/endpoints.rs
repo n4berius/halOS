@@ -10,7 +10,7 @@ use crate::Shared;
 use crate::app::{Answer, App, blocking};
 use crate::auth::{Caller, Role, Someone};
 use crate::pool::route;
-use crate::{audio, engines, images, pool, speech, switch};
+use crate::{audio, engines, images, mesh, pool, speech, switch};
 
 const CHAT: &str = "/v1/chat/completions";
 const MESSAGES: &str = "/v1/messages";
@@ -87,7 +87,8 @@ struct Main {
     engine_name: String,
     model: String,
     state: Status,
-    makes_audio: bool,
+    /// What the model makes, when that isn't text.
+    makes: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -111,7 +112,18 @@ fn rows(f: &Facts) -> Vec<Row> {
     let main_state = f.main.as_ref().map_or(Status::Off, |m| m.state);
     for path in WRITES {
         let (mut state, mut by) = match &f.main {
-            Some(m) if m.makes_audio => (Status::Off, format!("{} makes sound, not text", m.model)),
+            Some(Main {
+                model,
+                makes: Some(made),
+                ..
+            }) => {
+                let made = if *made == halos::engine::MESH {
+                    "3D models"
+                } else {
+                    "sound"
+                };
+                (Status::Off, format!("{model} makes {made}, not text"))
+            }
             Some(m) if !documents(&m.engine, path) => {
                 (Status::Off, format!("{} doesn’t offer this", m.engine_name))
             }
@@ -148,6 +160,7 @@ fn rows(f: &Facts) -> Vec<Row> {
         (images::CHANGE, "No picture model that changes pictures yet"),
         (audio::PATH, "No model that makes sound yet"),
         (speech::PATH, "No speech model yet"),
+        (mesh::PATH, "No model that makes 3D models is loaded"),
     ];
     for (path, none) in rest {
         let mut answering: Vec<(String, Status)> = Vec::new();
@@ -165,6 +178,12 @@ fn rows(f: &Facts) -> Vec<Row> {
                 };
                 answering.push((name.clone(), state));
             }
+        }
+        if path == mesh::PATH
+            && let Some(m) = &f.main
+            && m.makes == Some(halos::engine::MESH)
+        {
+            answering.push((format!("{} · {}", m.model, m.engine_name), main_state));
         }
         for (id, name) in &f.helpers {
             if helps_with(id).contains(&path) {
@@ -218,7 +237,7 @@ fn main_of(app: &App) -> Option<Main> {
         engine_name: e.name.clone(),
         model,
         state,
-        makes_audio: engines::makes_audio(app),
+        makes: engines::makes_other(app),
     })
 }
 
@@ -292,7 +311,7 @@ mod tests {
             engine_name: "Engine".into(),
             model: "Model".into(),
             state,
-            makes_audio: false,
+            makes: None,
         })
     }
 

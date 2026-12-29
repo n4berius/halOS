@@ -337,6 +337,7 @@ def build():
     # The Loom catalog: programs on GitHub (served under /gh), weights in two versions here.
     for name in ("NemoChonk-Halogen-Loom", "NemoChonk-abliterated-Halogen-Loom"):
         repos.append(Repo("Quat3rnion/" + name, {"parameter/io.safetensors": Big(name + "io", 14 * MB), "parameter/vision.safetensors": Big(name + "v", 4 * MB)}, 88, ["loom"]))
+    repos.extend(mesh_repos())
     repos.extend(sound_repos())
     # The ready-made files audio.cpp runs.
     repos.append(Repo("audio-cpp/ACE-Music-V1-Flash-GGUF", {"ace-music-v1-flash-q8_0.gguf": Big("ace-gguf", 14 * MB)}, 40, ["license:other"], "61ee69f3f79198fad2618a53cb94059f6c5697f7"))
@@ -350,6 +351,17 @@ def build():
     repos.append(Repo("Supertone/supertonic-3", {"LICENSE": Text("BigScience Open RAIL-M License\n\nThis is a made-up stand-in for the maker's terms.\n" * 12)}, 40, ["license:openrail"], "3cadd1ee6394adea1bd021217a0e650ede09a323"))
     repos.extend(picture_repos())
     return {r.id: r for r in repos}
+
+
+def mesh_repos():
+    """The packages that make 3D models out of pictures, gated as the real ones are."""
+    for name in ("pixal3d-loom", "trellis2-4b-loom", "pixal3d-mv-loom"):
+        lid = "peonist-ai/" + name
+        card = {"schema_version": 1, "model": {"id": lid},
+                "variants": {"native": {"services": {"mesh": {"parameters": {"model": {"files": [{"path": "parameter/model.safetensors"}]}}}}}},
+                "presets": {"default": {"service": "mesh", "variant": "native"}}}
+        yield Repo(lid, {"README.md": readme(lid, "other", "x/y", "Makes 3D models."), "model.json": Text(js(card)), "program/mesh.loom": Text("// stand-in\n"),
+                         "parameter/model.safetensors": Big(name, 12 * MB), "tools/convert.py": Text("x")}, 30, ["loom", "license:other"], gated="auto")
 
 
 def picture_repos():

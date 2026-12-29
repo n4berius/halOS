@@ -245,7 +245,7 @@ fn offers(app: &App, set: &Settings) -> Answer<Vec<Offer>> {
     let mut all = Vec::new();
     for e in app.engines() {
         for m in &e.models {
-            if m.makes_audio() || !models::installed(app, &e, m) {
+            if !m.writes() || !models::installed(app, &e, m) {
                 continue;
             }
             let key = key(&e.id, &m.id);

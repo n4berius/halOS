@@ -165,7 +165,7 @@ const PLACES: Place[] = [
   at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
   at('', HELP),
 ]
-const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', comfyui: 'ComfyUI' }
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', '3d': '3D models', comfyui: 'ComfyUI' }
 
 function Frame() {
   const s = useStore()

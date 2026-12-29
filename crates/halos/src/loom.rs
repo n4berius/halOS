@@ -119,8 +119,8 @@ pub fn name_preset(
     let Some(presets) = presets(folder) else {
         return;
     };
-    // The settings are about writing text, and a package that makes audio gets none of them.
-    let chosen = if model.makes_audio() {
+    // The settings are about writing text, and a package that makes something else gets none of them.
+    let chosen = if !model.writes() {
         None
     } else {
         let set = choice.settings.get(&variable);

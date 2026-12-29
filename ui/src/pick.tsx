@@ -1,6 +1,7 @@
 // Making something: choose the engine, then one of its models, then that model's options. halOS says
 // which models are ready and what they take (crates/halosd/src/makes.json), so a page knows the job
 // it is for and no engine.
+import type { ComponentChildren } from 'preact'
 import type { Maker, MakerField } from './api'
 
 export const makersFor = (all: Maker[] | undefined, ...jobs: Maker['job'][]) => (all ?? []).filter((m) => jobs.includes(m.job))
@@ -15,7 +16,8 @@ export const current = (all: Maker[], p: Picked) =>
 
 const engineName = (m: Maker) => m.how === 'npu' ? m.engine_name + ', on the NPU' : m.how === 'instead' ? m.engine_name + ', instead of chat' : m.engine_name
 
-export function Picker({ all, now, set }: { all: Maker[]; now: Maker; set: (engine: string, model: string) => void }) {
+/** `note`: what a page says about the model itself, in place of the usual line. */
+export function Picker({ all, now, set, note }: { all: Maker[]; now: Maker; set: (engine: string, model: string) => void; note?: ComponentChildren }) {
   const engines = all.filter((m, i) => all.findIndex((x) => x.engine === m.engine) === i)
   return (
     <>
@@ -27,9 +29,9 @@ export function Picker({ all, now, set }: { all: Maker[]; now: Maker; set: (engi
           {all.filter((m) => m.engine === now.engine).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select></label>
       </div>
-      {now.how === 'instead'
+      {note ?? (now.how === 'instead'
         ? <p class="note wa">{now.engine_name} makes this one, so chat waits until an admin switches back to a chat model.</p>
-        : <p class="mut sm">{now.how === 'npu' ? 'Runs on the NPU beside your chat model, so chat goes on. New, and not yet tried on real hardware.' : 'Runs beside your chat model, so chat goes on.'}</p>}
+        : <p class="mut sm">{now.how === 'npu' ? 'Runs on the NPU beside your chat model, so chat goes on. New, and not yet tried on real hardware.' : 'Runs beside your chat model, so chat goes on.'}</p>)}
     </>
   )
 }

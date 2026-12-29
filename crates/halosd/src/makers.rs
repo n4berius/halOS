@@ -74,7 +74,12 @@ pub fn helper_job(e: &Engine, model: &str) -> Option<(&'static str, bool)> {
 }
 
 /// One choice on a page: a job, the engine and its model, and the options.
-fn choice(job: &str, engine: (&str, &str), how: &str, m: &Model) -> serde_json::Map<String, Value> {
+pub(crate) fn choice(
+    job: &str,
+    engine: (&str, &str),
+    how: &str,
+    m: &Model,
+) -> serde_json::Map<String, Value> {
     let v = json!({
         "job": job, "engine": engine.0, "engine_name": engine.1, "how": how,
         "id": m.id, "name": m.name,
@@ -123,6 +128,12 @@ pub fn ready(app: &App) -> Vec<Value> {
         };
         let mut c = choice(job, (&e.id, &e.name), "instead", &m);
         if let Some(Value::Object(more)) = DECLARED.packages.get(job) {
+            c.extend(more.clone());
+        }
+        all.push(Value::Object(c));
+    }
+    for mut c in crate::mesh::choices(app) {
+        if let Some(Value::Object(more)) = DECLARED.packages.get("mesh") {
             c.extend(more.clone());
         }
         all.push(Value::Object(c));

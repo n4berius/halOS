@@ -2,6 +2,7 @@
 
 ## 0.2.6
 
+- **3D models** (new), under **Chat**: give a picture of an object, or 4 to 8 pictures from all around it, and get a `.glb` file you can turn on the page and save. It needs Halogen 0.26.0 or newer and one of three downloads of 15 to 17 GB, each with licence terms you accept first. Chat waits while one is loaded. Apps can ask at `/v1/3d/generations`. Only tried on stand-ins, not yet on real hardware.
 - **ComfyUI** (experimental), under **Chat**, for admins: build your own steps for pictures, video and sound, and add custom nodes. It is an optional download of about 3 GB, runs in a box of its own and opens behind your halOS sign-in. Custom nodes are programs written by strangers, so add only ones you trust. Only tried on stand-ins and without a graphics card, not yet on real hardware.
 
 ## 0.2.5

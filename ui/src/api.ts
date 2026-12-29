@@ -110,7 +110,7 @@ export interface MakerField {
 }
 /** A model that is ready for a job, with its engine. See crates/halosd/src/makes.json. */
 export interface Maker {
-  job: 'pictures' | 'music' | 'sounds' | 'speak' | 'transcribe'
+  job: 'pictures' | 'music' | 'sounds' | 'speak' | 'transcribe' | 'mesh'
   engine: string; engine_name: string
   how: 'beside' | 'instead' | 'npu'
   id: string; name: string
@@ -118,6 +118,7 @@ export interface Maker {
   longest?: number // the most letters of text
   wav?: boolean // it reads only WAV recordings
   sizes?: string[]; custom?: boolean; new_pictures?: boolean; changes?: boolean // pictures
+  loaded?: boolean; views?: boolean; back?: { engine: string; id: string; name: string } // 3D models: whether the engine is set to it, whether it takes several pictures, and the chat model before it
 }
 
 export interface Overview {
@@ -148,8 +149,8 @@ export type EngineState =
   | 'running' // answers requests
   | 'asleep' // stopped because nobody used it; the next request to /v1 starts it and waits
   | 'failed' // see message
-/** What a model makes, when that is audio and not text. */
-export type Makes = 'Music' | 'Sound effects' | 'Read aloud' | 'Transcription'
+/** What a model makes, when that isn't text. */
+export type Makes = 'Music' | 'Sound effects' | 'Read aloud' | 'Transcription' | '3D models'
 // audio.cpp. Not one of `engines`: it can't take the chat model's place, and starts by itself.
 export interface SoundEngine {
   name: string
@@ -1017,7 +1018,7 @@ export interface SelfTestReport {
 // GET /api/artifacts/{id}/file   your own, or anybody's for an admin
 export interface Artifact {
   id: string
-  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document' | 'video'
+  kind: 'picture' | 'music' | 'sound' | 'speech' | 'document' | 'video' | 'mesh'
   title: string
   model: string // empty for a document
   created: number

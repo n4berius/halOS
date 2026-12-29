@@ -43,6 +43,8 @@ pub enum Kind {
     Speech,
     Document,
     Video,
+    /// A 3D model. Listed in a file of its own, which an older halOS doesn't read.
+    Mesh,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,16 +89,33 @@ fn folder(app: &App, user: &str) -> PathBuf {
     root(app).join(chats::folder_name(user))
 }
 
-fn list_in(folder: &Path) -> Result<Vec<Entry>> {
-    match fs::read(folder.join("list.json")) {
+/// The newer kinds have a list of their own: an older halOS, after going back to one, would call
+/// the whole list damaged for a kind it doesn't know.
+const LISTS: [&str; 2] = ["list.json", "list-3d.json"];
+
+fn read_list(file: &Path) -> Result<Vec<Entry>> {
+    match fs::read(file) {
         Ok(text) => serde_json::from_slice(&text).context("a list of artifacts is damaged"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(e) => Err(e).context("a list of artifacts can't be read"),
     }
 }
 
+fn list_in(folder: &Path) -> Result<Vec<Entry>> {
+    let mut all = read_list(&folder.join(LISTS[0]))?;
+    all.extend(read_list(&folder.join(LISTS[1]))?);
+    // Newest first, and what was made in the same second stays in its order.
+    all.sort_by_key(|e| std::cmp::Reverse(e.created));
+    Ok(all)
+}
+
 fn save_list(folder: &Path, all: &[Entry]) -> Result<()> {
-    write_file(&folder.join("list.json"), &serde_json::to_vec(all)?, 0o600)
+    let (mesh, rest): (Vec<&Entry>, Vec<&Entry>) = all.iter().partition(|e| e.kind == Kind::Mesh);
+    write_file(&folder.join(LISTS[0]), &serde_json::to_vec(&rest)?, 0o600)?;
+    if !mesh.is_empty() || folder.join(LISTS[1]).exists() {
+        write_file(&folder.join(LISTS[1]), &serde_json::to_vec(&mesh)?, 0o600)?;
+    }
+    Ok(())
 }
 
 /// Everybody's, newest first.
@@ -244,6 +263,7 @@ fn content_type(ending: &str) -> &'static str {
         "flac" => "audio/flac",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "glb" => "model/gltf-binary",
         "md" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -390,6 +410,24 @@ mod tests {
         forget(&app, "sam");
         assert!(find(&app, &who(ADMIN, Role::Admin), &sams.id).is_err());
         assert_eq!(everybody(&app).len(), 1);
+    }
+
+    #[test]
+    fn an_older_halos_still_reads_its_list_after_a_3d_model() {
+        let app = crate::idle::test_app("artifacts-3d");
+        keep(&app, ADMIN, sound("rain"), b"RIFF").unwrap();
+        let chair = New {
+            kind: Kind::Mesh,
+            title: "chair",
+            model: "m",
+            ending: "glb",
+            r#ref: "",
+        };
+        keep(&app, ADMIN, chair, b"glTF").unwrap();
+        let mine = folder(&app, ADMIN);
+        let old = fs::read_to_string(mine.join("list.json")).unwrap();
+        assert!(old.contains("rain") && !old.contains("chair"));
+        assert_eq!(list_in(&mine).unwrap().len(), 2);
     }
 
     #[test]
