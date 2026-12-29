@@ -1,6 +1,6 @@
 # Chat
 
-Write a message and press Enter. Shift and Enter starts a new line. **Stop** ends an answer early.
+Write a message and press Enter. Shift and Enter starts a new line. **Stop** ends an answer early. You can load the page again or switch to another app meanwhile: the answer goes on being written, and shows when you come back.
 
 On a wide screen, the chat also stays open beside the other pages.
 

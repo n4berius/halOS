@@ -16,7 +16,7 @@ use halos::{config, run, system};
 use serde_json::json;
 
 use crate::{
-    auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, models,
+    auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, making, models,
     recovery, selftest, speed, updates,
 };
 
@@ -177,6 +177,7 @@ pub struct App {
     pub costs: crate::costs::Costs,
     pub own: crate::own::Own,
     pub jobs: jobs::Jobs,
+    pub making: making::Makings,
     pub adapters: crate::adapters::Adapters,
     pub engine: engines::Runtime,
     pub machine: machine::Machine,
@@ -235,6 +236,7 @@ impl App {
             own: Default::default(),
             adapters: Default::default(),
             jobs: Default::default(),
+            making: Default::default(),
             engine: Default::default(),
             machine: Default::default(),
             health: Default::default(),

@@ -2,6 +2,9 @@
 
 ## 0.2.7
 
+- **Leaving the page no longer loses your work.** Pictures, 3D models, music, sounds, speech, written-down recordings and chat replies go on being made when you load the page again or switch to another app on your phone, and show when you come back. A brief drop no longer warns that halOS can't be reached. Apps with an API key work as before: when they hang up, the work stops. Only tried on stand-ins, not yet on real hardware.
+- Pressing **Stop** on **Pictures** or **3D models** now stops the work. It could start it again.
+- Stopping **ComfyUI** is quick and no longer counts as a failure in the logs, and it can clear its temporary files. Tried with ComfyUI's package without a graphics card.
 - **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet. Only tried on stand-ins; opening and closing the port in the firewall wasn't tried on a real machine.
 - **Web search** (new), for the apps and agents you connect, not for people: they can search the web and read pages, over MCP or plain web addresses. It is off until an admin turns it on under **Settings** → **Web search**, and only keys an admin allows can use it, with daily and monthly limits. Search with the free SearXNG add-on, which search sites often refuse, or with your own Brave or Tavily key. Pages are read without a web browser, by a part of halOS that can't reach your home network. Only tried on stand-ins and without a halOS machine, not yet on real hardware.
 - The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.

@@ -1281,6 +1281,7 @@ pub async fn add_user(
         // Someone else may have had this name before.
         crate::chats::forget(&app, &name);
         crate::artifacts::forget(&app, &name);
+        app.making.forget(&name);
         memories::forget(&app, &name);
         app.change_web(|w| {
             w.memory_room.own.remove(&name);
@@ -1405,6 +1406,7 @@ pub async fn remove_user(
     })?;
     crate::chats::forget(&app, &name);
     crate::artifacts::forget(&app, &name);
+    app.making.forget(&name);
     memories::forget(&app, &name);
     crate::usage::sweep(&app)?;
     Ok(Json(json!({})))
