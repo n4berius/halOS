@@ -1084,6 +1084,24 @@ pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
 pub mod tests {
     use super::*;
 
+    /// llama.cpp doesn't start when it is told to use a draft helper and has none. Copying repeated
+    /// text needs no helper.
+    #[test]
+    fn only_llama_models_with_a_helper_start_with_one() {
+        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        for m in &llama.models {
+            let helper = m.env.contains_key("LLAMA_ARG_SPEC_DRAFT_MODEL");
+            for d in &m.memory_defaults {
+                let spec = d.settings.get("LLAMA_ARG_SPEC_TYPE");
+                assert!(
+                    helper || spec.is_none_or(|s| !s.contains("draft-")),
+                    "{}",
+                    m.id
+                );
+            }
+        }
+    }
+
     pub fn halogen() -> Engine {
         Engine::parse(include_str!("../../../engines/halogen.json")).unwrap()
     }

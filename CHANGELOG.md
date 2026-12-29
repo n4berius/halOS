@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.7
+
+- llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
+
 ## 0.2.6
 
 - **3D models** (new), under **Chat**: give a picture of an object, or 4 to 8 pictures from all around it, and get a `.glb` file you can turn on the page and save. It needs Halogen 0.26.0 or newer and one of three downloads of 15 to 17 GB, each with licence terms you accept first. Chat waits while one is loaded. Apps can ask at `/v1/3d/generations`. Only tried on stand-ins, not yet on real hardware.
