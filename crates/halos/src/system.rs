@@ -5,7 +5,7 @@ use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
@@ -196,6 +196,13 @@ pub fn give(root: &Path, path: &Path, uid: u32, gid: u32, keep: &[&str]) -> std:
         Ok(())
     }
     let below = path.strip_prefix(root).map_err(std::io::Error::other)?;
+    // A ".." would lead out of `root` without being a link.
+    if !below
+        .components()
+        .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(std::io::Error::other("not a path inside the folder"));
+    }
     let mut folder = File::open(root)?;
     let mut parts: Vec<_> = below.components().collect();
     let Some(last) = parts.pop() else {
@@ -279,6 +286,11 @@ mod tests {
             )
             .is_err()
         );
+
+        // A path that leaves the folder without a link is no better.
+        let beside = theirs.join("../roots");
+        assert!(give(&theirs, &beside, ENGINE_ID, ENGINE_ID, &[]).is_err());
+        assert_eq!((owner(&roots), owner(&roots.join("file"))), (0, 0));
 
         lchown(&theirs, Some(ENGINE_ID), Some(ENGINE_ID)).unwrap();
         as_owner(&theirs, || {

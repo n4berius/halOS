@@ -143,19 +143,18 @@ impl Share {
 
     /// Never with the password: it goes in a file only root can read.
     fn options(&self, sign_in: Option<&Path>, write: bool) -> String {
-        let mut o = format!(
-            "{},nosuid,nodev,noexec,soft",
-            if write { "rw" } else { "ro" }
-        );
+        let mut o = format!("{},nosuid,nodev,noexec", if write { "rw" } else { "ro" });
         match self.kind {
+            // "soft": a share that went away fails instead of waiting for ever. Drives don't know
+            // the word, and refuse to be mounted with it.
             Kind::Smb => {
-                o += ",iocharset=utf8,file_mode=0600,dir_mode=0700";
+                o += ",soft,iocharset=utf8,file_mode=0600,dir_mode=0700";
                 match sign_in {
                     Some(f) => o += &format!(",credentials={}", f.display()),
                     None => o += ",guest",
                 }
             }
-            Kind::Nfs => o += ",vers=4,timeo=100,retrans=2",
+            Kind::Nfs => o += ",soft,vers=4,timeo=100,retrans=2",
             // These have no owners of their own: the files are root's alone.
             Kind::Usb => match self.fs.as_str() {
                 "vfat" => o += ",umask=0077,utf8,shortname=mixed",
@@ -789,6 +788,24 @@ mod tests {
             let mut s = share(kind, server, folder);
             s.tidy().unwrap();
             assert_eq!(s.source(), source);
+        }
+    }
+
+    #[test]
+    fn a_drive_is_mounted_without_words_only_shares_know() {
+        let options = |kind, fs: &str| {
+            let mut s = share(kind, "nas", "x");
+            s.fs = fs.into();
+            s.options(None, true)
+        };
+        // "soft" is for SMB and NFS. ext4, FAT and the others refuse a mount that has it.
+        for fs in ["ext4", "vfat", "exfat", "ntfs", "xfs"] {
+            let o = options(Kind::Usb, fs);
+            assert!(!o.split(',').any(|w| w == "soft"), "{fs}: {o}");
+            assert!(o.starts_with("rw,nosuid,nodev,noexec"), "{fs}: {o}");
+        }
+        for kind in [Kind::Smb, Kind::Nfs] {
+            assert!(options(kind, "").split(',').any(|w| w == "soft"));
         }
     }
 
