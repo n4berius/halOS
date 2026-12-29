@@ -27,6 +27,12 @@ test('values outside their range and things that are no number are left out', ()
   assert.equal(r.ignored.length, 2)
 })
 
+test('a value that lists several things keeps its commas', () => {
+  const list = s('LLAMA_ARG_SPEC_TYPE', 'choice', { choices: [{ value: 'draft-mtp,ngram-mod', label: 'Both' }] })
+  const r = readSetup('LLAMA_ARG_SPEC_TYPE=draft-mtp,ngram-mod, HALOGEN_KV8=1', [...known, list], [...shareable, 'LLAMA_ARG_SPEC_TYPE'])
+  assert.deepEqual(r.values, { LLAMA_ARG_SPEC_TYPE: 'draft-mtp,ngram-mod', HALOGEN_KV8: '1' })
+})
+
 test('what halOS shares is read back, also with words around it', () => {
   const text = shareText({ engine: 'halogen', engine_version: '0.24.2', model: 'a/b', memory_gib: 128, settings: { HALOGEN_KV_SLOTS: '8' } })
   const r = readSetup('Mine:\n```\n' + text + '\n```', known, shareable)

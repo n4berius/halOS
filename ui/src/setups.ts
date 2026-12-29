@@ -53,7 +53,7 @@ export function readSetup(text: string, known: Setting[], shareable: string[]): 
     engine = typeof shared.engine === 'string' ? shared.engine : ''
     model = typeof shared.model === 'string' ? shared.model : ''
   } else {
-    pairs = [...text.matchAll(/\b([A-Z][A-Z0-9_]+)[=:][ \t]*["']?([^\s"',\\]+)/g)].map((m) => [m[1], m[2]])
+    pairs = [...text.matchAll(/\b([A-Z][A-Z0-9_]+)[=:][ \t]*["']?((?:[^\s"',\\]|,(?=[a-z]))+)/g)].map((m) => [m[1], m[2]])
   }
   const values: Values = {}
   const ignored: string[] = []
