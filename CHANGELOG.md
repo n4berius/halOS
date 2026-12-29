@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.8
+
+- The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
+
 ## 0.2.7
 
 - Stopping **ComfyUI** is quick and no longer counts as a failure in the logs, and it can clear its temporary files. Tried with ComfyUI's package without a graphics card.
