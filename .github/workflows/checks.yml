@@ -161,6 +161,10 @@ jobs:
         if: matrix.group == 'phone'
         timeout-minutes: 15
         run: node dev/phone_test.cjs
+      - name: Work goes on when the page goes away
+        if: matrix.group == 'phone'
+        timeout-minutes: 15
+        run: node dev/away_test.cjs
       - name: Make keys and approve a version in a browser
         if: matrix.group == 'browser'
         timeout-minutes: 5

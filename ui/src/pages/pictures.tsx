@@ -4,7 +4,8 @@ import { useEffect, useReducer, useState } from 'preact/hooks'
 import { del, post, type Maker, type PictureModel, type PictureModels } from '../api'
 import { Gone } from '../engine'
 import { bytes, duration } from '../format'
-import { deleteKept, keptOf, newRef } from '../kept'
+import { deleteKept, keptOf } from '../kept'
+import { drop, named, newRef, waiting, whole } from '../making'
 import { current, headersFor, makersFor, nothingPicked, Picker } from '../pick'
 import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { LONGEST, SHORTEST, STEP, sizeProblem } from '../size'
@@ -13,7 +14,7 @@ import { Btn, Chip, Wait } from '../ui'
 interface Made { id: number; title: string; url: string; file: string; kept?: string /* its id in Artifacts */ }
 // Kept outside the page, so that a picture goes on being made while you look at another one.
 const made = {
-  owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
+  owner: '', pictures: [] as Made[], count: 0, busy: null as null | { since: number; abort: AbortController; ref: string }, error: '',
   prompt: '', from: '', size: '1024x1024', width: '1024', height: '1024', n: 1, picked: nothingPicked(), unkept: '',
   redraw: () => {},
 }
@@ -51,15 +52,9 @@ async function make(m: Maker) {
   const model = m.id
   const prompt = made.prompt.trim()
   if (!prompt || made.busy) return
-  const abort = new AbortController()
-  const mine = (made.busy = { since: Date.now(), abort })
-  made.error = ''
-  made.unkept = ''
-  made.redraw()
-  try {
-    // x-halos-patient: the answer begins at once, however long the picture takes.
-    const ref = newRef()
-    const headers: Record<string, string> = { 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref, ...headersFor(m) }
+  const ref = newRef()
+  await take(ref, prompt, 0, (signal) => {
+    const headers: Record<string, string> = { 'x-halos': '1', ...named('pictures', ref, prompt), ...headersFor(m) }
     let url = '/v1/images/generations'
     let body: BodyInit
     if (made.from) {
@@ -72,7 +67,19 @@ async function make(m: Maker) {
       headers['content-type'] = 'application/json'
       body = JSON.stringify({ model, prompt, n: made.n, size: made.size === 'custom' ? Number(made.width) + 'x' + Number(made.height) : made.size })
     }
-    const r = await fetch(url, { method: 'POST', signal: abort.signal, headers, body })
+    return fetch(url, { method: 'POST', signal, headers, body })
+  })
+}
+
+/** Waits for the pictures of a request and shows them. `ask` is null when the page didn't send it. */
+async function take(ref: string, prompt: string, seconds: number, ask: ((signal: AbortSignal) => Promise<Response>) | null) {
+  const abort = new AbortController()
+  const mine = (made.busy = { since: Date.now() - seconds * 1000, abort, ref })
+  made.error = ''
+  made.unkept = ''
+  made.redraw()
+  try {
+    const r = await whole(ref, ask, abort.signal)
     if (r.status === 401) signedOut()
     const answer = await r.json().catch(() => ({}))
     const data: { b64_json: string }[] = r.ok && Array.isArray(answer.data) ? answer.data : []
@@ -90,10 +97,18 @@ async function make(m: Maker) {
     }), ...made.pictures]
   } catch (x) {
     if (made.busy !== mine) return
-    if (!abort.signal.aborted) made.error = x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
+    if (!abort.signal.aborted) made.error = (x as Error).message
   }
   made.busy = null
   made.redraw()
+}
+
+/** Takes up what halOS went on making while the page was away. */
+async function resume() {
+  for (const w of await waiting('pictures')) {
+    if (made.busy) return
+    await take(w.id, w.about, w.seconds, null)
+  }
 }
 
 /** For an admin: the models that make pictures, to download or to delete. */
@@ -134,7 +149,7 @@ export function Pictures() {
   if (session?.user && made.owner !== session.user.name) { forget(); made.owner = session.user.name }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const [zoom, setZoom] = useState(0)
-  useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
+  useEffect(() => { made.redraw = () => tick(undefined as never); resume(); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
   const models = makersFor(overview.makers, 'pictures')
   const m = current(models, made.picked)
@@ -177,10 +192,10 @@ export function Pictures() {
               <input class="in" type="number" inputMode="numeric" min={SHORTEST} max={LONGEST} step={STEP} aria-invalid={!!wrong} value={made[side]} onInput={(ev) => set(side, ev.currentTarget.value)} /></label>)}</div>
             <p class={wrong ? 'err' : 'mut sm'} role={wrong ? 'alert' : undefined}>{wrong || `In dots, ${SHORTEST} to ${LONGEST} a side, in steps of ${STEP}. Larger pictures take longer and more memory.`}</p>
           </>}
-          {made.busy ? <div class="r" role="status">
+          {made.busy ? <div key="busy" class="r" role="status">
             <span class="spin" /><span class="grow">Making it. <Seconds now={made.busy.since} /> so far.</span>
-            <button type="button" class="b" onClick={() => { made.busy?.abort.abort(); set('busy', null) }}>Stop waiting</button>
-          </div> : <div class="r"><button class="b p" disabled={!made.prompt.trim() || needs || !!wrong}>{made.from || !m.new_pictures ? 'Change it' : 'Make picture'}</button></div>}
+            <button type="button" class="b" onClick={() => { if (made.busy) drop(made.busy.ref); made.busy?.abort.abort(); set('busy', null) }}>Stop</button>
+          </div> : <div key="go" class="r"><button class="b p" disabled={!made.prompt.trim() || needs || !!wrong}>{made.from || !m.new_pictures ? 'Change it' : 'Make picture'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
         </form>
       </section>}

@@ -22,6 +22,7 @@ use crate::Shared;
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::artifacts;
 use crate::auth::{Caller, api_caller};
+use crate::making::{self, Makings};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
 use crate::room::Room;
@@ -564,7 +565,22 @@ fn is_form(headers: &HeaderMap) -> bool {
         .is_some_and(|k| k.to_ascii_lowercase().starts_with("multipart/form-data"))
 }
 
+/// The model API. What halOS's own page asks for and names goes on when its connection is gone.
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
+    if req.extensions().get::<FromLead>().is_none()
+        && let Some(named) = making::named(req.method(), req.headers())
+        && crate::from_own_page(req.headers())
+        && let Ok(who) = api_caller(&app, req.headers())
+        && who.key.is_none()
+    {
+        let work = answer_for(app.clone(), req);
+        let work = async move { work.await.into_response() };
+        return Ok(Makings::run(app, who.name, named, work).await);
+    }
+    answer_for(app, req).await
+}
+
+async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     // The lead has already asked who it is, checked the limits, and counts the tokens.
     if req.extensions().get::<FromLead>().is_some() {
         let held = Held {

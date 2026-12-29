@@ -2,6 +2,8 @@
 
 ## 0.2.7
 
+- **Leaving the page no longer loses your work.** Pictures, 3D models, music, sounds, speech, written-down recordings and chat replies go on being made when you load the page again or switch to another app on your phone, and show when you come back. A brief drop no longer warns that halOS can't be reached. Apps with an API key work as before: when they hang up, the work stops. Only tried on stand-ins, not yet on real hardware.
+- Pressing **Stop** on **Pictures** or **3D models** now stops the work. It could start it again.
 - The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
 - **Home Assistant and other Ollama apps** can use the model on this machine, with the same API keys, limits and costs as other apps. An app without a field for a key takes an address with the key in it. They can't download or delete models. **Connect an app** shows the settings. Tried with Home Assistant 2026.12 and Ollama's own Python and JavaScript libraries against a stand-in, not yet on real hardware.

@@ -5,7 +5,8 @@ import { del, post, type AudioModel, type AudioModels, type AudioProgress, type 
 import { Gone } from '../engine'
 import { bytes } from '../format'
 import { bodyOf, current, Fields, makersFor, nothingPicked, Picker } from '../pick'
-import { deleteKept, keptOf, newRef } from '../kept'
+import { deleteKept, keptOf } from '../kept'
+import { drop, named, newRef, waiting, whole } from '../making'
 import { ask, explain, isAdmin, signingOut, refresh, say, signedOut, useGet, useStore } from '../store'
 import { Bar, Btn, Chip, Dialog, Form, Wait } from '../ui'
 import { download } from './models'
@@ -13,7 +14,7 @@ import { download } from './models'
 interface Clip { id: number; title: string; url: string; file: string; kept?: string /* its id in Artifacts */ }
 // Kept outside the page, so that a sound goes on being made while you look at another one.
 const made = {
-  owner: '', clips: [] as Clip[], count: 0, busy: null as null | { since: number; abort: AbortController }, error: '',
+  owner: '', clips: [] as Clip[], count: 0, busy: null as null | { since: number; abort: AbortController; ref: string }, error: '',
   prompt: '', job: '', picked: nothingPicked(), unkept: '',
   redraw: () => {},
 }
@@ -28,15 +29,19 @@ async function make(m: Maker) {
   const prompt = made.prompt.trim()
   if (!prompt || made.busy) return
   const body = bodyOf(made.picked, m, prompt)
+  const ref = newRef()
+  await take(ref, prompt, 0, (signal) => fetch('/v1/audio/speech', { method: 'POST', signal, headers: { 'content-type': 'application/json', 'x-halos': '1', ...named('sounds', ref, prompt) }, body: JSON.stringify(body) }))
+}
+
+/** Waits for the sound of a request and shows it. `ask` is null when the page didn't send it. */
+async function take(ref: string, prompt: string, seconds: number, ask: ((signal: AbortSignal) => Promise<Response>) | null) {
   const abort = new AbortController()
-  const mine = (made.busy = { since: Date.now(), abort })
+  const mine = (made.busy = { since: Date.now() - seconds * 1000, abort, ref })
   made.error = ''
   made.unkept = ''
   made.redraw()
   try {
-    // x-halos-patient: the answer begins at once, however long the sound takes.
-    const ref = newRef()
-    const r = await fetch('/v1/audio/speech', { method: 'POST', signal: abort.signal, headers: { 'content-type': 'application/json', 'x-halos': '1', 'x-halos-patient': '1', 'x-halos-ref': ref }, body: JSON.stringify(body) })
+    const r = await whole(ref, ask, abort.signal)
     if (r.status === 401) signedOut()
     const answer = await r.blob()
     const start = await answer.slice(0, 4).text()
@@ -52,10 +57,18 @@ async function make(m: Maker) {
     made.clips = [{ id, title: prompt, url: URL.createObjectURL(answer.slice(0, answer.size, 'audio/wav')), file: name + '.wav', kept: ids[0] }, ...made.clips]
   } catch (x) {
     if (made.busy !== mine) return
-    if (!abort.signal.aborted) made.error = x instanceof TypeError ? 'The connection to halOS was lost.' : (x as Error).message
+    if (!abort.signal.aborted) made.error = (x as Error).message
   }
   made.busy = null
   made.redraw()
+}
+
+/** Takes up what halOS went on making while the page was away. */
+async function resume() {
+  for (const w of await waiting('sounds')) {
+    if (made.busy) return
+    await take(w.id, w.about, w.seconds, null)
+  }
 }
 
 /** The models of the Speech page. The others here are for Music & sounds. */
@@ -164,7 +177,7 @@ export function Sounds() {
   // Someone else signed in on this tab: they must not hear the last person's sounds.
   if (session?.user && made.owner !== session.user.name) { forget(); made.owner = session.user.name }
   const [, tick] = useReducer((n: number) => n + 1, 0)
-  useEffect(() => { made.redraw = () => tick(undefined as never); return () => { made.redraw = () => {} } }, [])
+  useEffect(() => { made.redraw = () => tick(undefined as never); resume(); return () => { made.redraw = () => {} } }, [])
   if (!overview) return <Wait />
   const all = makersFor(overview.makers, 'music', 'sounds')
   const jobs = (['music', 'sounds'] as const).filter((j) => all.some((x) => x.job === j))
@@ -190,7 +203,7 @@ export function Sounds() {
             <textarea class="in" rows={2} maxLength={2000} required placeholder={music ? 'Warm lo-fi hip hop with soft piano' : 'Heavy rain on a tin roof'} value={made.prompt} onInput={(ev) => set('prompt', ev.currentTarget.value)} /></label>
           <Fields wide p={made.picked} m={m} set={(values) => set('picked', { ...made.picked, values })} />
           <Fields wide={false} p={made.picked} m={m} set={(values) => set('picked', { ...made.picked, values })} />
-          {made.busy ? <Making key={made.busy.since} since={made.busy.since} stop={() => { made.busy?.abort.abort(); set('busy', null) }} />
+          {made.busy ? <Making key={made.busy.since} since={made.busy.since} stop={() => { if (made.busy) drop(made.busy.ref); made.busy?.abort.abort(); set('busy', null) }} />
             : <div class="r"><button class="b p" disabled={!made.prompt.trim()}>{music ? 'Make music' : 'Make sound'}</button></div>}
           {made.error && <p class="err" role="alert">{made.error}</p>}
           {music && <Credit />}
