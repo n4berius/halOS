@@ -211,7 +211,7 @@ pub fn place(
         for a in on {
             let to = beside.join(&a.id);
             // The package's own folder of that name stays as it is.
-            if package && to.exists() {
+            if package && to.symlink_metadata().is_ok() {
                 continue;
             }
             fs::create_dir_all(&to)?;
