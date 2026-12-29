@@ -27,6 +27,7 @@ use crate::audio::{PATIENCE, in_their_form, later, unanswered};
 use crate::auth::Caller;
 use crate::hub::checkpoint_env;
 use crate::loom::{Program, loom_memory};
+use crate::made::{self, End, Timer};
 use crate::models::{self, hub};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, idle, makers};
@@ -381,39 +382,55 @@ async fn made(app: Shared, who: Caller, reference: String, body: Bytes) -> Answe
         }
     })
     .await?;
-    let failed = unanswered("making it");
-    let mut answer = app
-        .http
-        .post(format!("http://127.0.0.1:{port}{PATH}"))
-        .bearer_auth(key)
-        .header(header::CONTENT_TYPE, "application/json")
-        .timeout(PATIENCE)
-        .body(request.to_string())
-        .send()
-        .await
-        .map_err(&failed)?;
-    let status = answer.status();
-    let mut out = Vec::new();
-    while let Some(part) = answer.chunk().await.map_err(&failed)? {
-        if out.len() + part.len() > MADE {
+    let detail = match request["resolution"].as_u64() {
+        Some(1024..) => "High detail",
+        _ => "Standard detail",
+    };
+    let mut timer = Timer::new(&app, &who, made::Kind::Mesh, &name, detail.to_owned());
+    timer.begin();
+    let result: Answer<Vec<u8>> = async {
+        let failed = unanswered("making it");
+        let mut answer = app
+            .http
+            .post(format!("http://127.0.0.1:{port}{PATH}"))
+            .bearer_auth(key)
+            .header(header::CONTENT_TYPE, "application/json")
+            .timeout(PATIENCE)
+            .body(request.to_string())
+            .send()
+            .await
+            .map_err(&failed)?;
+        let status = answer.status();
+        let mut out = Vec::new();
+        while let Some(part) = answer.chunk().await.map_err(&failed)? {
+            if out.len() + part.len() > MADE {
+                return refuse(
+                    StatusCode::BAD_GATEWAY,
+                    "The 3D model that came back is too large.",
+                );
+            }
+            out.extend_from_slice(&part);
+        }
+        if !status.is_success() || !out.starts_with(b"glTF") {
+            let said: Value = serde_json::from_slice(&out).unwrap_or_default();
+            let message = said["error"]["message"]
+                .as_str()
+                .unwrap_or("it didn't say why");
+            eprintln!("halosd: 3D model: {status}: {message}");
             return refuse(
                 StatusCode::BAD_GATEWAY,
-                "The 3D model that came back is too large.",
+                format!("The engine couldn't make it: {message}"),
             );
         }
-        out.extend_from_slice(&part);
+        Ok(out)
     }
-    if !status.is_success() || !out.starts_with(b"glTF") {
-        let said: Value = serde_json::from_slice(&out).unwrap_or_default();
-        let message = said["error"]["message"]
-            .as_str()
-            .unwrap_or("it didn't say why");
-        eprintln!("halosd: 3D model: {status}: {message}");
-        return refuse(
-            StatusCode::BAD_GATEWAY,
-            format!("The engine couldn't make it: {message}"),
-        );
-    }
+    .await;
+    let end = match &result {
+        Ok(_) => End::Made(1),
+        Err(_) => End::Failed,
+    };
+    let took = timer.end(end);
+    let out = result?;
     let counted = Named {
         id,
         name: name.clone(),
@@ -433,6 +450,7 @@ async fn made(app: Shared, who: Caller, reference: String, body: Bytes) -> Answe
             model: &name,
             ending: "glb",
             r#ref: &reference,
+            took,
         };
         // It is theirs even when it can't be kept, and the page says why.
         let _ = artifacts::keep(&app, &who.name, new, &file);

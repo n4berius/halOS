@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.8
+
+- **What was made** is counted: **Reporting**, then **Created**, shows how many pictures, songs, sound effects, spoken texts, recordings written down and 3D models were made, by model and by person, how long they took, about how much electricity and money that was, and what didn't work. Under **Chat** → **Artifacts**, each new item says what it took. Those programs count no tokens, so none are shown. Counting starts with this update. Only tried on stand-ins, not yet on real hardware.
+
 ## 0.2.7
 
 - Stopping **ComfyUI** is quick and no longer counts as a failure in the logs, and it can clear its temporary files. Tried with ComfyUI's package without a graphics card.

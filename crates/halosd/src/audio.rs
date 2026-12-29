@@ -22,6 +22,7 @@ use crate::artifacts::{self, Kind, New};
 use crate::audio_time::{History, Size};
 use crate::auth::{Admin, Caller, Role, Someone};
 use crate::jobs::What;
+use crate::made::{self, End, Timer};
 use crate::speech::{self, reads_aloud, transcribes};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, idle, installed, models};
@@ -691,8 +692,12 @@ async fn produce(
     request: Value,
     owner: Option<String>,
     admin: bool,
+    timer: Option<&mut Timer>,
 ) -> Answer<Bytes> {
     let _turn = app.audio.turn.lock().await;
+    if let Some(t) = timer {
+        t.begin();
+    }
     let size = size_asked(m, &request);
     let (expected, learned) = History::load(&times_file(app)).estimate(&m.id, is_music(m), size);
     let since = Instant::now();
@@ -765,7 +770,9 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     };
     let request = json!({ "model": m.id, "input": "rain on a tin roof",
                           "response_format": "wav", "options": options });
-    produce(app, m, request, None, true).await.map_err(|f| f.1)
+    produce(app, m, request, None, true, None)
+        .await
+        .map_err(|f| f.1)
 }
 
 /// Keeps it in Artifacts. What was made is theirs even when it can't be kept, and the page says why.
@@ -779,6 +786,7 @@ pub(crate) async fn keep(
     ending: &'static str,
     reference: String,
     bytes: Bytes,
+    took: Option<made::Took>,
 ) -> Answer<()> {
     let (app, model) = (app.clone(), m.name.clone());
     blocking(move || {
@@ -788,6 +796,7 @@ pub(crate) async fn keep(
             model: &model,
             ending,
             r#ref: &reference,
+            took,
         };
         let _ = artifacts::keep(&app, &owner, new, &bytes);
         Ok(())
@@ -809,16 +818,32 @@ async fn counted(
     let owner = who.key.is_none().then(|| who.name.clone());
     let title = request["input"].as_str().unwrap_or_default().to_owned();
     let admin = who.role == Role::Admin;
-    let sound = produce(&app, &m, request, owner.clone(), admin).await?;
-    let sound = speech::in_format(&app, sound, format).await?;
+    let (kind, made_kind) = if reads_aloud(&m) {
+        (Kind::Speech, made::Kind::Speech)
+    } else if is_music(&m) {
+        (Kind::Music, made::Kind::Music)
+    } else {
+        (Kind::Sound, made::Kind::Sound)
+    };
+    let detail = if reads_aloud(&m) {
+        format!("{} characters of text", title.chars().count())
+    } else {
+        let size = size_asked(&m, &request);
+        format!("{} seconds long, {} steps", size.length, size.steps)
+    };
+    let mut timer = Timer::new(&app, &who, made_kind, &m.name, detail);
+    let sound = produce(&app, &m, request, owner.clone(), admin, Some(&mut timer)).await;
+    let sound = match sound {
+        Ok(s) => speech::in_format(&app, s, format).await,
+        Err(e) => Err(e),
+    };
+    let end = match &sound {
+        Ok(_) => End::Made(1),
+        Err(_) => End::Failed,
+    };
+    let took = timer.end(end);
+    let sound = sound?;
     if let Some(owner) = owner {
-        let kind = if reads_aloud(&m) {
-            Kind::Speech
-        } else if is_music(&m) {
-            Kind::Music
-        } else {
-            Kind::Sound
-        };
         keep(
             &app,
             owner,
@@ -828,6 +853,7 @@ async fn counted(
             format.ending(),
             reference,
             sound.clone(),
+            took,
         )
         .await?;
     }

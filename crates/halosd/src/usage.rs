@@ -800,7 +800,7 @@ pub fn days(range: &str) -> Option<u64> {
     }
 }
 
-fn is_there(w: &Web, kind: &str, name: &str) -> bool {
+pub(crate) fn is_there(w: &Web, kind: &str, name: &str) -> bool {
     match kind {
         "user" => name == ADMIN || w.users.contains_key(name),
         _ => w.keys.iter().any(|k| k.id == name),
@@ -813,7 +813,7 @@ pub fn sweep(app: &App) -> Answer<()> {
     with(app, |t| {
         ((), t.sweep(|kind, name| is_there(&web, kind, name)))
     })?;
-    Ok(())
+    crate::made::sweep(app)
 }
 
 /// Now and then: writes the numbers, or forgets them while the encrypted area is locked.

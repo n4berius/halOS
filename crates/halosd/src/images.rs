@@ -27,6 +27,7 @@ use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::artifacts::{self, Kind, New};
 use crate::auth::{Admin, Caller, Role, Someone};
 use crate::jobs::What;
+use crate::made::{self, End, Timer};
 use crate::usage::{Named, Sum, Turn};
 use crate::{Shared, engines, installed};
 
@@ -299,7 +300,9 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<(), String> {
         .as_object()
         .ok_or_else(String::new)
         .and_then(asked)?;
-    let body = produce(app, m, &picture, true).await.map_err(|f| f.1)?;
+    let body = produce(app, m, &picture, true, None)
+        .await
+        .map_err(|f| f.1)?;
     let answer: Value = serde_json::from_slice(&body).unwrap_or_default();
     match answer["data"][0]["b64_json"].as_str() {
         Some(file) if file.len() > 100 => Ok(()),
@@ -725,8 +728,17 @@ fn in_their_form(f: &Fail) -> Value {
     json!({ "error": { "message": f.1, "type": kind, "code": kind } })
 }
 
-async fn produce(app: &Shared, m: &Model, picture: &Picture, admin: bool) -> Answer<Bytes> {
+async fn produce(
+    app: &Shared,
+    m: &Model,
+    picture: &Picture,
+    admin: bool,
+    timer: Option<&mut Timer>,
+) -> Answer<Bytes> {
     let _turn = app.images.turn.lock().await;
+    if let Some(t) = timer {
+        t.begin();
+    }
     let (app2, m2) = (app.clone(), m.clone());
     let port = blocking(move || {
         let e = images::engine();
@@ -800,7 +812,16 @@ async fn counted(
     reference: String,
 ) -> Answer<Bytes> {
     let admin = who.role == Role::Admin;
-    let made = produce(&app, &m, &picture, admin).await?;
+    let (w, h) = picture.size;
+    let detail = format!("{w} × {h}");
+    let mut timer = Timer::new(&app, &who, made::Kind::Picture, &m.name, detail);
+    let made = produce(&app, &m, &picture, admin, Some(&mut timer)).await;
+    let end = match &made {
+        Ok(_) => End::Made(picture.count),
+        Err(_) => End::Failed,
+    };
+    let took = timer.end(end);
+    let made = made?;
     let named = Named {
         id: m.id.clone(),
         name: m.name.clone(),
@@ -822,6 +843,7 @@ async fn counted(
                     model: &name,
                     ending: &picture.format,
                     r#ref: &reference,
+                    took: took.clone(),
                 };
                 // It is theirs even when it can't be kept, and the page says why.
                 let _ = artifacts::keep(&app, &who.name, new, &file);

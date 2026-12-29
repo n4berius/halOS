@@ -161,6 +161,7 @@ pub struct App {
     /// Requests counted since the last save. See auth::Web.
     pub usage_changed: AtomicBool,
     pub usage: crate::usage::Usage,
+    pub made: crate::made::Made,
     pub costs: crate::costs::Costs,
     pub own: crate::own::Own,
     pub jobs: jobs::Jobs,
@@ -217,6 +218,7 @@ impl App {
             web: Mutex::new(None),
             usage_changed: AtomicBool::new(false),
             usage: Default::default(),
+            made: Default::default(),
             costs: Default::default(),
             own: Default::default(),
             adapters: Default::default(),

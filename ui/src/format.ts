@@ -25,6 +25,20 @@ export function duration(s: number): string {
   if (s < 86400) return plural(Math.round(s / 3600), 'hour')
   return plural(Math.round(s / 86400), 'day')
 }
+/** How long something took, to the second. */
+export function took(s: number): string {
+  if (s < 10) return num(s, 1) + ' s'
+  const all = Math.round(s)
+  if (all < 60) return all + ' s'
+  if (all < 3600) return Math.floor(all / 60) + ' min ' + (all % 60) + ' s'
+  return Math.floor(all / 3600) + ' h ' + Math.floor((all % 3600) / 60) + ' min'
+}
+/** Electricity, from kWh: in Wh while it is small. */
+export function energy(kwh: number): string {
+  if (kwh >= 1) return num(kwh, kwh < 100 ? 1 : 0) + ' kWh'
+  const wh = kwh * 1000
+  return wh < 0.05 ? 'under 0.1 Wh' : num(wh, wh < 10 ? 1 : 0) + ' Wh'
+}
 export const date = (t: number) => new Date(t * 1000).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' })
 /** A moment within some days: "Mon, 12:00 AM". Later ones get their date. */
 export const moment = (t: number) => new Date(t * 1000).toLocaleString('en-US', { ...(t - Date.now() / 1000 < 6.5 * 86400 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' })
