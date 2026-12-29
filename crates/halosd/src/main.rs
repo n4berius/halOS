@@ -3,6 +3,7 @@
 mod accept;
 mod adapters;
 mod app;
+mod apps;
 mod artifacts;
 mod asks;
 mod audio;
@@ -126,6 +127,9 @@ impl<T: DeserializeOwned> FromRequest<Shared> for Body<T> {
 fn routes(app: Shared) -> Router {
     let api = Router::new()
         .route("/session", get(auth::session))
+        .route("/apps", get(apps::list))
+        .route("/apps/code", post(apps::code))
+        .route("/apps/{id}", delete(apps::remove))
         .route("/endpoints", get(endpoints::get))
         .route("/glance", get(glance::get))
         .route("/glance/show", get(glance::setting).put(glance::set))
@@ -540,6 +544,15 @@ async fn main() -> Result<()> {
         }
     });
     pool::settle(&app).await;
+    apps::settle(&app).await;
+    // A code runs out, and a removed user takes their apps along.
+    let kept = app.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            apps::settle(&kept).await;
+        }
+    });
     tokio::spawn(pool::watch_workers(app.clone()));
     machine::load_history(&app);
     every(&app, Duration::from_secs(30 * 60), |a| {

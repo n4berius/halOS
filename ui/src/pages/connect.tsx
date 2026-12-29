@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks'
 import type { Endpoint, Endpoints, System } from '../api'
 import { isAdmin, theEngine, useGet, useStore } from '../store'
 import { Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
+import { AppsPanel } from './apps'
 import { NewKey } from './keys'
 import { ConnectMemories } from './memories'
 
@@ -179,7 +180,9 @@ export function Connect({ sub }: { sub: string[] }) {
     at, key: key.trim() || 'YOUR_KEY', model: e?.model_name || 'MODEL_NAME', name: e?.model?.name ?? 'halOS', context: e?.context ?? null, images: !!e?.images,
   }
   const all = sub[0] === 'endpoints'
-  const tabs = <Tabs base="/connect" now={sub[0] === 'memories' ? 'memories' : all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['endpoints', 'All addresses'], ['memories', 'Memories']]} />
+  const own = sub[0] === 'halos'
+  const tabs = <Tabs base="/connect" now={sub[0] === 'memories' ? 'memories' : own ? 'halos' : all ? 'endpoints' : 'openwebui'} label="Connect" items={[['openwebui', 'Set up an app'], ['halos', 'halOS app'], ['endpoints', 'All addresses'], ['memories', 'Memories']]} />
+  if (own) return <>{tabs}<AppsPanel /></>
   if (sub[0] === 'memories') return <>{tabs}<ConnectMemories app={sub[1]} /></>
   if (all) return <>{tabs}<Addresses admin={admin} /></>
   return (

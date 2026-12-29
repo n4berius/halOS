@@ -5,10 +5,10 @@
 //! `link` is what a worker answers, `route` where a request goes, and this file what both machines
 //! keep and what their own web pages ask for.
 
-mod code;
+pub(crate) mod code;
 pub mod link;
 pub mod route;
-mod tls;
+pub(crate) mod tls;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;

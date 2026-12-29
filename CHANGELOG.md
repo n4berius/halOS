@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.7
+
+- **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet.
+
 ## 0.2.6
 
 - **3D models** (new), under **Chat**: give a picture of an object, or 4 to 8 pictures from all around it, and get a `.glb` file you can turn on the page and save. It needs Halogen 0.26.0 or newer and one of three downloads of 15 to 17 GB, each with licence terms you accept first. Chat waits while one is loaded. Apps can ask at `/v1/3d/generations`. Only tried on stand-ins, not yet on real hardware.
