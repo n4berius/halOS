@@ -2,6 +2,7 @@
 
 ## 0.2.7
 
+- **halOS apps** (new), under **Connect an app**: pair the halOS app for a computer or phone with a one-time code. A paired app can chat and see your chats, and can't change the machine. The app itself is still being made and can't be downloaded yet. Only tried on stand-ins; opening and closing the port in the firewall wasn't tried on a real machine.
 - **Web search** (new), for the apps and agents you connect, not for people: they can search the web and read pages, over MCP or plain web addresses. It is off until an admin turns it on under **Settings** → **Web search**, and only keys an admin allows can use it, with daily and monthly limits. Search with the free SearXNG add-on, which search sites often refuse, or with your own Brave or Tavily key. Pages are read without a web browser, by a part of halOS that can't reach your home network. Only tried on stand-ins and without a halOS machine, not yet on real hardware.
 - The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.

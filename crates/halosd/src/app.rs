@@ -184,6 +184,7 @@ pub struct App {
     /// Held while a drive is added.
     pub drives: Mutex<()>,
     pub chats: chats::Chats,
+    pub apps: crate::apps::Apps,
     pub artifacts: crate::artifacts::Artifacts,
     pub memories: crate::memories::Memories,
     pub autosave: autosave::Autosave,
@@ -238,6 +239,7 @@ impl App {
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            apps: Default::default(),
             artifacts: Default::default(),
             memories: Default::default(),
             line: Default::default(),

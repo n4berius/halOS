@@ -1,0 +1,722 @@
+//! The halOS apps for computers and phones.
+//!
+//! Somebody signed in on the web page asks for a code and types it into the app. The two run SPAKE2
+//! with it, so that someone who listens or sits between them learns nothing they could try codes
+//! against. That gives the app this machine's certificate, which it holds on to from then on, and a
+//! token of its own. The apps have a port of their own, which is open only while there is a code or
+//! an app, and which answers only the few things listed in `routes`.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use halos::system::{self, ADMIN, hex, random_hex};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use spake2::{Ed25519Group, Identity, Password, Spake2};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
+use crate::auth::{self, Caller, Role, Someone, sha};
+use crate::pool::{code, tls};
+use crate::serve::Most;
+use crate::visitor::Visitor;
+use crate::{Body, Shared, chats, gateway, https};
+
+pub const PORT: u16 = 8739;
+/// What this side of halOS speaks. An app that needs more says that halOS needs an update.
+const PROTOCOL: u32 = 1;
+/// How long a code works.
+const CODE_S: u64 = 600;
+/// Runs one code allows, right or wrong. With six secret digits, guessing gets nowhere.
+const TRIES: u32 = 5;
+/// The digits of a code that say which one it is. The rest is secret.
+const SLOT: usize = 2;
+const SECRET: usize = 6;
+/// Apps one person can have.
+const MOST_APPS: usize = 20;
+const OPEN: Most = Most { each: 32, all: 512 };
+
+/// An app that was paired.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Paired {
+    pub id: String,
+    pub name: String,
+    pub owner: String,
+    /// Of the token.
+    hash: String,
+    pub created: u64,
+    #[serde(default)]
+    pub last_used: Option<u64>,
+    /// For halos_admin: which password it was. A new one, also set at the display, ends it.
+    #[serde(default)]
+    password: String,
+}
+
+/// Marks a request as a paired app's. Only the apps' port can add it.
+#[derive(Clone)]
+pub struct FromApp {
+    pub caller: Caller,
+    id: String,
+}
+
+#[derive(Default)]
+pub struct Apps {
+    /// Codes that wait, by their first digits.
+    codes: Mutex<BTreeMap<String, Code>>,
+    /// Pairings between their two steps.
+    runs: Mutex<BTreeMap<String, Run>>,
+    /// Ends the listener when dropped.
+    listening: Mutex<Option<watch::Sender<()>>>,
+    /// The certificate's fingerprint, while listening.
+    fingerprint: Mutex<String>,
+    /// One change to the listener at a time. True once the first one was made.
+    settling: tokio::sync::Mutex<bool>,
+}
+
+struct Code {
+    owner: String,
+    secret: String,
+    until: u64,
+    tries: u32,
+}
+
+struct Run {
+    slot: String,
+    /// Which code of that slot, so that a new one doesn't finish an old run.
+    secret: String,
+    key: Vec<u8>,
+}
+
+// ---- Codes and pairing --------------------------------------------------------------------------
+
+fn digits(n: usize) -> Result<String> {
+    let max = 10u64.pow(n as u32);
+    // Far more random bits than digits, so that no code is likelier than another.
+    let r = u64::from_str_radix(&random_hex(8)?[..16], 16)?;
+    Ok(format!("{:0n$}", r % max))
+}
+
+/// A new code for this person. It replaces the one they had.
+fn new_code(app: &App, owner: &str) -> Answer<String> {
+    let mut codes = lock(&app.apps.codes);
+    codes.retain(|_, c| c.until > now() && c.owner != owner);
+    if codes.len() >= 10usize.pow(SLOT as u32) / 2 {
+        return refuse(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many codes wait to be used. Try again in a few minutes.",
+        );
+    }
+    let slot = loop {
+        let slot = digits(SLOT)?;
+        if !codes.contains_key(&slot) {
+            break slot;
+        }
+    };
+    let secret = digits(SECRET)?;
+    let shown = format!("{slot}{secret}");
+    codes.insert(
+        slot,
+        Code {
+            owner: owner.into(),
+            secret,
+            until: now() + CODE_S,
+            tries: 0,
+        },
+    );
+    Ok(shown)
+}
+
+const NO_CODE: &str =
+    "That code doesn't work any more, or was typed wrong. Get a new one in halOS.";
+
+#[derive(Deserialize)]
+pub struct Start {
+    /// The first digits of the code.
+    slot: String,
+    message: String,
+}
+
+fn names() -> (Identity, Identity) {
+    (Identity::new(b"halos app"), Identity::new(b"halos server"))
+}
+
+/// The first step: the app's half of the key exchange for this machine's.
+fn start_run(app: &App, b: &Start) -> Answer<Value> {
+    let theirs = code::unhex(&b.message);
+    let mut codes = lock(&app.apps.codes);
+    codes.retain(|_, c| c.until > now() && c.tries < TRIES);
+    let (Some(theirs), Some(c)) = (theirs, codes.get_mut(&b.slot)) else {
+        return refuse(StatusCode::FORBIDDEN, NO_CODE);
+    };
+    c.tries += 1;
+    let (a, server) = names();
+    let (state, mine) =
+        Spake2::<Ed25519Group>::start_b(&Password::new(c.secret.as_bytes()), &a, &server);
+    let Ok(key) = state.finish(&theirs) else {
+        return refuse(StatusCode::FORBIDDEN, NO_CODE);
+    };
+    let id = random_hex(16)?;
+    let mut runs = lock(&app.apps.runs);
+    runs.retain(|_, r| codes.contains_key(&r.slot));
+    // A code allows only so many tries, so these stay few.
+    runs.insert(
+        id.clone(),
+        Run {
+            slot: b.slot.clone(),
+            secret: codes[&b.slot].secret.clone(),
+            key,
+        },
+    );
+    Ok(json!({ "run": id, "message": hex(&mine), "protocol": PROTOCOL }))
+}
+
+#[derive(Deserialize)]
+pub struct Finish {
+    run: String,
+    proof: String,
+    /// What to call the app in the list: the computer's or phone's name.
+    name: String,
+}
+
+/// The second step: the app shows that it had the right code and saw this certificate.
+fn finish_run(app: &App, b: &Finish) -> Answer<Value> {
+    let fingerprint = lock(&app.apps.fingerprint).clone();
+    let Some(run) = lock(&app.apps.runs).remove(&b.run) else {
+        return refuse(StatusCode::FORBIDDEN, NO_CODE);
+    };
+    let want = code::proof(&run.key, "app", &fingerprint, "");
+    if !auth::same(&want, &b.proof) {
+        return refuse(StatusCode::FORBIDDEN, NO_CODE);
+    }
+    // Taken before anything else, so that one code pairs one app.
+    let owner = {
+        let mut codes = lock(&app.apps.codes);
+        match codes.get(&run.slot) {
+            Some(c) if c.secret == run.secret && c.until > now() => {
+                codes.remove(&run.slot).map(|c| c.owner)
+            }
+            _ => None,
+        }
+    };
+    let Some(owner) = owner else {
+        return refuse(StatusCode::FORBIDDEN, NO_CODE);
+    };
+    let (token, role) = add(app, &owner, &b.name)?;
+    Ok(json!({
+        "proof": code::proof(&run.key, "server", &fingerprint, ""),
+        "token": token,
+        "user": { "name": owner, "role": role },
+        "hostname": crate::machine::hostname(),
+    }))
+}
+
+fn tidy_name(name: &str) -> String {
+    let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+    match name.trim() {
+        "" => "An app".into(),
+        n => n.into(),
+    }
+}
+
+/// Writes down a new app. The token is returned once and only its hash kept.
+fn add(app: &App, owner: &str, name: &str) -> Answer<(String, Role)> {
+    let token = format!("halapp_{}", random_hex(32)?);
+    let password = if owner == ADMIN {
+        auth::admin_password(app)?
+    } else {
+        String::new()
+    };
+    let paired = Paired {
+        id: random_hex(8)?,
+        name: tidy_name(name),
+        owner: owner.into(),
+        hash: sha(&token),
+        created: now(),
+        last_used: None,
+        password,
+    };
+    let role = app.change_web(|w| {
+        let Some(role) = w.role(owner) else {
+            return refuse(StatusCode::FORBIDDEN, NO_CODE);
+        };
+        if w.apps.iter().filter(|a| a.owner == owner).count() >= MOST_APPS {
+            return refuse(
+                StatusCode::CONFLICT,
+                "You have too many paired apps. Remove one in halOS first.",
+            );
+        }
+        w.apps.push(paired);
+        Ok(role)
+    })?;
+    Ok((token, role))
+}
+
+/// Whose token that is.
+fn whose(app: &App, token: &str) -> Answer<Option<FromApp>> {
+    let hash = sha(token);
+    let found = app.web(|w| {
+        let a = w.apps.iter().find(|a| auth::same(&a.hash, &hash))?;
+        let caller = Caller {
+            name: a.owner.clone(),
+            role: w.role(&a.owner)?,
+            key: None,
+            kind: "user".into(),
+            scope: "all".into(),
+        };
+        Some((caller, a.clone()))
+    })?;
+    let Some((caller, a)) = found else {
+        return Ok(None);
+    };
+    if a.owner == ADMIN && auth::admin_password(app)? != a.password {
+        return Ok(None);
+    }
+    if a.last_used.is_none_or(|t| t + 600 < now()) {
+        app.change_web(|w| {
+            if let Some(kept) = w.apps.iter_mut().find(|k| k.id == a.id) {
+                kept.last_used = Some(now());
+            }
+            Ok(())
+        })?;
+    }
+    Ok(Some(FromApp { caller, id: a.id }))
+}
+
+// ---- The web page -------------------------------------------------------------------------------
+
+fn shown(a: &Paired) -> Value {
+    json!({
+        "id": a.id,
+        "name": a.name,
+        "owner": a.owner,
+        "created": a.created,
+        "last_used": a.last_used,
+    })
+}
+
+/// One's own apps, and for an admin everybody's.
+pub async fn list(State(app): State<Shared>, Someone(me): Someone) -> Answer<Json<Value>> {
+    blocking(move || {
+        let all = app.web(|w| {
+            let mine = w
+                .apps
+                .iter()
+                .filter(|a| me.role == Role::Admin || a.owner == me.name);
+            mine.map(shown).collect::<Vec<_>>()
+        })?;
+        Ok(Json(json!(all)))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Ask {
+    /// The address the web page was opened at. None: the machine's name in the local network.
+    host: Option<String>,
+}
+
+/// What a phone reads from the screen.
+fn link(host: &str, code: &str) -> String {
+    format!("halos://pair?host={host}&code={code}")
+}
+
+/// A host name or address, as it goes into a link.
+fn plain_host(host: &str) -> bool {
+    let fits = |c: char| c.is_ascii_alphanumeric() || "-_.:[]".contains(c);
+    !host.is_empty() && host.len() <= 253 && host.chars().all(fits)
+}
+
+/// A new code to type into an app.
+pub async fn code(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Body(b): Body<Ask>,
+) -> Answer<Json<Value>> {
+    let (kept, owner) = (app.clone(), me.name.clone());
+    let code = blocking(move || {
+        if auth::no_password(&kept)? {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Choose a password for halOS first. Then apps can be paired.",
+            );
+        }
+        new_code(&kept, &owner)
+    })
+    .await?;
+    settle(&app).await;
+    if lock(&app.apps.listening).is_none() {
+        return refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "halOS can't listen for apps. System > Logs says why.",
+        );
+    }
+    let host = b
+        .host
+        .filter(|h| plain_host(h))
+        .unwrap_or_else(|| format!("{}.local", crate::machine::hostname()));
+    let picture = qrcode::QrCode::new(link(&host, &code))
+        .map_err(|e| anyhow::anyhow!("can't draw the code: {e}"))?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(200, 200)
+        .build();
+    Ok(Json(json!({
+        "code": code,
+        "seconds": CODE_S,
+        "port": PORT,
+        "host": host,
+        "picture": picture,
+    })))
+}
+
+pub async fn remove(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    Path(id): Path<String>,
+) -> Answer<Json<Value>> {
+    let kept = app.clone();
+    blocking(move || {
+        kept.change_web(|w| {
+            let before = w.apps.len();
+            w.apps
+                .retain(|a| a.id != id || (me.role != Role::Admin && a.owner != me.name));
+            if w.apps.len() == before {
+                return refuse(StatusCode::NOT_FOUND, "There is no such app.");
+            }
+            Ok(())
+        })
+    })
+    .await?;
+    settle(&app).await;
+    Ok(Json(json!({})))
+}
+
+// ---- The apps' port -----------------------------------------------------------------------------
+
+async fn pair_start(State(app): State<Shared>, Body(b): Body<Start>) -> Answer<Json<Value>> {
+    blocking(move || start_run(&app, &b).map(Json)).await
+}
+
+async fn pair_finish(State(app): State<Shared>, Body(b): Body<Finish>) -> Answer<Json<Value>> {
+    blocking(move || finish_run(&app, &b).map(Json)).await
+}
+
+/// Who the app is signed in as, and what it talks to.
+async fn me(State(app): State<Shared>, Someone(me): Someone) -> Json<Value> {
+    Json(json!({
+        "user": { "name": me.name, "role": me.role },
+        "version": halos::version(),
+        "hostname": crate::machine::hostname(),
+        "protocol": PROTOCOL,
+        // The model that answers, if it runs. An app can't see more of the engines than that.
+        "model": crate::engines::chosen(&app).map(|m| m.name),
+    }))
+}
+
+/// The app signs out.
+async fn forget_self(State(app): State<Shared>, req: Request) -> Answer<Json<Value>> {
+    let Some(from) = req.extensions().get::<FromApp>() else {
+        return refuse(StatusCode::UNAUTHORIZED, "Pair the app first.");
+    };
+    let id = from.id.clone();
+    blocking(move || {
+        app.change_web(|w| {
+            w.apps.retain(|a| a.id != id);
+            Ok(Json(json!({})))
+        })
+    })
+    .await
+}
+
+async fn known_app(State(app): State<Shared>, mut req: Request, next: Next) -> Answer<Response> {
+    let token = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::to_owned);
+    let kept = app.clone();
+    let from = match token {
+        Some(t) => blocking(move || whose(&kept, &t)).await?,
+        None => None,
+    };
+    let Some(from) = from else {
+        return Err(Fail(
+            StatusCode::UNAUTHORIZED,
+            "This app isn't paired with halOS any more. Pair it again.".into(),
+        ));
+    };
+    req.extensions_mut().insert(from);
+    Ok(next.run(req).await)
+}
+
+async fn not_kept(req: Request, next: Next) -> Response {
+    let mut r = next.run(req).await;
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+/// Everything an app may ask. It can't change the machine, its users or its keys.
+fn routes(app: Shared) -> Router {
+    let signed_in = Router::new()
+        .route("/app/me", get(me))
+        .route("/app/self", delete(forget_self))
+        .route("/api/chats", get(chats::all))
+        .route(
+            "/api/chats/{id}",
+            get(chats::get)
+                .put(chats::put)
+                .delete(chats::remove)
+                .layer(DefaultBodyLimit::max(chats::LARGEST)),
+        )
+        .route("/v1/models", get(gateway::pass))
+        .route(
+            "/v1/chat/completions",
+            post(gateway::pass).layer(DefaultBodyLimit::disable()),
+        )
+        .layer(middleware::from_fn_with_state(app.clone(), known_app));
+    Router::new()
+        .route("/app/pair/start", post(pair_start))
+        .route("/app/pair/finish", post(pair_finish))
+        .merge(signed_in)
+        .layer(middleware::from_fn(not_kept))
+        .with_state(app)
+}
+
+/// This machine's certificate for apps, made once. A new one means pairing again.
+fn identity(app: &App) -> Result<tls::Identity> {
+    let file = app.env.secure.join("apps-identity.json");
+    match std::fs::read(&file) {
+        Ok(t) => Ok(serde_json::from_slice(&t)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let made = tls::Identity::new()?;
+            system::write_file(&file, &serde_json::to_vec(&made)?, 0o600)?;
+            Ok(made)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn listen(app: Shared, stopped: watch::Receiver<()>) -> Result<()> {
+    let me = identity(&app)?;
+    *lock(&app.apps.fingerprint) = me.fingerprint();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls::open(&me)?));
+    let l: TcpListener = crate::listen("HALOS_LISTEN_APPS", PORT).await?;
+    let pages = routes(app);
+    let listener = https::accepting(l, acceptor, OPEN, |_| false)?;
+    tokio::spawn(async move {
+        let mut stopped = stopped;
+        let serving = crate::serve::serve(
+            listener,
+            pages,
+            |c: &https::Secured, from| Visitor::new(from, c.get_ref().0.local_addr()),
+            |_| false,
+        );
+        tokio::select! {
+            _ = serving => {}
+            _ = stopped.changed() => {}
+        }
+    });
+    Ok(())
+}
+
+/// Opens or closes the apps' port: it is open while there is an app or a code.
+pub async fn settle(app: &Shared) {
+    let mut settled = app.apps.settling.lock().await;
+    let first = !std::mem::replace(&mut *settled, true);
+    let kept = app.clone();
+    let want = blocking(move || {
+        let waiting = {
+            let mut codes = lock(&kept.apps.codes);
+            codes.retain(|_, c| c.until > now());
+            !codes.is_empty()
+        };
+        // While locked, nobody knows whose token is whose.
+        Ok(waiting || kept.web(|w| !w.apps.is_empty()).unwrap_or(false))
+    })
+    .await
+    .unwrap_or(false);
+    if want == lock(&app.apps.listening).is_some() {
+        // A crash or a power cut can leave the port open in the firewall.
+        if first && !want {
+            firewall(app, false);
+        }
+        return;
+    }
+    if !want {
+        *lock(&app.apps.listening) = None;
+        firewall(app, false);
+        return;
+    }
+    let (stop, stopped) = watch::channel(());
+    match listen(app.clone(), stopped).await {
+        Ok(()) => {
+            *lock(&app.apps.listening) = Some(stop);
+            firewall(app, true);
+        }
+        Err(e) => eprintln!("halosd: can't listen for apps: {e:#}"),
+    }
+}
+
+fn firewall(app: &App, open: bool) {
+    if app.env.dev() {
+        return;
+    }
+    let what = format!("--{}-port={PORT}/tcp", if open { "add" } else { "remove" });
+    for keep in [&["--permanent"][..], &[]] {
+        let mut c = std::process::Command::new("firewall-cmd");
+        if let Err(e) = system::run(c.args(keep).arg(&what)) {
+            eprintln!("halosd: the firewall: {e:#}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt as _;
+
+    /// What an app does, without the connection.
+    fn pair(app: &App, typed: &str, saw: &str) -> Answer<Value> {
+        let (a, b) = names();
+        let (state, mine) =
+            Spake2::<Ed25519Group>::start_a(&Password::new(&typed.as_bytes()[SLOT..]), &a, &b);
+        let started = start_run(
+            app,
+            &Start {
+                slot: typed[..SLOT].into(),
+                message: hex(&mine),
+            },
+        )?;
+        let theirs = code::unhex(started["message"].as_str().unwrap()).unwrap();
+        let key = state.finish(&theirs).unwrap();
+        finish_run(
+            app,
+            &Finish {
+                run: started["run"].as_str().unwrap().into(),
+                proof: code::proof(&key, "app", saw, ""),
+                name: "A test".into(),
+            },
+        )
+    }
+
+    fn ready(name: &str) -> Shared {
+        let app = crate::idle::test_app(name);
+        *lock(&app.apps.fingerprint) = "cert".into();
+        app.change_web(|w| {
+            w.users.insert("sam".into(), auth::test_user());
+            Ok(())
+        })
+        .unwrap();
+        app
+    }
+
+    fn wrong(code: &str) -> String {
+        let last = code.chars().last().unwrap().to_digit(10).unwrap();
+        format!("{}{}", &code[..code.len() - 1], (last + 1) % 10)
+    }
+
+    #[test]
+    fn the_right_code_pairs_one_app() {
+        let app = ready("apps-pair");
+        let code = new_code(&app, "sam").unwrap();
+        assert_eq!(code.len(), SLOT + SECRET);
+        let paired = pair(&app, &code, "cert").unwrap();
+        assert_eq!(paired["user"]["name"], "sam");
+        let token = paired["token"].as_str().unwrap();
+        let from = whose(&app, token).unwrap().unwrap();
+        assert_eq!(from.caller.name, "sam");
+        assert!(from.caller.role == Role::User && from.caller.key.is_none());
+        assert!(whose(&app, "halapp_00").unwrap().is_none());
+        assert!(pair(&app, &code, "cert").is_err());
+    }
+
+    #[test]
+    fn a_wrong_code_or_another_certificate_pairs_nothing() {
+        let app = ready("apps-wrong");
+        let code = new_code(&app, "sam").unwrap();
+        assert!(pair(&app, &wrong(&code), "cert").is_err());
+        // Somebody between the two shows the app a certificate of their own.
+        assert!(pair(&app, &code, "another").is_err());
+        assert_eq!(app.web(|w| w.apps.len()).unwrap(), 0);
+        assert!(pair(&app, &code, "cert").is_ok());
+    }
+
+    #[test]
+    fn a_code_allows_only_a_few_tries() {
+        let app = ready("apps-tries");
+        let code = new_code(&app, "sam").unwrap();
+        for _ in 0..TRIES {
+            assert!(pair(&app, &wrong(&code), "cert").is_err());
+        }
+        assert!(pair(&app, &code, "cert").is_err());
+    }
+
+    async fn status(routes: Router, method: &str, path: &str, token: &str) -> StatusCode {
+        let from = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "halos.local")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(crate::OWN_PAGE, "1")
+            .extension(axum::extract::ConnectInfo(Visitor::new(from, Ok(from))))
+            .body(axum::body::Body::from("{}"))
+            .unwrap();
+        routes.oneshot(request).await.unwrap().status()
+    }
+
+    /// An app's token opens the apps' port and nothing else, and that port only what is listed.
+    #[tokio::test]
+    async fn a_token_works_only_on_the_apps_port_and_only_for_the_list() {
+        let app = ready("apps-edges");
+        let code = new_code(&app, "sam").unwrap();
+        let token = pair(&app, &code, "cert").unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let main = crate::routes(app.clone());
+        for (method, path) in [("GET", "/api/chats"), ("POST", "/v1/chat/completions")] {
+            let got = status(main.clone(), method, path, &token).await;
+            assert_eq!(got, StatusCode::UNAUTHORIZED, "{path}");
+        }
+        let apps = routes(app.clone());
+        let ok = status(apps.clone(), "GET", "/api/chats", &token).await;
+        assert_eq!(ok, StatusCode::OK);
+        for (method, path) in [
+            ("GET", "/api/users"),
+            ("GET", "/api/keys"),
+            ("GET", "/api/apps"),
+            ("POST", "/v1/embeddings"),
+            ("GET", "/"),
+        ] {
+            let got = status(apps.clone(), method, path, &token).await;
+            assert_eq!(got, StatusCode::NOT_FOUND, "{path}");
+        }
+    }
+
+    #[test]
+    fn signing_out_everywhere_ends_the_apps() {
+        let app = ready("apps-end");
+        let code = new_code(&app, "sam").unwrap();
+        let token = pair(&app, &code, "cert").unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        app.change_web(|w| {
+            w.forget_logins("sam");
+            Ok(())
+        })
+        .unwrap();
+        assert!(whose(&app, &token).unwrap().is_none());
+    }
+}
