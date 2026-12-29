@@ -2,6 +2,7 @@
 
 ## 0.2.8
 
+- **What was made** is counted: **Reporting**, then **Created**, shows how many pictures, songs, sound effects, spoken texts, recordings written down and 3D models were made, by model and by person, how long they took, about how much electricity and money that was, and what didn't work. Under **Chat** → **Artifacts**, each new item says what it took. Those programs count no tokens, so none are shown. Counting starts with this update. Only tried on stand-ins, not yet on real hardware.
 - The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
 - **USB drives** for copying models can be opened: halOS asked for them in a way that only network shares understand, so a real drive was refused. Tried with a drive in a file, not with a real USB drive.
 - **Security**, from a review of the whole code; none of it was known to be used:

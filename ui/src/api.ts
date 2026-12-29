@@ -1070,6 +1070,20 @@ export interface Artifact {
   owner: string
   ending: string
   ref: string // the request that made it
+  /** What making it took. Not there for a document, ComfyUI's work, or what was made before 0.2.8. */
+  took?: { seconds: number; detail: string; kwh: number | null; cost: number | null }
+}
+// ---- What was made, in numbers ----
+// GET /api/made?range=7d|30d|all -> Created (admin)   GET /api/made/me -> CreatedTally (your own last 30 days)
+/** Cost is in halOS's currency. Null where nobody knows: no power reading, no price, or ComfyUI's work. */
+export interface CreatedTally { made: number; failed: number; stopped: number; seconds: number; average_s: number | null; kwh: number | null; cost: number | null }
+export interface Created {
+  since: number | null
+  total: CreatedTally
+  days: { day: number; made: number }[] // since 1970, in UTC
+  kinds: (CreatedTally & { kind: 'picture' | 'music' | 'sound' | 'speech' | 'transcript' | 'mesh' | 'video' })[]
+  models: (CreatedTally & { model: string })[]
+  people: (CreatedTally & { id: string; kind: 'user' | 'key' | 'service'; name: string; removed: boolean })[]
 }
 export interface Artifacts { items: Artifact[]; used: number; limit: number; full: string | null /* why nothing more of yours is kept */ }
 export const artifactFile = (id: string) => '/api/artifacts/' + id + '/file'

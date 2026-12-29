@@ -33,6 +33,7 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::artifacts::{self, Kind, New};
 use crate::auth::{Admin, Someone};
+use crate::made;
 use crate::serve::{Most, Open};
 use crate::{Body, Shared, engines, installed};
 
@@ -294,11 +295,24 @@ fn keep_outputs(app: &App) {
                 model: "ComfyUI",
                 ending: &ending,
                 r#ref: "",
+                took: None,
             };
             // Full Artifacts: the file stays in ComfyUI's folder, and is tried again later.
             if artifacts::keep(app, &owner, new, &bytes).is_err() {
                 continue;
             }
+        }
+        let made = match kind {
+            Kind::Picture => Some(made::Kind::Picture),
+            Kind::Video => Some(made::Kind::Video),
+            Kind::Mesh => Some(made::Kind::Mesh),
+            Kind::Music => Some(made::Kind::Music),
+            Kind::Sound => Some(made::Kind::Sound),
+            Kind::Speech => Some(made::Kind::Speech),
+            Kind::Document => None,
+        };
+        if let Some(made) = made {
+            made::found(app, &owner, made, "ComfyUI");
         }
         s.kept.push(key);
         changed = true;

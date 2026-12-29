@@ -23,6 +23,7 @@ use crate::app::{Answer, App, Fail, blocking, lock, refuse};
 use crate::apps::FromApp;
 use crate::artifacts;
 use crate::auth::{Caller, Role, api_caller};
+use crate::made::{self, End, Timer};
 use crate::making::{self, Makings};
 use crate::pool::link::FromLead;
 use crate::pool::route::{self, Far, To};
@@ -93,6 +94,24 @@ fn for_worker(from: &HeaderMap) -> HeaderMap {
 
 /// Stands for the small models on the NPU, which count together.
 pub const HELPERS: &str = "helpers";
+
+/// What a request at this address makes beside text, and who to say made it. Only those that
+/// reach the engine as they are: halOS counts its own page's and the other makers' where it
+/// asks them.
+fn making_of(app: &App, path: &str) -> Option<(made::Kind, String)> {
+    let kind = match path {
+        mesh::PATH => made::Kind::Mesh,
+        "/v1/images/generations" | "/v1/images/edits" => made::Kind::Picture,
+        "/v1/audio/speech" => made::Kind::Speech,
+        "/v1/audio/transcriptions" | "/v1/audio/translations" => made::Kind::Transcript,
+        _ => return None,
+    };
+    let model = match kind {
+        made::Kind::Mesh => engines::chosen(app).unwrap_or_default().name,
+        _ => "Small models on the NPU".to_owned(),
+    };
+    Some((kind, model))
+}
 
 /// Who answers a request at this address: the main model writes, helpers do the rest.
 fn answering(app: &App, path: &str) -> Named {
@@ -243,6 +262,8 @@ struct Count {
     far: bool,
     /// How long the answer is so far.
     heard: u64,
+    /// For an app's request that makes something: how long that takes. See made.rs.
+    making: Option<Timer>,
 }
 
 impl Count {
@@ -458,6 +479,13 @@ fn as_much_as_fits(said: (u64, u64), asked: u64, heard: u64) -> (u64, u64) {
 /// prompt by then.
 impl Drop for Count {
     fn drop(&mut self) {
+        if let Some(t) = self.making.take() {
+            t.end(match self.was {
+                Was::Over => End::Made(1),
+                Was::Refused => End::Failed,
+                Was::Sent | Was::Answering => End::Stopped,
+            });
+        }
         if self.was == Was::Refused {
             return;
         }
@@ -1069,6 +1097,7 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
     }
     let model = answering(&app, to.path());
     let counts = parts.method == Method::POST;
+    let making = counts.then(|| making_of(&app, to.path())).flatten();
     let near = near(&app, who.as_ref(), &parts.method);
     // The engine takes requests in the order they come, so the ones it has no room for wait here.
     // Helpers on the NPU have a line of their own.
@@ -1113,6 +1142,7 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         sized: !(is_form(&parts.headers) && UPLOADS.contains(&parts.uri.path())),
         far: false,
         near,
+        making,
     };
     send(sent, request, body, (held, place)).await
 }
@@ -1145,6 +1175,8 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         sized: true,
         far: true,
         near,
+        // Another machine's time and electricity aren't this one's to count.
+        making: None,
     };
     let held = Held {
         _turn: Some(turn),
@@ -1169,6 +1201,8 @@ struct Sent {
     far: bool,
     /// How far the caller's limit is used.
     near: Option<(f64, Option<u64>)>,
+    /// What it makes beside text, and the name of the model that does.
+    making: Option<(made::Kind, String)>,
 }
 
 impl Sent {
@@ -1198,6 +1232,14 @@ async fn send(
         .and_then(|_| costs::known(&sent.app, &sent.model));
     // From here on it counts, also if the client leaves before the engine answers.
     let timed = sent.timed();
+    let making = sent
+        .making
+        .zip(sent.who.as_ref())
+        .map(|((kind, name), who)| {
+            let mut t = Timer::new(&sent.app, who, kind, &name, String::new());
+            t.begin();
+            t
+        });
     let mut count = sent.who.map(|who| Count {
         app: sent.app.clone(),
         who,
@@ -1208,6 +1250,7 @@ async fn send(
         was: Was::Sent,
         far: sent.far,
         heard: 0,
+        making,
     });
     let mut set = |was| count.iter_mut().for_each(|c| c.was = was);
     let asked_at = Instant::now();

@@ -680,6 +680,7 @@ pub fn sample(app: &App) {
     // After a longer gap nobody knows what it used meanwhile.
     if let (Some(w), Some(s)) = (watts, s.filter(|s| *s < 15.0)) {
         crate::usage::burn(app, w, s, working);
+        crate::made::meter(app, w, s);
     }
     let (cached, asked) = (prompt.0 - before.prompt.0, prompt.1 - before.prompt.1);
     // Nothing to compare with at the first reading of an engine that already counted.
