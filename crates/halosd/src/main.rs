@@ -57,6 +57,8 @@ mod outbox;
 mod own;
 mod phone;
 mod pool;
+#[cfg(test)]
+mod ports;
 mod proxy;
 mod recall;
 mod recovery;

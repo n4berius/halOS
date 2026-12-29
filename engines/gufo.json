@@ -2,13 +2,13 @@
   "id": "gufo",
   "name": "Gufo",
   "about": "A fast, young engine written for AMD Ryzen AI chips. New in halOS and not yet tried on real hardware here. It runs a few chosen models.",
-  "version": "0.45.0",
+  "version": "0.45.0.1",
   "experimental": true,
   "image": "ghcr.io/gufo-org/toolboxes/gufo-runtime@sha256:1a01863b63d4342e5c0f2ca0fc2be33e152421cee1f3f1ffc2b1a37603d25946",
   "licence_url": "https://github.com/gufo-org/gufo/blob/v0.45.0/LICENSE",
   "docs_url": "https://github.com/gufo-org/gufo/tree/v0.45.0",
   "notes_url": "https://github.com/gufo-org/gufo/releases/tag/v0.45.0",
-  "port": 8737,
+  "port": 8740,
   "health": {
     "path": "/ready",
     "timeout_s": 900
@@ -28,7 +28,7 @@
     "--host",
     "0.0.0.0",
     "--port",
-    "8737",
+    "8740",
     "--no-download",
     "llm"
   ],

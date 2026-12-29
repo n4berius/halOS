@@ -44,6 +44,7 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 
 - A change to `engines/*.json` reaches released machines without a release, once the maintainer approves it. It must work with halOS versions already out there: they ignore fields they don't know.
 - Raise the file's `version`, or machines don't take it.
+- Each engine needs a port of its own, as does each add-on and each thing halosd listens on. `crates/halosd/src/ports.rs` checks it.
 - Don't write or edit a `.sig` file. The **Engines** workflow adds it after the approval, in its own commit on `main`.
 
 ## Approvals and keys

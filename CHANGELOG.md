@@ -3,6 +3,7 @@
 ## 0.2.8
 
 - The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
+- **Gufo** could not start on a machine that works for another one, and **vLLM** and the picture maker could not run at the same time: each pair used the same port. Gufo and the picture maker now have their own. Only tried in tests, not yet on real hardware.
 
 ## 0.2.7
 
