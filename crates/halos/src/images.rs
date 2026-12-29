@@ -55,9 +55,12 @@ pub fn arguments(engine: &Engine, model: &Model) -> Vec<String> {
 }
 
 fn quadlet(engine: &Engine, model: &Model) -> Result<String> {
-    let own = format!("Entrypoint={PROGRAM}\n");
+    // As a container's first program the server ignores SIGTERM, and stopping it took 20 seconds and
+    // counted as a failure. With a small init before it, it ends at once, with 143.
+    let own = format!("Entrypoint={PROGRAM}\nPodmanArgs=--init\n");
     let args = arguments(engine, model);
-    addon::quadlet(engine, CONTAINER, "pictures", &[model], &own, &args)
+    let unit = addon::quadlet(engine, CONTAINER, "pictures", &[model], &own, &args)?;
+    Ok(unit + "SuccessExitStatus=143\n")
 }
 
 /// Starts it with this model, on an installed system.
@@ -87,6 +90,9 @@ mod tests {
         assert!(u.contains("PublishPort=127.0.0.1:8738:8738\n"));
         assert!(u.contains("Network=halos-engine.network\n"));
         assert!(u.contains("Entrypoint=/sd-server\n"));
+        // It stops when asked to, and that isn't a failure.
+        assert!(u.contains("PodmanArgs=--init\n"));
+        assert!(u.ends_with("SuccessExitStatus=143\n"));
         assert!(u.contains("z-image-turbo:ro,z") && !u.contains("flux2"));
         assert!(u.contains("--disable-image-metadata"));
         assert!(u.contains("--diffusion-model /models/z-image-turbo/z_image_turbo-Q8_0.gguf"));

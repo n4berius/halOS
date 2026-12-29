@@ -222,6 +222,7 @@ fn start_here(app: &App, e: &Engine, m: &Model) -> anyhow::Result<()> {
         "--cap-drop=all",
         "--security-opt=no-new-privileges",
         "--read-only",
+        "--init",
     ]);
     let dir = folder_in(&app.env.models, e, m);
     c.arg(format!("--volume={}:/models/{}:ro", dir.display(), m.id));
