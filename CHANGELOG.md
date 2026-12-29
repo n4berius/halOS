@@ -2,7 +2,9 @@
 
 ## 0.2.7
 
+- The **3D models** downloads work: they stopped at once with "bad sha256" when halOS had looked for them before your Hugging Face account had access.
 - llama.cpp can guess ahead by copying repeated text, under **Engines**, **llama.cpp**, **Guessing ahead**. It needs no helper model and speeds up replies that repeat what is already in the chat, such as an edited file; ordinary chat stays about the same. It is off unless you choose it. Only tried on the processor, not yet on a graphics card.
+- **Home Assistant and other Ollama apps** can use the model on this machine, with the same API keys, limits and costs as other apps. An app without a field for a key takes an address with the key in it. They can't download or delete models. **Connect an app** shows the settings. Tried with Home Assistant 2026.12 and Ollama's own Python and JavaScript libraries against a stand-in, not yet on real hardware.
 - **Folding@home** (new), under **Settings**, for admins: lend the graphics chip to medical research while nobody uses the machine. It is off until you turn it on, and nothing is downloaded before that. Chat and apps come first: folding stops as soon as a request arrives. Expect about 100 W more power while it folds. Only tried on stand-ins and without a graphics card, not yet on real hardware.
 
 ## 0.2.6

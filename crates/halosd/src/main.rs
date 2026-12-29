@@ -50,6 +50,7 @@ mod mesh;
 mod models;
 mod network;
 mod newer;
+mod ollama;
 mod outbox;
 mod own;
 mod phone;
@@ -349,6 +350,8 @@ fn routes(app: Shared) -> Router {
         .nest("/api", api)
         .route("/metrics", get(machine::prometheus))
         .route("/.well-known/acme-challenge/{token}", get(https::answer))
+        // Ollama's API, for apps that speak only that.
+        .merge(ollama::routes())
         // The model API is the rest of /v1. These are halOS's own.
         .route(
             "/v1/memories",

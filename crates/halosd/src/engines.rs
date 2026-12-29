@@ -872,6 +872,14 @@ pub struct Summary {
 }
 
 impl Summary {
+    pub fn context(&self) -> Option<u64> {
+        self.context
+    }
+
+    pub fn images(&self) -> bool {
+        self.images
+    }
+
     /// For someone who isn't an admin. Why an engine failed can hold a line of its log, and that
     /// is for admins.
     pub fn for_everyone(mut self) -> Summary {
