@@ -25,8 +25,9 @@ RUN npm run build
 FROM ${FEDORA_BOOTC_IMAGE} AS os
 ARG HALOS_VERSION
 # Drivers and firmware for machines halOS doesn't run on, and tools it doesn't use, are left out.
+# catatonit: the small init that podman puts before a program that wouldn't stop by itself.
 RUN dnf -y --setopt=install_weak_deps=False install \
-      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt aardvark-dns cryptsetup xfsprogs policycoreutils \
+      amd-gpu-firmware linux-firmware firewalld tpm2-tss podman crun passt aardvark-dns catatonit cryptsetup xfsprogs policycoreutils \
       dosfstools jq openssl pciutils cifs-utils nfs-utils aria2 wireguard-tools iproute curl && \
     dnf -y remove \
       nvidia-gpu-firmware intel-gpu-firmware intel-npu-firmware intel-audio-firmware \

@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.8
+
+- The picture maker (stable-diffusion.cpp) stops at once. Before, stopping it took 20 seconds and was logged as a failure. Tried with its real package without a graphics card.
+
 ## 0.2.7
 
 - **Leaving the page no longer loses your work.** Pictures, 3D models, music, sounds, speech, written-down recordings and chat replies go on being made when you load the page again or switch to another app on your phone, and show when you come back. A brief drop no longer warns that halOS can't be reached. Apps with an API key work as before: when they hang up, the work stops. Only tried on stand-ins, not yet on real hardware.
