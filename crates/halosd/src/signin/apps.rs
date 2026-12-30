@@ -30,7 +30,7 @@ use crate::auth::{self, Caller, Role, Someone, sha};
 use crate::pool::{code, tls};
 use crate::serve::Most;
 use crate::visitor::Visitor;
-use crate::{Body, Shared, chats, gateway, https};
+use crate::{Body, Shared, chats, gateway, https, projects};
 
 pub const PORT: u16 = 8739;
 /// What this side of halOS speaks. An app that needs more says that halOS needs an update.
@@ -600,6 +600,14 @@ fn routes(app: Shared) -> Router {
                 .delete(chats::remove)
                 .layer(DefaultBodyLimit::max(chats::LARGEST)),
         )
+        .route("/api/projects", get(projects::all))
+        .route(
+            "/api/projects/{id}",
+            get(projects::get)
+                .put(projects::put)
+                .delete(projects::remove)
+                .layer(DefaultBodyLimit::max(projects::LARGEST)),
+        )
         .route("/v1/models", get(gateway::pass))
         .route(
             "/v1/chat/completions",
@@ -919,5 +927,78 @@ mod tests {
         })
         .unwrap();
         assert!(whose(&app, &token).unwrap().is_none());
+    }
+
+    /// Projects are each person's own, and a chat stays in its project when a page that knows of
+    /// none saves it again.
+    #[tokio::test]
+    async fn an_app_keeps_projects_and_their_chats() {
+        let app = ready("apps-projects");
+        app.change_web(|w| {
+            w.users.insert("kim".into(), auth::test_user());
+            Ok(())
+        })
+        .unwrap();
+        let (sam, kim) = (token(&app, "sam", false), token(&app, "kim", false));
+        let apps = routes(app.clone());
+        let id = "1".repeat(32);
+        let chat = "2".repeat(32);
+        let ask = |method: &str, path: String, who: &str, body: Value| {
+            let from = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
+            let r = Request::builder()
+                .method(method)
+                .uri(path)
+                .header(header::HOST, "halos.local")
+                .header(header::AUTHORIZATION, format!("Bearer {who}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .extension(axum::extract::ConnectInfo(Visitor::new(from, Ok(from))))
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let apps = apps.clone();
+            async move {
+                let r = apps.oneshot(r).await.unwrap();
+                let status = r.status();
+                let body = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap();
+                (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+            }
+        };
+        let project = format!("/api/projects/{id}");
+        let new = json!({ "name": " Notes ", "instructions": "Be brief.",
+            "files": [{ "name": "a.md", "text": "hello" }], "owner": "sam" });
+        let (status, _) = ask("PUT", project.clone(), &sam, new.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, got) = ask("GET", project.clone(), &sam, json!({})).await;
+        assert_eq!(got["name"], "Notes");
+        assert_eq!(got["files"][0]["text"], "hello");
+        assert!(got.get("owner").is_none());
+        // Someone else sees none of it, and can't save it over as theirs by mistake.
+        let (_, theirs) = ask("GET", "/api/projects".into(), &kim, json!({})).await;
+        assert_eq!(theirs, json!([]));
+        let (status, _) = ask("GET", project.clone(), &kim, json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = ask("PUT", project.clone(), &kim, new).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        let saved = format!("/api/chats/{chat}");
+        let listed = || ask("GET", "/api/chats".into(), &sam, json!({}));
+        for (body, belongs) in [
+            (
+                json!({ "title": "t", "messages": [], "project": id }),
+                json!(id),
+            ),
+            (json!({ "title": "t", "messages": [] }), json!(id)),
+            (
+                json!({ "title": "t", "messages": [], "project": "" }),
+                Value::Null,
+            ),
+        ] {
+            let (status, _) = ask("PUT", saved.clone(), &sam, body).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(listed().await.1[0]["project"], belongs);
+        }
+        let (status, _) = ask("DELETE", project.clone(), &sam, json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = ask("GET", project, &sam, json!({})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 }

@@ -2,6 +2,9 @@
 
 ## 0.3.1
 
+- halOS can keep **projects** for the halOS app: instructions and text files that go with each chat
+  in them. They are yours alone, encrypted, and the same on your computer and phone. It needs a newer
+  app too. Only tried on stand-ins.
 - **System → Logs** no longer lists a harmless line from **Folding@home** about a missing HIP part as
   an error. Folding@home computes another way. With **Debug** on, the line is still there.
 

@@ -12,6 +12,6 @@ A stolen machine still unlocks itself. The encryption protects a drive that is r
 
 ## Settings backup
 
-One file with your settings, users, API keys and list of models, locked with a password you choose. Models and chats are not in it. halOS can't recover that password.
+One file with your settings, users, API keys and list of models, locked with a password you choose. Models, chats and projects are not in it. halOS can't recover that password.
 
 **Automatic backups** send the same file to a NAS or another computer, every day or every week.

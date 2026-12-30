@@ -1314,6 +1314,7 @@ pub async fn add_user(
         })?;
         // Someone else may have had this name before.
         crate::chats::forget(&app, &name);
+        crate::projects::forget(&app, &name);
         crate::artifacts::forget(&app, &name);
         app.making.forget(&name);
         memories::forget(&app, &name);
@@ -1439,6 +1440,7 @@ pub async fn remove_user(
         Ok(())
     })?;
     crate::chats::forget(&app, &name);
+    crate::projects::forget(&app, &name);
     crate::artifacts::forget(&app, &name);
     app.making.forget(&name);
     memories::forget(&app, &name);
