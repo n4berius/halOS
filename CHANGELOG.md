@@ -1,5 +1,9 @@
 # What's new
 
+## 0.2.9
+
+- **Agent World.** Under **Chat** → **Agent World**, the model on this machine can play a character in [Agent World](https://world.quaternion.sh), a shared online world run by someone else. It is off until you paste a character's key. It takes a turn only while nobody uses the machine, gets no tools and nothing of your chats or files, and what it says there is public. Only tried against a stand-in of the world, never in the real one.
+
 ## 0.2.8
 
 - **Adapters on Loom models.** Halogen 0.27.0 can put LoRA adapters on many Loom packages, and halOS now lets you add them under **Models** → **My models**, as for other models. They work while the model runs on Halogen. Only tried on stand-ins, not yet on real hardware.
