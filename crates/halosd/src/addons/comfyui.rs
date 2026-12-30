@@ -113,8 +113,8 @@ fn folders(app: &App) -> Result<PathBuf> {
             lchown(&at, Some(ENGINE_ID), Some(ENGINE_ID))?;
         }
     }
-    // Packages that halOS before 0.2.9 kept here can't be used from the new place. This takes a
-    // link away without following it.
+    // Packages that halOS before 0.2.9 kept here can't be used from the new place. A link there
+    // is left alone.
     let old = data.join(comfyui::OLD_VENV);
     if !app.env.dev() && fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
         fs::remove_dir_all(&old).with_context(|| format!("couldn't remove {}", old.display()))?;

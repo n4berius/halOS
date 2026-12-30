@@ -25,6 +25,9 @@ RUN git clone --depth 1 --branch "v$COMFYUI_VERSION" https://github.com/Comfy-Or
     python -c 'import torch, sys; sys.exit("rocm" not in torch.__version__)'
 
 COPY start.sh /usr/local/bin/halos-comfyui
+# ComfyUI's Download button saves on the halOS machine. It loads "without custom nodes" too.
+COPY halos_paths.yaml /opt/halos/paths.yaml
+COPY halos_downloads /opt/halos/custom_nodes/halos_downloads
 # halOS mounts a folder of the models' drive on each of these. Everything else is read-only.
 RUN mkdir -p /data/custom_nodes /data/home /data/input /data/models /data/output /data/temp /data/user /data/venv
 LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS
