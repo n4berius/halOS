@@ -10,6 +10,8 @@
 
 Your name, team number and passkey are optional. With them, Folding@home counts the work as yours. You don't need a Folding@home account.
 
+If piece after piece of work fails, halOS stops folding and says so on the page, so that no more work is wasted. Press **Try again** to start it again.
+
 ## Chat and apps come first
 
 Folding stops as soon as someone sends a request, and the request doesn't wait for it. Loading a model waits a few seconds until folding has given back its memory. Work that is half done is kept and goes on later. A piece of work that isn't finished by Folding@home's deadline is wasted, so a machine that is busy most of the day may not finish much.

@@ -6,10 +6,11 @@
 //! waits for that: it goes on while the client stops. Only loading a model waits, since it needs
 //! the memory.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::fs::lchown;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use halos::folding;
-use halos::system::{ENGINE_ID, run, write_file};
+use halos::system::{run, write_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,6 +52,9 @@ struct Now {
     no_gpu: bool,
     /// Its science program doesn't start here. See `program_failed`.
     no_program: bool,
+    /// See `gives_up`.
+    tried: HashMap<String, bool>,
+    failures: u32,
     /// Why it couldn't start the last time.
     failed: String,
     /// Units that were about finished when last seen, by their id.
@@ -76,6 +80,9 @@ struct Saved {
     month: u64,
     watt_hours: f64,
     units: u64,
+    /// The container in which piece after piece of work failed. It isn't started again until an
+    /// admin asks, or an update brings another.
+    gave_up: String,
 }
 
 impl Default for Saved {
@@ -90,6 +97,7 @@ impl Default for Saved {
             month: 0,
             watt_hours: 0.0,
             units: 0,
+            gave_up: String::new(),
         }
     }
 }
@@ -121,27 +129,30 @@ fn data(app: &App) -> PathBuf {
     app.env.models.join(folding::HOME)
 }
 
-/// Its folder, made for the account that runs containers.
+/// Its folder with stand-ins. On an installed system it is `folding::VOLUME`.
 fn folder(app: &App) -> Result<PathBuf> {
     let data = data(app);
-    ensure!(
-        !fs::symlink_metadata(&data).is_ok_and(|m| m.is_symlink()),
-        "{} isn't a folder",
-        data.display()
-    );
     fs::create_dir_all(&data)?;
-    if !app.env.dev() {
-        lchown(&data, Some(ENGINE_ID), Some(ENGINE_ID))?;
-    }
     Ok(data)
 }
 
-/// Removes the work in progress and what the client downloaded, when it is uninstalled.
-pub fn forget(app: &App) {
+fn remove_folder(app: &App) {
     if let Err(e) = fs::remove_dir_all(data(app))
         && e.kind() != io::ErrorKind::NotFound
     {
         eprintln!("halosd: Folding@home's folder: {e}");
+    }
+}
+
+/// Removes the work in progress and what the client downloaded, when it is uninstalled.
+pub fn forget(app: &App) {
+    remove_folder(app);
+    if !app.env.dev() {
+        let args = ["volume", "rm", "--force", folding::VOLUME];
+        if let Err(e) = run(engines::podman(app).args(args)) {
+            // There is none if it never started.
+            eprintln!("halosd: Folding@home's volume: {e:#}");
+        }
     }
 }
 
@@ -160,10 +171,12 @@ pub fn is_running(app: &App) -> bool {
 }
 
 fn start_container(app: &App) -> Result<()> {
-    let data = folder(app)?;
     if !app.env.dev() {
-        return folding::start(&data);
+        // What an older halOS kept there couldn't be used.
+        remove_folder(app);
+        return folding::start();
     }
+    let data = folder(app)?;
     let e = folding::engine();
     let port = folding::PORT;
     let mut args: Vec<String> = ["run", "--detach", "--replace", "--name", folding::CONTAINER]
@@ -208,6 +221,8 @@ fn halt(app: &App) {
     n.progress = None;
     n.ppd = None;
     n.counted = None;
+    // A unit that is cut off here didn't fail.
+    n.tried.clear();
 }
 
 /// A request is there. It doesn't wait: the client is stopped beside it.
@@ -231,6 +246,9 @@ pub fn load(app: &App) {
 fn in_the_way(app: &App, s: &Saved) -> Option<&'static str> {
     if s.paused_until > now() {
         return Some("paused");
+    }
+    if s.gave_up == folding::engine().image {
+        return Some("broken");
     }
     let id = folding::ID;
     if installed::progress(app, id).0 || !engines::has_image(app, &folding::engine()) {
@@ -335,6 +353,12 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     n.progress = running.map(|u| u["wu_progress"].as_f64().unwrap_or(0.0));
     n.ppd = running.and_then(|u| u["ppd"].as_u64());
     n.no_program = running.is_none() && units.iter().any(program_failed);
+    let failing = {
+        let Now {
+            tried, failures, ..
+        } = &mut *n;
+        gives_up(tried, failures, &units)
+    };
     n.no_gpu = state["info"]["gpus"]
         .as_object()
         .is_some_and(|g| g.is_empty());
@@ -357,9 +381,43 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     // The settings may have changed meanwhile: only the counts are written back.
     let mut kept = saved(app);
     (kept.month, kept.watt_hours, kept.units) = (s.month, s.watt_hours, s.units);
+    if failing {
+        eprintln!("halosd: Folding@home: piece after piece of work failed, so it stops");
+        kept.gave_up = folding::engine().image;
+    }
     if let Err(e) = save(app, &kept) {
         eprintln!("halosd: Folding@home: {e:#}");
     }
+}
+
+/// So many pieces of work in a row, gone before any of them was worked on, are a machine that
+/// can't do them. Taking more would only waste Folding@home's work.
+const FAILURES: u32 = 5;
+
+/// Takes in the units the client has now. `tried`: those seen before, and whether work on each
+/// got anywhere. `failures`: how many in a row didn't.
+fn gives_up(tried: &mut HashMap<String, bool>, failures: &mut u32, units: &[Value]) -> bool {
+    let there: HashMap<&str, bool> = units
+        .iter()
+        .filter_map(|u| {
+            let id = u["id"].as_str().filter(|i| !i.is_empty())?;
+            Some((id, u["wu_progress"].as_f64().is_some_and(|p| p > 0.0)))
+        })
+        .collect();
+    tried.retain(|id, worked| {
+        let still = there.contains_key(id.as_str());
+        if !still && !*worked {
+            *failures += 1;
+        }
+        still
+    });
+    for (id, worked) in there {
+        if worked {
+            *failures = 0;
+        }
+        *tried.entry(id.into()).or_default() |= worked;
+    }
+    *failures >= FAILURES
 }
 
 /// The client fetched the science program and couldn't start it. It doesn't try again: the unit
@@ -635,6 +693,7 @@ pub async fn set(
             );
         }
         let mut s = saved(&app);
+        s.gave_up.clear();
         let turned_on = b.on && !s.on;
         (s.on, s.minutes, s.user, s.team) = (b.on, b.minutes, b.user, b.team);
         if let Some(p) = b.passkey {
@@ -645,7 +704,10 @@ pub async fn set(
         }
         save(&app, &s)?;
         // Said again if it is still so.
-        lock(&app.folding.now).no_program = false;
+        {
+            let mut n = lock(&app.folding.now);
+            (n.no_program, n.failures) = (false, 0);
+        }
         if !s.on {
             release(&app);
         } else if turned_on || !engines::has_image(&app, &folding::engine()) {
@@ -670,6 +732,8 @@ pub async fn pause(
     blocking(move || {
         let mut s = saved(&app);
         s.paused_until = b.until.min(now() + 48 * 3600);
+        s.gave_up.clear();
+        lock(&app.folding.now).failures = 0;
         save(&app, &s)?;
         if s.paused_until > now() {
             let _turn = lock(&app.folding.turn);
@@ -772,6 +836,26 @@ mod tests {
         ] {
             assert!(!program_failed(&other), "{other}");
         }
+    }
+
+    #[test]
+    fn work_that_fails_again_and_again_is_given_up() {
+        let unit = |id: u32, done: f64| json!({ "id": id.to_string(), "wu_progress": done });
+        let (mut tried, mut failures) = (HashMap::new(), 0);
+        let mut see = |u: Value| gives_up(&mut tried, &mut failures, &[u]);
+        // Each is gone before it got anywhere, and the next is there.
+        for id in 1..=5 {
+            assert!(!see(unit(id, 0.0)), "{id}");
+        }
+        assert!(see(unit(6, 0.0)));
+        // One that is worked on starts the count anew, and one that is finished is no failure.
+        assert!(!see(unit(7, 0.5)));
+        for id in 8..=12 {
+            assert!(!see(unit(id, 0.0)), "{id}");
+        }
+        // The same one looked at again isn't counted twice.
+        assert!(!see(unit(12, 0.0)));
+        assert!(see(unit(13, 0.0)));
     }
 
     #[test]

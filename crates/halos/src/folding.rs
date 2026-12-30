@@ -7,7 +7,6 @@
 //! nobody uses the machine and stops it as soon as somebody does.
 
 use std::fmt::Write;
-use std::path::Path;
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -21,8 +20,11 @@ pub const CONTAINER: &str = "halos-folding";
 pub const NETWORK: &str = "halos-folding.network";
 /// Where the client is controlled, inside the container and on this machine.
 pub const PORT: u16 = 7396;
-/// Its folder on the models' drive. No model's id starts with an underscore.
+/// Where its folder used to be, on the models' drive. That drive runs no programs, so the ones the
+/// client downloads couldn't start there. No model's id starts with an underscore.
 pub const HOME: &str = "_folding";
+/// Its folder: a volume with the engine account's containers, on a drive that runs programs.
+pub const VOLUME: &str = "halos-folding";
 
 /// What it is, in the form of an engine file.
 pub fn engine() -> Engine {
@@ -38,8 +40,8 @@ pub fn published() -> bool {
     !engine().image.ends_with(&"0".repeat(64))
 }
 
-/// The unit that runs it, with its folder in `data`. halosd alone starts it: it has no `[Install]`.
-pub fn quadlet(engine: &Engine, data: &Path) -> Result<String> {
+/// The unit that runs it. halosd alone starts it: it has no `[Install]`.
+pub fn quadlet(engine: &Engine) -> Result<String> {
     let mut u = String::new();
     write!(
         u,
@@ -64,9 +66,8 @@ pub fn quadlet(engine: &Engine, data: &Path) -> Result<String> {
          Tmpfs=/run\n\
          PodmanArgs=--group-add=keep-groups --memory=8g --cpu-shares=128\n\
          StopTimeout=10\n\
-         Volume={data}:/data:rw,z\n",
+         Volume={VOLUME}:/data\n",
         image = engine.image,
-        data = data.display(),
     )?;
     for d in &engine.devices {
         writeln!(u, "AddDevice={d}")?;
@@ -76,10 +77,10 @@ pub fn quadlet(engine: &Engine, data: &Path) -> Result<String> {
 }
 
 /// Starts it, on an installed system.
-pub fn start(data: &Path) -> Result<()> {
+pub fn start() -> Result<()> {
     let engine = engine();
     addon::check_devices(&engine)?;
-    addon::start(&engine, CONTAINER, &quadlet(&engine, data)?)
+    addon::start(&engine, CONTAINER, &quadlet(&engine)?)
 }
 
 pub fn is_running() -> bool {
@@ -96,7 +97,7 @@ mod tests {
 
     #[test]
     fn the_client_stays_in_a_box_of_its_own() {
-        let u = quadlet(&engine(), Path::new("/data/x")).unwrap();
+        let u = quadlet(&engine()).unwrap();
         // Only this machine reaches it, over its own network.
         assert!(u.contains("PublishPort=127.0.0.1:7396:7396\n"));
         assert!(u.contains("Network=halos-folding.network\n"));
@@ -112,7 +113,9 @@ mod tests {
         assert!(u.contains("AddCapability=NET_ADMIN SETPCAP\n"));
         // Nothing of halOS's but its own folder, and it never starts by itself.
         assert_eq!(u.matches("Volume=").count(), 1);
-        assert!(u.contains("Volume=/data/x:/data:rw,z\n"));
+        // Not on the models' drive: nothing can be started from there.
+        assert!(u.contains("Volume=halos-folding:/data\n"));
+        assert!(!u.contains("/var/lib/halos"));
         assert!(!u.contains("[Install]"));
     }
 }
