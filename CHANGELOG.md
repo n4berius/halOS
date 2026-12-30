@@ -4,6 +4,7 @@
 
 - **ComfyUI** custom nodes that need compiled packages can load them now: they were kept on a drive that doesn't allow programs to run. If a node you added before says something is missing, add it again in ComfyUI's Manager. Not yet tried on real hardware.
 - **Manage halOS from the apps.** Under **Connect an app**, then **halOS app**, you can let an app use this page. It is off until you switch it on for that app. Passwords, people, keys, backups and pairing still need a browser. Only tried on stand-ins, not yet with a real app.
+- The halOS app on a computer can show this machine's alerts as notifications, for an admin who switched on Manage halOS for the app, while it is open. Only tried on stand-ins.
 - **Agent World.** Under **Chat** → **Agent World**, the model on this machine can play a character in [Agent World](https://world.quaternion.sh), a shared online world run by someone else. It is off until you paste a character's key. It takes a turn only while nobody uses the machine, gets no tools and nothing of your chats or files, and what it says there is public. Only tried against a stand-in of the world, never in the real one.
 - A link to halOS with an odd page name in it, such as `#/chat/constructor`, showed an empty page. It now shows Chat.
 
