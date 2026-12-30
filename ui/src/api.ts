@@ -108,7 +108,7 @@ export interface MakerField {
   default?: string | number; placeholder?: string; min?: number; max?: number
   into?: 'options' | 'input'; after?: string; always?: boolean
 }
-/** A model that is ready for a job, with its engine. See crates/halosd/src/makes.json. */
+/** A model that is ready for a job, with its engine. See crates/halosd/src/addons/makes.json. */
 export interface Maker {
   job: 'pictures' | 'music' | 'sounds' | 'speak' | 'transcribe' | 'mesh'
   engine: string; engine_name: string

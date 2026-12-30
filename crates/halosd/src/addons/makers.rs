@@ -392,7 +392,7 @@ mod tests {
             }
         }
         let halogen: Value =
-            serde_json::from_str(include_str!("../../../engines/halogen.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../engines/halogen.json")).unwrap();
         for m in halogen["npu"]["models"].as_array().unwrap() {
             let id = m["id"].as_str().unwrap();
             assert!(declared("halogen", true, id).is_some(), "{id}");

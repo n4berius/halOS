@@ -1824,8 +1824,8 @@ mod tests {
 
     #[test]
     fn each_engine_has_its_own_projects_issues() {
-        let halogen = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
-        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let halogen = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
+        let llama = Engine::parse(include_str!("../../../../engines/llama.json")).unwrap();
         for (e, repo) in [
             (halogen, "peonist-ai/halogen-flash-server"),
             (llama, "ggml-org/llama.cpp"),
@@ -1838,7 +1838,7 @@ mod tests {
 
     #[test]
     fn switches_and_unknown_names() {
-        let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let e = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
         let web = |values: &[(&str, &str)], extra: &[(&str, &str)]| WebConfig {
             model: Some("qwen3.8-27b".into()),
             values: values

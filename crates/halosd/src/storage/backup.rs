@@ -403,7 +403,7 @@ mod tests {
 
     /// The engine file of this repository as another engine or version.
     fn engine_file(id: &str, version: &str) -> String {
-        let text = include_str!("../../../engines/halogen.json");
+        let text = include_str!("../../../../engines/halogen.json");
         let here = Engine::parse(text).unwrap();
         let text = text.replacen(
             &format!("\"{}\"", here.version),
@@ -469,10 +469,10 @@ mod tests {
         let c = content(&[("halogen", &newer)], &[("halogen", &right)]);
         assert_eq!(ids(&c), (vec!["halogen".to_owned()], none.clone()));
         // The real check, with an approval that halOS's key gave to another file.
-        let key = [include_str!("../testdata/key.pem").to_owned()];
+        let key = [include_str!("../../testdata/key.pem").to_owned()];
         let (file, approval) = (
-            include_str!("../testdata/engine.json"),
-            include_str!("../testdata/engine.json.sig"),
+            include_str!("../../testdata/engine.json"),
+            include_str!("../../testdata/engine.json.sig"),
         );
         let real = |f: &str, a: &str| updates::approved(&key, f, a).is_ok();
         assert!(real(file, approval) && !real(&newer, approval));

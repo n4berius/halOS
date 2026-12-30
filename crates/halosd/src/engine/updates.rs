@@ -910,9 +910,9 @@ mod tests {
     use super::*;
 
     /// The files and keys of a test that signing/approval.py made with OpenSSL.
-    const PEM: &str = include_str!("../testdata/key.pem");
-    const FILE: &str = include_str!("../testdata/engine.json");
-    const APPROVAL: &str = include_str!("../testdata/engine.json.sig");
+    const PEM: &str = include_str!("../../testdata/key.pem");
+    const FILE: &str = include_str!("../../testdata/engine.json");
+    const APPROVAL: &str = include_str!("../../testdata/engine.json.sig");
 
     #[test]
     fn the_list_of_versions_is_sorted_and_holds_only_versions() {

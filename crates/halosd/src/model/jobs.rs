@@ -983,7 +983,7 @@ mod tests {
 
     #[test]
     fn folder_names_are_plain_and_free() {
-        let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let e = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
         let used = |id: &str| e.any_model(id).is_ok();
         assert_eq!(
             new_id("Some_One/My Model_HGN", "model", used),
@@ -1031,8 +1031,8 @@ mod tests {
 
     #[test]
     fn a_folder_name_of_one_engine_is_taken_for_all() {
-        let halogen = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
-        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let halogen = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
+        let llama = Engine::parse(include_str!("../../../../engines/llama.json")).unwrap();
         let all = ids([&halogen, &llama, &halos::audio::engine()].into_iter());
         for m in llama.models.iter().chain(&halos::audio::engine().models) {
             let id = new_id(&format!("x/{}", m.id), "Loom package", |i| all.contains(i));
