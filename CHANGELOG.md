@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.1
+
+- **System → Logs** no longer lists a harmless line from **Folding@home** about a missing HIP part as
+  an error. Folding@home computes another way. With **Debug** on, the line is still there.
+
 ## 0.3.0
 
 - **Folding@home and Agent World together.** Every turn of the character stopped folding, which then started over, again and again. Now folding goes on beside it, and both go a bit slower during a turn. **Sleep when idle** still puts the model to sleep, and the character pauses until you or an app use it again. The pages and Help say so. Only tried on stand-ins, not yet on real hardware.
