@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.0
+
+- Coming back to halOS on a phone after another app could leave a page waiting for ever: a picture, 3D model or reply that was ready didn't show, and the status stopped updating. It now notices a connection that died and asks again. Only tried on stand-ins, not yet on a real phone.
+
 ## 0.2.9
 
 - **ComfyUI** custom nodes that need compiled packages can load them now: they were kept on a drive that doesn't allow programs to run. If a node you added before says something is missing, add it again in ComfyUI's Manager. Not yet tried on real hardware.

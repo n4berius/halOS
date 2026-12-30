@@ -1,7 +1,7 @@
 // What a page asks a model for goes on in halOS when the connection is gone: a phone drops it for a tab
 // that isn't in front, and a page can be loaded again. The page gives each request a name and asks
 // for the answer again by it. Only Stop ends the work. See crates/halosd/src/api/making.rs.
-import { del, get, ApiError } from './api'
+import { get, insist, ApiError } from './api'
 import { newRef } from './kept'
 import { signedOut } from './store'
 
@@ -21,10 +21,11 @@ export async function waiting(page: string) {
 }
 
 /** Stops the work, or lets halOS forget an answer that the page has. */
-export const drop = (ref: string) => { del('/making/' + ref).catch(() => {}) }
+export const drop = (ref: string) => { insist('DELETE', '/making/' + ref).catch(() => {}) }
 
 const LOST = 'The connection to halOS was lost, and it no longer has this.'
 const AWAY = 5000 // ms out of sight, after which a connection is asked for anew
+const SILENT = 10000 // ms a kept answer may take to begin, before it is asked for on another connection
 
 /** Waits, or less when the page is looked at again or the network is back. */
 const pause = (ms: number) => new Promise<void>((done) => {
@@ -38,7 +39,7 @@ async function has(ref: string, stop: AbortSignal) {
   for (;;) {
     stop.throwIfAborted()
     try {
-      return (await get<Waiting[]>('/making')).some((w) => w.id === ref)
+      return (await insist<Waiting[]>('GET', '/making')).some((w) => w.id === ref)
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) { signedOut(); throw e }
       await pause(2000)
@@ -65,13 +66,17 @@ export async function follow<T>(ref: string, ask: ((signal: AbortSignal) => Prom
     const seen = async () => {
       if (document.hidden) { hidden = Date.now(); return }
       if (!hidden || Date.now() - hidden < AWAY) return
-      const list = await get<Waiting[]>('/making').catch(() => [] as Waiting[])
-      if (list.some((w) => w.id === ref)) { back = true; end() }
+      // Asked until halOS answers, or this connection turns out to be alive after all.
+      if (await has(ref, attempt.signal).catch(() => false)) { back = true; end() }
     }
     document.addEventListener('visibilitychange', seen)
+    let silent: ReturnType<typeof setTimeout> | undefined
     try {
       stop.throwIfAborted()
+      // A kept answer begins at once, unless this connection is dead too.
+      if (open === replay) silent = setTimeout(() => { back = true; end() }, SILENT)
       const r = await open(attempt.signal)
+      clearTimeout(silent)
       // Nothing is there to show: halOS restarted, or it waited too long.
       if (open === replay && r.status === 404) throw new Gone()
       const out = await read(r, again)
@@ -87,6 +92,7 @@ export async function follow<T>(ref: string, ask: ((signal: AbortSignal) => Prom
       open = replay
       again = true
     } finally {
+      clearTimeout(silent)
       stop.removeEventListener('abort', end)
       document.removeEventListener('visibilitychange', seen)
     }

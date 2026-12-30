@@ -1,7 +1,7 @@
 // What the whole page shares: the session, the overview that is polled, messages and dialogs.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'preact/hooks'
 import { parts } from './path'
-import { ApiError, get, post, type EngineSummary, type Job, type Money, type Overview, type Session } from './api'
+import { api, ApiError, get, post, type EngineSummary, type Job, type Money, type Overview, type Session } from './api'
 
 export interface Ask {
   title: string
@@ -105,7 +105,8 @@ export async function refresh() {
   // An answer that comes after signing out, or in again as another, is the last person's: it is dropped.
   const asker = state.session.user?.name
   try {
-    const o = await get<Overview>('/overview')
+    // Given up after a while: a dead connection would else end the asking for good.
+    const o = await api<Overview>('GET', '/overview', undefined, AbortSignal.timeout(10000))
     if (state.session?.user?.name !== asker) return
     if (outdated(o.version)) return
     if (state.session?.state === 'ready') {
