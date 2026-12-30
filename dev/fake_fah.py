@@ -27,6 +27,11 @@ def state(k):
     units = [unit] if folding else []
     if folding and os.path.exists(os.path.join(DATA, "fail-core")):
         units = [{"id": "unit-1", "state": "CORE", "retries": 1, "progress": 1.0}]
+    if folding and os.path.exists(os.path.join(DATA, "fail-work")):
+        k["looks"] = k.get("looks", 0) + 1
+        with open(KEPT, "w") as f:
+            json.dump(k, f)
+        units = [{"id": "lost-%d" % k["looks"], "state": "RUN", "wu_progress": 0.0}]
     return {"info": {"version": "8.5.6", "gpus": {GPU: {"supported": True, "description": "Strix Halo"}}},
             "config": k["config"], "groups": {"": {"config": k["group"]}}, "units": units}
 

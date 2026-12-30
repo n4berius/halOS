@@ -784,7 +784,7 @@ export interface Folding {
   offered: boolean
   on: boolean
   // waiting: for the machine to be quiet. busy: something else uses the chip
-  state: 'off' | 'downloading' | 'paused' | 'busy' | 'waiting' | 'starting' | 'folding'
+  state: 'off' | 'downloading' | 'paused' | 'busy' | 'waiting' | 'starting' | 'folding' | 'broken'
   minutes: number
   user: string
   team: number // 0: none

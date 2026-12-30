@@ -2,6 +2,7 @@
 
 ## 0.2.9
 
+- **Folding@home** works now: every piece of work failed at once, because its science program was kept on a drive that doesn't allow programs to run. It now has a place of its own. If work fails again and again, halOS stops folding and says so. Not yet tried on real hardware.
 - **Manage halOS from the apps.** Under **Connect an app**, then **halOS app**, you can let an app use this page. It is off until you switch it on for that app. Passwords, people, keys, backups and pairing still need a browser. Only tried on stand-ins, not yet with a real app.
 
 ## 0.2.8

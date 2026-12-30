@@ -81,6 +81,16 @@ def check_all(t, state):
     os.remove(os.path.join(folder, "fail-core"))
     wait("folding again", lambda: (x := get())["state"] == "folding" and not x["no_program"], 30)
 
+    step("Work that fails again and again stops folding, until an admin asks again")
+    open(os.path.join(folder, "fail-work"), "w").close()
+    wait("halOS to give up", lambda: get()["state"] == "broken", 90)
+    wait("the client to stop", lambda: not there(), 10)
+    time.sleep(6)
+    check(not there(), "it started again by itself")
+    os.remove(os.path.join(folder, "fail-work"))
+    a.api("POST", "/folding/pause", {"until": 0})
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+
     step("Loading a model waits until the client is gone")
     a.api("POST", "/engines/halogen/start")
     check(not there(), "the client still holds memory while a model loads")

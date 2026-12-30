@@ -82,7 +82,11 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
       <section class="pn c">
         {head}
         {!f.installed || f.installing ? <Installing id="folding" name="Folding@home" installing={f.installing} error={f.install_error} />
-          : !f.no_program && <p class="note"><Now f={f} /></p>}
+          : f.state === 'broken' ? <div class="note er">
+            <p><b>Stopped.</b> Every piece of work failed on this machine, so halOS stopped folding instead of wasting more of Folding@home’s work. Its log is under <a href="#/system/logs">System, Logs</a>.</p>
+            <div class="r"><Btn run={() => pause(0)}>Try again</Btn></div>
+          </div>
+            : !f.no_program && <p class="note"><Now f={f} /></p>}
         {f.no_program && <p class="note er"><b>Not folding.</b> Folding@home downloaded its science program, but the program doesn’t start on this machine. An update of halOS may be needed.</p>}
         {f.failed && <p class="note er">Folding@home didn’t start: {f.failed}</p>}
         {f.no_gpu && <p class="note wa">Folding@home found no graphics chip it can use, so it does nothing.</p>}
@@ -92,9 +96,9 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
         </div>}
         {f.watts !== null && <p>The chip uses <b>{num(f.watts, 0)} W</b> right now.</p>}
         <p>This month: <b>{num(f.month_wh / 1000, 1)} kWh</b>{cost(f.month_wh) && <>, about <b>{cost(f.month_wh)}</b></>}, and <b>{f.month_units}</b> {f.month_units === 1 ? 'piece' : 'pieces'} of work finished.</p>
-        <div class="r">{paused
+        {f.state !== 'broken' && <div class="r">{paused
           ? <Btn run={() => pause(0)}>Fold again</Btn>
-          : <Btn run={() => pause(tomorrow())}>Pause until tomorrow</Btn>}</div>
+          : <Btn run={() => pause(tomorrow())}>Pause until tomorrow</Btn>}</div>}
       </section>
       <section class="pn c">
         <h2>Settings</h2>
