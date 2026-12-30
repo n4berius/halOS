@@ -59,6 +59,26 @@ made() { [ -n "$(sudo find "$data/output" "$data/temp/temp" -name "$1")" ]; }
 for _ in $(seq 60); do made 'halos_*.png' && made 'ComfyUI_temp_*.png' && break; sleep 1; done
 made 'halos_*.png'
 made 'ComfyUI_temp_*.png'
+# The Download button's part of halOS is there, and fetches nothing but models from the known sites.
+downloads() {
+  grep -q halos_downloads/downloads.js <<< "$(curl -fsS http://127.0.0.1:8188/extensions)"
+  local answer
+  answer=$(curl -sS -H 'Content-Type: application/json' http://127.0.0.1:8188/halos/models/download \
+    -d '{"url":"https://example.com/a.safetensors","name":"a.safetensors","directory":"vae"}')
+  grep -q "only fetches models" <<< "$answer"
+  # A form on another page can't ask for one.
+  [ "$(curl -sS -o /dev/null -w '%{http_code}' -d a=b http://127.0.0.1:8188/halos/models/download)" = 415 ]
+}
+downloads
+# A download is only ever sent on to a public name.
+docker exec -w /opt/halos/custom_nodes/halos_downloads $name python -B -c '
+from links import outside
+assert outside("https://cas-bridge.xethub.hf.co/x?sig=1")
+for u in ["http://huggingface.co/x", "https://192.168.1.1/x", "https://127.1/x", "https://0x7f.0x1/x",
+          "https://2130706433/x", "https://[::ffff:10.0.0.1]/x", "https://router/x", "https://localhost./x",
+          "https://halos.local/x"]:
+    assert not outside(u), u
+'
 docker exec $name /data/venv/bin/python -m pip install --no-cache-dir six==1.17.0
 # It stops by itself, and soon, and empties its temporary folder without complaining.
 docker stop --time 20 $name >/dev/null
@@ -75,5 +95,6 @@ if grep -q HalosTest <<< "$(curl -fsS http://127.0.0.1:8188/object_info/HalosTes
   echo "The custom node was loaded although they are turned off" >&2
   exit 1
 fi
+downloads
 docker exec $name /data/venv/bin/python -c 'import six'
 echo "All good."

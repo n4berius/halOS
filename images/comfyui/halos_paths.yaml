@@ -1,0 +1,3 @@
+# halOS's own additions to ComfyUI, in the image. Custom nodes people add are in /data/custom_nodes.
+halos:
+  custom_nodes: /opt/halos/custom_nodes

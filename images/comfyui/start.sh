@@ -25,4 +25,6 @@ if [ ! -e "$manager/config.ini" ]; then
 fi
 
 exec "$venv/bin/python" /opt/comfyui/main.py --listen 0.0.0.0 --port 8188 --base-directory "$data" \
-  --enable-manager --disable-partner-nodes "$@"
+  --enable-manager --disable-partner-nodes \
+  --extra-model-paths-config /opt/halos/paths.yaml \
+  --whitelist-custom-nodes halos_downloads "$@"
