@@ -540,6 +540,10 @@ def reasoning(text):
 
 def answer(c, text):
     q = last_user(text)
+    if "Agent World" in text and '"answers"' in q:
+        # A character's turn (see dev/fake_world.py). A "long" day takes it a long time to think about.
+        thought = "hm " * 500 if '"season":"long"' in q else "The berries are ripe."
+        return json.dumps({"kind": "goal", "goal": {"do": "forage", "thing": 118}, "say": "I will get berries.", "to": 3, "thought": thought, "extra": "dropped"})
     if "settings" in q.lower():
         rows = [f"{k}={'(set)' if 'KEY' in k or 'TOKEN' in k else v}" for k, v in sorted(ENV.items()) if k.startswith("HALOGEN_")]
         return (f"This stand-in has {c.model} loaded from {c.ck}. In effect: context {c.ctx}, {c.slots} slots, a pool of {c.pool} tokens, "

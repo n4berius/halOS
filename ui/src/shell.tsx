@@ -30,7 +30,7 @@ import { Tour, startTour, isMain } from './tour'
 export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
 export const ICON = {
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4', gear: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h10M18 18h2M16 4v4M8 10v4M16 16v4',
-  plus: 'M12 5v14M5 12h14', chat: 'M4 5h16v11h-9l-5 4v-4H4z', server: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.500h.01M8 16.500h.01',
+  plus: 'M12 5v14M5 12h14', globe: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18', chat: 'M4 5h16v11h-9l-5 4v-4H4z', server: 'M4 5h16v5H4zM4 14h16v5H4zM8 7.500h.01M8 16.500h.01',
   artifacts: 'M6 3h9l4 4v14H6zM14 3v5h5', mesh: 'M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9', comfyui: 'M4 4h6v6H4zM14 14h6v6h-6zM10 7h4a3 3 0 013 3v4', memories: 'M6 3h12v18l-6-4-6 4z', pictures: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.500 9.500h.01', sounds: 'M9 18V6l10-2v11M9 18a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0zM19 15a2.500 2.500 0 11-5 0 2.500 2.500 0 015 0z', speech: 'M12 4a3 3 0 00-3 3v5a3 3 0 006 0V7a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v3', folder: 'M3 6h7l2 2h9v11H3z',
 }
 
@@ -143,6 +143,7 @@ const SIDE: [string, string, string, (o: Overview | null) => boolean][] = [
   ['sounds', 'Music & sounds', ICON.sounds, (o) => !!makersFor(o?.makers, 'music', 'sounds').length],
   ['3d', '3D models', ICON.mesh, (o) => !!makersFor(o?.makers, 'mesh').length],
   ['speech', 'Speech', ICON.speech, (o) => !!makersFor(o?.makers, 'speak', 'transcribe').length],
+  ['agentworld', 'Agent World', ICON.globe, () => false],
   ['comfyui', 'ComfyUI', ICON.comfyui, (o) => !!o?.comfyui],
 ]
 

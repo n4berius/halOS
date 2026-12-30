@@ -86,6 +86,8 @@ pub struct Env {
     pub open_face: String,
     pub github_api: String,
     pub github_raw: String,
+    /// Where Agent World is.
+    pub agent_world: String,
     /// Where searches go.
     pub search: crate::websearch::Services,
     /// The socket of halos-web, which reads pages.
@@ -136,6 +138,7 @@ impl Env {
             open_face: var("HALOS_OPENFACE").unwrap_or("https://openface.co".into()),
             github_api: var("HALOS_GITHUB_API").unwrap_or("https://api.github.com".into()),
             github_raw: var("HALOS_GITHUB_RAW").unwrap_or(halos::model::GITHUB.into()),
+            agent_world: var("HALOS_AGENTWORLD").unwrap_or(crate::agentworld::SITE.into()),
             search: crate::websearch::Services {
                 brave: var("HALOS_BRAVE_API").unwrap_or("https://api.search.brave.com".into()),
                 tavily: var("HALOS_TAVILY_API").unwrap_or("https://api.tavily.com".into()),
@@ -235,6 +238,7 @@ pub struct App {
     pub images: crate::images::Images,
     pub comfy: crate::comfyui::Comfy,
     pub folding: crate::folding::Folding,
+    pub agentworld: crate::agentworld::AgentWorld,
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
@@ -294,6 +298,7 @@ impl App {
             images: Default::default(),
             comfy: Default::default(),
             folding: Default::default(),
+            agentworld: Default::default(),
             uploads: crate::room::Rooms::new(
                 crate::room::UPLOADS_TOGETHER,
                 crate::room::UPLOADS_EACH,
