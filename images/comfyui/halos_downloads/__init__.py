@@ -17,6 +17,9 @@ from aiohttp import web
 
 import folder_paths
 from server import PromptServer
+from yarl import URL
+
+from .links import outside
 
 WEB_DIRECTORY = "./web"
 NODE_CLASS_MAPPINGS = {}
@@ -24,6 +27,8 @@ NODE_CLASS_MAPPINGS = {}
 SITES = {"huggingface.co", "civitai.com", "civitai.red"}
 KINDS = (".safetensors", ".sft", ".ckpt", ".pth", ".pt", ".gguf")
 PART = ".halos-part"
+# How many are kept in the list, finished and refused ones included.
+LISTED = 50
 # Left free on the drive, which halOS's own models share.
 SPARE = 2 * 1024**3
 
@@ -61,6 +66,28 @@ def room(folder, size):
         raise Refused(f"There isn't room on the drive for {size / 1024**3:.1f} GB.")
 
 
+async def follow(http, url):
+    """The answer at the end of the redirects. Each is looked at before it is asked."""
+    url = URL(url)
+    for _ in range(10):
+        answer = await http.get(url, allow_redirects=False)
+        if answer.status not in (301, 302, 303, 307, 308) or "Location" not in answer.headers:
+            return answer
+        answer.release()
+        url = url.join(URL(answer.headers["Location"]))
+        if not outside(str(url)):
+            raise Refused("The site sent the download to an address halOS doesn't fetch from.")
+    raise Refused("The site sent the download on too many times.")
+
+
+def note(key, state):
+    """Puts it in the list, and drops the oldest that aren't running."""
+    downloads.pop(key, None)
+    downloads[key] = state
+    for old in [k for k, d in downloads.items() if d["state"] != "loading"][: max(0, len(downloads) - LISTED)]:
+        del downloads[old]
+
+
 async def fetch(url, path, state):
     part = path + PART
     try:
@@ -68,13 +95,11 @@ async def fetch(url, path, state):
         # No limit on the whole download, only on waiting for the next piece of it.
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=120)
         async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as http:
-            async with http.get(url) as answer:
+            async with await follow(http, url) as answer:
                 if answer.status in (401, 403):
                     raise Refused("The site asks you to sign in for this model. halOS can't do that here yet.")
                 if answer.status != 200:
                     raise Refused(f"The site answered with error {answer.status}.")
-                if answer.url.scheme != "https":
-                    raise Refused("The site sent the download to an address that isn't secure.")
                 if answer.content_type == "text/html":
                     raise Refused("The site sent a web page, not the model. It may want you to sign in.")
                 size = answer.content_length or 0
@@ -119,14 +144,14 @@ async def download(request):
     try:
         path = target(data.get("url"), name, directory)
     except Refused as e:
-        downloads[f"{directory}/{name}"] = {"name": str(name), "folder": str(directory), "done": 0,
-                                            "total": 0, "state": "failed", "error": str(e)}
+        note(f"{directory}/{name}", {"name": str(name), "folder": str(directory), "done": 0,
+                                     "total": 0, "state": "failed", "error": str(e)})
         return web.json_response({"error": str(e)}, status=400)
     key = f"{directory}/{name}"
     if key in tasks and not tasks[key].done():
         return web.json_response({})
     state = {"name": name, "folder": directory, "done": 0, "total": 0, "state": "loading", "error": ""}
-    downloads[key] = state
+    note(key, state)
     if os.path.exists(path):
         state["state"] = "done"
     else:
