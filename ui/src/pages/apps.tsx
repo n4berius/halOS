@@ -50,7 +50,7 @@ function Pair({ close }: { close: () => void }) {
       <Dialog title="Pair an app" close={close}>
         <p class="mut">Open the halOS app on your computer or phone, then get a code to type into it.</p>
         <Form ok="Get a code" onCancel={close} run={async () => setMade(await post<AppCode>('/apps/code', { host: here, manage }))}>
-          <div class="r nw"><div class="fill"><b>Let this app manage halOS</b><div class="mut sm">Everything you can do on this page, from the app. Whoever has the unlocked phone or computer can do it too.</div></div><Toggle label="Let this app manage halOS" on={manage} set={setManage} /></div>
+          <div class="r nw"><div class="fill"><b>Let this app manage halOS</b><div class="mut sm">Use this page from the app, with your rights. Whoever has the unlocked phone or computer can too. Passwords, people, keys and backups still need a browser.</div></div><Toggle label="Let this app manage halOS" on={manage} set={setManage} /></div>
         </Form>
       </Dialog>
     )

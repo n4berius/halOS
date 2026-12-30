@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -512,6 +512,24 @@ async fn sender(app: &Shared, headers: &HeaderMap) -> Answer<Option<FromApp>> {
     }
 }
 
+/// What makes, changes or shows a way into halOS takes a browser, so that an app that fell into the
+/// wrong hands can't make itself one that lasts.
+fn a_way_in(method: &Method, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/") else {
+        return false;
+    };
+    match rest.split('/').next().unwrap_or_default() {
+        "setup" | "login" | "unlock" => true,
+        // Passwords and passkeys, people and their keys, SSH, the recovery key, backups with all
+        // of these in them, who halOS believes about a visitor, machines that may command this
+        // one, and putting halOS on a drive. Looking is fine; changing is not.
+        "me" | "users" | "keys" | "ssh" | "recovery-key" | "backup" | "proxy" | "pool" | "live" => {
+            !method.is_safe()
+        }
+        _ => false,
+    }
+}
+
 /// Sends everything a managing app asks for, except what is only the apps' own, to the web page.
 async fn to_the_page(
     State((app, page)): State<(Shared, Router)>,
@@ -522,6 +540,9 @@ async fn to_the_page(
         && let Some(from) = sender(&app, &req.headers().clone()).await?
         && from.manage
     {
+        if a_way_in(req.method(), req.uri().path()) {
+            return refuse(StatusCode::FORBIDDEN, FROM_A_BROWSER);
+        }
         req.extensions_mut().insert(from);
         return Ok(page.oneshot(req).await.into_response());
     }
@@ -804,6 +825,28 @@ mod tests {
             ("GET", "/api/session", &sam, StatusCode::OK),
             ("POST", "/api/apps/code", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/logout", &admin, StatusCode::FORBIDDEN),
+            // What would be a way back in.
+            ("POST", "/api/me/password", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/me/passkeys", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/me/totp", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/users/sam", &admin, StatusCode::FORBIDDEN),
+            (
+                "DELETE",
+                "/api/users/sam/factors",
+                &admin,
+                StatusCode::FORBIDDEN,
+            ),
+            ("POST", "/api/keys", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/keys/x", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/ssh", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/recovery-key", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/backup", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/backup/restore", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/proxy", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/pool/join", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/setup", &admin, StatusCode::FORBIDDEN),
+            ("GET", "/api/keys", &admin, StatusCode::OK),
         ] {
             let got = status(apps.clone(), method, path, token).await;
             assert_eq!(got, want, "{method} {path}");
