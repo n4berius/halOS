@@ -613,16 +613,20 @@ fn routes(app: Shared) -> Router {
             post(gateway::pass).layer(DefaultBodyLimit::disable()),
         )
         .layer(middleware::from_fn_with_state(app.clone(), known_app));
-    Router::new()
+    let own = Router::new()
         .route("/app/pair/start", post(pair_start))
         .route("/app/pair/finish", post(pair_finish))
         .merge(signed_in)
+        .with_state(app.clone());
+    // Around the apps' routes and not on them: a request that goes on to the web page must not
+    // have been matched to a route here, or the page reads its address's parts twice.
+    Router::new()
+        .fallback_service(own)
         .layer(middleware::from_fn_with_state(
             (app.clone(), crate::routes(app.clone())),
             to_the_page,
         ))
         .layer(middleware::from_fn(not_kept))
-        .with_state(app)
 }
 
 /// This machine's certificate for apps, made once. A new one means pairing again.
@@ -885,11 +889,13 @@ mod tests {
             let got = status(apps.clone(), method, path, token).await;
             assert_eq!(got, want, "{method} {path}");
         }
-        // The app changes its own chats without saying that it is the web page.
+        // The app's own chats, managing or not, without saying that it is the web page.
         let chat = format!("/api/chats/{}", "0".repeat(32));
         for token in [&admin, &chats_only, &sam] {
-            let got = apps.clone().oneshot(asked("DELETE", &chat, token)).await;
-            assert_ne!(got.unwrap().status(), StatusCode::FORBIDDEN);
+            for (method, want) in [("GET", StatusCode::NOT_FOUND), ("DELETE", StatusCode::OK)] {
+                let got = apps.clone().oneshot(asked(method, &chat, token)).await;
+                assert_eq!(got.unwrap().status(), want, "{method}");
+            }
         }
         // The token is still worth nothing on the web page's own port.
         let got = status(crate::routes(app), "GET", "/api/users", &admin).await;
@@ -918,7 +924,8 @@ mod tests {
             apps.clone().oneshot(request).await.unwrap();
             let path = format!("/api/making/{id}");
             let again = status(apps.clone(), "GET", &path, &sam).await;
-            assert_ne!(again, StatusCode::NOT_FOUND, "{manage}");
+            // Without an engine it is what said so, and not "halOS doesn't have that".
+            assert_eq!(again, StatusCode::SERVICE_UNAVAILABLE, "{manage}");
             // Someone else doesn't find it.
             let got = status(apps.clone(), "GET", &path, &other).await;
             assert_eq!(got, StatusCode::NOT_FOUND);
