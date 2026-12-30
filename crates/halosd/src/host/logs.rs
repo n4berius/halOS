@@ -55,6 +55,13 @@ pub(crate) const TROUBLE: [&str; 17] = [
     "abort",
 ];
 
+/// Lines that say "error" and mean nothing went wrong. In lower case.
+const HARMLESS: [&str; 1] = [
+    // Folding@home's science program looks for a way to the graphics that halOS doesn't ship, and
+    // computes with OpenCL instead.
+    "error loading plugin libopenmmhip.so",
+];
+
 fn output(c: &mut Command) -> String {
     match c.stdin(Stdio::null()).output() {
         Ok(o) => {
@@ -123,7 +130,7 @@ fn trouble(text: &str, lines: usize) -> String {
         .lines()
         .filter(|l| {
             let l = l.to_lowercase();
-            TROUBLE.iter().any(|w| l.contains(w))
+            TROUBLE.iter().any(|w| l.contains(w)) && !HARMLESS.iter().any(|h| l.contains(h))
         })
         .collect();
     found[found.len().saturating_sub(lines)..]
@@ -511,6 +518,17 @@ pub fn engine_page(app: &App, lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_harmless_error_is_not_shown_as_trouble() {
+        let text = "I1:WU7:Error loading plugin libOpenMMHIP.so: libhiprtc.so.6: cannot open \
+                    shared object file\n\
+                    I1:WU7:Failed to create OpenCL context\n";
+        assert_eq!(
+            trouble(text, 10),
+            "I1:WU7:Failed to create OpenCL context\n"
+        );
+    }
 
     #[test]
     fn keys_and_passwords_are_taken_out() {
