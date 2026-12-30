@@ -11,6 +11,7 @@ use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::Json;
@@ -87,6 +88,8 @@ pub struct Web {
     counts: Mutex<Option<Count>>,
     /// Held while the add-on is started or stopped.
     turn: Mutex<()>,
+    /// How many looks in a row found it off and not running. See `rests`.
+    resting: std::sync::atomic::AtomicU32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -514,6 +517,13 @@ pub fn stop_container(app: &App) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A machine that doesn't use the add-on isn't asked every ten seconds whether it runs. Once a
+/// look found it off and stopped, only one look in five minutes asks again, in case something
+/// else started it.
+fn rests(looks_off: u32) -> bool {
+    !looks_off.is_multiple_of(30)
+}
+
 /// Starts or stops the add-on to match the settings. Run now and then, and after a change.
 pub fn look(app: &Shared) {
     if !app.env.open() {
@@ -523,6 +533,12 @@ pub fn look(app: &Shared) {
         return;
     };
     let Ok(s) = settings(app) else { return };
+    let resting = &app.websearch.resting;
+    if wanted(&s) {
+        resting.store(0, Ordering::Relaxed);
+    } else if rests(resting.fetch_add(1, Ordering::Relaxed)) {
+        return;
+    }
     let e = searxng::engine();
     let here = installed::presence(app, searxng::ID).installed && engines::has_image(app, &e);
     let done = match (wanted(&s) && here, is_running(app)) {
@@ -653,6 +669,14 @@ pub async fn try_search(State(app): State<Shared>, _: Admin) -> Answer<Json<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_add_on_that_is_off_is_asked_about_now_and_then() {
+        // The first look after it was turned off stops it, so that one always asks.
+        assert!(!rests(0));
+        assert!((1..30).all(rests));
+        assert!(!rests(30));
+    }
 
     #[test]
     fn each_key_has_a_day_and_all_share_a_month() {
