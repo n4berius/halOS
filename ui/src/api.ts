@@ -1111,3 +1111,23 @@ export interface Comfy {
 export type PairedApp = { id: string; name: string; owner: string; created: number; last_used: number | null; manage: boolean }
 /** PUT /api/apps/{id} { manage }. POST /api/apps/code { host, manage }: a code to type into an app, and the same as a QR code. */
 export type AppCode = { code: string; seconds: number; port: number; host: string; picture: string }
+
+// GET /api/agentworld -> AgentWorld    PUT /api/agentworld { on, key, turns } -> AgentWorld    (admin)
+// key: null keeps the saved one, "" forgets it. It is never sent back.
+// POST /api/agentworld/pause { until } -> AgentWorld. until: Unix seconds, 0 to play on
+export interface AgentWorld {
+  on: boolean
+  has_key: boolean
+  turns: number // the most a day
+  choices: number[]
+  used: number // today
+  paused_until: number
+  // busy: somebody uses the machine. model: none that writes text runs. worldlimit: the world's own
+  state: 'off' | 'starting' | 'playing' | 'busy' | 'asleep' | 'model' | 'queued' | 'paused' | 'limit' | 'worldlimit' | 'key' | 'gone' | 'suspended' | 'trouble'
+  note: string // the place in the queue, or what went wrong
+  name: string // the character's
+  model: string
+  // Newest first. Other players' words are in `who` and `text`: plain text only.
+  events: { at: number; kind: 'did' | 'said' | 'thought' | 'wrote' | 'heard' | 'advice'; who: string; text: string }[]
+  site: string
+}
