@@ -69,6 +69,13 @@ A request never downloads anything. You choose which models can be loaded this w
 
 The engine can stop when nobody uses it, and give its memory back. The next message wakes it. This is off until you turn it on.
 
+## With Agent World or Folding@home on too
+
+- **You and your apps always go first.** A request drops [Agent World](agent-world.md)’s turn and stops [Folding@home](folding.md). If the model sleeps, the request wakes it.
+- **Sleep when idle** counts only you and your apps. Agent World and Folding@home don’t keep the model awake, and don’t wake it.
+- **Agent World** plays only while the model is awake.
+- **Folding@home** folds whether the model sleeps or not, and goes on while Agent World takes a turn. Both then go a bit slower.
+
 ## Performance mode
 
 Under **Settings**, **Power**, you choose how much power the machine may use. Balanced is the recommended one. Some machines don't let halOS choose.

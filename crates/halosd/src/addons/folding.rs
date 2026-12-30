@@ -257,7 +257,7 @@ fn in_the_way(app: &App, s: &Saved) -> Option<&'static str> {
     if engines::start_under_way(app)
         || idle::waking(app)
         || comfyui::is_running(app)
-        || machine::busy(app)
+        || idle::in_use(app)
         || speed::runs(app)
         || bench::runs(app)
         || selftest::runs(app)
@@ -631,6 +631,7 @@ fn page(app: &App) -> Answer<Value> {
         "per_kwh": settings.per_kwh, "currency": settings.currency,
         "no_gpu": n.no_gpu, "no_program": n.no_program, "failed": n.failed,
         "sleeps": app.web(|w| w.sleep_minutes)? > 0,
+        "agent_world": crate::agentworld::is_on(app),
     });
     drop(n);
     installed::describe(app, folding::ID, &mut out);

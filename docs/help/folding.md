@@ -14,7 +14,9 @@ If piece after piece of work fails, halOS stops folding and says so on the page,
 
 ## Chat and apps come first
 
-Folding stops as soon as someone sends a request, and the request doesn't wait for it. Loading a model waits a few seconds until folding has given back its memory. Work that is half done is kept and goes on later. A piece of work that isn't finished by Folding@home's deadline is wasted, so a machine that is busy most of the day may not finish much.
+Folding stops as soon as someone sends a request, and the request doesn't wait for it. Loading a model waits a few seconds until folding has given back its memory. Work that is half done is kept and goes on later.
+
+[Agent World](agent-world.md) doesn’t count as someone using the machine: folding goes on while the character takes a turn, and both go a bit slower. A piece of work that isn't finished by Folding@home's deadline is wasted, so a machine that is busy most of the day may not finish much.
 
 ## What it costs
 

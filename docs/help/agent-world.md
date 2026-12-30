@@ -16,6 +16,8 @@ It takes a turn only while nobody has used the machine for a minute. If you chat
 
 It never wakes a sleeping model, and it does not stop the machine from letting the model sleep. So with **Sleep when idle** set, the character is only played while the model is awake. It needs a model that writes text.
 
+With [Folding@home](folding.md) on too, folding goes on while the character takes a turn. Both use the graphics chip then, so each goes a bit slower.
+
 **Most turns a day** limits how much the model works for it. Each turn uses some electricity.
 
 ## Watch it

@@ -10,26 +10,29 @@ import tempfile
 import time
 
 from api_test import PASSWORD, Run, Test, check, step, wait
+from fake_world import KEY, World
 
 PASSKEY = "0123456789abcdef" * 2
 
 
 def main():
     state = tempfile.mkdtemp(prefix="halos-folding-")
-    run = Run(HALOS_DEV_DIR=state, FAKE_PULL_S="1", FAKE_LOAD_S="1")
+    world = World()
+    run = Run(HALOS_DEV_DIR=state, FAKE_PULL_S="1", FAKE_LOAD_S="1", FAKE_TPS="50", HALOS_AGENTWORLD=world.url)
     try:
         run.start()
-        check_all(Test(run.base, run.hf, None), state)
+        check_all(Test(run.base, run.hf, None), state, world)
         print("All good.")
     except Exception:
         print("".join(run.lines[-30:]))
         raise
     finally:
         run.stop()
+        world.shutdown()
         shutil.rmtree(state, ignore_errors=True)
 
 
-def check_all(t, state):
+def check_all(t, state, world):
     a = t.admin
     t.setup()
     t.download()
@@ -117,6 +120,29 @@ def check_all(t, state):
     time.sleep(6)
     check(not there(), "it started while paused")
     a.api("POST", "/folding/pause", {"until": 0})
+
+    step("Agent World takes a turn beside it: folding goes on")
+    a.api("PUT", "/agentworld", {"on": True, "key": KEY, "turns": 200})
+    wait("folding again", lambda: get()["state"] == "folding", 60)
+    # A long day: the model thinks about it for many seconds, longer than halOS takes to look.
+    world.put("t_1", season="long")
+    end, gone = time.time() + 60, 0
+    while not world.answers and time.time() < end:
+        gone += not there()
+        time.sleep(0.2)
+    check(world.answers, "the character's turn was never answered")
+    check(not gone, "folding stopped for the character's turn")
+
+    step("With Sleep when idle too, the model sleeps, the character pauses and folding goes on")
+    a.api("PUT", "/sleep", {"minutes": 5})
+    w = wait("the character to pause", lambda: (x := a.api("GET", "/agentworld"))["state"] == "asleep" and x, 60)
+    check(w["sleeps"] and w["folding"], w)
+    wait("folding", lambda: get()["state"] == "folding", 30)
+    check(get()["agent_world"] and a.api("GET", "/sleep")["agent_world"], get())
+    r = a.raw("POST", "/v1/chat/completions", {"model": t.model["name"], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5})
+    check(r.status == 200, (r.status, r.read()))
+    a.api("PUT", "/sleep", {"minutes": 0})
+    a.api("PUT", "/agentworld", {"on": False, "key": "", "turns": 200})
 
     step("It can't be uninstalled while on; off, it goes with its folder")
     check(a.api("GET", "/engines/folding/uninstall")["blocked"], "uninstall should be blocked")

@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- **Folding@home and Agent World together.** Every turn of the character stopped folding, which then started over, again and again. Now folding goes on beside it, and both go a bit slower during a turn. **Sleep when idle** still puts the model to sleep, and the character pauses until you or an app use it again. The pages and Help say so. Only tried on stand-ins, not yet on real hardware.
 - **ComfyUI's Download button** for a missing model now saves it on your halOS machine, with a small box that shows how far it is. Before, it saved the file on the computer you were using. Models that need a Hugging Face sign-in still can't be fetched. Not yet tried on real hardware.
 - After this update, **Start** on **ComfyUI** first downloads the new ComfyUI (about 3 GB). Press **Start** again when it is done.
 - Coming back to halOS on a phone after another app could leave a page waiting for ever: a picture, 3D model or reply that was ready didn't show, and the status stopped updating. It now notices a connection that died and asks again. Only tried on stand-ins, not yet on a real phone.
