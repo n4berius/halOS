@@ -83,7 +83,7 @@ fn routes(app: Shared) -> Router {
         .route("/session", get(auth::session))
         .route("/apps", get(apps::list))
         .route("/apps/code", post(apps::code))
-        .route("/apps/{id}", delete(apps::remove))
+        .route("/apps/{id}", put(apps::change).delete(apps::remove))
         .route("/endpoints", get(endpoints::get))
         .route("/glance", get(glance::get))
         .route("/glance/show", get(glance::setting).put(glance::set))

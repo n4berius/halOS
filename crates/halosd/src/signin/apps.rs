@@ -4,24 +4,26 @@
 //! with it, so that someone who listens or sits between them learns nothing they could try codes
 //! against. That gives the app this machine's certificate, which it holds on to from then on, and a
 //! token of its own. The apps have a port of their own, which is open only while there is a code or
-//! an app, and which answers only the few things listed in `routes`.
+//! an app, and which answers only the few things listed in `routes`. An app whose owner switched on
+//! "manage halOS" for it also gets the web page there, with its owner's rights and no more.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use halos::system::{self, ADMIN, hex, random_hex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
+use tower::ServiceExt as _;
 
 use crate::app::{Answer, App, Fail, blocking, lock, now, refuse};
 use crate::auth::{self, Caller, Role, Someone, sha};
@@ -55,6 +57,9 @@ pub struct Paired {
     pub created: u64,
     #[serde(default)]
     pub last_used: Option<u64>,
+    /// Whether it can use the whole web page. Only switched on from a browser.
+    #[serde(default)]
+    pub manage: bool,
     /// For halos_admin: which password it was. A new one, also set at the display, ends it.
     #[serde(default)]
     password: String,
@@ -64,6 +69,8 @@ pub struct Paired {
 #[derive(Clone)]
 pub struct FromApp {
     pub caller: Caller,
+    /// The app's owner switched on "manage halOS" for it.
+    pub manage: bool,
     id: String,
 }
 
@@ -83,6 +90,8 @@ pub struct Apps {
 
 struct Code {
     owner: String,
+    /// The app it pairs can use the web page.
+    manage: bool,
     secret: String,
     until: u64,
     tries: u32,
@@ -105,7 +114,7 @@ fn digits(n: usize) -> Result<String> {
 }
 
 /// A new code for this person. It replaces the one they had.
-fn new_code(app: &App, owner: &str) -> Answer<String> {
+fn new_code(app: &App, owner: &str, manage: bool) -> Answer<String> {
     let mut codes = lock(&app.apps.codes);
     codes.retain(|_, c| c.until > now() && c.owner != owner);
     if codes.len() >= 10usize.pow(SLOT as u32) / 2 {
@@ -126,6 +135,7 @@ fn new_code(app: &App, owner: &str) -> Answer<String> {
         slot,
         Code {
             owner: owner.into(),
+            manage,
             secret,
             until: now() + CODE_S,
             tries: 0,
@@ -197,19 +207,19 @@ fn finish_run(app: &App, b: &Finish) -> Answer<Value> {
         return refuse(StatusCode::FORBIDDEN, NO_CODE);
     }
     // Taken before anything else, so that one code pairs one app.
-    let owner = {
+    let taken = {
         let mut codes = lock(&app.apps.codes);
         match codes.get(&run.slot) {
             Some(c) if c.secret == run.secret && c.until > now() => {
-                codes.remove(&run.slot).map(|c| c.owner)
+                codes.remove(&run.slot).map(|c| (c.owner, c.manage))
             }
             _ => None,
         }
     };
-    let Some(owner) = owner else {
+    let Some((owner, manage)) = taken else {
         return refuse(StatusCode::FORBIDDEN, NO_CODE);
     };
-    let (token, role) = add(app, &owner, &b.name)?;
+    let (token, role) = add(app, &owner, &b.name, manage)?;
     Ok(json!({
         "proof": code::proof(&run.key, "server", &fingerprint, ""),
         "token": token,
@@ -227,7 +237,7 @@ fn tidy_name(name: &str) -> String {
 }
 
 /// Writes down a new app. The token is returned once and only its hash kept.
-fn add(app: &App, owner: &str, name: &str) -> Answer<(String, Role)> {
+fn add(app: &App, owner: &str, name: &str, manage: bool) -> Answer<(String, Role)> {
     let token = format!("halapp_{}", random_hex(32)?);
     let password = if owner == ADMIN {
         auth::admin_password(app)?
@@ -241,6 +251,7 @@ fn add(app: &App, owner: &str, name: &str) -> Answer<(String, Role)> {
         hash: sha(&token),
         created: now(),
         last_used: None,
+        manage,
         password,
     };
     let role = app.change_web(|w| {
@@ -287,7 +298,11 @@ fn whose(app: &App, token: &str) -> Answer<Option<FromApp>> {
             Ok(())
         })?;
     }
-    Ok(Some(FromApp { caller, id: a.id }))
+    Ok(Some(FromApp {
+        caller,
+        manage: a.manage,
+        id: a.id,
+    }))
 }
 
 // ---- The web page -------------------------------------------------------------------------------
@@ -299,6 +314,7 @@ fn shown(a: &Paired) -> Value {
         "owner": a.owner,
         "created": a.created,
         "last_used": a.last_used,
+        "manage": a.manage,
     })
 }
 
@@ -321,6 +337,9 @@ pub async fn list(State(app): State<Shared>, Someone(me): Someone) -> Answer<Jso
 pub struct Ask {
     /// The address the web page was opened at. None: the machine's name in the local network.
     host: Option<String>,
+    /// The app can use the whole web page.
+    #[serde(default)]
+    manage: bool,
 }
 
 /// What a phone reads from the screen.
@@ -334,13 +353,20 @@ fn plain_host(host: &str) -> bool {
     !host.is_empty() && host.len() <= 253 && host.chars().all(fits)
 }
 
+/// So that one app that fell into the wrong hands can't make more, or give itself more.
+const FROM_A_BROWSER: &str = "Do this on halOS's web page in a browser, not in an app.";
+
 /// A new code to type into an app.
 pub async fn code(
     State(app): State<Shared>,
     Someone(me): Someone,
+    from: Option<Extension<FromApp>>,
     Body(b): Body<Ask>,
 ) -> Answer<Json<Value>> {
-    let (kept, owner) = (app.clone(), me.name.clone());
+    if from.is_some() {
+        return refuse(StatusCode::FORBIDDEN, FROM_A_BROWSER);
+    }
+    let (kept, owner, manage) = (app.clone(), me.name.clone(), b.manage);
     let code = blocking(move || {
         if auth::no_password(&kept)? {
             return refuse(
@@ -348,7 +374,7 @@ pub async fn code(
                 "Choose a password for halOS first. Then apps can be paired.",
             );
         }
-        new_code(&kept, &owner)
+        new_code(&kept, &owner, manage)
     })
     .await?;
     settle(&app).await;
@@ -374,6 +400,38 @@ pub async fn code(
         "host": host,
         "picture": picture,
     })))
+}
+
+#[derive(Deserialize)]
+pub struct Change {
+    manage: bool,
+}
+
+/// Switches "manage halOS" for an app: off by anybody who may remove it, on only by its owner in a
+/// browser.
+pub async fn change(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    from: Option<Extension<FromApp>>,
+    Path(id): Path<String>,
+    Body(b): Body<Change>,
+) -> Answer<Json<Value>> {
+    if b.manage && from.is_some() {
+        return refuse(StatusCode::FORBIDDEN, FROM_A_BROWSER);
+    }
+    blocking(move || {
+        app.change_web(|w| {
+            let found = w.apps.iter_mut().find(|a| {
+                a.id == id && (a.owner == me.name || (!b.manage && me.role == Role::Admin))
+            });
+            let Some(a) = found else {
+                return refuse(StatusCode::NOT_FOUND, "There is no such app.");
+            };
+            a.manage = b.manage;
+            Ok(Json(json!({})))
+        })
+    })
+    .await
 }
 
 pub async fn remove(
@@ -409,8 +467,13 @@ async fn pair_finish(State(app): State<Shared>, Body(b): Body<Finish>) -> Answer
 }
 
 /// Who the app is signed in as, and what it talks to.
-async fn me(State(app): State<Shared>, Someone(me): Someone) -> Json<Value> {
+async fn me(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    from: Option<Extension<FromApp>>,
+) -> Json<Value> {
     Json(json!({
+        "manage": from.is_some_and(|f| f.manage),
         "user": { "name": me.name, "role": me.role },
         "version": halos::version(),
         "hostname": crate::machine::hostname(),
@@ -435,19 +498,59 @@ async fn forget_self(State(app): State<Shared>, req: Request) -> Answer<Json<Val
     .await
 }
 
-async fn known_app(State(app): State<Shared>, mut req: Request, next: Next) -> Answer<Response> {
-    let token = req
-        .headers()
+/// The app that sent this, going by its token.
+async fn sender(app: &Shared, headers: &HeaderMap) -> Answer<Option<FromApp>> {
+    let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::to_owned);
     let kept = app.clone();
-    let from = match token {
-        Some(t) => blocking(move || whose(&kept, &t)).await?,
-        None => None,
+    match token {
+        Some(t) => blocking(move || whose(&kept, &t)).await,
+        None => Ok(None),
+    }
+}
+
+/// What makes, changes or shows a way into halOS takes a browser, so that an app that fell into the
+/// wrong hands can't make itself one that lasts.
+fn a_way_in(method: &Method, path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/") else {
+        return false;
     };
-    let Some(from) = from else {
+    match rest.split('/').next().unwrap_or_default() {
+        "setup" | "login" | "unlock" => true,
+        // Passwords and passkeys, people and their keys, SSH, the recovery key, backups with all
+        // of these in them, who halOS believes about a visitor, machines that may command this
+        // one, and putting halOS on a drive. Looking is fine; changing is not.
+        "me" | "users" | "keys" | "ssh" | "recovery-key" | "backup" | "proxy" | "pool" | "live" => {
+            !method.is_safe()
+        }
+        _ => false,
+    }
+}
+
+/// Sends everything a managing app asks for, except what is only the apps' own, to the web page.
+async fn to_the_page(
+    State((app, page)): State<(Shared, Router)>,
+    mut req: Request,
+    next: Next,
+) -> Answer<Response> {
+    if !req.uri().path().starts_with("/app/")
+        && let Some(from) = sender(&app, &req.headers().clone()).await?
+        && from.manage
+    {
+        if a_way_in(req.method(), req.uri().path()) {
+            return refuse(StatusCode::FORBIDDEN, FROM_A_BROWSER);
+        }
+        req.extensions_mut().insert(from);
+        return Ok(page.oneshot(req).await.into_response());
+    }
+    Ok(next.run(req).await)
+}
+
+async fn known_app(State(app): State<Shared>, mut req: Request, next: Next) -> Answer<Response> {
+    let Some(from) = sender(&app, &req.headers().clone()).await? else {
         return Err(Fail(
             StatusCode::UNAUTHORIZED,
             "This app isn't paired with halOS any more. Pair it again.".into(),
@@ -487,6 +590,10 @@ fn routes(app: Shared) -> Router {
         .route("/app/pair/start", post(pair_start))
         .route("/app/pair/finish", post(pair_finish))
         .merge(signed_in)
+        .layer(middleware::from_fn_with_state(
+            (app.clone(), crate::routes(app.clone())),
+            to_the_page,
+        ))
         .layer(middleware::from_fn(not_kept))
         .with_state(app)
 }
@@ -569,7 +676,6 @@ pub async fn settle(app: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tower::ServiceExt as _;
 
     /// What an app does, without the connection.
     fn pair(app: &App, typed: &str, saw: &str) -> Answer<Value> {
@@ -614,7 +720,7 @@ mod tests {
     #[test]
     fn the_right_code_pairs_one_app() {
         let app = ready("apps-pair");
-        let code = new_code(&app, "sam").unwrap();
+        let code = new_code(&app, "sam", false).unwrap();
         assert_eq!(code.len(), SLOT + SECRET);
         let paired = pair(&app, &code, "cert").unwrap();
         assert_eq!(paired["user"]["name"], "sam");
@@ -629,7 +735,7 @@ mod tests {
     #[test]
     fn a_wrong_code_or_another_certificate_pairs_nothing() {
         let app = ready("apps-wrong");
-        let code = new_code(&app, "sam").unwrap();
+        let code = new_code(&app, "sam", false).unwrap();
         assert!(pair(&app, &wrong(&code), "cert").is_err());
         // Somebody between the two shows the app a certificate of their own.
         assert!(pair(&app, &code, "another").is_err());
@@ -640,7 +746,7 @@ mod tests {
     #[test]
     fn a_code_allows_only_a_few_tries() {
         let app = ready("apps-tries");
-        let code = new_code(&app, "sam").unwrap();
+        let code = new_code(&app, "sam", false).unwrap();
         for _ in 0..TRIES {
             assert!(pair(&app, &wrong(&code), "cert").is_err());
         }
@@ -666,7 +772,7 @@ mod tests {
     #[tokio::test]
     async fn a_token_works_only_on_the_apps_port_and_only_for_the_list() {
         let app = ready("apps-edges");
-        let code = new_code(&app, "sam").unwrap();
+        let code = new_code(&app, "sam", false).unwrap();
         let token = pair(&app, &code, "cert").unwrap()["token"]
             .as_str()
             .unwrap()
@@ -691,10 +797,69 @@ mod tests {
         }
     }
 
+    fn token(app: &App, owner: &str, manage: bool) -> String {
+        let code = new_code(app, owner, manage).unwrap();
+        pair(app, &code, "cert").unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// A managing app gets the web page with its owner's rights, and can't pair more apps.
+    #[tokio::test]
+    async fn a_managing_app_has_its_owners_rights() {
+        let app = ready("apps-manage");
+        app.change_web(|w| {
+            w.admin = Some(auth::test_user().password);
+            Ok(())
+        })
+        .unwrap();
+        let admin = token(&app, ADMIN, true);
+        let chats_only = token(&app, ADMIN, false);
+        let sam = token(&app, "sam", true);
+        let apps = routes(app.clone());
+        for (method, path, token, want) in [
+            ("GET", "/api/users", &admin, StatusCode::OK),
+            ("GET", "/api/users", &chats_only, StatusCode::NOT_FOUND),
+            ("GET", "/api/users", &sam, StatusCode::FORBIDDEN),
+            ("GET", "/api/session", &sam, StatusCode::OK),
+            ("POST", "/api/apps/code", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/logout", &admin, StatusCode::FORBIDDEN),
+            // What would be a way back in.
+            ("POST", "/api/me/password", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/me/passkeys", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/me/totp", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/users/sam", &admin, StatusCode::FORBIDDEN),
+            (
+                "DELETE",
+                "/api/users/sam/factors",
+                &admin,
+                StatusCode::FORBIDDEN,
+            ),
+            ("POST", "/api/keys", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/keys/x", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/ssh", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/recovery-key", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/backup", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/backup/restore", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/proxy", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/pool/join", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/setup", &admin, StatusCode::FORBIDDEN),
+            ("GET", "/api/keys", &admin, StatusCode::OK),
+        ] {
+            let got = status(apps.clone(), method, path, token).await;
+            assert_eq!(got, want, "{method} {path}");
+        }
+        // The token is still worth nothing on the web page's own port.
+        let got = status(crate::routes(app), "GET", "/api/users", &admin).await;
+        assert_eq!(got, StatusCode::UNAUTHORIZED);
+    }
+
     #[test]
     fn signing_out_everywhere_ends_the_apps() {
         let app = ready("apps-end");
-        let code = new_code(&app, "sam").unwrap();
+        let code = new_code(&app, "sam", false).unwrap();
         let token = pair(&app, &code, "cert").unwrap()["token"]
             .as_str()
             .unwrap()
