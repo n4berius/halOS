@@ -1,6 +1,6 @@
 // What a page asks a model for goes on in halOS when the connection is gone: a phone drops it for a tab
 // that isn't in front, and a page can be loaded again. The page gives each request a name and asks
-// for the answer again by it. Only Stop ends the work. See crates/halosd/src/making.rs.
+// for the answer again by it. Only Stop ends the work. See crates/halosd/src/api/making.rs.
 import { del, get, ApiError } from './api'
 import { newRef } from './kept'
 import { signedOut } from './store'

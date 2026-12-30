@@ -1,4 +1,4 @@
-// The size of a new picture. halosd checks it again (size_in in crates/halosd/src/images.rs), with
+// The size of a new picture. halosd checks it again (size_in in crates/halosd/src/addons/images.rs), with
 // the same limits for every model.
 export const SHORTEST = 256
 export const LONGEST = 2048

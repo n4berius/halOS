@@ -1,5 +1,5 @@
 // ComfyUI: downloading it, starting it and seeing to its custom nodes. Its own screen is its own
-// page, on a port of its own behind halOS's sign-in (see crates/halosd/src/comfyui.rs).
+// page, on a port of its own behind halOS's sign-in (see crates/halosd/src/addons/comfyui.rs).
 import { useState } from 'preact/hooks'
 import { del, post, put, type Comfy } from '../api'
 import { Installing, uninstall } from '../engine'

@@ -1,5 +1,5 @@
 // Making something: choose the engine, then one of its models, then that model's options. halOS says
-// which models are ready and what they take (crates/halosd/src/makes.json), so a page knows the job
+// which models are ready and what they take (crates/halosd/src/addons/makes.json), so a page knows the job
 // it is for and no engine.
 import type { ComponentChildren } from 'preact'
 import type { Maker, MakerField } from './api'
