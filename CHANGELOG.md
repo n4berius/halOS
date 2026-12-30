@@ -1,6 +1,6 @@
 # What's new
 
-## 0.2.10
+## 0.3.0
 
 - Coming back to halOS on a phone after another app could leave a page waiting for ever: a picture, 3D model or reply that was ready didn't show, and the status stopped updating. It now notices a connection that died and asks again. Only tried on stand-ins, not yet on a real phone.
 
