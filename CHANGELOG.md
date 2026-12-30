@@ -2,6 +2,8 @@
 
 ## 0.3.1
 
+- **The halOS app can open, save and delete chats again while it may manage halOS.** With **Manage halOS** switched on for an app, halOS answered all three with an error. Only tried on stand-ins.
+- **Answers in the halOS app go on while you are away from it.** halOS finishes the answer when the app is in the background or loses the network, and the app shows it when you come back. This needs a newer app too. Only tried on stand-ins, not yet on a real phone.
 - halOS can keep **projects** for the halOS app: instructions and text files that go with each chat
   in them. They are yours alone, encrypted, and the same on your computer and phone. It needs a newer
   app too. Only tried on stand-ins.

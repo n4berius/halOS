@@ -597,18 +597,28 @@ fn is_form(headers: &HeaderMap) -> bool {
 /// The model API. What halOS's own page asks for and names goes on when its connection is gone.
 pub async fn pass(State(app): State<Shared>, req: Request) -> Answer<Response> {
     if req.extensions().get::<FromLead>().is_none()
-        && req.extensions().get::<FromApp>().is_none()
         && let Some(named) = making::named(req.method(), req.headers())
-        && crate::from_own_page(req.headers())
-        && let Ok(who) = api_caller(&app, req.headers())
-        && who.key.is_none()
+        && let Some(user) = keeps_for(&app, &req)
     {
         let work = Box::pin(answer_for(app.clone(), req));
         let work = async move { work.await.into_response() };
-        return Ok(Makings::run(app, who.name, named, work).await);
+        return Ok(Makings::run(app, user, named, work).await);
     }
     // On the heap: the work for one request is large, and is passed along a few times.
     Box::pin(answer_for(app, req)).await
+}
+
+/// Whose answer halOS goes on with when the connection is gone: a paired app's, or halOS's own
+/// page's. None for what is asked with an API key.
+fn keeps_for(app: &App, req: &Request) -> Option<String> {
+    if let Some(from) = req.extensions().get::<FromApp>() {
+        return Some(from.caller.name.clone());
+    }
+    if !crate::from_own_page(req.headers()) {
+        return None;
+    }
+    let who = api_caller(app, req.headers()).ok()?;
+    who.key.is_none().then_some(who.name)
 }
 
 async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
