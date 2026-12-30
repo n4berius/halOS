@@ -1,6 +1,6 @@
 name: Benchmarks image
 # Builds the container with the questions' scoring for the Benchmarks page, tries it, and on main
-# publishes it. No machine runs it until crates/halosd/src/bench.rs names its digest.
+# publishes it. No machine runs it until crates/halosd/src/engine/bench.rs names its digest.
 on:
   pull_request:
     paths: ["images/bench/**", ".github/workflows/bench-image.yml"]

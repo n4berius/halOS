@@ -54,7 +54,7 @@ pub enum Kind {
 fn file() -> &'static File {
     static FILE: OnceLock<File> = OnceLock::new();
     FILE.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../setups/setups.json"))
+        serde_json::from_str(include_str!("../../../../setups/setups.json"))
             .expect("setups.json is checked by the tests")
     })
 }
@@ -94,8 +94,8 @@ mod tests {
 
     fn engines() -> [Engine; 2] {
         [
-            include_str!("../../../engines/halogen.json"),
-            include_str!("../../../engines/llama.json"),
+            include_str!("../../../../engines/halogen.json"),
+            include_str!("../../../../engines/llama.json"),
         ]
         .map(|f| Engine::parse(f).unwrap())
     }

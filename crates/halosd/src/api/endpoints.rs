@@ -368,7 +368,7 @@ mod tests {
             "halogen-spotter-0.6b",
             "qwen3.5-2b",
         ];
-        let text = include_str!("../../../engines/halogen.json");
+        let text = include_str!("../../../../engines/halogen.json");
         let file: Value = serde_json::from_str(text).unwrap();
         for m in file["npu"]["models"].as_array().unwrap() {
             let id = m["id"].as_str().unwrap();

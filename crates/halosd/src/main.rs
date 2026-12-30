@@ -1,90 +1,36 @@
 //! The service behind the halOS web UI: its pages, their API, and the model API for apps.
 
-mod accept;
-mod adapters;
+mod addons;
+mod alerts;
+mod api;
 mod app;
-mod apps;
-mod artifacts;
-mod asks;
-mod audio;
-mod audio_time;
-mod auth;
-mod autosave;
-mod backup;
-mod bench;
-mod chats;
-mod comfyui;
-mod convert;
-mod copies;
-mod costs;
-mod dns;
-mod drives;
-mod endpoints;
-mod engines;
-mod estimate;
-mod factors;
-mod facts;
-mod family;
-mod folding;
-mod gateway;
-mod gguf;
-mod glance;
-mod health;
-mod https;
-mod hub;
-mod idle;
-mod images;
-mod installed;
-mod iommu;
-mod jobs;
-mod limits;
-mod line;
-mod live;
-mod logs;
-mod loom;
-mod machine;
-mod made;
-mod mail;
-mod makers;
-mod making;
-mod mcp;
-mod memories;
-mod mesh;
-mod models;
-mod network;
-mod newer;
-mod ollama;
-mod outbox;
-mod own;
-mod phone;
+mod chat;
+mod engine;
+mod host;
+mod model;
 mod pool;
 #[cfg(test)]
 mod ports;
-mod proxy;
-mod recall;
-mod recovery;
-mod report;
-mod room;
-mod selftest;
-mod sends;
+mod quota;
 mod serve;
-mod setups;
-mod shares;
-mod sounds;
-mod sources;
-mod speech;
-mod speed;
-mod ssh;
-mod switch;
-mod torrent;
-mod tries;
-mod updates;
-mod usage;
-mod usb;
-mod visitor;
-mod vpn;
-mod webhook;
-mod websearch;
+mod signin;
+mod storage;
+
+// Every module is known by its own name, whichever folder it is in.
+use addons::{
+    audio, audio_time, comfyui, folding, images, made, makers, mesh, sounds, speech, websearch,
+};
+use alerts::{mail, outbox, phone, webhook};
+use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
+use chat::{artifacts, chats, memories};
+use engine::{bench, engines, estimate, installed, loom, recall, selftest, setups, speed, updates};
+use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
+use model::{
+    accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,
+};
+use quota::{asks, costs, limits, usage};
+use signin::{apps, auth, factors, proxy, recovery, tries, visitor};
+use storage::{autosave, backup, copies, drives, sends, shares, usb};
 
 use std::net::SocketAddr;
 use std::sync::Arc;

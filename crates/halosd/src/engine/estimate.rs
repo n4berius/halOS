@@ -382,7 +382,7 @@ mod tests {
     use super::*;
 
     fn halogen() -> Engine {
-        Engine::parse(include_str!("../../../engines/halogen.json")).unwrap()
+        Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap()
     }
     fn verdict(model: &str, settings: &[(&str, &str)], memory: u64) -> Value {
         let e = halogen();
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn memory_of_its_own_for_each_request() {
-        let e = Engine::parse(include_str!("../../../engines/gufo.json")).unwrap();
+        let e = Engine::parse(include_str!("../../../../engines/gufo.json")).unwrap();
         let at = |model: &str, set: &[(&str, &str)], gib| {
             let c = Choice {
                 settings: set
