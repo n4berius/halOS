@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the small files that test crates/halosd/src/convert, with the packages' own scripts, so
+"""Makes the small files that test crates/halosd/src/model/convert, with the packages' own scripts, so
 that the test compares halOS with what their authors do. Needs torch and safetensors.
 
     python3 -I dev/convert_fixtures.py PATH-TO-textiles

@@ -17,6 +17,7 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 | --- | --- |
 | `crates/halos` | the `halos` program: engines, models, encryption, the display menu |
 | `crates/halosd` | the service behind the web UI, and the model API for apps |
+| `crates/halosd/src/*/` | its parts, a folder each: `signin`, `api` (the model API), `quota`, `engine`, `model`, `storage`, `addons`, `chat`, `host` (the machine), `alerts`, `pool` (linked machines) |
 | `ui/` | the web UI (Preact). `ui/src/api.ts` is its contract with halosd |
 | `docs/help/` | the help shown in the web UI. `ui/src/guide.ts` lists the articles and holds the tour |
 | `engines/` | one signed file for each engine |

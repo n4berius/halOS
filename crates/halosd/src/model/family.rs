@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn makers_names_find_their_family() {
-        let e = Engine::parse(include_str!("../../../engines/halogen.json")).unwrap();
+        let e = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
         let f = Families::of(e.models.iter().map(|m| m.name.as_str()));
         for (repo, family) in [
             ("peonist-ai/halogen-qwen4-35b-a3b-ht5", "Qwen4-35B-A3B"),

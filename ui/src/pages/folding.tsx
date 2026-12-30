@@ -1,5 +1,5 @@
 // Settings, Folding@home: lending the graphics chip to research while nobody uses the machine (see
-// crates/halosd/src/folding.rs). Off until an admin turns it on.
+// crates/halosd/src/addons/folding.rs). Off until an admin turns it on.
 import { useState } from 'preact/hooks'
 import { post, put, type Folding } from '../api'
 import { Installing, uninstall } from '../engine'
