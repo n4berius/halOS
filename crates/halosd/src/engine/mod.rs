@@ -1,0 +1,12 @@
+//! Engines: starting them, their updates, their settings and their tests.
+
+pub mod bench;
+pub mod engines;
+pub mod estimate;
+pub mod installed;
+pub mod loom;
+pub mod recall;
+pub mod selftest;
+pub mod setups;
+pub mod speed;
+pub mod updates;

@@ -2,7 +2,7 @@
 
 ## 0.2.9
 
-- **Manage halOS from the apps.** Under **Connect an app**, then **halOS app**, you can let an app use everything on this page. It is off until you switch it on for that app. Only tried on stand-ins, not yet with a real app.
+- **Manage halOS from the apps.** Under **Connect an app**, then **halOS app**, you can let an app use this page. It is off until you switch it on for that app. Passwords, people, keys, backups and pairing still need a browser. Only tried on stand-ins, not yet with a real app.
 - The halOS app on a computer can show this machine's alerts as notifications, for an admin who switched on Manage halOS for the app, while it is open. Only tried on stand-ins.
 
 ## 0.2.8
