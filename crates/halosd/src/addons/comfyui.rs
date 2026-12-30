@@ -434,6 +434,14 @@ pub async fn start(
         let _turn = lock(&app.comfy.turn);
         let engine = comfyui::engine();
         if !engines::has_image(&app, &engine) {
+            // An update of halOS can name a newer ComfyUI than the one that was downloaded.
+            if installed::presence(&app, comfyui::ID).installed {
+                installed::install(&app, Arc::new(engine))?;
+                return refuse(
+                    StatusCode::CONFLICT,
+                    "This halOS comes with a newer ComfyUI. It is downloading now: press Start when it is done.",
+                );
+            }
             return refuse(StatusCode::CONFLICT, "Download ComfyUI first.");
         }
         let mut s = saved(&app);

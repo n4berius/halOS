@@ -144,6 +144,21 @@ def check(state):
     assert c["safe"], c
     api("POST", "/comfyui/stop", {}, admin)
 
+    # An update of halOS names a newer image: Start downloads it instead of starting the old one.
+    listed = os.path.join(state, "podman", "images.json")
+    with open(listed) as f:
+        images = json.load(f)
+    [ref] = [r for r in images if "halos-comfyui" in r]
+    old = ref.partition("@")[0] + "@sha256:" + "1" * 64
+    images[old] = dict(images.pop(ref), Ref=old, Digest=old.partition("@")[2])
+    with open(listed, "w") as f:
+        json.dump(images, f)
+    said = api("POST", "/comfyui/start", {}, admin, want=409)[0]
+    assert "newer ComfyUI" in json.dumps(said), said
+    until("the newer download", lambda: not api("GET", "/comfyui", cookie=admin)[0]["installing"])
+    api("POST", "/comfyui/start", {}, admin)
+    api("POST", "/comfyui/stop", {}, admin)
+
     freed = api("POST", "/engines/comfyui/uninstall", {}, admin)[0]
     assert "freed" in freed
     assert not api("GET", "/comfyui", cookie=admin)[0]["installed"]

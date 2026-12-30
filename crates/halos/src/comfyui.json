@@ -3,7 +3,7 @@
   "name": "ComfyUI",
   "about": "Build your own steps for making pictures, video and sound, with custom nodes.",
   "version": "0.46.0",
-  "image": "ghcr.io/n4berius/halos-comfyui@sha256:d5c8053738accc321e3d904d085182b5dc1bf42473ec5ff312a3252f809fd77f",
+  "image": "ghcr.io/n4berius/halos-comfyui@sha256:7e673db0919c02e9213b0659b00a0acfbbf4f29a6d869583b76caf49d375f200",
   "licence_url": "https://github.com/Comfy-Org/ComfyUI/blob/v0.46.0/LICENSE",
   "docs_url": "https://docs.comfy.org",
   "notes_url": "https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.46.0",
