@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.1
+
+- **The halOS app can save and delete chats again while it may manage halOS.** With **Manage halOS** switched on for an app, halOS refused both. Only tried on stand-ins.
+- **Answers in the halOS app go on while you are away from it.** halOS finishes the answer when the app is in the background or loses the network, and the app shows it when you come back. This needs a newer app too. Only tried on stand-ins, not yet on a real phone.
+
 ## 0.3.0
 
 - **Folding@home and Agent World together.** Every turn of the character stopped folding, which then started over, again and again. Now folding goes on beside it, and both go a bit slower during a turn. **Sleep when idle** still puts the model to sleep, and the character pauses until you or an app use it again. The pages and Help say so. Only tried on stand-ins, not yet on real hardware.

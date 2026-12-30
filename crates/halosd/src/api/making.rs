@@ -1,7 +1,7 @@
-//! What halOS's own page asks a model for goes on when the page goes away. A phone drops the
-//! connections of a tab that isn't in front, and a page can be loaded again at any time. The work
-//! runs in a task of its own, its answer is held here, and the page asks for it again by the name it
-//! gave the request. Only the page's Stop button ends it early.
+//! What halOS's own page or a paired app asks a model for goes on when it goes away. A phone drops
+//! the connections of what isn't in front, and a page can be loaded again at any time. The work
+//! runs in a task of its own, its answer is held here, and whoever asked gets it again by the name
+//! they gave the request. Only their Stop button ends it early.
 //!
 //! An app with an API key is left as it was: when it hangs up, the engine stops.
 

@@ -30,7 +30,7 @@ use crate::auth::{self, Caller, Role, Someone, sha};
 use crate::pool::{code, tls};
 use crate::serve::Most;
 use crate::visitor::Visitor;
-use crate::{Body, Shared, chats, gateway, https};
+use crate::{Body, Shared, chats, gateway, https, making};
 
 pub const PORT: u16 = 8739;
 /// What this side of halOS speaks. An app that needs more says that halOS needs an update.
@@ -563,6 +563,10 @@ async fn to_the_page(
             return refuse(StatusCode::FORBIDDEN, FROM_A_BROWSER);
         }
         req.extensions_mut().insert(from);
+        // The web page's guard against other sites is for a browser's sign-in, which goes along by
+        // itself. An app's token never does, so what the app changes itself gets through too.
+        req.headers_mut()
+            .insert(crate::OWN_PAGE, HeaderValue::from_static("1"));
         return Ok(page.oneshot(req).await.into_response());
     }
     Ok(next.run(req).await)
@@ -600,6 +604,9 @@ fn routes(app: Shared) -> Router {
                 .delete(chats::remove)
                 .layer(DefaultBodyLimit::max(chats::LARGEST)),
         )
+        // An answer goes on while the app is away, and it asks for it again. See api/making.rs.
+        .route("/api/making", get(making::get))
+        .route("/api/making/{id}", get(making::read).delete(making::remove))
         .route("/v1/models", get(gateway::pass))
         .route(
             "/v1/chat/completions",
@@ -774,18 +781,25 @@ mod tests {
     }
 
     async fn status(routes: Router, method: &str, path: &str, token: &str) -> StatusCode {
+        let mut request = asked(method, path, token);
+        request
+            .headers_mut()
+            .insert(crate::OWN_PAGE, "1".parse().unwrap());
+        routes.oneshot(request).await.unwrap().status()
+    }
+
+    /// A request as an app makes it: with its token, and not as the web page.
+    fn asked(method: &str, path: &str, token: &str) -> Request {
         let from = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
-        let request = Request::builder()
+        Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, "halos.local")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .header(header::CONTENT_TYPE, "application/json")
-            .header(crate::OWN_PAGE, "1")
             .extension(axum::extract::ConnectInfo(Visitor::new(from, Ok(from))))
             .body(axum::body::Body::from("{}"))
-            .unwrap();
-        routes.oneshot(request).await.unwrap().status()
+            .unwrap()
     }
 
     /// An app's token opens the apps' port and nothing else, and that port only what is listed.
@@ -871,9 +885,50 @@ mod tests {
             let got = status(apps.clone(), method, path, token).await;
             assert_eq!(got, want, "{method} {path}");
         }
+        // The app changes its own chats without saying that it is the web page.
+        let chat = format!("/api/chats/{}", "0".repeat(32));
+        for token in [&admin, &chats_only, &sam] {
+            let got = apps.clone().oneshot(asked("DELETE", &chat, token)).await;
+            assert_ne!(got.unwrap().status(), StatusCode::FORBIDDEN);
+        }
         // The token is still worth nothing on the web page's own port.
         let got = status(crate::routes(app), "GET", "/api/users", &admin).await;
         assert_eq!(got, StatusCode::UNAUTHORIZED);
+    }
+
+    /// An app that names its request finds the answer again after a lost connection, whether or not
+    /// it may manage halOS. Here there is no engine, so the answer says that.
+    #[tokio::test]
+    async fn an_apps_answer_waits_for_it() {
+        let app = ready("apps-making");
+        app.change_web(|w| {
+            w.admin = Some(auth::test_user().password);
+            Ok(())
+        })
+        .unwrap();
+        let other = token(&app, ADMIN, false);
+        let sam = token(&app, "sam", false);
+        let apps = routes(app.clone());
+        for (manage, id) in [(false, "one"), (true, "two")] {
+            let token = token(&app, "sam", manage);
+            let mut request = asked("POST", "/v1/chat/completions", &token);
+            for (name, value) in [("x-halos-page", "chat"), ("x-halos-ref", id)] {
+                request.headers_mut().insert(name, value.parse().unwrap());
+            }
+            apps.clone().oneshot(request).await.unwrap();
+            let path = format!("/api/making/{id}");
+            let again = status(apps.clone(), "GET", &path, &sam).await;
+            assert_ne!(again, StatusCode::NOT_FOUND, "{manage}");
+            // Someone else doesn't find it.
+            let got = status(apps.clone(), "GET", &path, &other).await;
+            assert_eq!(got, StatusCode::NOT_FOUND);
+            assert_eq!(
+                status(apps.clone(), "DELETE", &path, &sam).await,
+                StatusCode::OK
+            );
+            let gone = status(apps.clone(), "GET", &path, &sam).await;
+            assert_eq!(gone, StatusCode::NOT_FOUND);
+        }
     }
 
     /// What is wrong with the machine is for its admins, and only on an app that may manage.
