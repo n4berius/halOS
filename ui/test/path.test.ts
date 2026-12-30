@@ -1,7 +1,7 @@
 // Run by `npm test`, which is part of `npm run build`.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checked, isKeepCode, parts } from '../src/path.ts'
+import { checked, isKeepCode, parts, own } from '../src/path.ts'
 
 test('the address in the bar is read part by part', () => {
   assert.deepEqual(parts('#/models/downloads'), ['models', 'downloads'])
@@ -9,6 +9,13 @@ test('the address in the bar is read part by part', () => {
   assert.deepEqual(parts(''), [])
   // A part that can't be read must not stop the page.
   assert.deepEqual(parts('#/%'), ['%'])
+})
+
+test('a name from the address finds only what a list holds', () => {
+  const pages = { pictures: 'Pictures' }
+  assert.equal(own(pages, 'pictures'), 'Pictures')
+  // Every list has these without holding them, and a link can name them.
+  for (const no of [...parts('#/chat/__proto__').slice(1), 'constructor', 'toString', 'nothing', undefined]) assert.equal(own(pages, no), undefined, String(no))
 })
 
 test('only a code that halOS made keeps a new address', () => {
