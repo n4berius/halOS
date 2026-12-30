@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- **Folding@home and Agent World together.** Every turn of the character stopped folding, which then started over, again and again. Now folding goes on beside it, and both go a bit slower during a turn. **Sleep when idle** still puts the model to sleep, and the character pauses until you or an app use it again. The pages and Help say so. Only tried on stand-ins, not yet on real hardware.
 - **Folding@home** could start its science program, but every piece of work still failed: the program
   couldn't be prepared for the graphics, because some files for that were missing. They are there now.
   halOS fetches the new download by itself, and starts folding again if it had stopped. It has not

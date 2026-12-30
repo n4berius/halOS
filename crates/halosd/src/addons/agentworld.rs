@@ -125,8 +125,12 @@ fn used_today(s: &Saved) -> u32 {
     if s.day == today() { s.used } else { 0 }
 }
 
-/// Whether the model works for the world just now or did a moment ago. Sleep when idle doesn't
-/// count that as use of the machine.
+pub fn is_on(app: &App) -> bool {
+    saved(app).on
+}
+
+/// Whether the model works for the world just now or did a moment ago. Sleep when idle and
+/// Folding@home don't count that as use of the machine.
 pub fn asking(app: &App) -> bool {
     now().saturating_sub(lock(&app.agentworld.now).asked) < 15
 }
@@ -676,6 +680,8 @@ pub async fn run(app: Shared) {
 
 fn seen(app: &App) -> Value {
     let s = saved(app);
+    let sleeps = app.web(|w| w.sleep_minutes).is_ok_and(|m| m > 0);
+    let folding = crate::folding::is_on(app);
     let n = lock(&app.agentworld.now);
     let state = if !s.on {
         "off"
@@ -688,6 +694,7 @@ fn seen(app: &App) -> Value {
         "on": s.on, "has_key": !s.key.is_empty(), "turns": s.turns, "choices": TURNS,
         "used": used_today(&s), "paused_until": s.paused_until, "state": state, "note": n.note,
         "name": n.name, "model": n.model, "events": n.events, "site": SITE,
+        "sleeps": sleeps, "folding": folding,
     })
 }
 

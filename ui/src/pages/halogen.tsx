@@ -160,12 +160,13 @@ function ModelRow({ detail, installed }: { detail: EngineDetail; installed: Inst
 const TIMES: [number, string][] = [[0, 'Never'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [120, 'After 2 hours'], [240, 'After 4 hours'], [480, 'After 8 hours']]
 /** Not part of the draft: it is saved at once, and the engine goes on. */
 function Sleep({ e, keeps, has }: { e: EngineDetail; keeps: string | undefined; has: boolean }) {
-  const { data, reload } = useGet<{ minutes: number }>('/sleep')
+  const { data, reload } = useGet<{ minutes: number; agent_world: boolean }>('/sleep')
   if (!e.model || !data) return null
   return (
     <section class="pn" style={{ paddingBottom: '6px' }}><h2 style={{ paddingBottom: '14px' }}>Sleep when idle</h2>
       <div class="set">
         <div><b>Stop when nobody uses it</b><p class="mut sm">The engine gives its memory back, and the next message or request wakes it. Waking takes {wakeTime(e)}{e.load_seconds ? ', like the last start' : ''}. Apps wait that long for their first answer, and some give up sooner.</p>
+          {data.agent_world && data.minutes > 0 && <p class="sm">Agent World doesn’t keep the model awake: its character waits while the model sleeps.</p>}
           {has && keeps !== '1' && data.minutes > 0 && <p class="sm">Turn on “Keep conversations over a restart” below, so a long chat goes on quickly after waking.</p>}</div>
         <select class="in" aria-label="Sleep when idle" value={data.minutes} onChange={(x) => { const minutes = Number(x.currentTarget.value); put('/sleep', { minutes }).then(() => { say(minutes ? 'Saved' : 'The engine stays awake'); reload() }, (err) => { say(explain(err), true); reload() }) }}>
           {!TIMES.some(([n]) => n === data.minutes) && <option value={data.minutes}>After {data.minutes} minutes</option>}

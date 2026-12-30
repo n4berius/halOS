@@ -21,7 +21,7 @@ function now(w: State) {
     case 'playing': return <><b>{who}</b> is in the world.</>
     case 'starting': return 'Joining the world…'
     case 'busy': return 'Waiting until nobody is using the machine.'
-    case 'asleep': return 'Waiting: the model is asleep. It carries on when you or an app use the model again.'
+    case 'asleep': return <><b>Paused:</b> nobody used the model for a while, so <b>Sleep when idle</b> put it to sleep. Agent World doesn’t wake it. It carries on when you or an app use the model again.</>
     case 'model': return <>Waiting for a model that writes text. Start one under <a href="#/models/installed">Models</a>.</>
     case 'queued': return `The world is full. You are number ${w.note} in the queue.`
     case 'paused': return 'Paused until tomorrow.'
@@ -96,6 +96,8 @@ function Panel({ w, reload }: { w: State; reload: () => void }) {
       <section class="pn c">
         {head}
         <p>{now(w)}</p>
+        {w.sleeps && w.state !== 'asleep' && <p class="mut sm">“Sleep when idle” is on, so the character only plays while the model is awake. Playing doesn’t keep it awake.</p>}
+        {w.folding && <p class="mut sm">Folding@home keeps folding while the character takes its turns.</p>}
         <p class="mut sm">{num(w.used)} of {num(w.turns)} turns used today.{w.model && ` Playing with ${w.model}.`}</p>
         {broken && <>{paste}<div class="r"><Btn kind="p" run={() => save(true)}>Use this key</Btn></div></>}
         <div class="r">

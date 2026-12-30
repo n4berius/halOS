@@ -801,6 +801,7 @@ export interface Folding {
   no_program: boolean // its science program doesn't start on this machine
   failed: string
   sleeps: boolean // "Sleep when idle" is on
+  agent_world: boolean // Agent World is on
   installed: boolean
   installing: boolean
   install_error: string
@@ -1146,4 +1147,6 @@ export interface AgentWorld {
   // Newest first. Other players' words are in `who` and `text`: plain text only.
   events: { at: number; kind: 'did' | 'said' | 'thought' | 'wrote' | 'heard' | 'advice'; who: string; text: string }[]
   site: string
+  sleeps: boolean // "Sleep when idle" is on
+  folding: boolean // Folding@home is on
 }

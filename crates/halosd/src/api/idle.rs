@@ -170,6 +170,12 @@ pub(crate) fn quiet(app: &App, time: u64) -> bool {
     due(&lock(&app.idle.now), since, time, now())
 }
 
+/// Whether the engine works for somebody. What the model does for Agent World is nobody's use of
+/// the machine: it keeps the engine from sleeping no more than it stops Folding@home.
+pub(crate) fn in_use(app: &App) -> bool {
+    machine::busy(app) && !crate::agentworld::asking(app)
+}
+
 /// Puts the engine to sleep once its time is over. Called every few seconds.
 pub fn look(app: &Shared) {
     let Ok(minutes) = app.web(|w| w.sleep_minutes) else {
@@ -180,9 +186,7 @@ pub fn look(app: &Shared) {
     let Some((e, _)) = engines::running(app).filter(|_| time > 0) else {
         return;
     };
-    // What the model does for Agent World is nobody's use of the machine.
-    let busy = machine::busy(app) && !crate::agentworld::asking(app);
-    if busy || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app) {
+    if in_use(app) || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app) {
         lock(&app.idle.now).last_use = now();
         return;
     }
@@ -445,7 +449,8 @@ fn receive<T>(rx: tokio::sync::mpsc::Receiver<T>) -> impl Stream<Item = T> {
 // ---- Routes ----
 
 pub async fn get(State(app): State<Shared>, _: Admin) -> Answer<Json<Value>> {
-    app.web(|w| Json(json!({ "minutes": w.sleep_minutes })))
+    let agent_world = crate::agentworld::is_on(&app);
+    app.web(|w| Json(json!({ "minutes": w.sleep_minutes, "agent_world": agent_world })))
 }
 
 #[derive(Deserialize)]
