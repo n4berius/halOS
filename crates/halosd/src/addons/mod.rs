@@ -1,5 +1,6 @@
 //! What runs beside the engine that chats: sounds, speech, pictures, 3D and the add-ons.
 
+pub mod agentworld;
 pub mod audio;
 pub mod audio_time;
 pub mod comfyui;

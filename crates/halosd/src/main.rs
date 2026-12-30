@@ -18,7 +18,8 @@ mod storage;
 
 // Every module is known by its own name, whichever folder it is in.
 use addons::{
-    audio, audio_time, comfyui, folding, images, made, makers, mesh, sounds, speech, websearch,
+    agentworld, audio, audio_time, comfyui, folding, images, made, makers, mesh, sounds, speech,
+    websearch,
 };
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
@@ -217,6 +218,8 @@ fn routes(app: Shared) -> Router {
         )
         .route("/pool/workers/{id}/do/{*path}", any(pool::command))
         .route("/sleep", get(idle::get).put(idle::set))
+        .route("/agentworld", get(agentworld::get).put(agentworld::set))
+        .route("/agentworld/pause", post(agentworld::pause))
         .route("/folding", get(folding::get).put(folding::set))
         .route("/folding/pause", post(folding::pause))
         .route("/switching", get(switch::get).put(switch::set))
@@ -574,6 +577,7 @@ async fn main() -> Result<()> {
     every(&app, Duration::from_secs(5), idle::look);
     folding::load(&app);
     every(&app, Duration::from_secs(5), folding::look);
+    tokio::spawn(agentworld::run(app.clone()));
     every(&app, Duration::from_secs(30), |a| {
         a.tidy();
         shares::rest(a);

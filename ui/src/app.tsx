@@ -34,6 +34,7 @@ import { LogsPanel } from './pages/logs'
 import { SelfTestPanel } from './pages/selftest'
 import { Artifacts } from './pages/artifacts'
 import { ComfyUI } from './pages/comfyui'
+import { AgentWorld } from './pages/agentworld'
 import { Pictures } from './pages/pictures'
 import { Sounds } from './pages/sounds'
 import { Speech } from './pages/speech'
@@ -166,7 +167,7 @@ const PLACES: Place[] = [
   at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
   at('', HELP),
 ]
-const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', '3d': '3D models', comfyui: 'ComfyUI' }
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', '3d': '3D models', comfyui: 'ComfyUI', agentworld: 'Agent World' }
 
 function Frame() {
   const s = useStore()
@@ -203,7 +204,7 @@ function Frame() {
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
-  const Body = inEngine ? Halogen : mode === 'chat' ? own<ComponentType<any>>({ artifacts: Artifacts, memories: Memories, pictures: Pictures, sounds: Sounds, speech: Speech, comfyui: ComfyUI }, sub[0]) ?? Talk : page.page
+  const Body = inEngine ? Halogen : mode === 'chat' ? own<ComponentType<any>>({ artifacts: Artifacts, memories: Memories, pictures: Pictures, sounds: Sounds, speech: Speech, comfyui: ComfyUI, ...(admin ? { agentworld: AgentWorld } : {}) }, sub[0]) ?? Talk : page.page
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(mode === 'server' && page !== INSTALL)

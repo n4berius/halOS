@@ -98,6 +98,12 @@ pub fn enter(app: &Shared, method: &Method, path: &str) -> Inside {
     }
 }
 
+/// How many requests are at the engine or wait for it, and when the last one was.
+pub(crate) fn used(app: &App) -> (usize, u64) {
+    let n = lock(&app.idle.now);
+    (n.inside, n.last_use)
+}
+
 /// None while it doesn't sleep.
 pub fn nap(app: &App, engine: &str) -> Option<Nap> {
     let n = lock(&app.idle.now);
@@ -174,7 +180,9 @@ pub fn look(app: &Shared) {
     let Some((e, _)) = engines::running(app).filter(|_| time > 0) else {
         return;
     };
-    if machine::busy(app) || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app) {
+    // What the model does for Agent World is nobody's use of the machine.
+    let busy = machine::busy(app) && !crate::agentworld::asking(app);
+    if busy || speed::runs(app) || crate::bench::runs(app) || selftest::runs(app) {
         lock(&app.idle.now).last_use = now();
         return;
     }
