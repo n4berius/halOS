@@ -9,6 +9,13 @@ function decoded(part: string): string {
 /** The address in the bar: #/models/downloads -> ['models', 'downloads'] */
 export const parts = (hash: string): string[] => hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decoded)
 
+/**
+ * What a list holds under a name from the address bar. A plain `list[name]` also finds what every
+ * list has without holding it, such as `constructor`, and a link could name that.
+ */
+export const own = <T>(list: Record<string, T>, name: string | undefined): T | undefined =>
+  name !== undefined && Object.hasOwn(list, name) ? list[name] : undefined
+
 /** The code that halOS makes for a change of its address: 32 hex digits. */
 export const isKeepCode = (code: string): boolean => /^[0-9a-f]{32}$/.test(code)
 

@@ -113,6 +113,12 @@ fn folders(app: &App) -> Result<PathBuf> {
             lchown(&at, Some(ENGINE_ID), Some(ENGINE_ID))?;
         }
     }
+    // Packages that halOS before 0.2.9 kept here can't be used from the new place. This takes a
+    // link away without following it.
+    let old = data.join(comfyui::OLD_VENV);
+    if !app.env.dev() && fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
+        fs::remove_dir_all(&old).with_context(|| format!("couldn't remove {}", old.display()))?;
+    }
     Ok(data)
 }
 
@@ -162,6 +168,10 @@ fn start_container(app: &App, safe: bool) -> Result<()> {
     for f in comfyui::FOLDERS {
         args.push(format!("--volume={}:/data/{f}:rw", data.join(f).display()));
     }
+    // With stand-ins there is no volume, just a folder.
+    let venv = data.join(comfyui::OLD_VENV);
+    fs::create_dir_all(&venv)?;
+    args.push(format!("--volume={}:/data/venv:rw", venv.display()));
     args.push(format!("--stop-signal={}", comfyui::STOP_SIGNAL));
     args.push(e.image.clone());
     args.extend(comfyui::args(safe).into_iter().map(String::from));

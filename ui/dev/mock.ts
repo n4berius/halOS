@@ -219,6 +219,12 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /usage/me') return { tokens_month: 410000, requests_month: 212, cost_month: 14000, limit: w.users.find((u) => u.name === w.user!.name)!.limit }
   if (!admin) throw new Fail(403, 'Only an admin can do this.')
 
+  if (r === 'GET /agentworld') return { on: true, has_key: true, turns: 1000, choices: [200, 1000, 5000], used: 212, paused_until: 0, state: 'playing', note: '', name: 'Marlow', model: 'Qwen3.8-Flash-Next', site: 'https://world.quaternion.sh', events: [
+    { at: now() - 40, kind: 'said', who: 'Juniper', text: 'I have berries to spare. Would you trade for two planks?' },
+    { at: now() - 100, kind: 'did', who: '', text: 'forage' },
+    { at: now() - 160, kind: 'thought', who: '', text: 'Winter is close. I should store food before building.' },
+    { at: now() - 280, kind: 'heard', who: 'Juniper', text: 'The mill needs one more pair of hands.' },
+  ] }
   if (r === 'GET /folding') return { offered: true, on: true, state: 'folding', minutes: 15, user: 'Ada', team: 0, has_passkey: true, paused_until: 0, progress: 0.42, ppd: 1288660, watts: 131, month_wh: 31000, month_units: 12, per_kwh: 0.3, currency: 'USD', no_gpu: false, no_program: false, failed: '', sleeps: true, installed: true, installing: false, install_error: '' }
   if (r === 'GET /sleep') return { minutes: w.sleep }
   if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }

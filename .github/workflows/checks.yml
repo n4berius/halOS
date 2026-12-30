@@ -141,6 +141,10 @@ jobs:
         if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/web_test.py
+      - name: Agent World on stand-ins
+        if: matrix.group == 'settings'
+        timeout-minutes: 10
+        run: python3 dev/agentworld_test.py
       - name: Folding@home on stand-ins
         if: matrix.group == 'settings'
         timeout-minutes: 10

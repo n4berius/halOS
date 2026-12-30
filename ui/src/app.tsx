@@ -3,6 +3,7 @@ import type { ComponentType } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { get, post, type Live, type Session, type System } from './api'
 import { bytes } from './format'
+import { own } from './path'
 import { activeJobs, explain, go, isAdmin, refresh, say, set, setSession, signOut, useGet, useRoute, useStore } from './store'
 import { Falling, Greeting, Halo, season, useSeasonal } from './seasonal'
 import type { Today } from './season'
@@ -33,6 +34,7 @@ import { LogsPanel } from './pages/logs'
 import { SelfTestPanel } from './pages/selftest'
 import { Artifacts } from './pages/artifacts'
 import { ComfyUI } from './pages/comfyui'
+import { AgentWorld } from './pages/agentworld'
 import { Pictures } from './pages/pictures'
 import { Sounds } from './pages/sounds'
 import { Speech } from './pages/speech'
@@ -165,7 +167,7 @@ const PLACES: Place[] = [
   at('Machine', { id: 'selftest', name: 'Self-test', icon: 'M5 13l4 4L19 7', page: () => <SelfTestPanel /> }),
   at('', HELP),
 ]
-const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', '3d': '3D models', comfyui: 'ComfyUI' }
+const CHATS: Record<string, string> = { artifacts: 'Artifacts', memories: 'Memories', pictures: 'Pictures', sounds: 'Music & sounds', speech: 'Speech', '3d': '3D models', comfyui: 'ComfyUI', agentworld: 'Agent World' }
 
 function Frame() {
   const s = useStore()
@@ -175,7 +177,7 @@ function Frame() {
   const admin = isAdmin()
   // The settings window lies over the page you were on.
   // Logs and the self-test were tabs of the old System page.
-  const moved = admin && route[0] === 'system' ? ({ logs: 'logs', test: 'selftest' } as Record<string, string>)[route[1]] : undefined
+  const moved = admin && route[0] === 'system' ? own<string>({ logs: 'logs', test: 'selftest' }, route[1]) : undefined
   useLayoutEffect(() => { if (moved) location.replace('#/' + moved) }, [moved])
   const section = admin && !moved ? sectionOf(route) : null
   const under = useRef<string[]>([])
@@ -187,7 +189,7 @@ function Frame() {
   const chat = at('', CHAT)
   const page: Place = mode === 'chat' ? chat : admin && first === INSTALL.id ? at('', INSTALL) : places.find((p) => p.id === first) ?? places[0]
   const inEngine = page.id === 'engines' && sub[0]
-  const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : mode === 'chat' ? CHATS[sub[0]] ?? 'Chat' : page.name
+  const title = inEngine ? s.overview?.engines.find((e) => e.id === sub[0])?.name ?? 'Halogen' : mode === 'chat' ? own(CHATS, sub[0]) ?? 'Chat' : page.name
   const lastServer = useRef('dashboard')
   if (mode === 'server') lastServer.current = [first, ...sub].join('/') || (admin ? 'dashboard' : 'connect')
   const shown = useRef('')
@@ -202,7 +204,7 @@ function Frame() {
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
   }, [])
-  const Body = inEngine ? Halogen : mode === 'chat' ? ({ artifacts: Artifacts, memories: Memories, pictures: Pictures, sounds: Sounds, speech: Speech, comfyui: ComfyUI } as Record<string, ComponentType<any>>)[sub[0]] ?? Talk : page.page
+  const Body = inEngine ? Halogen : mode === 'chat' ? own<ComponentType<any>>({ artifacts: Artifacts, memories: Memories, pictures: Pictures, sounds: Sounds, speech: Speech, comfyui: ComfyUI, ...(admin ? { agentworld: AgentWorld } : {}) }, sub[0]) ?? Talk : page.page
   const [, again] = useState(0)
   const today = season()
   const dock = useDock(mode === 'server' && page !== INSTALL)
@@ -211,7 +213,7 @@ function Frame() {
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
-        <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !CHATS[sub[0]] && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !own(CHATS, sub[0]) && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
         <div class={'links' + (menu ? ' open' : '')}>
           <div class="modes" role="group" aria-label="Part of halOS">
             <a href="#/chat" aria-current={mode === 'chat' ? 'true' : undefined} onClick={done}>Chat</a>
@@ -233,7 +235,7 @@ function Frame() {
           {page !== HELP && <a class="about" href={'#/help/' + helpFor([first, ...sub])} title={'Help about ' + title} aria-label={'Help about ' + title}>?</a>}
           <Tools chat={dock.offer ? () => dock.toggle(true) : undefined} seasonal={() => again((n) => n + 1)} />
         </div>
-        <div class={'body ' + (mode === 'server' ? 'p-' + page.id : CHATS[sub[0]] ? 'p-' + sub[0] : 'chatbody')}>
+        <div class={'body ' + (mode === 'server' ? 'p-' + page.id : own(CHATS, sub[0]) ? 'p-' + sub[0] : 'chatbody')}>
           {page !== INSTALL && section === null && <Tour />}
           {admin && page !== INSTALL && mode === 'server' && <LivePanel />}
           {mode === 'chat' && s.session!.open && <p class="mut sm">No password is set, so everybody on your network can use and change this halOS.</p>}

@@ -483,6 +483,25 @@ async fn me(
     }))
 }
 
+/// halOS's alerts, for an app to show as notifications: the list the web page has, for an admin's
+/// app that may manage halOS. An app that only chats hears nothing about the machine.
+async fn alerts(
+    State(app): State<Shared>,
+    Someone(me): Someone,
+    from: Option<Extension<FromApp>>,
+) -> Answer<Json<Value>> {
+    let manage = from.is_some_and(|f| f.manage);
+    blocking(move || {
+        let alerts = if manage && me.role == Role::Admin {
+            crate::machine::alerts(&app)
+        } else {
+            vec![]
+        };
+        Ok(Json(json!({ "alerts": alerts })))
+    })
+    .await
+}
+
 /// The app signs out.
 async fn forget_self(State(app): State<Shared>, req: Request) -> Answer<Json<Value>> {
     let Some(from) = req.extensions().get::<FromApp>() else {
@@ -572,6 +591,7 @@ fn routes(app: Shared) -> Router {
     let signed_in = Router::new()
         .route("/app/me", get(me))
         .route("/app/self", delete(forget_self))
+        .route("/app/alerts", get(alerts))
         .route("/api/chats", get(chats::all))
         .route(
             "/api/chats/{id}",
@@ -854,6 +874,35 @@ mod tests {
         // The token is still worth nothing on the web page's own port.
         let got = status(crate::routes(app), "GET", "/api/users", &admin).await;
         assert_eq!(got, StatusCode::UNAUTHORIZED);
+    }
+
+    /// What is wrong with the machine is for its admins, and only on an app that may manage.
+    #[tokio::test]
+    async fn only_an_admins_managing_app_hears_of_alerts() {
+        let app = ready("apps-alerts");
+        let ask = |role, manage| {
+            let caller = Caller {
+                name: "sam".into(),
+                role,
+                key: None,
+                kind: String::new(),
+                scope: String::new(),
+            };
+            let from = Extension(FromApp {
+                caller: caller.clone(),
+                id: "a".into(),
+                manage,
+            });
+            let asked = alerts(State(app.clone()), Someone(caller), Some(from));
+            async move { asked.await.unwrap().0 }
+        };
+        // A new machine has no recovery key yet.
+        let admin = ask(Role::Admin, true).await;
+        let listed = admin["alerts"].as_array().unwrap();
+        assert!(listed.iter().any(|a| a["id"] == "recovery-key"), "{admin}");
+        let nothing = json!({ "alerts": [] });
+        assert_eq!(ask(Role::Admin, false).await, nothing);
+        assert_eq!(ask(Role::User, true).await, nothing);
     }
 
     #[test]

@@ -22,7 +22,7 @@ pub const NETWORK: &str = "halos-comfyui.network";
 pub const INSIDE: u16 = 8188;
 /// Its folders on the models' drive, each mounted on `/data/<name>`. They are mounted one by one,
 /// so that nothing in the container can swap one of them for a link to another place.
-pub const FOLDERS: [&str; 8] = [
+pub const FOLDERS: [&str; 7] = [
     "custom_nodes",
     "home",
     "input",
@@ -30,8 +30,13 @@ pub const FOLDERS: [&str; 8] = [
     "output",
     "temp",
     "user",
-    "venv",
 ];
+/// Where packages that custom nodes install go, on `/data/venv`. Many have compiled parts, which
+/// can't be loaded from the models' drive: halOS mounts it `noexec`. So they have a volume with the
+/// engine account's containers, on a drive that runs programs. Uninstalling ComfyUI keeps it.
+pub const VENV: &str = "halos-comfyui-venv";
+/// Where they were before, in the models' folder.
+pub const OLD_VENV: &str = "venv";
 /// Where they are, in the models' folder. No model's id starts with an underscore.
 pub const HOME: &str = "_comfyui";
 /// Starts it without any custom node, to get back in when one broke it.
@@ -101,6 +106,7 @@ pub fn quadlet(engine: &Engine, data: &Path, safe: bool) -> Result<String> {
     for f in FOLDERS {
         writeln!(u, "Volume={}/{f}:/data/{f}:rw,z", data.display())?;
     }
+    writeln!(u, "Volume={VENV}:/data/venv")?;
     writeln!(u, "Exec={}", args(safe).join(" "))?;
     u += "\n[Service]\nRestart=on-failure\nRestartSec=10\nTimeoutStartSec=300\nTimeoutStopSec=40\nSuccessExitStatus=130\n";
     Ok(u)
@@ -142,8 +148,11 @@ mod tests {
         }
         // Nothing of halOS's but its own folders.
         let volumes: Vec<&str> = u.lines().filter(|l| l.starts_with("Volume=")).collect();
-        assert_eq!(volumes.len(), FOLDERS.len());
-        assert!(volumes.iter().all(|v| v.starts_with("Volume=/data/x/")));
+        assert_eq!(volumes.len(), FOLDERS.len() + 1);
+        let own = |v: &&&str| v.starts_with("Volume=/data/x/");
+        assert_eq!(volumes.iter().filter(own).count(), FOLDERS.len());
+        // Not on the models' drive: compiled packages couldn't be loaded from there.
+        assert!(u.contains("Volume=halos-comfyui-venv:/data/venv\n"));
         assert!(!u.contains(SAFE));
     }
 

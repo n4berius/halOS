@@ -1,28 +1,30 @@
 // What the built-in help holds and where the tour goes. No elements here, so that `npm test` can read it.
 // The help texts are the files in docs/help, which GitHub shows too.
+import { own } from './path.ts'
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
-  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: '3d', users: true }, { id: 'speech', users: true }, { id: 'artifacts', users: true }, { id: 'memories', users: true }, { id: 'web', users: true }, { id: 'comfyui' }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
+  { id: 'first-steps' }, { id: 'models' }, { id: 'chat', users: true }, { id: 'pictures', users: true }, { id: 'sounds', users: true }, { id: '3d', users: true }, { id: 'speech', users: true }, { id: 'artifacts', users: true }, { id: 'memories', users: true }, { id: 'web', users: true }, { id: 'comfyui' }, { id: 'agent-world' }, { id: 'engine' }, { id: 'benchmarks' }, { id: 'apps', users: true },
   { id: 'people' }, { id: 'sign-in', users: true }, { id: 'network' }, { id: 'proxy' }, { id: 'machines' }, { id: 'updates' }, { id: 'backups' }, { id: 'folding' }, { id: 'monitoring' }, { id: 'alerts' }, { id: 'problems' },
 ]
 
 /** The article that explains a page, from the address in the bar. */
 export function helpFor([page, sub]: string[]): string {
-  if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' } as Record<string, string>)[sub] ?? 'monitoring'
+  if (page === 'system') return own<string>({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' }, sub) ?? 'monitoring'
   if (page === 'chat' && sub === 'pictures') return 'pictures'
   if (page === 'chat' && sub === 'sounds') return 'sounds'
   if (page === 'chat' && sub === 'speech') return 'speech'
   if (page === 'chat' && sub === '3d') return '3d'
   if (page === 'chat' && sub === 'artifacts') return 'artifacts'
   if (page === 'chat' && sub === 'comfyui') return 'comfyui'
+  if (page === 'chat' && sub === 'agentworld') return 'agent-world'
   if ((page === 'chat' || page === 'connect') && sub === 'memories') return 'memories'
   if ((page === 'connect' || page === 'settings') && sub === 'web') return 'web'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
     benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
   }
-  return by[page] ?? 'first-steps'
+  return own(by, page) ?? 'first-steps'
 }
 
 export interface Step {
