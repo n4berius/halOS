@@ -1,5 +1,6 @@
 // What the built-in help holds and where the tour goes. No elements here, so that `npm test` can read it.
 // The help texts are the files in docs/help, which GitHub shows too.
+import { own } from './path.ts'
 
 /** The articles in the order of the list. `users`: also for people without admin rights. */
 export const ARTICLES: { id: string; users?: boolean }[] = [
@@ -9,7 +10,7 @@ export const ARTICLES: { id: string; users?: boolean }[] = [
 
 /** The article that explains a page, from the address in the bar. */
 export function helpFor([page, sub]: string[]): string {
-  if (page === 'system') return ({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' } as Record<string, string>)[sub] ?? 'monitoring'
+  if (page === 'system') return own<string>({ updates: 'updates', network: 'network', signin: 'sign-in', alerts: 'alerts', backup: 'backups', logs: 'problems' }, sub) ?? 'monitoring'
   if (page === 'chat' && sub === 'pictures') return 'pictures'
   if (page === 'chat' && sub === 'sounds') return 'sounds'
   if (page === 'chat' && sub === 'speech') return 'speech'
@@ -23,7 +24,7 @@ export function helpFor([page, sub]: string[]): string {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
     benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
   }
-  return by[page] ?? 'first-steps'
+  return own(by, page) ?? 'first-steps'
 }
 
 export interface Step {

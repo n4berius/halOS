@@ -3,6 +3,7 @@ import { makersFor } from './pick'
 import type { ComponentChildren, ComponentType } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Overview, SavedChat, System } from './api'
+import { own } from './path'
 import { ask, useGet, useStore, isAdmin, signOut, theEngine } from './store'
 import { useTheme } from './theme'
 import { useSeasonal } from './seasonal'
@@ -83,7 +84,7 @@ export const SECTIONS: Section[] = [
 ]
 /** Old addresses (#/system/backup) keep working. */
 const OLD: Record<string, string> = { general: 'about', updates: 'updates', network: 'network', signin: 'signin', alerts: 'alerts', backup: 'backup' }
-export const sectionOf = (r: string[]) => r[0] === 'settings' ? r[1] ?? '' : r[0] === 'system' ? OLD[r[1]] ?? 'about' : null
+export const sectionOf = (r: string[]) => r[0] === 'settings' ? r[1] ?? '' : r[0] === 'system' ? own(OLD, r[1]) ?? 'about' : null
 
 const found = (s: { name: string; words?: string }, q: string) => (s.name + ' ' + (s.words ?? '')).toLowerCase().includes(q.trim().toLowerCase())
 
