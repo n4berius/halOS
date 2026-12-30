@@ -4,6 +4,7 @@
 
 - **ComfyUI's Download button** for a missing model now saves it on your halOS machine, with a small box that shows how far it is. Before, it saved the file on the computer you were using. Models that need a Hugging Face sign-in still can't be fetched. Not yet tried on real hardware.
 - After this update, **Start** on **ComfyUI** first downloads the new ComfyUI (about 3 GB). Press **Start** again when it is done.
+- Coming back to halOS on a phone after another app could leave a page waiting for ever: a picture, 3D model or reply that was ready didn't show, and the status stopped updating. It now notices a connection that died and asks again. Only tried on stand-ins, not yet on a real phone.
 
 ## 0.2.9
 

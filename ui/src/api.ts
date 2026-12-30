@@ -979,20 +979,36 @@ export const OWN = { 'x-halos': '1' }
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const unreached = () => { throw new ApiError(0, 'This page can’t reach halOS right now. Check that the machine is on.') }
   // A path that could lead elsewhere is never asked for. It counts as a place halOS doesn't have.
   let to: string
   try { to = checked(path) } catch (e) { throw new ApiError(404, (e as Error).message) }
   const r = await fetch('/api' + to, {
     method,
+    signal,
     headers: body === undefined ? OWN : { ...OWN, 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch(() => { throw new ApiError(0, 'This page can’t reach halOS right now. Check that the machine is on.') })
-  const data = await r.json().catch(() => ({}))
+  }).catch(unreached)
+  const data = await r.json().catch(() => signal?.aborted ? unreached() : {})
   if (!r.ok) throw new ApiError(r.status, data.error || 'Something went wrong (' + r.status + ').')
   return data as T
 }
 export const get = <T>(p: string) => api<T>('GET', p)
+
+// A connection can be dead without saying so, as after a phone showed another app, and a request on it
+// is then waited on for ever. A browser keeps several spare ones, and they can die together. This asks
+// on a few at once and gives each up after a while. Only for what may safely arrive more than once.
+export async function insist<T = unknown>(method: 'GET' | 'DELETE', path: string): Promise<T> {
+  for (let round = 1; ; round++) {
+    try {
+      return await Promise.any([1, 2, 3, 4].map(() => api<T>(method, path, undefined, AbortSignal.timeout(3000))))
+    } catch (e) {
+      const first = (e as AggregateError).errors[0]
+      if (round === 3 || (first as ApiError).status) throw first
+    }
+  }
+}
 // GET /api/switching (admin) -> Switching. PUT {on, admins_only, keep, off: {key: true}} -> {}
 export interface Switching {
   on: boolean // a request to /v1 loads the model it names

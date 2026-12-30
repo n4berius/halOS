@@ -133,6 +133,8 @@ async function main() {
 
     console.log('A connection that died without saying so')
     await draw('A blue door')
+    // A browser keeps spare connections and asks on any of them. They die too, all that it can have.
+    await page.evaluate(() => Promise.all([1, 2, 3, 4, 5, 6].map(() => fetch('/api/session').then((r) => r.text()))))
     await sight(page, false)
     via.freeze()
     await page.waitForTimeout((SLOW + 2) * 1000)
