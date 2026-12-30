@@ -174,8 +174,10 @@ const deleted = new Set<string>()
 async function save(c: { id: string; owner: string; list: Message[] }) {
   if (deleted.has(c.id) || c.owner !== talk.owner || c.owner !== state.session?.user?.name) return
   const first = c.list[0]
+  // Sent again when nothing answers: it may have left on a connection that was dead.
+  const put = () => api('PUT', '/chats/' + c.id, { title: (first.text.replace(/\s+/g, ' ') || first.files?.[0].name || 'A picture').slice(0, 80), messages: c.list, owner: c.owner }, AbortSignal.timeout(30000))
   try {
-    await api('PUT', '/chats/' + c.id, { title: (first.text.replace(/\s+/g, ' ') || first.files?.[0].name || 'A picture').slice(0, 80), messages: c.list, owner: c.owner })
+    await put().catch((e) => { if ((e as ApiError).status) throw e; return put() })
   } catch (e) { say('This chat isn’t saved. ' + explain(e), true) }
 }
 
