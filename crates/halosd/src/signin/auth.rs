@@ -17,7 +17,7 @@ use axum::extract::{ConnectInfo, FromRequestParts, Path, Request, State};
 use axum::http::{HeaderMap, StatusCode, header, request::Parts};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::{Json, http::HeaderValue};
+use axum::{Extension, Json, http::HeaderValue};
 use halos::system::{self, ADMIN, hex, random_hex, run_with_input};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -814,9 +814,16 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
     })
 }
 
-pub async fn session(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
+pub async fn session(
+    State(app): State<Shared>,
+    from: Option<Extension<FromApp>>,
+    headers: HeaderMap,
+) -> Answer<Response> {
     blocking(move || {
-        let user = from_cookie(&app, &headers).ok();
+        let user = match from {
+            Some(Extension(from)) => Some(from.caller),
+            None => from_cookie(&app, &headers).ok(),
+        };
         if user.is_none() && open_to_all(&app) {
             only_local_name(&headers)?;
             // A cookie all the same: the browser keeps it from other websites.
@@ -1094,7 +1101,17 @@ pub async fn login(
     blocking(move || sign_in_checked(&app, &b.name, &was)).await
 }
 
-pub async fn logout(State(app): State<Shared>, headers: HeaderMap) -> Answer<Response> {
+pub async fn logout(
+    State(app): State<Shared>,
+    from: Option<Extension<FromApp>>,
+    headers: HeaderMap,
+) -> Answer<Response> {
+    if from.is_some() {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "To sign this app out, use Sign out in the app's own menu.",
+        );
+    }
     if let Some(c) = cookie(&headers) {
         let id = sha(c);
         blocking(move || {

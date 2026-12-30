@@ -1108,6 +1108,6 @@ export interface Comfy {
 }
 
 /** GET /api/apps: the halOS apps that are paired. An admin sees everybody's. */
-export type PairedApp = { id: string; name: string; owner: string; created: number; last_used: number | null }
-/** POST /api/apps/code { host }: a code to type into an app, and the same as a QR code. */
+export type PairedApp = { id: string; name: string; owner: string; created: number; last_used: number | null; manage: boolean }
+/** PUT /api/apps/{id} { manage }. POST /api/apps/code { host, manage }: a code to type into an app, and the same as a QR code. */
 export type AppCode = { code: string; seconds: number; port: number; host: string; picture: string }
