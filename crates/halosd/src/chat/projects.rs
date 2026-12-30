@@ -128,6 +128,13 @@ pub async fn put(
             return refuse(StatusCode::BAD_REQUEST, "A project holds up to 50 files.");
         }
         let _one = lock(&app.projects.0);
+        // A list that is there but can't be read is kept: a new one would leave the others out.
+        let kept = folder(&app, &me.name).join("list.json");
+        if kept.exists()
+            && fs::read(&kept).map_or(true, |t| serde_json::from_slice::<Vec<Entry>>(&t).is_err())
+        {
+            return Err(anyhow::anyhow!("The list of projects can't be read.").into());
+        }
         let mut all = list(&app, &me.name);
         let had = all.len();
         all.retain(|e| e.id != id);
