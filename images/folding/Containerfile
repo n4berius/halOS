@@ -8,10 +8,11 @@ ARG FAH_SHA256=27de4698d2759f05e8f61642a4719417e1c2c9c8ead02ee2e668b02881600ec1
 
 # Ubuntu's own ROCm: its OpenCL is what the science programs compute with. Their HIP part wants an
 # older ROCm than Ubuntu has, so it doesn't load. libexpat is for the science programs too: without
-# it they don't start. test.sh runs one of them.
+# it they don't start. The OpenCL driver compiles their kernels on the machine, and needs clang's
+# headers (libclang-common) for that. test.sh tries both.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates bzip2 wget \
-      iproute2 ocl-icd-libopencl1 rocm-opencl-icd libamdhip64-7 libhsa-runtime64-1 libexpat1
+      iproute2 ocl-icd-libopencl1 rocm-opencl-icd libamdhip64-7 libhsa-runtime64-1 libexpat1 libclang-common-21-dev
 
 # The client looks for these by their short names too.
 RUN test -e /usr/lib/x86_64-linux-gnu/libOpenCL.so || \
