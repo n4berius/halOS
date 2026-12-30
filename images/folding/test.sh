@@ -28,6 +28,11 @@ docker run --rm --network=none -v "$tmp/$core:/core:ro" --entrypoint sh "$image"
     if ldd "$f" 2>&1 | grep "not found"; then echo "$f does not load"; exit 1; fi
   done'
 rm -rf "$tmp"
+# The driver compiles the science program's kernels on the machine. Python is only for this look.
+docker run --rm -e https_proxy -e http_proxy -v "$(cd "$(dirname "$0")" && pwd):/test:ro" \
+  --entrypoint sh "$image" -c '
+  apt-get update -qq >/dev/null && apt-get install -qq -y --no-install-recommends python3 >/dev/null &&
+  python3 /test/compile_test.py'
 if docker run --rm --read-only --cap-drop=all --tmpfs /data "$image" >/dev/null 2>&1; then
   echo "it started without closing the local networks"
   exit 1
