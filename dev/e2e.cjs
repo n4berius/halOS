@@ -1013,6 +1013,75 @@ async function main() {
       await shot('refusals-dashboard')
     })
 
+    // Every engine file and add-on file. A new one fails here until it can be installed and uninstalled.
+    if (own) await step('Every engine and add-on has an Uninstall button, also while it is busy', async () => {
+      const ids = (dir) => fs.readdirSync(path.join(__dirname, '..', dir)).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort()
+      const card = (name) => page.locator('main section').filter({ has: page.getByRole('heading', { level: 3, name, exact: true }) })
+      // Says why not, or asks first. Either way nothing is taken off the drive here.
+      const press = async (where, says) => {
+        await where.getByRole('button', { name: /^Uninstall/ }).click()
+        if (says) return visible(page.getByText(says).first())
+        await visible(dialog(page))
+        await button(dialog(page), 'Cancel').click()
+        await dialog(page).waitFor({ state: 'detached' })
+      }
+      await page.goto(base + '/#/engines')
+      for (const id of ids('engines')) {
+        const name = JSON.parse(fs.readFileSync(path.join(__dirname, '../engines', id + '.json'))).name
+        const install = card(name).getByRole('button', { name: 'Install ' + name })
+        const uninstall = card(name).getByRole('button', { name: 'Uninstall ' + name })
+        await visible(install.or(uninstall).first())
+        if (await install.isVisible()) await install.click()
+        await visible(uninstall, 60)
+      }
+      // While it starts, it stays.
+      const halogen = card('Halogen Flash Server')
+      await halogen.getByRole('button', { name: /^(Start|Try again|Wake up)$/ }).or(halogen.getByRole('button', { name: 'Stop', exact: true })).first().waitFor()
+      if (await halogen.getByRole('button', { name: 'Stop', exact: true }).isVisible()) {
+        await halogen.getByRole('button', { name: 'Stop', exact: true }).click()
+        await button(dialog(page), 'Stop').click()
+      }
+      await halogen.getByRole('button', { name: 'Start', exact: true }).click()
+      await visible(halogen.getByRole('button', { name: 'Cancel start' }))
+      await press(halogen, /It is starting|starting an engine/)
+      await visible(halogen.getByRole('button', { name: 'Stop', exact: true }), 60)
+      await press(halogen, /It is running/)
+      // Where each add-on's button is. A new one needs its place here.
+      const places = {
+        audio: async () => { await page.goto(base + '/#/engines'); return card('audio.cpp') },
+        images: async () => { await page.goto(base + '/#/engines'); return card('stable-diffusion.cpp') },
+        comfyui: async () => {
+          await page.goto(base + '/#/chat/comfyui')
+          await page.getByLabel('I understand what custom nodes can do').check()
+          await button(page, 'Download ComfyUI').click()
+          await visible(button(page, 'Uninstall ComfyUI'), 60)
+          await button(page, 'Start').click()
+          await visible(button(page, 'Stop'))
+          return page.locator('main')
+        },
+        searxng: async () => {
+          await page.goto(base + '/#/settings/web')
+          await button(page, /^SearXNG/).click()
+          await button(page, 'Install SearXNG').click()
+          await visible(page.locator('dialog.settings').getByRole('button', { name: 'Uninstall', exact: true }), 60)
+          await button(page, /^Brave/).click()
+          await visible(button(page, 'Uninstall SearXNG'))
+          return page.locator('dialog.settings')
+        },
+        folding: async () => {
+          await page.goto(base + '/#/settings/folding')
+          await page.getByRole('switch', { name: 'Folding@home' }).click()
+          await visible(page.locator('dialog.settings').getByRole('button', { name: 'Uninstall' }), 60)
+          return page.locator('dialog.settings')
+        },
+      }
+      for (const id of ids('crates/halos/src')) {
+        check(places[id], `The add-on ${id} has no Uninstall button that this test knows of`)
+        const where = await places[id]()
+        await press(where, id === 'comfyui' ? /It is running/ : id === 'folding' ? /turned on/ : null)
+      }
+    })
+
     await step('Seasonal touches: there on New Year, gone with the switch, and none on another day', async () => {
       const other = await (await browser.newContext({ storageState: await page.context().storageState() })).newPage()
       await other.clock.setFixedTime(new Date(2027, 0, 1, 12))

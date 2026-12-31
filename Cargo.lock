@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "halos"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "libc",
@@ -1331,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "halos-web"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "dom_smoothie",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "halosd"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "argon2",

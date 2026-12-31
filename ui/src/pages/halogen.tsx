@@ -7,6 +7,7 @@ import { activeJobs, ask, explain, go, refresh, say, useGet, useStore, signingOu
 import { Bar, Btn, Chip, Copy, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Tabs, Toggle, Wait, part } from '../ui'
 import { download, modelsWatch, twins } from './models'
 import { Setups } from './setups'
+import { Tune } from './tune'
 import { UpdatesPanel } from './updates'
 
 let kept: { id: string; config: Config } | null = null // the draft, while another page is open
@@ -106,6 +107,7 @@ export function Halogen({ sub }: { sub: string[] }) {
       )}
       <Tabs base={'/engines/' + id} now={tab} label={now.name + ' sections'} items={[['settings', 'Settings'], ['hardware', npu ? 'GPU and NPU' : 'GPU'], ...(packages ? [['loom', 'Loom'] as [string, string]] : []), ['version', 'Version'], ['log', 'Log and container']]} />
 
+      {tab === 'settings' && !dirty && <Tune engine={id} watch={modelsWatch(overview) + now.state} changed={() => { reset(); reload(); refresh() }} />}
       {tab === 'settings' && <Setups data={data} config={config} known={visible} edit={edit} reload={reload} />}
       {tab === 'settings' && <Settings settings={visible.filter((s) => s.only !== 'loom')} rows={rows} config={config} saved={saved} edit={edit} known={data.settings}
         model={<><ModelRow detail={data} installed={models.data?.installed ?? []} /><Sleep e={data} keeps={config.values.HALOGEN_CACHE_DIR} has={data.settings.some((s) => s.key === 'HALOGEN_CACHE_DIR')} /></>} />}
