@@ -90,6 +90,8 @@ pub struct Web {
     turn: Mutex<()>,
     /// How many looks in a row found it off and not running. See `rests`.
     resting: std::sync::atomic::AtomicU32,
+    /// Why the add-on didn't start the last time it was tried.
+    failed: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -541,13 +543,45 @@ pub fn look(app: &Shared) {
     }
     let e = searxng::engine();
     let here = installed::presence(app, searxng::ID).installed && engines::has_image(app, &e);
-    let done = match (wanted(&s) && here, is_running(app)) {
-        (true, false) => start_container(app),
+    let want = wanted(&s) && here;
+    let done = match (want, is_running(app)) {
+        (true, false) => match start_container(app) {
+            Ok(()) => {
+                *lock(&app.websearch.failed) = None;
+                Ok(())
+            }
+            Err(err) => {
+                let why = not_started(app, &err);
+                eprintln!("halosd: SearXNG: {why}");
+                *lock(&app.websearch.failed) = Some(why);
+                Ok(())
+            }
+        },
         (false, true) => stop_container(app),
-        _ => Ok(()),
+        // systemd may have got it going by itself since.
+        (true, true) => {
+            let failed = lock(&app.websearch.failed).is_some();
+            if failed && halos::run::healthy(&e) {
+                *lock(&app.websearch.failed) = None;
+            }
+            Ok(())
+        }
+        (false, false) => Ok(()),
     };
+    if !want {
+        *lock(&app.websearch.failed) = None;
+    }
     if let Err(e) = done {
         eprintln!("halosd: SearXNG: {e:#}");
+    }
+}
+
+/// Why it isn't there, in its own last words if it left any.
+fn not_started(app: &App, err: &anyhow::Error) -> String {
+    let log = engines::container_log(app, searxng::CONTAINER, 40);
+    match engines::start_reason(&log) {
+        Some(why) => format!("SearXNG didn't start. Its last words: {why}"),
+        None => format!("SearXNG didn't start, and didn't say why: {err:#}"),
     }
 }
 
@@ -579,6 +613,7 @@ fn show(app: &App, admin: bool) -> Answer<Value> {
         .collect();
     let mut addon = json!({ "running": is_running(app) });
     installed::describe(app, searxng::ID, &mut addon);
+    addon["start_error"] = json!(lock(&app.websearch.failed).clone().unwrap_or_default());
     Ok(json!({
         "on": s.on, "source": s.source,
         "has_brave": !s.brave_key.is_empty(), "has_tavily": !s.tavily_key.is_empty(),
