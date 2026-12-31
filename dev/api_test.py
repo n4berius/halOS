@@ -174,7 +174,7 @@ def send(base, method, path, body, headers, length=None):
 # the test fails until it is.
 ROUTES = {
     "anyone": """
-    GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
+    GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}, POST /invite, POST /invite/accept
     """,
     "someone": """
     GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, PUT /apps/{id}, DELETE /apps/{id},
@@ -185,7 +185,7 @@ ROUTES = {
     GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch, GET /docs
     """,
     "admin": """
-    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name}, GET /invites, POST /invites, DELETE /invites/{id},
     DELETE /users/{name}, PUT /keys/{id}, GET /memory-room, PUT /memory-room, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
@@ -494,6 +494,7 @@ class Test:
         check(s["user"] == {"name": "sam", "role": "user"}, f"login: {s}")
         o = sam.api("GET", "/overview")
         check(o["jobs"] == [] and o["alerts"] == [] and o["engines"], "a user sees engines, and no jobs or alerts")
+        check(o["going"] == [] and o["folding"] is False and set(o["core"]) == {"model", "size"}, f"beside the chat: {o['going']}, {o['core']}")
         told, all_told = sam.api("GET", "/endpoints"), a.api("GET", "/endpoints")
         check(all(sorted(r) == ["by", "path", "state"] for r in told["rows"]), f"the list of addresses says more than it should: {told}")
         only_admin = [r for r in all_told["rows"] if r not in told["rows"]]
@@ -1056,7 +1057,7 @@ class Test:
         step("The sign-in page shows the machine at work, to those who may see it")
         g = wait("the model on the sign-in page", lambda: (v := Client(self.base).api("GET", "/glance"))["state"] == "ready" and v, 30)
         check(g["shown"] and g["model"], f"glance: {g}")
-        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting"}, f"it says more than it should: {g}")
+        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting", "folding"}, f"it says more than it should: {g}")
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
         a.api("PUT", "/glance/show", {"show": "nobody"})
         check(Client(self.base).api("GET", "/glance") == {"shown": False}, "shown to nobody")

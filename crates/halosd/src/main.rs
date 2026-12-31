@@ -28,12 +28,12 @@ use engine::{
     bench, engines, estimate, installed, loom, measure, recall, selftest, setups, speed, tune,
     updates,
 };
-use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
+use host::{dns, glance, going, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
     accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,
 };
 use quota::{asks, costs, limits, usage};
-use signin::{apps, auth, factors, proxy, recovery, tries, visitor};
+use signin::{apps, auth, factors, invites, proxy, recovery, tries, visitor};
 use storage::{autosave, backup, copies, drives, sends, shares, usb};
 
 use std::net::SocketAddr;
@@ -106,6 +106,10 @@ fn routes(app: Shared) -> Router {
         .route("/me/totp/finish", post(factors::add_totp))
         .route("/me/totp/remove", post(factors::remove_totp))
         .route("/users/{name}/factors", delete(factors::remove_all))
+        .route("/invites", get(invites::list).post(invites::add))
+        .route("/invites/{id}", delete(invites::remove))
+        .route("/invite", post(invites::look))
+        .route("/invite/accept", post(invites::accept))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
         .route("/made", get(made::get))
@@ -748,7 +752,7 @@ mod tests {
 
     /// What answers somebody who hasn't signed in. All of it is listed here, so that a new address
     /// is closed unless somebody opens it on purpose.
-    const FOR_ALL: [(&str, &str); 10] = [
+    const FOR_ALL: [(&str, &str); 12] = [
         ("GET", "/api/session"),
         ("GET", "/api/glance"),
         ("POST", "/api/setup"),
@@ -758,6 +762,9 @@ mod tests {
         ("POST", "/api/login/passkey"),
         ("POST", "/api/login/passkey/finish"),
         ("GET", "/.well-known/acme-challenge/x"),
+        // The code of an invite link stands for the admin who made it.
+        ("POST", "/api/invite"),
+        ("POST", "/api/invite/accept"),
         // Its code stands for the admin who changed the network settings.
         ("POST", "/api/network/keep/x"),
     ];

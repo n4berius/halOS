@@ -69,6 +69,8 @@ pub struct Web {
     pub keys: Vec<Key>,
     /// Apps that were paired. Not in a backup: like a sign-in.
     pub apps: Vec<crate::apps::Paired>,
+    /// Invite links that wait. Not in a backup: like a sign-in.
+    pub invites: Vec<crate::invites::Invite>,
     /// By the hash of the cookie.
     pub sessions: BTreeMap<String, Login>,
     pub usage: BTreeMap<String, Usage>,
@@ -348,6 +350,7 @@ impl Web {
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);
         self.apps.retain(|a| a.owner == ADMIN);
+        self.invites.clear();
     }
 
     fn usage(&self, id: &str) -> Usage {
@@ -390,6 +393,7 @@ impl Web {
     pub fn forget_logins(&mut self, user: &str) {
         self.sessions.retain(|_, s| s.user != user);
         self.apps.retain(|a| a.owner != user);
+        self.invites.retain(|i| i.by != user);
     }
     /// All but the one that this request came with.
     pub fn forget_other_logins(&mut self, user: &str, headers: &HeaderMap) {
@@ -492,7 +496,7 @@ fn only_local_name(headers: &HeaderMap) -> Answer<()> {
 /// Held while the first password is chosen, so that only one person can.
 static FIRST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn check_password_rules(password: &str) -> Answer<()> {
+pub fn check_password_rules(password: &str) -> Answer<()> {
     if password.chars().count() < 8 {
         return refuse(
             StatusCode::BAD_REQUEST,
@@ -1230,6 +1234,7 @@ pub async fn my_password(
         let password = admin_password(&app)?;
         app.change_web(|w| {
             w.forget_other_logins(&me.name, &headers);
+            w.invites.retain(|i| i.by != me.name);
             if me.name == ADMIN
                 && let Some(s) = this.as_ref().and_then(|id| w.sessions.get_mut(id))
             {
@@ -1290,50 +1295,68 @@ pub async fn add_user(
     Body(b): Body<NewUser>,
 ) -> Answer<Json<Value>> {
     blocking(move || {
-        if !spelled_right(&b.name) {
-            return refuse(
-                StatusCode::BAD_REQUEST,
-                "Use small letters, digits, dots and dashes for the name, and start with a letter.",
-            );
-        }
-        check_password_rules(&b.password)?;
-        let password = Hash::new(&b.password)?;
-        // Someone else may have had this name before.
-        crate::usage::sweep(&app)?;
-        let name = b.name.clone();
-        app.change_web(|w| {
-            if own_name(&b.name) || w.users.contains_key(&b.name) {
-                return refuse(
-                    StatusCode::CONFLICT,
-                    format!("The name {} is taken.", b.name),
-                );
-            }
-            // Nobody is signed in with an account that didn't exist.
-            w.forget_logins(&b.name);
-            w.users.insert(
-                b.name,
-                User {
-                    role: b.role,
-                    password,
-                    created: now(),
-                    factors: Factors::default(),
-                },
-            );
-            Ok(())
-        })?;
-        // Someone else may have had this name before.
-        crate::chats::forget(&app, &name);
-        crate::projects::forget(&app, &name);
-        crate::artifacts::forget(&app, &name);
-        app.making.forget(&name);
-        memories::forget(&app, &name);
-        app.change_web(|w| {
-            w.memory_room.own.remove(&name);
-            Ok(())
-        })?;
+        check_name(&b.name)?;
+        create_account(&app, &b.name, &b.password, b.role, |_| Ok(()))?;
         Ok(Json(json!({})))
     })
     .await
+}
+
+pub fn check_name(name: &str) -> Answer<()> {
+    if spelled_right(name) {
+        return Ok(());
+    }
+    refuse(
+        StatusCode::BAD_REQUEST,
+        "Use small letters, digits, dots and dashes for the name, and start with a letter.",
+    )
+}
+
+pub fn taken<T>(name: &str) -> Answer<T> {
+    refuse(StatusCode::CONFLICT, format!("The name {name} is taken."))
+}
+
+/// A new user. `also` is part of the same change: it may refuse, but only before it changes
+/// anything.
+pub fn create_account(
+    app: &Shared,
+    name: &str,
+    password: &str,
+    role: Role,
+    also: impl FnOnce(&mut Web) -> Answer<()>,
+) -> Answer<()> {
+    check_password_rules(password)?;
+    let password = Hash::new(password)?;
+    // Someone else may have had this name before.
+    crate::usage::sweep(app)?;
+    app.change_web(|w| {
+        if own_name(name) || w.users.contains_key(name) {
+            return taken(name);
+        }
+        also(w)?;
+        // Nobody is signed in with an account that didn't exist.
+        w.forget_logins(name);
+        w.users.insert(
+            name.into(),
+            User {
+                role,
+                password,
+                created: now(),
+                factors: Factors::default(),
+            },
+        );
+        Ok(())
+    })?;
+    // Someone else may have had this name before.
+    crate::chats::forget(app, name);
+    crate::projects::forget(app, name);
+    crate::artifacts::forget(app, name);
+    app.making.forget(name);
+    memories::forget(app, name);
+    app.change_web(|w| {
+        w.memory_room.own.remove(name);
+        Ok(())
+    })
 }
 
 fn sent<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
@@ -1414,8 +1437,10 @@ pub async fn change_user(
                 }
                 None => {}
             }
-            // Service keys work for the whole machine, so they go when their owner stops being an admin.
+            // Service keys work for the whole machine, so they go when their owner stops being an
+            // admin. So do their invite links.
             if b.role == Some(Role::User) {
+                w.invites.retain(|i| i.by != name);
                 w.keys.retain(|k| k.owner != name || k.kind != "service");
             }
             Ok(Json(json!({})))

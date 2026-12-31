@@ -2,6 +2,7 @@
 
 pub mod dns;
 pub mod glance;
+pub mod going;
 pub mod health;
 pub mod https;
 pub mod iommu;
