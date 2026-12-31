@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.2
+
+- **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.
+
 ## 0.3.1
 
 - **The halOS app can open, save and delete chats again while it may manage halOS.** With **Manage halOS** switched on for an app, halOS answered all three with an error. Only tried on stand-ins.

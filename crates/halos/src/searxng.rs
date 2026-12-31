@@ -3,6 +3,8 @@
 //! its own, sees none of halOS's files and runs as its own user.
 
 use std::fmt::Write;
+use std::fs::Permissions;
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -78,8 +80,12 @@ pub fn quadlet(engine: &Engine, settings: &Path, secret: &str) -> Result<String>
 pub fn start(secret: &str) -> Result<()> {
     let engine = engine();
     let at = Path::new(SETTINGS_AT);
-    std::fs::create_dir_all(at.parent().expect("it is in a folder"))?;
     system::write_file(at, SETTINGS.as_bytes(), 0o644)?;
+    // Podman labels it for SELinux as the engine account, which it may only do with a file of its
+    // own. Root's file stops the container before it starts.
+    chown(at, Some(system::ENGINE_ID), Some(system::ENGINE_ID))?;
+    let folder = at.parent().expect("it is in a folder");
+    std::fs::set_permissions(folder, Permissions::from_mode(0o711))?;
     stop()?;
     addon::start(&engine, CONTAINER, &quadlet(&engine, at, secret)?)
 }
