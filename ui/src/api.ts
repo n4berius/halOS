@@ -736,7 +736,7 @@ export interface WebSearch {
   searches_month: number
   searched_month: number
   used: { id: string; name: string; searches: number; pages: number }[]
-  searxng: { running: boolean; installed: boolean; installing: boolean; install_error: string }
+  searxng: { running: boolean; installed: boolean; installing: boolean; install_error: string; start_error: string }
 }
 
 export interface Key {
