@@ -2,6 +2,7 @@
 
 ## 0.3.3
 
+- **A Loom package can use its full length of conversation on Halogen.** Choosing more than 262,144 tokens under **Engines** → **Halogen** stopped the start with an error about "HALOGEN_ROPE_YARN". The page now also offers only the lengths the package was made for, and shows its own as the usual one. Only tried on stand-ins, not yet on real hardware.
 - **Web search with SearXNG** can ask Wikipedia, Wikidata and OpenStreetMap now. It tells them it is halOS, with the address of halOS's public page and nothing about you. Two sources that only work through Tor are left out, and some errors it put in **Logs** are gone. Tried in a virtual machine, not yet on real hardware.
 
 ## 0.3.2
