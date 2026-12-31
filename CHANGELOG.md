@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.4
+
+- **Tune for me.** On an engine's page, one button tries a few speed settings of the running model, keeps the fastest that fits, and can go back in one press. Conversation length and answer quality aren't traded for speed. For llama.cpp and Halogen. Only tried on stand-ins, not yet on real hardware.
+
 ## 0.3.3
 
 - **Uninstall no longer goes missing.** The button was hidden on **Engines** while an engine such as vLLM was starting, and after a first start that failed before it was downloaded. It was also hidden while ComfyUI ran and while Folding@home was on. Now it is there, and says what to stop first. Only tried on stand-ins.

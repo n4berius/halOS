@@ -321,8 +321,8 @@ pub fn watch(app: &App) {
 }
 
 /// The engine runs: keeps what it runs with.
-fn remember(app: &App, e: &Engine, version: &str) {
-    if crate::selftest::holds_the_engine(app) {
+pub(crate) fn remember(app: &App, e: &Engine, version: &str) {
+    if crate::selftest::holds_the_engine(app) || crate::tune::holds_the_engine(app) {
         return;
     }
     let Ok(mut conf) = app.config() else { return };
