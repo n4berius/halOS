@@ -90,12 +90,11 @@ pub struct New {
 
 pub async fn add(
     State(app): State<Shared>,
+    // Before the request is read: only an admin is told what is wrong with one.
+    _: Admin,
     Someone(me): Someone,
     Body(b): Body<New>,
 ) -> Answer<Json<Value>> {
-    if me.role != Role::Admin {
-        return refuse(StatusCode::FORBIDDEN, "Only an admin can do this.");
-    }
     blocking(move || {
         if auth::no_password(&app)? {
             return refuse(
