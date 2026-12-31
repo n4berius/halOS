@@ -18,8 +18,8 @@ mod storage;
 
 // Every module is known by its own name, whichever folder it is in.
 use addons::{
-    agentworld, audio, audio_time, comfyui, folding, images, made, makers, mesh, sounds, speech,
-    websearch,
+    agentworld, audio, audio_time, comfyui, docs, folding, images, made, makers, mesh, sounds,
+    speech, websearch,
 };
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
@@ -323,6 +323,12 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/{action}", post(engines::act))
         .route("/websearch", get(websearch::get).put(websearch::set))
         .route("/websearch/try", post(websearch::try_search))
+        .route("/docs", get(docs::get).put(docs::set))
+        .route("/docs/libraries", post(docs::add))
+        .route("/docs/libraries/{id}", delete(docs::remove))
+        .route("/docs/check", post(docs::check))
+        .route("/docs/failed", delete(docs::dismiss))
+        .route("/docs/asked/{id}", post(docs::answer))
         .layer(middleware::from_fn(same_page))
         .fallback(|| async {
             Fail(
@@ -610,6 +616,7 @@ async fn main() -> Result<()> {
     // What ComfyUI made, and whether it still runs.
     every(&app, Duration::from_secs(10), comfyui::look);
     every(&app, Duration::from_secs(10), websearch::look);
+    every(&app, Duration::from_secs(3600), docs::look);
     // While developing only when asked for, like HTTPS.
     if comfyui::offered(&app) && (!app.env.dev() || std::env::var("HALOS_LISTEN_COMFY").is_ok()) {
         match listen("HALOS_LISTEN_COMFY", comfyui::PORT).await {

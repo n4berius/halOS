@@ -4,6 +4,7 @@ pub mod agentworld;
 pub mod audio;
 pub mod audio_time;
 pub mod comfyui;
+pub mod docs;
 pub mod folding;
 pub mod images;
 pub mod made;
