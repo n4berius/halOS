@@ -61,7 +61,8 @@ function Panel({ data, reload }: { data: WebSearch; reload: () => void }) {
         {source === 'searxng' && <>
           <Installing id="searxng" name="SearXNG" installing={x.installing} error={x.install_error} />
           {!x.installed && !x.installing && <div class="r"><Btn kind="p" run={() => install('searxng').then(reload)}>Install SearXNG</Btn><span class="mut sm">About 100 MB to download.</span></div>}
-          {x.installed && <div class="r"><span class="mut sm grow">{x.running ? 'Installed and running.' : data.on && data.source === 'searxng' ? 'Installed. Starting.' : 'Installed. It runs while web access is on and SearXNG is chosen.'}</span><Btn kind="d" busy="Checking" run={() => uninstall('searxng', 'SearXNG', reload)}>Uninstall</Btn></div>}
+          {x.installed && x.start_error && <p class="note wa">{x.start_error}</p>}
+          {x.installed && <div class="r"><span class="mut sm grow">{x.start_error ? 'Installed.' : x.running ? 'Installed and running.' : data.on && data.source === 'searxng' ? 'Installed. Starting.' : 'Installed. It runs while web access is on and SearXNG is chosen.'}</span><Btn kind="d" busy="Checking" run={() => uninstall('searxng', 'SearXNG', reload)}>Uninstall</Btn></div>}
         </>}
         <Form ok="Save" busy="Saving" run={() => save()}>
           {source !== 'searxng' && <label class="f">{id} key<input class="in" type="password" autocomplete="off" value={key} placeholder={saved ? 'Saved' : ''} onInput={(e) => setKey(e.currentTarget.value)} /><span class="mut sm">{saved ? 'Type a new one to change it.' : 'Kept encrypted on this machine.'}</span></label>}
