@@ -850,6 +850,21 @@ class Test:
             check(r.status == 200 and got.get("model") == answers, f"asked {model}: {r.status} {got}")
         listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
         check(main in listed and name in listed, f"the list: {listed}")
+        step("Its answers count like any other: for the key, against its limit, and in Costs")
+        in_costs = lambda: next((x["input"] + x["output"] for x in a.api("GET", "/costs?range=all")["models"] if x["id"] == other["model"]), 0)
+        before = in_costs()
+        tiny = a.api("POST", "/keys", {"name": "tiny", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        def one():
+            r = nobody.raw("POST", "/v1/chat/completions", {"model": name, "max_tokens": 8, "messages": [{"role": "user", "content": "Hi"}]}, {"Authorization": "Bearer " + tiny["secret"]}, timeout=60)
+            return r.status, r.read()
+        status, body = one()
+        used = json.loads(body)["usage"]
+        check(status == 200, f"the first answer is within the limit: {status} {body}")
+        row = wait("the key's use", lambda: (lambda x: x["requests"] and x)(next((x for x in a.api("GET", "/usage?range=all")["rows"] if (x["kind"], x["name"]) == ("key", "tiny")), {"requests": 0})), 10)
+        check((row["input"], row["output"]) == (used["prompt_tokens"], used["completion_tokens"]), f"the key's row: {row}, the answer said {used}")
+        status, body = one()
+        check(status == 429, f"over its limit: {status} {body}")
+        check(in_costs() >= before + used["prompt_tokens"] + used["completion_tokens"], f"costs: {before}, then {in_costs()}")
         step("The model of the second one can't be deleted")
         a.api("DELETE", "/models/" + other["model"], expect=409)
         step("It stops while the first model starts again, and comes back")

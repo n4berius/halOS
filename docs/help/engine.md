@@ -73,6 +73,10 @@ Both share the machine's memory, so halOS checks that there is room. A large fir
 
 The first model comes first. halOS stops the second one while the first starts, and starts it again afterwards. It doesn't run while the first one is stopped, or during a benchmark or the self-test. If the memory runs out, the second one is ended before the first.
 
+Its answers count like any other: in each person's and key's use, against their limits, and under **Costs**.
+
+**Sleep when idle** puts only the first model to sleep. The second one stays loaded, and answers without waking the first. With several [linked machines](machines.md), a second model serves only the requests sent to its own machine: one set up on a worker can't be named through the lead.
+
 It is off until you choose a model for it. This has only been tried on stand-ins, not yet on a real graphics chip.
 
 ## Sleep when idle
