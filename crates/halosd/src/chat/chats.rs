@@ -38,6 +38,9 @@ struct Entry {
     id: String,
     title: String,
     updated: u64,
+    /// The project of the halOS app it belongs to: see projects.rs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +51,9 @@ pub struct Chat {
     /// Whose chat the page takes it to be. A tab that was left open may be behind.
     #[serde(default)]
     owner: Option<String>,
+    /// Its project. Left out, it stays where it was; empty, it has none.
+    #[serde(default)]
+    project: Option<String>,
 }
 
 /// A chat as its file holds it.
@@ -81,7 +87,7 @@ fn save_list(app: &App, user: &str, all: &[Entry]) -> Result<()> {
     write_file(&file, &serde_json::to_vec(all)?, 0o600)
 }
 
-fn is_id(id: &str) -> bool {
+pub(super) fn is_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -170,6 +176,14 @@ pub async fn put(
         room(used, text.len() as u64, free_bytes(&app.env.secure).ok())?;
         write_file(&path, &text, 0o600)?;
         let mut all = list(&app, &me.name);
+        let was = all
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.project.clone());
+        let project = match c.project {
+            Some(p) => Some(p).filter(|p| is_id(p)),
+            None => was,
+        };
         all.retain(|e| e.id != id);
         all.insert(
             0,
@@ -177,6 +191,7 @@ pub async fn put(
                 id,
                 title,
                 updated: now(),
+                project,
             },
         );
         for old in all.drain(KEEP.min(all.len())..) {

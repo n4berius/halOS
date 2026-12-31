@@ -180,7 +180,7 @@ ROUTES = {
     GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, PUT /apps/{id}, DELETE /apps/{id},
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /made/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
+    PUT /chats/{id}, DELETE /chats/{id}, GET /projects, GET /projects/{id}, PUT /projects/{id}, DELETE /projects/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
     GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch
     """,

@@ -6,6 +6,9 @@
 - **Halogen 0.27.1.** 3D models work with NPU models on, a picture or transcription request goes to the NPU model it names, and a badly written tool call now ends in an error that says to retry.
 - **VoxCPM2, a new voice for reading text aloud.** Download it under **Models** and use it: it then reads under **Chat** → **Speech**, in 30 languages, and you can describe the voice you want. It needs Halogen 0.25 or newer, and chat waits while it is in use. Copying a voice from a recording is left to apps. Only tried on stand-ins, not yet on real hardware.
 - A community package that halOS can't run is left out of **Models**, as before, but **System → Logs** no longer fills with errors about it.
+- halOS can keep **projects** for the halOS app: instructions and text files that go with each chat
+  in them. They are yours alone, encrypted, and the same on your computer and phone. It needs a newer
+  app too. Only tried on stand-ins.
 
 ## 0.3.1
 

@@ -23,7 +23,7 @@ use addons::{
 };
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
-use chat::{artifacts, chats, memories};
+use chat::{artifacts, chats, memories, projects};
 use engine::{bench, engines, estimate, installed, loom, recall, selftest, setups, speed, updates};
 use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
@@ -127,6 +127,14 @@ fn routes(app: Shared) -> Router {
                 .put(chats::put)
                 .delete(chats::remove)
                 .layer(DefaultBodyLimit::max(chats::LARGEST)),
+        )
+        .route("/projects", get(projects::all))
+        .route(
+            "/projects/{id}",
+            get(projects::get)
+                .put(projects::put)
+                .delete(projects::remove)
+                .layer(DefaultBodyLimit::max(projects::LARGEST)),
         )
         .route(
             "/artifacts",

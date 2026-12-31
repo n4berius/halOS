@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::{
     auth, autosave, chats, engines, health, https, idle, jobs, live, loom, machine, making, models,
-    recovery, selftest, speed, updates,
+    projects, recovery, selftest, speed, updates,
 };
 
 /// An answer that isn't a success, with a sentence for the user.
@@ -209,6 +209,7 @@ pub struct App {
     /// Held while a drive is added.
     pub drives: Mutex<()>,
     pub chats: chats::Chats,
+    pub projects: projects::Projects,
     pub apps: crate::apps::Apps,
     pub artifacts: crate::artifacts::Artifacts,
     pub memories: crate::memories::Memories,
@@ -268,6 +269,7 @@ impl App {
             machine: Default::default(),
             health: Default::default(),
             chats: Default::default(),
+            projects: Default::default(),
             apps: Default::default(),
             artifacts: Default::default(),
             memories: Default::default(),
