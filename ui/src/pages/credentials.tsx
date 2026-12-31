@@ -1,10 +1,11 @@
 import { useState } from 'preact/hooks'
-import { del, post, put, type Key, type Role, type User } from '../api'
+import { del, post, put, type Invite, type Key, type Role, type User } from '../api'
 import { ago, tokens } from '../format'
 import { ask, say, useGet } from '../store'
 import { Chip, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { Room } from './memories'
 import { HuggingFace } from './huggingface'
+import { InviteDialog, Invites } from './invites'
 import { KeyTable, NewKey } from './keys'
 import { LimitFields, LimitUse, Presets, fromForm, toForm } from './limits'
 
@@ -21,12 +22,16 @@ export function Credentials({ sub }: { sub: string[] }) {
 function Users() {
   const { data, error, reload } = useGet<User[]>('/users')
   const [edit, setEdit] = useState<User | 'new' | null>(null)
+  const [inviting, setInviting] = useState(false)
+  // Who used a link shows up among the users, so both are read again.
+  const invites = useGet<Invite[]>('/invites', data?.length)
   if (!data) return <Wait error={error} retry={reload} />
   const remove = (u: User) => ask({ title: 'Remove ' + u.name + '?', text: 'They are signed out, their API keys stop working, and their chats and artifacts are deleted. This cannot be undone.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name)); reload() } })
   const unlock = (u: User) => ask({ title: 'Remove the passkeys and authenticator app of ' + u.name + '?', text: 'For when they lost their phone or key. They are signed out, and their password alone opens the account again. If they forgot it too, set a new one under Change.', ok: 'Remove', danger: true, run: async () => { await del('/users/' + encodeURIComponent(u.name) + '/factors'); say('Removed'); reload() } })
   return (
+    <>
     <section class="pn c" data-tour="users">
-      <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b p" onClick={() => setEdit('new')}>Add a user</button></div>
+      <div class="r"><p class="mut grow">Admins manage the machine. Users can chat, make their own keys and see their own use.</p><button type="button" class="b" onClick={() => setEdit('new')}>Add a user</button><button type="button" class="b p" onClick={() => setInviting(true)}>Invite someone</button></div>
       <div class="tw"><table class="t cards">
         <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Sign-in</th><th scope="col">Tokens this month</th><th scope="col">Limit</th><th scope="col">Last sign-in</th><th scope="col"><span class="vh">Action</span></th></tr></thead>
         <tbody>{data.map((u) => (
@@ -35,7 +40,10 @@ function Users() {
         ))}</tbody>
       </table></div>
       {edit && <UserForm user={edit === 'new' ? null : edit} close={() => setEdit(null)} saved={reload} />}
+      {inviting && <InviteDialog close={() => setInviting(false)} made={invites.reload} />}
     </section>
+    <Invites invites={invites.data ?? []} changed={invites.reload} />
+    </>
   )
 }
 

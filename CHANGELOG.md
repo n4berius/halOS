@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.3
+
+- **Invite links.** Under **Users and keys**, **Invite someone** makes a link. Whoever opens it chooses their own name and password, and gets the limit you picked. It works once, for up to 7 days. Only tried on stand-ins.
+
 ## 0.3.2
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.

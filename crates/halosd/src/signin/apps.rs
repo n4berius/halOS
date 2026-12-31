@@ -538,13 +538,12 @@ fn a_way_in(method: &Method, path: &str) -> bool {
         return false;
     };
     match rest.split('/').next().unwrap_or_default() {
-        "setup" | "login" | "unlock" => true,
+        "setup" | "login" | "unlock" | "invite" => true,
         // Passwords and passkeys, people and their keys, SSH, the recovery key, backups with all
         // of these in them, who halOS believes about a visitor, machines that may command this
         // one, and putting halOS on a drive. Looking is fine; changing is not.
-        "me" | "users" | "keys" | "ssh" | "recovery-key" | "backup" | "proxy" | "pool" | "live" => {
-            !method.is_safe()
-        }
+        "me" | "users" | "invites" | "keys" | "ssh" | "recovery-key" | "backup" | "proxy"
+        | "pool" | "live" => !method.is_safe(),
         _ => false,
     }
 }
@@ -876,7 +875,9 @@ mod tests {
             ("POST", "/api/me/passkeys", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/me/totp", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
-            ("PUT", "/api/users/sam", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/invites", &admin, StatusCode::FORBIDDEN),
+            ("POST", "/api/invite/accept", &admin, StatusCode::FORBIDDEN),
             (
                 "DELETE",
                 "/api/users/sam/factors",

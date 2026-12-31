@@ -256,6 +256,7 @@ async function main() {
     await api('PUT', '/engines/halogen/config', { ...config, extra: { HALOGEN_AGENT_GUARD: unbroken } })
     await until('the way back', async () => { const o = await overview(); return o.failed_start && o.engines.find((e) => e.id === 'halogen').state === 'running' })
     await api('POST', '/users', { ...USER, role: 'user' })
+    const invite = await api('POST', '/invites', { label: 'Grandma_who_has_a_long_name_without_any_spaces_in_it', preset: 'Standard', days: 7 })
     await api('POST', '/keys', { name: 'Open WebUI on the living room computer', kind: 'user', limit: { tokens: 20000000, every: 'month' } })
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
     // Web search on, with a key that has used it, so its table has a long name in it.
@@ -393,6 +394,9 @@ async function main() {
     await visit(page, base, '').catch(() => {})
     await page.getByRole('heading', { name: 'Sign in' }).waitFor()
     await atEveryWidth('sign in', (where) => look(page, where))
+    await visit(page, base, 'invite/' + invite.code).catch(() => {})
+    await page.getByRole('heading', { name: 'You’re invited' }).waitFor()
+    await atEveryWidth('an invite link', (where) => look(page, where))
     await api('POST', '/login', USER)
     for (const to of USER_PAGES) {
       await visit(page, base, to)
