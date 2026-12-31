@@ -22,7 +22,7 @@ Each engine has a link to its own issues on GitHub, for problems with the engine
 
 You don't need every engine on your machine. halOS comes with none of them: each is downloaded to the system drive the first time you use it, or when you choose **Install**. The Engines page shows which are installed and what each takes.
 
-**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
+**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it: the button stays while it runs or starts, and says so. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
 
 An uninstalled engine stays away. The self-test, switching models on request, apps and restoring a backup don't bring it back. It comes back when you choose **Install**, start it or one of its models, choose a version of it, or download a model for it (for music, speech and pictures).
 
@@ -49,6 +49,14 @@ A setup is a set of settings you can choose with one click, under **Setups** on 
 
 **Share yours** turns your settings into a short text to copy or to post on GitHub. **Paste a setup** reads such a text, or lines such as `HALOGEN_KV_SLOTS=8` from a model card. Only settings halOS knows are taken, never folders, names or other variables, and you see what will change first.
 
+## Tune for me
+
+On the **Settings** tab, **Tune for me** tries a few speed settings of the running model on this machine and keeps the fastest that fits. The model restarts for each try and can't answer until it is done. The card says about how long that takes.
+
+It only changes settings that decide speed. How long a conversation can be and the quality of answers stay as they are. **Stop and keep my settings** ends it at any time. Afterward, **Go back to my settings** undoes it, and your old settings are also under **Setups** as "Before tuning".
+
+The button shows for models on llama.cpp and Halogen. Halogen usually starts with its fastest settings already, so there may be nothing to gain.
+
 ## GPU and NPU
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. They are listed by what they do. Where Halogen runs only one model of a kind, turning one on turns the other off.
@@ -71,7 +79,7 @@ Under **Second model** on the Engines page you can keep one more chat model load
 
 Both share the machine's memory, so halOS checks that there is room. A large first model leaves little: then only a small second model fits, or none. The second one keeps short conversations, two at a time, and you choose how long they may be. Settings, adapters and helpers on the NPU belong to the first model only.
 
-The first model comes first. halOS stops the second one while the first starts, and starts it again afterwards. It doesn't run while the first one is stopped, or during a benchmark or the self-test. If the memory runs out, the second one is ended before the first.
+The first model comes first. halOS stops the second one while the first starts, and starts it again afterwards. It doesn't run while the first one is stopped, or during a speed test, **Tune for me**, a benchmark or the self-test. If the memory runs out, the second one is ended before the first.
 
 Its answers count like any other: in each person's and key's use, against their limits, and under **Costs**.
 

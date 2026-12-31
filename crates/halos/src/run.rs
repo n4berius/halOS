@@ -220,10 +220,12 @@ pub fn to_container(timeout: Duration) -> ureq::config::ConfigBuilder<ureq::type
 
 pub fn healthy(e: &Engine) -> bool {
     let agent: ureq::Agent = to_container(Duration::from_secs(5)).build().into();
-    agent
-        .get(format!("http://127.0.0.1:{}{}", e.port, e.health.path))
-        .call()
-        .is_ok_and(|answer| answer.status().is_success())
+    let mut ask = agent.get(format!("http://127.0.0.1:{}{}", e.port, e.health.path));
+    if e.id == crate::searxng::ID {
+        let (name, value) = crate::searxng::ASKS_AS;
+        ask = ask.header(name, value);
+    }
+    ask.call().is_ok_and(|answer| answer.status().is_success())
 }
 
 pub fn is_running() -> bool {
