@@ -55,12 +55,51 @@ pub(crate) const TROUBLE: [&str; 17] = [
     "abort",
 ];
 
-/// Lines that say "error" and mean nothing went wrong. In lower case.
-const HARMLESS: [&str; 1] = [
+/// Lines that look like trouble and mean nothing went wrong. In lower case, and each as narrow as
+/// will do: what is left out here isn't in a report either.
+const HARMLESS: [&str; 27] = [
     // Folding@home's science program looks for a way to the graphics that halOS doesn't ship, and
     // computes with OpenCL instead.
     "error loading plugin libopenmmhip.so",
+    // Podman, stopping a container while the machine shuts down.
+    ".scope/start is destructive",
+    "rootless netns program no longer running",
+    "which is not a pause process",
+    // Halogen, saying what happens if memory ever runs out.
+    "if the host runs out of memory",
+    // Halogen, about a Loom package: it has no grammar drafter, and its own version number.
+    "grammar drafter off",
+    "(strict tools refused)",
+    // Halogen, after it stopped: next to nothing is left on the graphics chip.
+    "after the engine exited: 0.",
+    "and the engine (loom-",
+    // ComfyUI: a part halOS doesn't ship, and a folder it can't empty itself.
+    "matrix-nio",
+    "failed to remove temp directory /data/temp",
+    // SearXNG: it isn't behind a proxy and has no limits to set.
+    "x-forwarded-for nor x-real-ip",
+    "missing config file: /etc/searxng/limiter.toml",
+    // The firewall was told to open what is open.
+    "already_enabled",
+    // What a Strix Halo machine says each time it starts.
+    "tdx not supported",
+    "i8042:",
+    "load for regulatory.db failed",
+    "fchmod() of / failed",
+    "hci enhanced setup synchronous connection",
+    "providing old nguid",
+    "kauditd_printk_skb",
+    "gttsize via module parameter is deprecated",
+    "optc35_disable_crtc",
+    "no swap; memory pressure",
+    "thermal events",
+    "thermal: failed to receive",
+    "\"/usr/local/sbin\": read-only file system",
 ];
+
+/// How long back a report goes, except for the logs of the system, which are of this start. Older
+/// trouble is mostly mended by an update since, and it stays on the page.
+const RECENT: &str = "--since=-3days";
 
 fn output(c: &mut Command) -> String {
     match c.stdin(Stdio::null()).output() {
@@ -80,7 +119,7 @@ fn journal(lines: usize, what: &[&str]) -> String {
 }
 
 /// A container of the engine account: what it wrote, and what was said about its service.
-fn container(app: &App, name: &str, lines: usize) -> String {
+fn container(app: &App, name: &str, lines: usize, since: &[&str]) -> String {
     if app.env.dev() {
         let n = lines.to_string();
         let there = engines::podman(app)
@@ -96,47 +135,80 @@ fn container(app: &App, name: &str, lines: usize) -> String {
     }
     let own = format!("_SYSTEMD_USER_UNIT={name}.service");
     let about = format!("USER_UNIT={name}.service");
-    journal(lines, &[&own, "+", &about])
+    journal(lines, &[since, &[&own, "+", &about]].concat())
 }
 
-/// The newest `lines` of one source. Without `debug`, only what looks like trouble.
-fn read(app: &App, source: &str, debug: bool, lines: usize) -> String {
+/// The newest `lines` of one source. Without `debug`, only what looks like trouble. `recent`: none
+/// from longer ago than a report goes back.
+fn read(app: &App, source: &str, debug: bool, lines: usize, recent: bool) -> String {
     // Looking for trouble starts from further back.
     let far = if debug { lines } else { 5000 };
+    let since: &[&str] = if recent { &[RECENT] } else { &[] };
+    let services = |units: &[&str]| journal(far, &[units, since].concat());
     let text = match source {
-        "halos" => journal(far, &["-u", "halosd.service", "-u", "halos-*.service"]),
-        "engine" => container(app, unit::NAME, far),
-        "audio" => container(app, audio::CONTAINER, far),
-        "images" => container(app, images::CONTAINER, far),
-        "comfyui" => container(app, halos::comfyui::CONTAINER, far),
-        "folding" => container(app, halos::folding::CONTAINER, far),
+        "halos" => services(&["-u", "halosd.service", "-u", "halos-*.service"]),
+        "engine" => container(app, unit::NAME, far, since),
+        "audio" => container(app, audio::CONTAINER, far, since),
+        "images" => container(app, images::CONTAINER, far, since),
+        "comfyui" => container(app, halos::comfyui::CONTAINER, far, since),
+        "folding" => container(app, halos::folding::CONTAINER, far, since),
         "system" if debug => journal(lines, &["-b"]),
-        "system" => journal(lines, &["-b", "-p", "warning"]),
+        "system" => journal(far, &["-b", "-p", "warning"]),
         "kernel" if debug => journal(lines, &["-k", "-b"]),
-        "kernel" => journal(lines, &["-k", "-b", "-p", "warning"]),
-        "updates" => journal(far, &["-u", "bootc*", "-u", "rpm-ostreed.service"]),
+        "kernel" => journal(far, &["-k", "-b", "-p", "warning"]),
+        "updates" => services(&["-u", "bootc*", "-u", "rpm-ostreed.service"]),
         _ => String::new(),
     };
-    // The journal has weights of its own for these two.
-    if debug || matches!(source, "system" | "kernel") {
-        text
-    } else {
-        trouble(&text, lines)
+    match source {
+        _ if debug => text,
+        "system" | "kernel" => warnings(&text, lines),
+        _ => trouble(&text, lines),
     }
 }
 
-fn trouble(text: &str, lines: usize) -> String {
-    let found: Vec<&str> = text
-        .lines()
-        .filter(|l| {
-            let l = l.to_lowercase();
-            TROUBLE.iter().any(|w| l.contains(w)) && !HARMLESS.iter().any(|h| l.contains(h))
-        })
-        .collect();
+fn harmless(line: &str) -> bool {
+    HARMLESS.iter().any(|h| line.contains(h))
+}
+
+fn marked(line: &str) -> bool {
+    TROUBLE.iter().any(|w| line.contains(w))
+}
+
+/// What a container writes to its error output, the journal takes for errors, whatever it says.
+fn from_container(line: &str) -> bool {
+    // The time, the machine, then who wrote it: halos-engine-main[123]:
+    let who = line.split_whitespace().nth(2).unwrap_or_default();
+    let who = who.split(['[', ':']).next().unwrap_or_default();
+    [
+        unit::NAME,
+        audio::CONTAINER,
+        images::CONTAINER,
+        halos::comfyui::CONTAINER,
+        halos::folding::CONTAINER,
+        halos::searxng::CONTAINER,
+    ]
+    .contains(&who)
+}
+
+/// The newest `lines` for which `wanted` says yes, given each in lower case.
+fn newest(text: &str, lines: usize, wanted: impl Fn(&str) -> bool) -> String {
+    let found: Vec<&str> = text.lines().filter(|l| wanted(&l.to_lowercase())).collect();
     found[found.len().saturating_sub(lines)..]
         .iter()
         .map(|l| format!("{l}\n"))
         .collect()
+}
+
+/// For a log where every line has the same weight.
+fn trouble(text: &str, lines: usize) -> String {
+    newest(text, lines, |l| marked(l) && !harmless(l))
+}
+
+/// For what the journal itself ranks as a warning or worse.
+fn warnings(text: &str, lines: usize) -> String {
+    newest(text, lines, |l| {
+        !harmless(l) && (marked(l) || !from_container(l))
+    })
 }
 
 // ---- Taking out what isn't for others to read -----------------------------------------------------
@@ -454,7 +526,7 @@ pub async fn get(
     blocking(move || {
         let source = q.source.as_deref().unwrap_or("halos");
         let debug = q.debug != 0;
-        let text = read(&app, source, debug, if debug { 2000 } else { 300 });
+        let text = read(&app, source, debug, if debug { 2000 } else { 300 }, false);
         let sources: Vec<Value> = SOURCES
             .iter()
             .map(|(id, name)| json!({ "id": id, "name": name }))
@@ -470,7 +542,7 @@ pub async fn get(
 /// Everything that helps with a report, in one file that is fit to pass on.
 fn report_text(app: &App) -> String {
     let mut all = format!(
-        "halOS {} report\nMemory: {} GB\n",
+        "halOS {} report\nMemory: {} GB\nExcept for the system's and the kernel's: the last 3 days.\n",
         halos::version(),
         app.memory_gib()
     );
@@ -484,7 +556,7 @@ fn report_text(app: &App) -> String {
             "halos" | "engine" | "audio" => (true, 300),
             _ => (false, 200),
         };
-        let text = read(app, id, debug, lines);
+        let text = read(app, id, debug, lines, true);
         let what = if debug { "newest lines" } else { "problems" };
         all += &format!("\n==== {name} ({what}) ====\n");
         all += if text.is_empty() { "Nothing.\n" } else { &text };
@@ -528,6 +600,40 @@ mod tests {
             trouble(text, 10),
             "I1:WU7:Failed to create OpenCL context\n"
         );
+    }
+
+    #[test]
+    fn a_container_that_only_talks_is_not_a_warning() {
+        let line =
+            |who: &str, what: &str| format!("2026-12-01T10:00:00+00:00 halos {who}: {what}\n");
+        let engine = "halos-engine-main[30]";
+        let kept = [
+            line(engine, "serve_api: failed to open the model"),
+            line(
+                "systemd[1]",
+                "halos-engine-main.service: Failed with result 'exit-code'.",
+            ),
+            line("kernel", "amdgpu: ring gfx timeout"),
+        ]
+        .concat();
+        let dropped = [
+            line(engine, "INFO:     Application startup complete."),
+            line(
+                engine,
+                "halogen: the kernel ends this if the host runs out of memory",
+            ),
+            line(
+                "halos-folding[9]",
+                "level=error msg=\"Transaction for a.scope/start is destructive\"",
+            ),
+            line(
+                "kernel",
+                "Direct firmware load for regulatory.db failed with error -2",
+            ),
+            line("kernel", "kauditd_printk_skb: 35 callbacks suppressed"),
+        ]
+        .concat();
+        assert_eq!(warnings(&(dropped + &kept), 10), kept);
     }
 
     #[test]

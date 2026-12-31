@@ -1,5 +1,11 @@
 # What's new
 
+## 0.3.3
+
+- **halos.local is answered by one program.** A second one also answered to it, which could make the name stop working now and then. Not yet tried on real hardware.
+- **System → Logs** shows fewer ordinary lines as problems: an engine's usual start and stop messages, what podman says while the machine shuts down, and what the machine says each time it starts. **Debug** still shows everything.
+- The **report** you can download now goes back 3 days, so that trouble fixed long ago isn't in it. The **Logs** page keeps the older lines.
+
 ## 0.3.2
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.
