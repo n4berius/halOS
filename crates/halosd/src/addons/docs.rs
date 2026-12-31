@@ -1086,16 +1086,12 @@ pub fn ask(app: &App, key: &str, wanted: Wanted) -> Answer<Value> {
         Err(why) => return refuse(StatusCode::BAD_REQUEST, why),
     };
     wanted.folder.clear();
-    let by = app.web(|w| {
-        let key = w.keys.iter().find(|k| k.id == key);
-        key.map_or(String::new(), |k| k.name.clone())
-    })?;
     let text = sql(serde_json::to_string(&wanted).map_err(Into::into))?;
     let added = sql(open(app).and_then(|db| {
         Ok(db.execute(
             "INSERT OR IGNORE INTO asked(wanted, by, at) SELECT ?1, ?2, ?3
              WHERE (SELECT count(*) FROM asked) < ?4",
-            params![text, by, now() as i64, MOST_ASKED],
+            params![text, key, now() as i64, MOST_ASKED],
         )?)
     }))?;
     Ok(json!({ "asked": added > 0,
@@ -1123,10 +1119,16 @@ fn show(app: &App, admin: bool) -> Answer<Value> {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok((libraries(&db)?, asked))
     }))?;
+    // The database has the key's id: its name is private and stays with the settings.
+    let names: std::collections::BTreeMap<String, String> = app.web(|w| {
+        let keys = w.keys.iter();
+        keys.map(|k| (k.id.clone(), k.name.clone())).collect()
+    })?;
     let asked: Vec<Value> = asked
         .into_iter()
         .filter_map(|(id, w, by)| {
             let w: Wanted = serde_json::from_str(&w).ok()?;
+            let by = names.get(&by).map_or("A removed key", String::as_str);
             Some(
                 json!({ "id": id, "from": w.from, "what": w.what, "version": w.version, "by": by }),
             )
