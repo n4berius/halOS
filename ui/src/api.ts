@@ -1064,6 +1064,16 @@ export interface Switching {
   loading: string | null
 }
 
+// GET /api/second (admin) -> Second. PUT {model, engine, context} or {model: null} -> Second
+export interface Second {
+  chosen: { engine: string; model: string; context: number | null } | null
+  memory: { first: number; second: number; total: number } | null // GB, about
+  choices: { engine: string; engine_name: string; model: string; name: string; gib: number; fits: boolean; contexts: number[] }[]
+  state: 'off' | 'waiting' | 'starting' | 'running' | 'no_room' | 'failed'
+  why: string
+  call: string | null // the name apps use, once it answers
+}
+
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)
 export const put = <T = unknown>(p: string, b: unknown) => api<T>('PUT', p, b)
 export const del = <T = unknown>(p: string) => api<T>('DELETE', p)

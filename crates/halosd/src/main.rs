@@ -25,8 +25,8 @@ use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
 use chat::{artifacts, chats, memories, projects};
 use engine::{
-    bench, engines, estimate, installed, loom, measure, recall, selftest, setups, speed, tune,
-    updates,
+    bench, engines, estimate, installed, loom, measure, recall, second, selftest, setups, speed,
+    tune, updates,
 };
 use host::{dns, glance, going, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
@@ -238,6 +238,7 @@ fn routes(app: Shared) -> Router {
         .route("/folding", get(folding::get).put(folding::set))
         .route("/folding/pause", post(folding::pause))
         .route("/switching", get(switch::get).put(switch::set))
+        .route("/second", get(second::get).put(second::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
@@ -603,6 +604,7 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(5), idle::look);
+    every(&app, Duration::from_secs(2), second::look);
     folding::load(&app);
     every(&app, Duration::from_secs(5), folding::look);
     tokio::spawn(agentworld::run(app.clone()));

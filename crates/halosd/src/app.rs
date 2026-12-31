@@ -251,6 +251,7 @@ pub struct App {
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
+    pub second: crate::second::Second,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     config_kept: Mutex<Option<(Option<FileStamp>, Config)>>,
@@ -316,6 +317,7 @@ impl App {
                 crate::room::UPLOADS_EACH,
             ),
             installed: Default::default(),
+            second: Default::default(),
             // For engines and add-ons only, which halOS follows nowhere. See halos::run::to_container.
             http: reqwest::Client::builder()
                 .no_proxy()

@@ -189,7 +189,7 @@ ROUTES = {
     DELETE /users/{name}, PUT /keys/{id}, GET /memory-room, PUT /memory-room, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
-    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /second, PUT /second, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, GET /comfyui, PUT /comfyui, POST /comfyui/install, POST /comfyui/start, POST /comfyui/stop, DELETE /comfyui/nodes/{name}, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /tune, POST /tune, DELETE /tune, POST /tune/stop, POST /tune/undo, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
@@ -825,6 +825,70 @@ class Test:
         check(self.engine()["state"] == "stopped", "it was started")
         a.api("POST", "/engines/halogen/start")
         self.running()
+
+    def second(self):
+        a, nobody = self.admin, Client(self.base)
+        step("A second model stays loaded beside the first, and apps use either by name")
+        first = self.engine()["model"]["id"]
+        v = a.api("GET", "/second")
+        check(v["state"] == "off" and v["chosen"] is None, f"at first: {v}")
+        other = next(c for c in v["choices"] if c["model"] != first and c["fits"] and c["engine"] == "halogen")
+        want = {"model": other["model"], "engine": other["engine"], "context": 32768}
+        a.api("PUT", "/second", {**want, "context": 1000}, expect=400)
+        a.api("PUT", "/second", {**want, "model": "nothing"}, expect=400)
+        a.api("PUT", "/second", want)
+        state = lambda: a.api("GET", "/second")
+        now = wait("the second model", lambda: (lambda v: v["state"] == "running" and v)(state()), 90)
+        name, main = now["call"], self.engine()["model_name"]
+        check(name and name != main, f"both are called {name}: {now}")
+        check(now["memory"]["first"] > 0 and now["memory"]["second"] > 0, f"memory: {now}")
+        a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "two", "kind": "user"})["secret"]}
+        ask = lambda model: nobody.raw("POST", "/v1/chat/completions", {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}]}, bearer, timeout=60)
+        for model, answers in ((name, name), (other["model"], name), (main, main), ("some-other-name", main)):
+            r = ask(model)
+            got = json.loads(r.read())
+            check(r.status == 200 and got.get("model") == answers, f"asked {model}: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(main in listed and name in listed, f"the list: {listed}")
+        step("Its answers count like any other: for the key, against its limit, and in Costs")
+        in_costs = lambda: next((x["input"] + x["output"] for x in a.api("GET", "/costs?range=all")["models"] if x["id"] == other["model"]), 0)
+        before = in_costs()
+        tiny = a.api("POST", "/keys", {"name": "tiny", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        def one():
+            r = nobody.raw("POST", "/v1/chat/completions", {"model": name, "max_tokens": 8, "messages": [{"role": "user", "content": "Hi"}]}, {"Authorization": "Bearer " + tiny["secret"]}, timeout=60)
+            return r.status, r.read()
+        status, body = one()
+        used = json.loads(body)["usage"]
+        check(status == 200, f"the first answer is within the limit: {status} {body}")
+        row = wait("the key's use", lambda: (lambda x: x["requests"] and x)(next((x for x in a.api("GET", "/usage?range=all")["rows"] if (x["kind"], x["name"]) == ("key", "tiny")), {"requests": 0})), 10)
+        check((row["input"], row["output"]) == (used["prompt_tokens"], used["completion_tokens"]), f"the key's row: {row}, the answer said {used}")
+        status, body = one()
+        check(status == 429, f"over its limit: {status} {body}")
+        check(in_costs() >= before + used["prompt_tokens"] + used["completion_tokens"], f"costs: {before}, then {in_costs()}")
+        step("The model of the second one can't be deleted")
+        a.api("DELETE", "/models/" + other["model"], expect=409)
+        step("It stops while the first model starts again, and comes back")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/restart")
+        wait("the second model to stop", lambda: state()["state"] in ("waiting", "starting"), 30)
+        self.running(after=t)
+        wait("the second model again", lambda: state()["state"] == "running", 90)
+        step("It doesn't run while the first one is stopped")
+        a.api("POST", "/engines/halogen/stop")
+        wait("the second model to wait", lambda: state()["state"] == "waiting", 30)
+        r = ask(name)
+        check(r.status == 503, f"with nothing running: {r.status} {r.read()}")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
+        a.api("PUT", "/second", {"model": None})
+        check(state()["state"] == "off", f"off: {state()}")
+        r = ask(name)
+        got = r.read().decode()
+        check(r.status == 404 and f"loaded: {main}" in got, f"its name is the first engine's business now: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(name not in listed, f"the list: {listed}")
 
     def switching(self):
         a, nobody = self.admin, Client(self.base)
@@ -2135,7 +2199,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.second, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

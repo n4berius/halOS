@@ -2,7 +2,7 @@
 
 The engine is the program that runs a model. **Engines** lists them by what they make.
 
-For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. One runs at a time, and using a model switches to its engine. llama.cpp has not yet been tried on real hardware.
+For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. Using a model switches to its engine. A second model can stay loaded beside it. llama.cpp has not yet been tried on real hardware.
 
 An engine marked **Experimental** is new and not proven on this hardware. It may fail to start or answer wrongly. It is listed last, its models are never suggested, and nothing of it is downloaded until you choose one. There are four so far, each with its own models under **Models**: [Gufo](https://github.com/gufo-org/gufo), [Tessera](https://github.com/kindlingai/tessera), [vLLM](https://github.com/vllm-project/vllm) and **Loom**, AMD's own server for Loom programs. Gufo is written for AMD Ryzen AI chips and runs a few chosen models; its makers measured it as quick on this kind of machine, which halOS has not checked. Apps have to send the model's own name to it too. Tessera's first start builds code for your GPU and can take five minutes or more. halOS keeps it, so later starts are quicker. Apps have to send the model's own name to Tessera, as **Connect an app** shows it. **Overview** shows less about them than about the others, and halOS doesn't update them by itself.
 
@@ -72,6 +72,20 @@ Loading takes from seconds to minutes. The request waits for it, and a streamed 
 Only one model is loaded at a time. While somebody else uses it, it keeps its place until they pause for a minute, or at most for the time you set, so two people can't make the machine swap without end. An app that uses a second, small model for side jobs makes the machine swap for each of them: point both at the same model.
 
 A request never downloads anything. You choose which models can be loaded this way, and whether everybody or only admins can cause a switch. A model with removed refusals needs its warning accepted first. If a model doesn't start, halOS tries it once the way it last worked, and else goes back to the one before. A request changes no versions of models or engines and no adapters. A model is loaded with its own settings, but never with ones that didn't start: then it gets the ones it last worked with, or the recommended ones. A stopped engine stays stopped, no model is switched while a benchmark or test runs, and small models on the NPU go away while another engine runs.
+
+## A second model
+
+Under **Second model** on the Engines page you can keep one more chat model loaded. Apps then use either by its name, with no waiting. A request that names the second model goes to it. Every other request still goes to the first.
+
+Both share the machine's memory, so halOS checks that there is room. A large first model leaves little: then only a small second model fits, or none. The second one keeps short conversations, two at a time, and you choose how long they may be. Settings, adapters and helpers on the NPU belong to the first model only.
+
+The first model comes first. halOS stops the second one while the first starts, and starts it again afterwards. It doesn't run while the first one is stopped, or during a speed test, **Tune for me**, a benchmark or the self-test. If the memory runs out, the second one is ended before the first.
+
+Its answers count like any other: in each person's and key's use, against their limits, and under **Costs**.
+
+**Sleep when idle** puts only the first model to sleep. The second one stays loaded, and answers without waking the first. With several [linked machines](machines.md), a second model serves only the requests sent to its own machine: one set up on a worker can't be named through the lead.
+
+It is off until you choose a model for it. This has only been tried on stand-ins, not yet on a real graphics chip.
 
 ## Sleep when idle
 
