@@ -121,9 +121,21 @@ export interface Maker {
   loaded?: boolean; views?: boolean; back?: { engine: string; id: string; name: string } // 3D models: whether the engine is set to it, whether it takes several pictures, and the chat model before it
 }
 
+// POST /api/update-check {back} -> {}     back: to the version before. Otherwise: keep the update
+/** The short test after a model or engine update. */
+export interface UpdateCheck {
+  state: 'waiting' | 'checking' | 'same' | 'worse' | 'unknown'
+  model: string // its name
+  update: string // what was updated, such as "Halogen 0.27.0 to 0.27.1"
+  back_to: string | null // what "Go back" brings back. null: there is nothing to go back to
+  why: string // unknown: why there is nothing to compare
+  rows: { label: string; unit: string; before: number; now: number; of: number | null; worse: boolean }[]
+}
+
 export interface Overview {
   engines: EngineSummary[]
   failed_start: FailedStart | null // admins
+  update_check: UpdateCheck | null // admins
   audio: { id: string; name: string; makes: Makes; engine?: string }[] // the models that are ready: audio.cpp's, and with `engine` the package that engine is set to run
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures

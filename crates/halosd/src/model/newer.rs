@@ -392,6 +392,8 @@ pub fn finish(app: &Shared, plan: &Plan) -> Result<()> {
     if !swapped(app, &e, m) {
         let old = kept(app, &m.id);
         if dir.exists() {
+            // While the version before still runs, to compare the new one with it.
+            crate::check::before(app, None, Some(&m.id));
             if old.exists() {
                 crate::drives::delete(app, &old)?;
             }
@@ -676,21 +678,26 @@ fn owner(app: &App, id: &str) -> Answer<Arc<Engine>> {
 /// To the version before the update. An engine that runs with it restarts at once.
 pub async fn back(State(app): State<Shared>, _: Admin, UrlPath(id): UrlPath<String>) -> Json_ {
     blocking(move || {
-        let e = owner(&app, &id)?;
-        go_back(&app, &e, &id).map_err(bad)?;
-        let conf = app.config()?;
-        if let Some(e) = used_by(&app, &e, &id)?
-            && conf.active.as_deref() == Some(&e.id)
-        {
-            engines::launch(&app, &e.id)?;
-        }
-        // The newer one is on offer again.
-        if let Err(e) = look_at(&app, Some(&id)) {
-            eprintln!("halosd: {e:#}");
-        }
+        back_to_before(&app, &id)?;
         Ok(Json(json!({})))
     })
     .await
+}
+
+pub fn back_to_before(app: &Shared, id: &str) -> Answer<()> {
+    let e = owner(app, id)?;
+    go_back(app, &e, id).map_err(bad)?;
+    let conf = app.config()?;
+    if let Some(e) = used_by(app, &e, id)?
+        && conf.active.as_deref() == Some(&e.id)
+    {
+        engines::launch(app, &e.id)?;
+    }
+    // The newer one is on offer again.
+    if let Err(e) = look_at(app, Some(id)) {
+        eprintln!("halosd: {e:#}");
+    }
+    Ok(())
 }
 
 /// Deletes the version before the update.

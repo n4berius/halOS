@@ -1,6 +1,6 @@
 // Engine actions and the status panel, shared by the dashboard, the engine pages and the chat.
-import { del, get, post, type EngineSummary, type FailedStart, type InstalledModel, type UninstallPreview } from './api'
-import { bytes, duration } from './format'
+import { del, get, post, type EngineSummary, type FailedStart, type InstalledModel, type UninstallPreview, type UpdateCheck } from './api'
+import { bytes, duration, num } from './format'
 import { activeJobs, ask, go, isAdmin, refresh, say, useStore } from './store'
 import { Bar, Btn, left, part } from './ui'
 
@@ -144,6 +144,48 @@ export function Progress({ e }: { e: EngineSummary }) {
 
 /** What halOS did after a start that didn't work, on the dashboard and the engine's page, until an
  *  admin has seen it. `engine` leaves out what is about another one. */
+/** How the model does after an update, next to how it did before. */
+export function CheckedUpdate() {
+  const { overview } = useStore()
+  const c = overview?.update_check
+  if (!c) return null
+  const answer = async (back: boolean) => { await post('/update-check', { back }); await refresh() }
+  const keep = (label: string) => <Btn busy="Saving" run={() => answer(false)}>{label}</Btn>
+  if (c.state === 'waiting' || c.state === 'checking') return (
+    <div class="note c" role="status">
+      <p><b>Checking the update ({c.update}).</b> {c.state === 'waiting' ? 'A short test starts when nobody is using the model.' : 'A short test, about a minute. You can keep using the model.'}</p>
+      <div class="r">{keep('Skip the check')}</div>
+    </div>
+  )
+  if (c.state !== 'worse') return (
+    <div class="note c" role="status">
+      <p><b>{c.state === 'same' ? `The update was checked: ${c.model} does as well as before.` : `The update (${c.update}) couldn’t be checked.`}</b> {c.why}</p>
+      {c.rows.length > 0 && <Compared rows={c.rows} />}
+      <div class="r">{keep('OK')}</div>
+    </div>
+  )
+  return (
+    <div class="note wa c" role="status">
+      <p><b>{c.model} does worse since the update ({c.update}).</b></p>
+      <Compared rows={c.rows} />
+      {!c.back_to && <p class="sm">The version before is no longer on this machine.</p>}
+      <div class="r">
+        {c.back_to && <Btn kind="p" busy="Going back" run={() => answer(true)}>Go back to {c.back_to}</Btn>}
+        {keep('Keep the update')}
+      </div>
+    </div>
+  )
+}
+function Compared({ rows }: { rows: UpdateCheck['rows'] }) {
+  const value = (r: UpdateCheck['rows'][number], n: number) => num(n, n < 10 && r.of === null ? 1 : 0) + (r.of === null ? '' : ' of ' + r.of) + (r.unit ? ' ' + r.unit : '')
+  return (
+    <div class="tw"><table class="t cards">
+      <thead><tr><th scope="col">What</th><th scope="col">Before</th><th scope="col">Now</th></tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.label}><th scope="row">{r.label}</th><td data-l="Before">{value(r, r.before)}</td><td data-l="Now">{r.worse ? <b>{value(r, r.now)} (worse)</b> : value(r, r.now)}</td></tr>)}</tbody>
+    </table></div>
+  )
+}
+
 export function WentBack({ engine }: { engine?: string }) {
   const { overview } = useStore()
   const f = overview?.failed_start

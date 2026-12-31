@@ -1,6 +1,7 @@
 //! Engines: starting them, their updates, their settings and their tests.
 
 pub mod bench;
+pub mod check;
 pub mod engines;
 pub mod estimate;
 pub mod installed;

@@ -24,7 +24,7 @@ use addons::{
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
 use chat::{artifacts, chats, memories, projects};
-use engine::{bench, engines, estimate, installed, loom, recall, selftest, setups, speed, updates};
+use engine::{bench, check, engines, estimate, installed, loom, recall, selftest, setups, speed, updates};
 use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
     accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,
@@ -242,6 +242,7 @@ fn routes(app: Shared) -> Router {
         .route("/logs/report", get(logs::report))
         .route("/alerts/{id}/dismiss", post(machine::dismiss))
         .route("/metrics", get(machine::metrics))
+        .route("/update-check", post(check::answer))
         .route("/bench", get(bench::get).post(bench::start))
         .route("/bench/{id}", delete(bench::remove))
         .route("/bench/{id}/{action}", post(bench::act))
@@ -509,6 +510,7 @@ async fn main() -> Result<()> {
         engines::watch(a);
         newer::revert_failed(a);
         updates::due(a);
+        check::tick(a);
         // Unlocked at the display since the last look: go on with the downloads.
         static OPEN: AtomicBool = AtomicBool::new(true);
         let open = a.env.open();
