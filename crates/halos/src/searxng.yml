@@ -1,7 +1,15 @@
 # SearXNG's settings in halOS: its own defaults, asked by programs only.
-use_default_settings: true
+use_default_settings:
+  engines:
+    # They search Tor's hidden sites, and there is no Tor here.
+    remove:
+      - ahmia
+      - torch
 general:
   instance_name: halOS
+  # Wikipedia, Wikidata and OpenStreetMap only answer a program that says where its maker can be
+  # reached, and SearXNG puts this in what it calls itself. halOS's public page, nothing of yours.
+  contact_url: https://github.com/n4berius/halOS
 search:
   formats:
     - json

@@ -8,6 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
+        # The real one logs an error when nobody says who is asking.
+        if url.path == "/search" and not self.headers.get("x-forwarded-for"):
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         q = parse_qs(url.query).get("q", [""])[0]
         found = {"results": [{"title": "About " + q, "url": "https://example.org/", "content": "A stand-in result."}],
                  "unresponsive_engines": [["duckduckgo", "CAPTCHA"]]}

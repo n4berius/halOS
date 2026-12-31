@@ -36,7 +36,7 @@ It reads only the public internet, on the usual web ports: never this machine, y
 ## Who sees what
 
 - With **Brave** or **Tavily**, they see what is searched, under your account.
-- With **SearXNG**, the search sites see it, coming from your internet address.
+- With **SearXNG**, the search sites see it, coming from your internet address. Some, such as Wikipedia, are also told that it is halOS that asks.
 - A site that is read sees your internet address.
 - halOS counts searches and pages for each key. It keeps neither the words nor the addresses.
 
