@@ -13,6 +13,7 @@ from api_test import PASSWORD, Run, Test, check, step, wait
 from fake_world import KEY, World
 
 PASSKEY = "0123456789abcdef" * 2
+TOKEN = "tOkEn-0123456789_abcdefghijklmnop"
 
 
 def main():
@@ -69,6 +70,29 @@ def check_all(t, state, world):
         kept = json.load(k)
     check(kept["config"]["passkey"] == PASSKEY and kept["group"]["cpus"] == 0 and not kept["group"]["paused"], kept)
     wait("its power to be counted", lambda: get()["month_wh"] > 0, 30)
+
+    step("Linked to an account with a token, which never comes back and isn't kept")
+    check(get()["account"] == "no" and get()["machine_name"], get())
+    a.api("PUT", "/folding/link", {"token": "no spaces allowed", "name": "den"}, expect=400)
+
+    def link(token):
+        return a.api("PUT", "/folding/link", {"token": token, "name": "den"})
+
+    def kept_by_halos():
+        with open(os.path.join(state, "state", "folding.json")) as k:
+            return k.read()
+
+    check(link("bad-" + TOKEN)["account"] == "waiting", get())
+    wait("halOS to say it wasn't accepted", lambda: get()["account"] == "failed", 60)
+    check(TOKEN not in kept_by_halos(), "a refused token was kept")
+    f = link(TOKEN)
+    check(f["account"] == "waiting" and TOKEN not in json.dumps(f), f)
+    f = wait("it to link", lambda: (x := get())["account"] == "linked" and x, 60)
+    check(f["machine_name"] == "den" and TOKEN not in json.dumps(f), f)
+    wait("the token to be forgotten", lambda: TOKEN not in kept_by_halos(), 30)
+    with open(os.path.join(folder, "kept.json")) as k:
+        told = [o for o in json.load(k)["told"] if o["cmd"] == "link"]
+    check([o["token"] for o in told] == ["bad-" + TOKEN, TOKEN], told)
 
     step("A request is answered, and the client stops beside it")
     r = a.raw("POST", "/v1/chat/completions", {"model": t.model["name"], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5})
@@ -150,6 +174,7 @@ def check_all(t, state, world):
     check(not there() and get()["state"] == "off", get())
     a.api("POST", "/engines/folding/uninstall", {})
     check(not get()["installed"] and not os.path.exists(folder), "it left something behind")
+    check(get()["account"] == "no", get())
 
     step("Only admins reach it")
     a.api("POST", "/users", {"name": "sam", "password": PASSWORD + "!", "role": "user"})

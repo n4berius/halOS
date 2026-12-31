@@ -1,5 +1,11 @@
 # What's new
 
+## 0.3.4
+
+- **Folding@home** can be linked to your account at Folding@home: paste your account token under
+  **Settings** → **Folding@home**, and the machine shows up on their site. It hasn't been tried with
+  a real account.
+
 ## 0.3.3
 
 - **Uninstall no longer goes missing.** The button was hidden on **Engines** while an engine such as vLLM was starting, and after a first start that failed before it was downloaded. It was also hidden while ComfyUI ran and while Folding@home was on. Now it is there, and says what to stop first. Only tried on stand-ins.

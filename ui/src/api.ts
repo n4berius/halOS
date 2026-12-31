@@ -781,6 +781,9 @@ export interface UsageRow {
 // passkey: null keeps the saved one, "" removes it. It is never sent back.
 // POST /api/folding/pause { until } -> Folding. until: Unix seconds, 0 to fold again
 export interface Folding {
+  // waiting: it links the next time it folds
+  account: 'no' | 'waiting' | 'failed' | 'linked'
+  machine_name: string // what the account calls, or will call, this machine
   offered: boolean
   on: boolean
   // waiting: for the machine to be quiet. busy: something else uses the chip

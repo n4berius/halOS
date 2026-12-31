@@ -32,7 +32,10 @@ def state(k):
         with open(KEPT, "w") as f:
             json.dump(k, f)
         units = [{"id": "lost-%d" % k["looks"], "state": "RUN", "wu_progress": 0.0}]
-    return {"info": {"version": "8.5.6", "gpus": {GPU: {"supported": True, "description": "Strix Halo"}}},
+    info = {"version": "8.5.6", "gpus": {GPU: {"supported": True, "description": "Strix Halo"}}}
+    if k.get("account"):
+        info.update(account="an-account", mach_name=k["account"])
+    return {"info": info,
             "config": k["config"], "groups": {"": {"config": k["group"]}}, "units": units}
 
 
@@ -78,6 +81,10 @@ class Handler(BaseHTTPRequestHandler):
             new = dict(order["config"])
             k["group"].update(new.pop("groups", {}).get("", {}))
             k["config"].update(new)
+        elif order["cmd"] == "link":
+            # A token that starts with "bad" is one their server doesn't know.
+            if not order["token"].startswith("bad"):
+                k["account"] = order["name"]
         elif order["cmd"] == "state":
             k["group"]["paused"] = order["state"] == "pause"
         with open(KEPT + ".new", "w") as f:
