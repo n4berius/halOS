@@ -4,6 +4,14 @@ Write a message and press Enter. Shift and Enter starts a new line. **Stop** end
 
 On a wide screen, the chat also stays open beside the other pages.
 
+## The picture on a new chat
+
+Above the question, a new chat shows the running model as a ball of light, the same as the sign-in page does. While Folding@home works, a protein folds there.
+
+## What is going on
+
+At the bottom of the menu, halOS lists what goes on beside the chat: what you are having made, and for admins also Folding@home, Agent World and ComfyUI. Choose one to open its page. On a phone the list is under the top bar. Downloads and updates are under **Jobs**.
+
 ## Past chats
 
 Your chats are kept encrypted on the machine. Other users don't see them. A reply that you save with **Save to Artifacts** is a document under **Artifacts**, which admins can see. **Past chats** opens or deletes them. **New chat** starts over.

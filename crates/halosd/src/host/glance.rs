@@ -80,6 +80,7 @@ fn reading(app: &App) -> Value {
         "tps": tps,
         "running": running,
         "waiting": m.and_then(|m| m.queued),
+        "folding": crate::folding::working(app).is_some(),
     })
 }
 

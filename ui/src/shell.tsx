@@ -168,6 +168,21 @@ export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void })
   )
 }
 
+/** What goes on beside the chat, each a link to its page. Downloads and updates are under Jobs. */
+export function Doing({ picked }: { picked?: () => void }) {
+  const { overview } = useStore()
+  const rows = overview?.going ?? []
+  if (!rows.length) return null
+  return (
+    <ul class="doing" aria-label="Going on now">
+      {rows.map((r) => <li key={r.name}><a href={'#/' + r.page} onClick={picked}>
+        <span class="beat" aria-hidden="true" /><b>{r.name}</b><span class="mut">{r.what}</span>
+        {r.part !== null && <i style={{ '--part': r.part }} aria-hidden="true" />}
+      </a></li>)}
+    </ul>
+  )
+}
+
 /** The machine at the foot of the sidebar: what runs, and everything about you. */
 export function MachineCard({ report }: { report: ComponentChildren }) {
   const s = useStore()
@@ -195,7 +210,7 @@ export function MachineCard({ report }: { report: ComponentChildren }) {
       </div>}
       <button type="button" class="who" aria-label="Account" title={"Account and " + s.session!.hostname} aria-expanded={open} onClick={() => setOpen(!open)}>
         <span class={'dot ' + dot} />
-        <span class="fill"><b>{s.session!.hostname}</b><span class="mut">{e?.state === 'running' ? e.model?.name : e?.model ? 'Model not running' : 'No model yet'}</span></span>
+        <span class="fill"><b>{s.session!.hostname}</b><span class="mut">{e?.state === 'running' ? e.model?.name : e?.state === 'asleep' ? 'Model asleep' : e?.model ? 'Model not running' : 'No model yet'}</span></span>
       </button>
       {isAdmin() && <a class="ib" href="#/settings" aria-label="Settings" title="Settings"><I d={ICON.gear} s={18} /></a>}
       {password && <Dialog title="Change your password" close={() => setPassword(false)}><Account cancel={() => setPassword(false)} /></Dialog>}

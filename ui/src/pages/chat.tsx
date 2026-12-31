@@ -10,6 +10,7 @@ import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, copyText, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
+import { ChatCore } from './core'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; files?: Attached[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
 /** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
@@ -312,7 +313,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
     <div class={'chat' + (!talk.list.length && ready && !dock ? ' fresh' : '')}>
             {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
-        {!talk.list.length && ready && <section class="hello"><h2>What can I help with?</h2><p class="mut sm">It runs on this machine, and what you write stays here. Replies can be wrong.</p></section>}
+        {!talk.list.length && ready && <section class="hello">{!inDock && <ChatCore />}<h2>What can I help with?</h2><p class="mut sm">It runs on this machine, and what you write stays here. Replies can be wrong.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.files?.map((f, n) => <FileCard key={n} file={f} />)}{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
