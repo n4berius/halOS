@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 
 use crate::adapters::{self, Adapter};
 use crate::config::Choice;
-use crate::engine::{CACHE, Engine, Format, Model, is_plain_word};
+use crate::engine::{CACHE, Engine, Format, Model, Reach, is_plain_word};
 use crate::model::cache_dir;
 use crate::system::MODELS;
 
@@ -63,6 +63,16 @@ pub fn variables(
         if let (Some(name), Some(factor)) = (&s.stretch, reach.stretch(context)) {
             env.insert(name.clone(), factor.to_string());
         }
+    }
+    // A Loom package brings its own context, but Halogen holds the number to the limit of its own
+    // models and won't start above it without the factor. The package itself never sees it.
+    if let Some(s) = &engine.memory
+        && let Some(name) = &s.stretch
+        && model.is_some_and(|m| m.format == Format::Loom)
+        && let Some(context) = env.get(&s.context).and_then(|c| c.parse().ok())
+        && let Some(factor) = Reach::default().stretch(context)
+    {
+        env.insert(name.clone(), factor.to_string());
     }
     for (name, value) in choice.extra.iter().filter(|_| writes) {
         engine.check_extra(name, value)?;
@@ -523,6 +533,28 @@ mod tests {
         assert!(!text.contains("reach"));
         let with = halogen().with_models(vec![serde_json::from_str(&text).unwrap()]);
         assert_eq!(with.model("own").unwrap().reach.unwrap().most, 1048576);
+    }
+
+    #[test]
+    fn a_loom_package_past_halogens_limit_gets_the_factor_it_asks_for() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engines");
+        let mut all = crate::engine::load_all(&[dir.into()]);
+        crate::engine::share_loom(&mut all);
+        let e = all.iter().find(|e| e.id == "halogen").unwrap();
+        let model = "loom-nemochonk-95b";
+        let yarn = |settings: &[(&str, &str)]| {
+            let c = choice(model, settings);
+            let m = chosen_model(e, &c).unwrap();
+            variables(e, m, &c, "k", 128)
+                .unwrap()
+                .get("HALOGEN_ROPE_YARN")
+                .cloned()
+        };
+        // Left to the package, or short enough for Halogen.
+        assert_eq!(yarn(&[]), None);
+        assert_eq!(yarn(&[("HALOGEN_CTX", "131072")]), None);
+        assert_eq!(yarn(&[("HALOGEN_CTX", "524288")]).unwrap(), "2");
+        assert_eq!(yarn(&[("HALOGEN_CTX", "1048576")]).unwrap(), "4");
     }
 
     #[test]
