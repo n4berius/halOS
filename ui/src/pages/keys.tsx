@@ -4,7 +4,7 @@ import { del, post, put, type Key, type MemoryAccess, type User } from '../api'
 import { ago, date, duration, tokens } from '../format'
 import { Cost } from '../money'
 import { ask, isAdmin, useStore } from '../store'
-import { Chip, Copy, Dialog, Field, Form } from '../ui'
+import { Empty, Chip, Copy, Dialog, Field, Form } from '../ui'
 import { LimitFields, LimitUse, fromForm, toForm } from './limits'
 
 export const SCOPES: Record<Key['scope'], string> = { all: 'Models and metrics', models: 'Models only', metrics: 'Metrics only' }
@@ -87,7 +87,8 @@ export function KeyTable({ keys, kind, changed }: { keys: Key[]; kind: Key['kind
   const service = kind === 'service'
   const owners = isAdmin() && !service
   const [edit, setEdit] = useState<Key | null>(null)
-  if (!keys.length) return <p class="mut">{service ? 'No service tokens yet.' : 'No API keys yet. Create one for each app or device you want to connect.'}</p>
+  if (!keys.length) return <Empty title={service ? 'No service tokens yet' : 'No API keys yet'} icon="M8 15a4 4 0 100-8 4 4 0 000 8zM12 11h9M18 11v4">
+    <p class="mut">{service ? 'A service token lets a program on your network use halOS without a person’s account.' : 'Create one for each app or device you want to connect.'}</p></Empty>
   return (
     <><div class="tw"><table class="t cards">
       <thead><tr><th scope="col">Name</th>{owners && <th scope="col">Owner</th>}{service && <th scope="col">Can use</th>}<th scope="col">{service ? 'Token' : 'Key'}</th><th scope="col">Tokens this month</th><th scope="col">Limit</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="vh">Action</span></th></tr></thead>

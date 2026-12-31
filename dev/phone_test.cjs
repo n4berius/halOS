@@ -4,9 +4,10 @@
 //
 //   node dev/phone_test.cjs
 //   E2E_SHOTS=DIR      also keep a picture of everything that was looked at
-//   PHONE_WIDTHS=360   only these widths
+//   PHONE_WIDTHS=360   only these widths; 700 and wider is looked at as with a mouse
+//   PHONE_DARK=1       in the dark theme
 //
-// What it can find: a page wider than the phone, something cut off at its edge, text on top of other text,
+// What it can find: faint text, a page wider than the phone, something cut off at its edge, text on top of other text,
 // and text squeezed into a narrow column. It can't say whether a page looks good.
 'use strict'
 const { chromium } = require('playwright')
@@ -57,7 +58,7 @@ function faults() {
   const unseen = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).clipPath === 'inset(50%)') return true; return false }
   const hidden = (el) => unseen(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.fall, [hidden], details:not([open]) > :not(summary)')
   // Things that lie over the page on purpose.
-  const above = (el) => el.closest('.pop, .clist, .toasts, .tip, .lost, .stick, .arrows.picked')
+  const above = (el) => el.closest('.menu-pop, .pop, .clist, .toasts, .tip, .lost, .stick, .arrows.picked')
   // The nearest ancestor that cuts off or scrolls what sticks out of it, sideways.
   const holder = (from) => {
     for (let p = from; p && p !== document.body; p = p.parentElement) {
@@ -67,6 +68,32 @@ function faults() {
     return [null, 'visible']
   }
   const texts = []
+  // Text that is hard to read on what is behind it (WCAG AA: 4.5 to 1, or 3 to 1 for large text).
+  const rgba = (c) => { const n = c.match(/[\d.]+/g)?.map(Number); return n && c.startsWith('rgb') ? [n[0], n[1], n[2], n[3] ?? 1] : null }
+  const behind = (el) => {
+    const layers = []
+    for (let p = el; p; p = p.parentElement) {
+      const s = getComputedStyle(p)
+      if (s.backgroundImage !== 'none' || Number(s.opacity) < 1) return null
+      const c = rgba(s.backgroundColor)
+      if (!c) return null
+      if (c[3] > 0) layers.push(c)
+      if (c[3] === 1) break
+    }
+    if (!layers.length || layers[layers.length - 1][3] < 1) layers.push(rgba(getComputedStyle(document.body).backgroundColor))
+    return layers.reverse().reduce((under, c) => under.map((v, i) => i < 3 ? c[i] * c[3] + v * (1 - c[3]) : 1))
+  }
+  const light = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+  const faint = (el) => {
+    // A code block's heading lies over the dark block without being inside it.
+    if (el.closest(':disabled, [aria-disabled="true"], .codeblock .r')) return
+    const s = getComputedStyle(el), fg = rgba(s.color), bg = behind(el)
+    if (!fg || !bg) return
+    const [a, b] = [light(fg.map((v, i) => i < 3 ? v * fg[3] + bg[i] * (1 - fg[3]) : v)), light(bg)]
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+    const size = parseFloat(s.fontSize), large = size >= 24 || (size >= 18.6 && Number(s.fontWeight) >= 700)
+    if (ratio < (large ? 3 : 4.5)) out.push(`hard to read (${ratio.toFixed(1)} to 1): ` + say(el))
+  }
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const el = n.parentElement
@@ -74,6 +101,7 @@ function faults() {
     const range = document.createRange()
     range.selectNodeContents(n)
     let rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1)
+    if (rects.length) faint(el)
     const [box, how] = holder(el)
     if (box) {
       const b = box.getBoundingClientRect()
@@ -121,6 +149,8 @@ async function look(page, where) {
   looked++
   const all = await page.evaluate(faults)
   for (const f of all) found.set(f, [...(found.get(f) ?? []), where])
+  // Said as it is found, so that a run that is cut short has not been for nothing.
+  for (const f of all) if (found.get(f).length === 1) console.log(`  ${where}: ${f}`)
   if (SHOTS) {
     fs.mkdirSync(SHOTS, { recursive: true })
     await page.screenshot({ path: path.join(SHOTS, where.replace(/[^a-z0-9]+/gi, '-') + (all.length ? '-BAD' : '') + '.png'), fullPage: !dialog })
@@ -184,7 +214,9 @@ async function main() {
   const problems = []
   try {
     browser = await chromium.launch()
-    const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: HEIGHT }, hasTouch: true, isMobile: true })
+    // Wider than a phone, it is looked at as with a mouse: PHONE_WIDTHS=1024,1440.
+    const touch = WIDTHS[0] < 700
+    const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: HEIGHT }, hasTouch: touch, isMobile: touch, colorScheme: process.env.PHONE_DARK ? 'dark' : 'light' })
     const page = await context.newPage()
     page.setDefaultTimeout(15000)
     page.on('pageerror', (e) => problems.push(e.message))
@@ -370,8 +402,11 @@ async function main() {
     await page.getByRole('button', { name: 'Model', exact: true }).click()
     await unfold(page)
     await atEveryWidth('models/get, a search by model', (where) => look(page, where))
-    await page.getByRole('button', { name: /^Filters/ }).click()
-    await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    // A wide screen has the filters open already.
+    if (touch) {
+      await page.getByRole('button', { name: /^Filters/ }).click()
+      await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    }
     // Folding rows have to hold their names on a wide screen too: once, two styles of the same name squeezed them.
     console.log('The model lists on a wide screen')
     await page.setViewportSize({ width: 2000, height: HEIGHT })
@@ -386,10 +421,11 @@ async function main() {
     await look(page, 'models by model on a wide screen')
     await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT })
     await visit(page, base, 'dashboard')
-    await page.getByRole('button', { name: 'Menu' }).click()
+    const openMenu = async () => { if (touch) await page.getByRole('button', { name: 'Menu' }).click() }
+    await openMenu()
     await atEveryWidth('the menu', (where) => look(page, where))
     await visit(page, base, 'dashboard')
-    await page.getByRole('button', { name: 'Menu' }).click()
+    await openMenu()
     await page.getByRole('button', { name: 'Account', exact: true }).click()
     await atEveryWidth('the menu at the foot of the sidebar', (where) => look(page, where))
     for (const name of ['Jobs', 'Alerts']) {

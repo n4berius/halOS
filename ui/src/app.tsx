@@ -215,13 +215,14 @@ function Frame() {
   return (
     <div class="app">
       <nav class="nav" aria-label="Main">
-        <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !own(CHATS, sub[0]) && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !own(CHATS, sub[0]) && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib find" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
         <div class="doing-phone"><Doing picked={done} /></div>
         <div class={'links' + (menu ? ' open' : '')}>
           <div class="modes" role="group" aria-label="Part of halOS">
             <a href="#/chat" aria-current={mode === 'chat' ? 'true' : undefined} onClick={done}>Chat</a>
             <a href={'#/' + lastServer.current} aria-current={mode === 'server' ? 'true' : undefined} onClick={done}>{admin ? 'Server' : 'Account'}</a>
           </div>
+          <button type="button" class="findbox" aria-label="Find a page or setting" onClick={() => setSearch(true)}><I d={ICON.search} s={15} /><span>Find anything</span>{/Mac|iP(hone|ad)/.test(navigator.platform) ? <kbd>⌘</kbd> : <kbd>Ctrl</kbd>}<kbd>K</kbd></button>
           <div class="scroller">
             {mode === 'chat' ? <ChatSide sub={sub} picked={done} /> : places.map((p) => {
               const head = p.group !== group; group = p.group

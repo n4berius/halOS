@@ -1,6 +1,6 @@
 /* The new look: flat surfaces, hairlines in place of boxes, one accent, controls sized for the job. */
 :root {
-  --bg: #fcfcfb; --pn: #fff; --ink: #1a1b1e; --mut: #666a72; --ln: #e7e7e3; --ctl: #cfcfc9;
+  --bg: #fcfcfb; --pn: #fff; --ink: #1a1b1e; --mut: #62666e; --ln: #e7e7e3; --ctl: #cfcfc9;
   --acs: #eef2ff; --side: #f4f4f1; --side-hover: #eaeae6; --on: #e4e4df; --fr: #ecece8;
   --radius: 10px; --radius-s: 7px; --tap: 34px; --gap: 14px; --gap-page: 28px;
 }
@@ -25,10 +25,10 @@ h2 { font-size: 15px; } h3 { font-size: 14px; }
 .ib:hover { background: var(--side-hover); color: var(--ink); }
 .tg { height: var(--tap); padding: 0; align-items: center; width: 36px; }
 .tg > span { width: 36px; height: 20px; padding: 2px; } .tg i { width: 16px; height: 16px; } .tg[aria-checked=true] i { transform: translateX(16px); }
-.ch { background: none; padding: 0; font-weight: 500; font-size: 13px; color: var(--mut); display: inline-flex; align-items: center; gap: 6px; }
-.ch.ok, .ch.wa, .ch.er, .ch.in2 { background: none; }
+/* A state is a tinted label, with a dot where it says how something is doing. */
+.ch { padding: 1px 9px; font-weight: 500; font-size: 13px; color: var(--mut); display: inline-flex; align-items: center; gap: 6px; }
 .ch.ok::before, .ch.wa::before, .ch.er::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.tools .ch { background: var(--fr); border-radius: 99px; padding: 0 7px; } .tools .ch::before { display: none; }
+.tools .ch { padding: 0 7px; } .tools .ch::before { display: none; }
 .pill { min-height: 28px; font-weight: 500; padding: 0 11px; }
 .pill[aria-pressed=true], .seg button[aria-pressed=true] { background: var(--on); border-color: var(--on); color: var(--ink); }
 .seg button { min-height: calc(var(--tap) - 2px); min-width: 46px; background: transparent; font-weight: 500; }
@@ -42,6 +42,8 @@ h2 { font-size: 15px; } h3 { font-size: 14px; }
 .brand svg { width: 22px; height: 22px; } .nav .greet { color: var(--mut); }
 .nav .bar1 { display: flex; align-items: center; gap: 4px; }
 .nav :focus-visible { outline-color: var(--ac); }
+/* The sidebar is light or dark with the page, so its links are too, also in the menu at its foot. */
+.nav a, .nav a:hover { color: var(--ink); }
 .links { flex: 1; min-height: 0; gap: 8px; }
 .modes { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--side-hover); flex: none; }
 .nav .modes a { flex: 1; justify-content: center; min-height: calc(var(--tap) - 6px); padding: 0 4px; color: var(--mut); border-radius: 7px; }
@@ -66,7 +68,8 @@ h2 { font-size: 15px; } h3 { font-size: 14px; }
 .menu-pop h3 { font-size: 12px; color: var(--mut); margin-top: 6px; }
 .menu-pop .item { min-height: var(--tap); text-align: left; border: 0; background: none; color: inherit; cursor: pointer; border-radius: var(--radius-s); padding: 0 8px; }
 .menu-pop .item:hover { background: var(--side-hover); }
-.menu-pop > a.b { justify-content: center; }
+.menu-pop > .b { justify-content: flex-start; border-color: transparent; background: none; box-shadow: none; padding: 0 8px; }
+.menu-pop > .b:hover { background: var(--side-hover); }
 
 .main { padding: 0 0 80px; gap: 0; }
 .head { position: sticky; top: 0; z-index: 4; flex-wrap: nowrap; min-height: 52px; padding: 8px 24px; border-bottom: 1px solid var(--ln); background: var(--bg); gap: 8px; }
@@ -235,3 +238,41 @@ button.item { border: 0; background: none; text-align: left; cursor: pointer; wi
   .doing-phone .mut { margin-left: 0; max-width: 130px; }
   .doing-phone i { display: none; }
 }
+
+/* The search box in the sidebar, with its shortcut. A phone has the button beside the logo instead. */
+.nav .ib.find { display: none; }
+.findbox { display: flex; align-items: center; gap: 8px; flex: none; min-height: var(--tap); padding: 0 8px 0 10px; border: 1px solid var(--ln); border-radius: var(--radius-s); background: var(--pn); color: var(--mut); font-size: 13px; text-align: left; cursor: pointer; }
+.findbox:hover { border-color: var(--ctl); color: var(--ink); }
+.findbox svg { flex: none; }
+.findbox span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.findbox kbd { flex: none; padding: 3px 5px; border: 1px solid var(--ctl); border-bottom-width: 2px; border-radius: 4px; font: 600 11px/1 var(--font); }
+@media (max-width: 860px) { .nav .ib.find { display: inline-grid; } .findbox { display: none; } }
+
+/* A download's progress runs under its name and button. */
+.dl > .grow { flex-basis: 12em; }
+.dl > .bar { flex: 0 0 100%; height: 4px; margin-top: -6px; }
+.bar.paused div { background: var(--mut); }
+.bar.failed div { background: var(--er); }
+
+.cbox { align-self: stretch; max-width: 100%; border: 1px solid var(--ln); border-radius: var(--radius); overflow: hidden; }
+.cbox-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 14px; border-bottom: 1px solid var(--ln); background: var(--pn); }
+.cbox-head span { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 13px/1.4 var(--mono); color: var(--mut); }
+.cbox pre { border-radius: 0; background: var(--side); color: var(--ink); }
+
+.zero { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 16px; border: 1px dashed var(--ctl); border-radius: var(--radius); text-align: center; }
+.zero svg { color: var(--mut); }
+.zero p { max-width: 42ch; }
+.zero .r { justify-content: center; margin-top: 6px; }
+
+.spark { display: block; width: 100%; max-width: 150px; height: 22px; margin-top: 2px; }
+.spark path { fill: none; stroke: var(--s1); stroke-width: 1.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+
+/* A button that stays chosen, such as a time range. It is not the page's main button. */
+.b[aria-pressed=true] { background: var(--on); border-color: var(--on); }
+
+.tabs.more-right { mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
+.tabs.more-left { mask-image: linear-gradient(90deg, transparent, #000 32px); }
+.tabs.more-left.more-right { mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+
+/* Two tiles in a row on a phone. */
+.library { grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); }

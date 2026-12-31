@@ -4,9 +4,9 @@ import { useState } from 'preact/hooks'
 import { post, put, type WebSearch, type WebSource } from '../api'
 import { Installing, install, uninstall } from '../engine'
 import { isAdmin, say, useGet } from '../store'
-import { Btn, Copy, CopyLine, Form, Tabs, Toggle, Wait } from '../ui'
+import { CodeBox, Btn, CopyLine, Form, Tabs, Toggle, Wait } from '../ui'
 import { NewKey } from './keys'
-import { APPS } from './memories'
+import { APPS, FILES } from './memories'
 
 const SOURCES: [WebSource, string, string, string][] = [
   ['searxng', 'SearXNG', 'Free, no account. Runs on this machine.', 'Search sites often refuse it, so some searches find nothing. The search sites see your internet address.'],
@@ -116,7 +116,7 @@ export function ConnectWeb({ app }: { app: string }) {
       <section class="pn c guide">
         <h2>2. Add it to {name}</h2>
         <p class="mut">{where}</p>
-        <pre>{text}</pre><Copy text={text} />
+        <CodeBox name={FILES[id] ?? 'Add this'} text={text} />
       </section>
       <section class="pn c"><h2>Without MCP</h2><p class="mut">Any program can search and read over plain web addresses with the same key.</p><CopyLine text={at + '/v1/web/search'} /><CopyLine text={at + '/v1/web/read'} /></section>
       {making && <NewKey kind="user" web close={() => setMaking(false)} made={() => {}} got={setMade} />}

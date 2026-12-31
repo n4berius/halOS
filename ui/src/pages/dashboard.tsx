@@ -1,10 +1,10 @@
-import type { EngineDetail, EngineNow, EngineSummary, History, InstalledModel, Models } from '../api'
+import type { EngineDetail, EngineNow, EngineSummary, History, InstalledModel, Metrics, Models } from '../api'
 import { Alerts } from '../app'
 import { CHARTS, Chart, historyOf, seconds } from '../charts'
 import { CheckedUpdate, Progress, StartStop, WentBack, use, wakeTime } from '../engine'
 import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
-import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
+import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Spark, Wait, left, part } from '../ui'
 import { CostPanel } from './costs'
 import { Tally } from './usage'
 
@@ -38,21 +38,22 @@ export function Dashboard() {
 function EnginePanel({ now, data }: { now: EngineNow; data: History | null | undefined }) {
   const live = useStore().overview!.now
   const usual = data?.average
-  const rows: [string, string | null][] = [
-    ['Conversation memory used', live?.pool_used != null ? num(live.pool_used) + '%' : null],
-    ['Replies being written', live?.requests != null ? num(live.requests) + (now.slots ? ' of ' + num(now.slots) : '') : null],
-    ['Waiting', live?.queued != null ? num(live.queued) : null],
-    ['Wait for first word', usual?.first_token_s != null ? seconds(usual.first_token_s) : null],
-    ['Prompt text reused', usual?.cache_hit != null ? num(usual.cache_hit) + '%' : null],
-    ['Right guesses', usual?.draft_hit != null ? num(usual.draft_hit) + '%' : null],
+  const past = (k: keyof Metrics) => data?.points.map((p) => p[k]) ?? []
+  const rows: [string, string | null, keyof Metrics][] = [
+    ['Conversation memory used', live?.pool_used != null ? num(live.pool_used) + '%' : null, 'pool_used'],
+    ['Replies being written', live?.requests != null ? num(live.requests) + (now.slots ? ' of ' + num(now.slots) : '') : null, 'requests'],
+    ['Waiting', live?.queued != null ? num(live.queued) : null, 'queued'],
+    ['Wait for first word', usual?.first_token_s != null ? seconds(usual.first_token_s) : null, 'first_token_s'],
+    ['Prompt text reused', usual?.cache_hit != null ? num(usual.cache_hit) + '%' : null, 'cache_hit'],
+    ['Right guesses', usual?.draft_hit != null ? num(usual.draft_hit) + '%' : null, 'draft_hit'],
   ]
   const shown = rows.filter((r) => r[1] !== null)
   if (!shown.length) return null
   return (
     <section class="pn c">
       <div class="r"><h2>Engine</h2><span class="sp" /><a href="#/reporting/engine">See the charts</a></div>
-      <dl class="tally even">{shown.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <p class="mut sm">First word, reused and guesses are the average of the last hour.</p>
+      <dl class="tally even">{shown.map(([name, value, k]) => <div key={name}><dt>{name}</dt><dd>{value}<Spark values={past(k)} /></dd></div>)}</dl>
+      <p class="mut sm">Lines show the last hour. First word, reused and guesses are its average.</p>
     </section>
   )
 }

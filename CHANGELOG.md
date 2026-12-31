@@ -1,5 +1,15 @@
 # What's new
 
+## 0.3.5
+
+- **A search box in the sidebar**, with its Ctrl K shortcut.
+- **Downloads have a progress bar** on the Models page.
+- **Text to copy says where it goes**, such as the name of an app's settings file, with **Copy** at the top.
+- **States such as Running are tinted labels**, so they stand out.
+- **Small trend lines on Overview**, under the engine's numbers (the last hour) and the token counts (each day).
+- **Empty pages say what to do next**, with a button where there is one.
+- **Easier to read.** **Report an issue** in the menu at the foot of the sidebar was nearly invisible in the light theme. Grey text is a little darker. Tab rows fade at an edge where there are more tabs, and pages with several blue buttons now have fewer.
+
 ## 0.3.4
 
 - **Invite links.** Under **Users and keys**, **Invite someone** makes a link. Whoever opens it chooses their own name and password, and gets the limit you picked. It works once, for up to 7 days. Only tried on stand-ins.

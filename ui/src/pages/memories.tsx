@@ -7,7 +7,7 @@ import { ago, bytes } from '../format'
 // A few short notes aren't nothing.
 const room = (n: number) => (n > 0 && n < 1000 ? 'less than 1 KB' : bytes(n))
 import { ask, say, useGet } from '../store'
-import { Bar, Chip, Copy, CopyLine, Dialog, Field, Form, Tabs, Wait } from '../ui'
+import { Empty, CodeBox, Bar, Chip, CopyLine, Dialog, Field, Form, Tabs, Wait } from '../ui'
 import { NewKey } from './keys'
 
 function Edit({ memory, close, saved }: { memory: Memory | null; close: () => void; saved: () => void }) {
@@ -62,7 +62,7 @@ export function Memories() {
           <button type="button" class="b" onClick={() => setEdit('new')}>Add one</button>
         </div>
       </section>
-      {!items.length && <p class="mut">{q || project ? 'Nothing matches.' : 'Nothing is remembered yet. Connect an app, or add one yourself.'}</p>}
+      {!items.length && (q || project ? <p class="mut">Nothing matches.</p> : <Empty title="Nothing is remembered yet" icon="M6 4h12v17l-6-4-6 4z"><p class="mut">Connect an app, or add one yourself.</p></Empty>)}
       {items.map((m) => <section key={m.id} class="pn c">
         <div class="r"><h2 class="grow" style={{ overflowWrap: 'anywhere', minWidth: 0 }}>{m.title}</h2>{m.project && <Chip kind="in2">{m.project}</Chip>}</div>
         <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text.length > 600 ? m.text.slice(0, 600) + '…' : m.text}</p>
@@ -83,6 +83,11 @@ export const APPS: [string, string, (at: string, key: string) => string, string]
   ['zed', 'Zed', (at, key) => JSON.stringify({ context_servers: { 'halos-memory': { url: at + '/v1/mcp', headers: { Authorization: 'Bearer ' + key } } } }, null, 2), 'Add this to Zed’s settings.json.'],
   ['other', 'Any other app', (at, key) => `Address: ${at}/v1/mcp\nHeader:  Authorization: Bearer ${key}`, 'Look for a setting to add an MCP server by its address (Streamable HTTP), with a header of your own.'],
 ]
+/** Where each app's text goes, as the name over it. */
+export const FILES: Record<string, string> = {
+  claudecode: 'In a terminal', codex: '~/.codex/config.toml', opencode: '~/.config/opencode/opencode.json',
+  cline: 'cline_mcp_settings.json', zed: 'settings.json', other: 'The address and header',
+}
 const HINT = 'At the start of a task, search halos-memory. Save what is worth knowing next time.'
 
 export function ConnectMemories({ app }: { app: string }) {
@@ -104,7 +109,7 @@ export function ConnectMemories({ app }: { app: string }) {
       <section class="pn c guide">
         <h2>2. Add it to {name}</h2>
         <p class="mut">{where}</p>
-        <pre>{text}</pre><Copy text={text} />
+        <CodeBox name={FILES[id] ?? 'Add this'} text={text} />
         <h2>3. Tell it to use them</h2>
         <p class="mut">Apps don’t always look by themselves. Put this line in the app’s instructions file, such as AGENTS.md or CLAUDE.md.</p>
         <CopyLine text={HINT} />

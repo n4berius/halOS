@@ -4,9 +4,9 @@ import { useState } from 'preact/hooks'
 import { del, post, put, type DocsFrom, type DocsInfo } from '../api'
 import { ago, bytes } from '../format'
 import { isAdmin, say, useGet } from '../store'
-import { Btn, Copy, Dialog, Field, Form, Tabs, Toggle, Wait } from '../ui'
+import { CodeBox, Btn, Copy, Dialog, Field, Form, Tabs, Toggle, Wait } from '../ui'
 import { NewKey } from './keys'
-import { APPS } from './memories'
+import { APPS, FILES } from './memories'
 
 const FROM: [DocsFrom, string, string, string][] = [
   ['npm', 'JavaScript package (npm)', 'Package name', 'express'],
@@ -125,7 +125,7 @@ export function ConnectDocs({ app }: { app: string }) {
       <section class="pn c guide">
         <h2>2. Add it to {name}</h2>
         <p class="mut">{where}</p>
-        <pre>{text}</pre><Copy text={text} />
+        <CodeBox name={FILES[id] ?? 'Add this'} text={text} />
         <h2>3. Tell it to use them</h2>
         <p class="mut">Put this line in the app’s instructions file, such as AGENTS.md or CLAUDE.md.</p>
         <p class="note">{HINT}</p><Copy text={HINT} />

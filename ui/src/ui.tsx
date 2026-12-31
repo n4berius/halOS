@@ -145,18 +145,27 @@ export const Toggle = (p: { on: boolean; set: (v: boolean) => void; label: strin
 
 export function Tabs(p: { base: string; now: string; items: [string, ComponentChildren][]; label: string }) {
   const ref = useRef<HTMLElement>(null)
+  const [more, setMore] = useState('')
+  // A side fades where the row goes on, so that tabs beyond the edge aren't missed.
+  const edges = () => {
+    const row = ref.current
+    if (row) setMore((row.scrollLeft > 1 ? ' more-left' : '') + (row.scrollLeft + row.clientWidth < row.scrollWidth - 1 ? ' more-right' : ''))
+  }
   // On a phone the row scrolls, so bring the current tab into view.
   useEffect(() => {
     const row = ref.current, tab = row?.querySelector<HTMLElement>('[aria-current]')
     if (row && tab) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.clientWidth) / 2
-  }, [p.now])
-  return <nav ref={ref} class="tabs" aria-label={p.label}>
+    edges()
+    addEventListener('resize', edges)
+    return () => removeEventListener('resize', edges)
+  }, [p.now, p.items.length])
+  return <nav ref={ref} class={'tabs' + more} aria-label={p.label} onScroll={edges}>
     {p.items.map(([id, name]) => <a key={id} href={'#' + p.base + '/' + id} aria-current={p.now === id ? 'page' : undefined}>{name}</a>)}
   </nav>
 }
 
-export const Bar = (p: { part: number | null; label: string }) => (
-  <div class={'bar' + (p.part === null ? ' any' : '')} role="progressbar" aria-label={p.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.part === null ? undefined : Math.round(p.part * 100)}>
+export const Bar = (p: { part: number | null; label: string; kind?: 'paused' | 'failed' }) => (
+  <div class={'bar' + (p.part === null ? ' any' : '') + (p.kind ? ' ' + p.kind : '')} role="progressbar" aria-label={p.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.part === null ? undefined : Math.round(p.part * 100)}>
     <div style={{ width: (p.part ?? 0) * 100 + '%' }} />
   </div>
 )
@@ -197,6 +206,38 @@ export function Copy({ text, label = 'Copy' }: { text: string; label?: string })
   )
 }
 export const CopyLine = ({ text }: { text: string }) => <div class="r nw"><code class="mono box fill">{text}</code><Copy text={text} /></div>
+
+// Text to paste somewhere, under the name of the place it goes, with Copy beside the name.
+export const CodeBox = ({ name, text }: { name: string; text: string }) => (
+  <div class="cbox">
+    <div class="cbox-head"><span>{name}</span><Copy text={text} /></div>
+    <pre tabIndex={0}>{text}</pre>
+  </div>
+)
+
+// A page, or a part of one, with nothing in it yet: what it is for, and the next step.
+export const Empty = (p: Kids & { title: string; icon: string; actions?: ComponentChildren }) => (
+  <section class="zero">
+    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={p.icon} /></svg>
+    <h2>{p.title}</h2>
+    {p.children}
+    {p.actions && <div class="r">{p.actions}</div>}
+  </section>
+)
+
+// How a number went, as a small line under it. Gaps are where nothing was measured. The charts say it in words.
+export function Spark({ values }: { values: (number | null)[] }) {
+  if (values.filter((v) => v !== null).length < 2) return null
+  const top = Math.max(1, ...values.map((v) => v ?? 0))
+  let pen = 'M'
+  const d = values.map((v, i) => {
+    if (v === null) { pen = 'M'; return '' }
+    const at = `${pen}${(i / (values.length - 1) * 100).toFixed(1)} ${(20 - v / top * 18).toFixed(1)}`
+    pen = 'L'
+    return at
+  }).join('')
+  return <svg class="spark" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"><path d={d} /></svg>
+}
 
 // ---- Memory and disk maps ----
 const COLORS: Record<string, string> = {

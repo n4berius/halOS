@@ -11,7 +11,7 @@ import { Links } from './huggingface'
 import { FromShare } from './shares'
 import { audioUse } from './sounds'
 import { WhenFields, seconds } from './updates'
-import { Bar, Btn, Chip, Dialog, Form, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
+import { Empty, Bar, Btn, Chip, Dialog, Form, RemovedBanner, RemovedMark, Segments, Tabs, Wait, left, part } from '../ui'
 
 export const modelJobs = (o: Overview | null) => (o?.jobs ?? []).filter((j) => j.kind === 'model')
 // Changes whenever a download or the engine moves on, so that the lists load again.
@@ -58,9 +58,10 @@ function Strip() {
       {jobs.map((j) => {
         const p = part(j)
         return (
-          <div key={j.id} class="r">
+          <div key={j.id} class="r dl">
             <span class="grow"><b>{UNFINISHED[j.state]}: {j.title}</b> <span class="mut sm">{p !== null && Math.floor(p * 100) + '%. '}{j.state === 'running' && left(j)}</span></span>
             {j.state === 'running' ? <Btn busy="Pausing" label={'Pause ' + j.title} run={act(j, 'pause')}>Pause</Btn> : <Btn busy="Resuming" label={'Resume ' + j.title} run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
+            {p !== null && <Bar part={p} label={j.title} kind={j.state === 'running' ? undefined : j.state === 'failed' ? 'failed' : 'paused'} />}
           </div>
         )
       })}
@@ -219,9 +220,10 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
       <section class="pn c">
         <div class="r"><h2>Room for models</h2><span class="sp" /><span class="mut">{bytes(d.free)} free of {bytes(d.total)}</span></div>
         <Segments height={12} parts={[{ name: 'Models', size: d.models, text: bytes(d.models), color: 'var(--s1)' }, { name: 'Everything else', size: d.total - d.free - d.models, text: bytes(Math.max(0, d.total - d.free - d.models)), color: 'var(--s2)' }, { name: 'Free', size: d.free, text: bytes(d.free) }]} legend="small" />
-        {!data.installed.length && !beside.length && <><p class="mut">No models here yet.</p><a class="b p" href="#/models/get">Choose a model</a></>}
         <div class="r"><a class="b" href="#/models/share">Copy to or from a share or USB drive</a></div>
       </section>
+      {!data.installed.length && !beside.length && <Empty title="No models here yet" icon="M12 3l8 4v10l-8 4-8-4V7zM4 7l8 4 8-4M12 11v10" actions={<a class="b p" href="#/models/get">Choose a model</a>}>
+        <p class="mut">A model is what answers you. halOS picks the ones that suit this machine.</p></Empty>}
       {many && <>
         <FilterBar all={all} filter={filter} set={setFilter} engine={only} setEngine={setOnly} engines={order} label="Search your models" placeholder="Search by name or maker" />
         <div class="r">
@@ -276,7 +278,7 @@ function Downloads({ models }: { models: Models | null }) {
   const { overview } = useStore()
   const jobs = overview?.jobs ?? []
   const act = (j: Job, what: string) => async () => { await post(`/jobs/${encodeURIComponent(j.id)}/${what}`); await refresh() }
-  if (!jobs.length) return <section class="pn c"><h2>No downloads yet</h2><p class="mut">Pick a model and its progress shows here.</p><a class="b p" href="#/models/get">See recommended models</a></section>
+  if (!jobs.length) return <Empty title="No downloads yet" icon="M12 4v11M7 11l5 5 5-5M5 20h14" actions={<a class="b p" href="#/models/get">See recommended models</a>}><p class="mut">Pick a model and its progress shows here.</p></Empty>
   return (
     <>{jobs.map((j) => {
       const live = j.state === 'running' || j.state === 'paused'
@@ -286,9 +288,9 @@ function Downloads({ models }: { models: Models | null }) {
         <section key={j.id} class="pn c">
           <div class="r"><div class="r grow"><h2>{j.title}</h2><Chip kind={JOB[j.state][1]}>{j.copy && j.state === 'running' ? 'Copying' : JOB[j.state][0]}</Chip></div>
             {j.kind === 'model' && j.state === 'running' && <Btn busy="Pausing" run={act(j, 'pause')}>Pause</Btn>}
-            {j.kind === 'model' && (j.state === 'paused' || j.state === 'failed') && <Btn kind="p" busy="Resuming" run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
+            {j.kind === 'model' && (j.state === 'paused' || j.state === 'failed') && <Btn busy="Resuming" run={act(j, 'resume')}>{j.state === 'failed' ? 'Try again' : 'Resume'}</Btn>}
             {j.kind === 'model' && live && <button type="button" class="b d" onClick={() => ask({ title: j.copy ? 'Stop copying?' : 'Cancel this download?', text: j.sends ? 'The part that is already copied there is deleted.' : 'The part that is already here is deleted.', ok: j.copy ? 'Stop copying' : 'Cancel the download', danger: true, run: act(j, 'cancel') })}>Stop and delete</button>}
-            {m?.kind === 'main' && m.engine && (m.in_use ? <Chip kind="ok">In use</Chip> : <Btn kind="p" busy="Starting" run={() => use(m, theEngine(overview))}>Use this model</Btn>)}
+            {m?.kind === 'main' && m.engine && (m.in_use ? <Chip kind="ok">In use</Chip> : <Btn busy="Starting" run={() => use(m, theEngine(overview))}>Use this model</Btn>)}
             {m?.kind === 'npu' && <a class="b p" href="#/engines/halogen/hardware">Set up</a>}
             {!live && <Btn run={async () => { await api('DELETE', '/jobs/' + encodeURIComponent(j.id)); await refresh() }}>Clear</Btn>}
           </div>
