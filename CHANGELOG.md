@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.3
+
+- **Web search with SearXNG** can ask Wikipedia, Wikidata and OpenStreetMap now. It tells them it is halOS, with the address of halOS's public page and nothing about you. Two sources that only work through Tor are left out, and some errors it put in **Logs** are gone. Tried in a virtual machine, not yet on real hardware.
+
 ## 0.3.2
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.
