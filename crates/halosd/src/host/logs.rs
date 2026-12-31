@@ -57,7 +57,7 @@ pub(crate) const TROUBLE: [&str; 17] = [
 
 /// Lines that look like trouble and mean nothing went wrong. In lower case, and each as narrow as
 /// will do: what is left out here isn't in a report either.
-const HARMLESS: [&str; 27] = [
+const HARMLESS: [&str; 25] = [
     // Folding@home's science program looks for a way to the graphics that halOS doesn't ship, and
     // computes with OpenCL instead.
     "error loading plugin libopenmmhip.so",
@@ -76,9 +76,6 @@ const HARMLESS: [&str; 27] = [
     // ComfyUI: a part halOS doesn't ship, and a folder it can't empty itself.
     "matrix-nio",
     "failed to remove temp directory /data/temp",
-    // SearXNG: it isn't behind a proxy and has no limits to set.
-    "x-forwarded-for nor x-real-ip",
-    "missing config file: /etc/searxng/limiter.toml",
     // The firewall was told to open what is open.
     "already_enabled",
     // What a Strix Halo machine says each time it starts.
