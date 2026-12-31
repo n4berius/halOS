@@ -4,14 +4,14 @@
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.
 - **Halogen 0.27.1.** 3D models work with NPU models on, a picture or transcription request goes to the NPU model it names, and a badly written tool call now ends in an error that says to retry.
+- halOS can keep **projects** for the halOS app: instructions and text files that go with each chat
+  in them. They are yours alone, encrypted, and the same on your computer and phone. It needs a newer
+  app too. Only tried on stand-ins.
 
 ## 0.3.1
 
 - **The halOS app can open, save and delete chats again while it may manage halOS.** With **Manage halOS** switched on for an app, halOS answered all three with an error. Only tried on stand-ins.
 - **Answers in the halOS app go on while you are away from it.** halOS finishes the answer when the app is in the background or loses the network, and the app shows it when you come back. This needs a newer app too. Only tried on stand-ins, not yet on a real phone.
-- halOS can keep **projects** for the halOS app: instructions and text files that go with each chat
-  in them. They are yours alone, encrypted, and the same on your computer and phone. It needs a newer
-  app too. Only tried on stand-ins.
 - **System → Logs** no longer lists a harmless line from **Folding@home** about a missing HIP part as
   an error. Folding@home computes another way. With **Debug** on, the line is still there.
 
