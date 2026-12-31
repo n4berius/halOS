@@ -25,7 +25,8 @@ use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
 use chat::{artifacts, chats, memories, projects};
 use engine::{
-    bench, engines, estimate, installed, loom, measure, recall, selftest, setups, speed, updates,
+    bench, engines, estimate, installed, loom, measure, recall, selftest, setups, speed, tune,
+    updates,
 };
 use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
@@ -251,6 +252,12 @@ fn routes(app: Shared) -> Router {
             "/speed",
             get(speed::get).post(speed::start).delete(speed::clear),
         )
+        .route(
+            "/tune",
+            get(tune::get).post(tune::start).delete(tune::dismiss),
+        )
+        .route("/tune/stop", post(tune::stop))
+        .route("/tune/undo", post(tune::undo))
         .route("/self-test", get(selftest::get).post(selftest::start))
         .route("/making", get(making::get))
         .route("/making/{id}", get(making::read).delete(making::remove))
@@ -497,6 +504,7 @@ async fn main() -> Result<()> {
         jobs::load(&start);
         pool::load(&start);
         selftest::recover(&start);
+        tune::recover(&start);
         if let Err(e) = https::load(&start) {
             eprintln!("halosd: {e:#}");
         }
