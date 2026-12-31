@@ -13,7 +13,7 @@ use axum::Json;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use halos::config::{Choice, Worked};
-use halos::engine::{Engine, Format, Kind, Model};
+use halos::engine::{Engine, Format, Kind, Model, Reach};
 use halos::said::stopped;
 pub(crate) use halos::said::{own_words, reason, start_reason};
 use halos::system::{self, as_engine_user, random_hex, run};
@@ -1322,6 +1322,60 @@ fn setting_json(e: &Engine, m: Option<&Model>, s: &halos::engine::Setting, memor
     })
 }
 
+/// A Loom package's card says how long a conversation it was made for, so that is what the page
+/// offers and calls the usual one. False: the saved value isn't one of them, and doesn't run.
+fn offer_context(
+    setting: &mut Value,
+    e: &Engine,
+    s: &halos::engine::Setting,
+    presets: &[loom::Preset],
+    usual: Option<&str>,
+    saved: Option<&str>,
+) -> bool {
+    let Some(pick) = loom::pick(presets, &[usual]) else {
+        return true;
+    };
+    let Some(own) = presets
+        .iter()
+        .find(|p| p.name == pick)
+        .and_then(|p| p.context)
+    else {
+        return true;
+    };
+    // Another of its setups may take longer ones.
+    let longest = presets
+        .iter()
+        .filter(|p| p.there && !loom::for_other_hardware(&p.name))
+        .filter_map(|p| p.context)
+        .fold(own, u64::max);
+    // Halogen takes its own models' usual length to mean "as the package says", so a package made
+    // for longer ones can't be held to that one length.
+    let halogen = e.memory.as_ref().is_some_and(|m| m.stretch.is_some());
+    let native = Reach::default().native;
+    let runs = |n: u64| n <= longest && !(halogen && n == native && own > native);
+    let mut lengths: Vec<u64> = s
+        .presets
+        .iter()
+        .filter_map(|p| p.value.parse().ok())
+        .filter(|n| runs(*n))
+        .chain([own])
+        .collect();
+    lengths.sort_unstable();
+    lengths.dedup();
+    let choices: Vec<Value> = lengths
+        .iter()
+        .map(|n| {
+            let n = n.to_string();
+            json!({ "value": n, "label": format!("{} tokens", with_commas(&n)) })
+        })
+        .collect();
+    setting["kind"] = json!("choice");
+    setting["choices"] = json!(choices);
+    setting["default"] = json!(own.to_string());
+    setting["max"] = json!(longest);
+    saved.and_then(|v| v.parse().ok()).is_none_or(runs)
+}
+
 /// The preset of a Loom package is a choice between the ones its card holds, said in plain words.
 /// Only those whose files are here: a download from the catalog has the recommended one's alone.
 /// The entries are short, to fit a phone, and the line above them says what the recommended one does.
@@ -1412,15 +1466,26 @@ pub fn detail(app: &App, id: &str) -> Answer<Value> {
     if let Some(m) = m.filter(|m| m.format == Format::Loom)
         && let Some(variable) = e.loom_preset_variable()
         && let Some(presets) = loom::presets(&model::folder_in(&app.env.models, &e, m))
-        && let Some(setting) = settings.iter_mut().find(|s| s["key"] == variable.as_str())
     {
         let mut usual = m.env.get(&variable).cloned();
         usual = usual.or_else(|| m.defaults_for(memory).remove(&variable));
-        offer_presets(setting, &presets, usual.as_deref());
+        if let Some(setting) = settings.iter_mut().find(|s| s["key"] == variable.as_str()) {
+            offer_presets(setting, &presets, usual.as_deref());
+        }
         // One the package doesn't have isn't what runs, so it isn't shown as chosen.
         let there = |v: &String| presets.iter().any(|p| &p.name == v);
         if c.settings.get(&variable).is_some_and(|v| !there(v)) {
             c.settings.remove(&variable);
+        }
+        if let Some(context) = e.memory.as_ref().map(|x| &x.context)
+            && let Some(s) = e.settings.iter().find(|s| &s.env == context)
+            && let Some(setting) = settings.iter_mut().find(|v| v["key"] == context.as_str())
+        {
+            let chosen = c.settings.get(&variable).or(usual.as_ref());
+            let saved = c.settings.get(context).map(String::as_str);
+            if !offer_context(setting, &e, s, &presets, chosen.map(String::as_str), saved) {
+                c.settings.remove(context);
+            }
         }
     }
     let mut modes = vec![
@@ -1866,5 +1931,46 @@ mod tests {
             assert!(choice(&e, web(&[], &[(bad, "1")])).is_err(), "{bad}");
         }
         assert_eq!(with_commas("1048576"), "1,048,576");
+    }
+
+    #[test]
+    fn a_loom_package_is_offered_the_lengths_it_was_made_for() {
+        let e = Engine::parse(include_str!("../../../../engines/halogen.json")).unwrap();
+        let context = e.setting("HALOGEN_CTX").unwrap();
+        let offered = |capacity: u64, saved: Option<&str>| {
+            let preset = loom::Preset {
+                name: "chat".into(),
+                context: Some(capacity),
+                requests: None,
+                loads: Default::default(),
+                there: false,
+            };
+            let mut s = setting_json(&e, None, context, 128);
+            let kept = offer_context(&mut s, &e, context, &[preset], None, saved);
+            let values: Vec<String> = s["choices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["value"].as_str().unwrap().to_owned())
+                .collect();
+            (
+                values.join(" "),
+                s["default"].as_str().unwrap().to_owned(),
+                kept,
+            )
+        };
+        // Halogen would start a package made for more at its full length if told 262144.
+        let (values, usual, kept) = offered(1048576, Some("262144"));
+        assert_eq!(values, "32768 65536 131072 524288 1048576");
+        assert_eq!((usual.as_str(), kept), ("1048576", false));
+        assert!(offered(1048576, Some("524288")).2);
+        // Nothing longer than the package was made for.
+        let (values, usual, kept) = offered(40960, Some("1048576"));
+        assert_eq!((values.as_str(), usual.as_str()), ("32768 40960", "40960"));
+        assert!(!kept);
+        assert_eq!(
+            offered(262144, Some("262144")),
+            ("32768 65536 131072 262144".into(), "262144".into(), true)
+        );
     }
 }
