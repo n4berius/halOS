@@ -3,7 +3,7 @@ import { type EngineNow, type History } from '../api'
 import { AGAIN, CHARTS, Chart, HistoryTable, RANGES, engineCharts, historyOf, type Range } from '../charts'
 import { bytes, num } from '../format'
 import { useGet, useStore } from '../store'
-import { Copy, Tabs, Wait } from '../ui'
+import { CodeBox, Tabs, Wait } from '../ui'
 import { CostPage } from './costs'
 import { Created } from './created'
 import { Tokens } from './usage'
@@ -78,8 +78,7 @@ function Prometheus() {
       <p class="lead"><b>1.</b> Create a service token that can use metrics only.</p>
       <a class="b" href="#/credentials/tokens">Create a service token</a>
       <p class="lead"><b>2.</b> Add this to your Prometheus settings file, with your token in place of YOUR_SERVICE_TOKEN.</p>
-      <pre>{text}</pre>
-      <Copy text={text} />
+      <CodeBox name="prometheus.yml" text={text} />
     </section>
   )
 }

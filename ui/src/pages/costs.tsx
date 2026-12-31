@@ -230,7 +230,7 @@ export function CostPage() {
   return (
     <>
       <div class="r" role="group" aria-label="Time range">
-        {SPANS.map(([id, name]) => <button key={id} type="button" class={'b' + (span === id ? ' p' : '')} aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
+        {SPANS.map(([id, name]) => <button key={id} type="button" class="b" aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
         <span class="sp" />
         <button type="button" class={per === null ? 'b p' : 'b'} onClick={() => setEdit(true)}>{per === null ? 'Set your electricity price' : 'Change the price'}</button>
       </div>

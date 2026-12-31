@@ -1,10 +1,10 @@
 // Tokens read and written since halOS began to count: three numbers for the dashboard, and who used them.
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Usage, UsageRow } from '../api'
+import type { Costs, Usage, UsageRow } from '../api'
 import { ago, date, num, plain } from '../format'
 import { Cost } from '../money'
 import { useGet } from '../store'
-import { Chip, Wait } from '../ui'
+import { Chip, Spark, Wait } from '../ui'
 
 /** Counts up to a new number, unless the person asked for less movement. */
 function Rolling({ n }: { n: number }) {
@@ -26,11 +26,11 @@ function Rolling({ n }: { n: number }) {
   return <>{num(shown)}</>
 }
 
-const Numbers = ({ t }: { t: Usage['total'] }) => (
+const Numbers = ({ t, days = [] }: { t: Usage['total']; days?: { input: number; output: number }[] }) => (
   <dl class="tally">
-    <div><dt>Total tokens</dt><dd class="big"><Rolling n={t.input + t.output} /><Cost micro={t.input_cost + t.output_cost} /></dd></div>
-    <div><dt>Input</dt><dd><Rolling n={t.input} /><Cost micro={t.input_cost} /></dd></div>
-    <div><dt>Output</dt><dd><Rolling n={t.output} /><Cost micro={t.output_cost} /></dd></div>
+    <div><dt>Total tokens</dt><dd class="big"><Rolling n={t.input + t.output} /><Cost micro={t.input_cost + t.output_cost} /><Spark values={days.map((d) => d.input + d.output)} /></dd></div>
+    <div><dt>Input</dt><dd><Rolling n={t.input} /><Cost micro={t.input_cost} /><Spark values={days.map((d) => d.input)} /></dd></div>
+    <div><dt>Output</dt><dd><Rolling n={t.output} /><Cost micro={t.output_cost} /><Spark values={days.map((d) => d.output)} /></dd></div>
   </dl>
 )
 
@@ -42,14 +42,24 @@ function inBooks(output: number): string {
   return 'The answers come to about ' + plain(Math.max(1, Math.round(words / 300)), 'book page') + '.'
 }
 
+/** Tokens of each of the last days, up to 30, from the first one something was counted on. */
+function daily(costs: Costs | null | undefined) {
+  if (!costs?.days.length) return []
+  const sums = new Map(costs.days.map((d) => [d.day, Object.values(d.models).reduce((a, m) => ({ input: a.input + m.input, output: a.output + m.output }), { input: 0, output: 0 })]))
+  const today = Math.floor(Date.now() / 86400000)
+  const first = Math.max(today - 29, Math.min(...sums.keys()))
+  return Array.from({ length: Math.max(0, today - first + 1) }, (_, i) => sums.get(first + i) ?? { input: 0, output: 0 })
+}
+
 export function Tally() {
+  const days = daily(useGet<Costs>('/costs?range=all', '', 30000).data)
   const { data, error, reload } = useGet<Usage>('/usage?range=all', '', 10000)
   return (
     <section class="pn c">
       <div class="r"><h2>Tokens</h2><span class="sp" /><a href="#/reporting/tokens">See who used them</a></div>
       {!data ? <Wait error={error} retry={reload} /> : <>
-        <Numbers t={data.total} />
-        <p class="mut">{inBooks(data.total.output)} Counted since {date(data.since)}.</p>
+        <Numbers t={data.total} days={days} />
+        <p class="mut">{inBooks(data.total.output)} Counted since {date(data.since)}.{days.length > 1 && ' Lines show each day, up to the last 30.'}</p>
       </>}
     </section>
   )
@@ -87,7 +97,7 @@ export function Tokens() {
   return (
     <>
       <div class="r" role="group" aria-label="Time range">
-        {SPANS.map(([id, name]) => <button key={id} type="button" class={'b' + (span === id ? ' p' : '')} aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
+        {SPANS.map(([id, name]) => <button key={id} type="button" class="b" aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
       </div>
       {error && <p class="err" role="alert">{error}</p>}
       <section class="pn c">
@@ -98,7 +108,7 @@ export function Tokens() {
       <section class="pn c">
         <div class="r">
           <div class="r" role="group" aria-label="Whose tokens">
-            {KINDS.map(([id, name]) => <button key={id} type="button" class={'b' + (kind === id ? ' p' : '')} aria-pressed={kind === id} onClick={() => setKind(id)}>{name}</button>)}
+            {KINDS.map(([id, name]) => <button key={id} type="button" class="b" aria-pressed={kind === id} onClick={() => setKind(id)}>{name}</button>)}
           </div>
           {/* On a phone the rows are cards, without the header row. */}
           <label class="r nw narrow"><span>Sort by</span><select class="in" value={sort.column} onChange={(e) => { const column = e.currentTarget.value as Column; setBy({ column, up: isText(column) }) }}>{columns.map(([c, name]) => <option key={c} value={c}>{name}</option>)}</select></label>

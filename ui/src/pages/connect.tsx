@@ -3,7 +3,7 @@
 import { useState } from 'preact/hooks'
 import type { Endpoint, Endpoints, System } from '../api'
 import { isAdmin, theEngine, useGet, useStore } from '../store'
-import { Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
+import { CodeBox, Copy, CopyLine, EngineChip, Field, Tabs, Wait } from '../ui'
 import { AppsPanel } from './apps'
 import { NewKey } from './keys'
 import { ConnectMemories } from './memories'
@@ -14,7 +14,6 @@ interface Facts { at: string /* without /v1 */; key: string; model: string; name
 interface AppGuide { id: string; name: string; what: string; docs: string; show: (f: Facts) => preact.ComponentChildren }
 
 const json = (v: unknown) => JSON.stringify(v, null, 2)
-const Code = ({ text }: { text: string }) => <><pre>{text}</pre><Copy text={text} /></>
 const Values = ({ list }: { list: [string, string][] }) => <div class="rows">{list.map(([k, v]) => <div key={k} class="c tight"><span class="mut sm">{k}</span><CopyLine text={v} /></div>)}</div>
 const Do = ({ n, children }: { n: number; children: preact.ComponentChildren }) => <p class="lead"><b>{n}.</b> {children}</p>
 const size = (f: Facts): [string, string][] => f.context ? [['Context window', String(f.context)]] : []
@@ -45,7 +44,7 @@ const APPS: AppGuide[] = [
     show: (f) => <>
       <Do n={1}>Open the file <span class="mono">~/.claude/settings.json</span> on your computer. Create it if it isn’t there.</Do>
       <Do n={2}>Add this. If the file has an <span class="mono">env</span> part already, put the lines in there.</Do>
-      <Code text={json({ env: {
+      <CodeBox name="~/.claude/settings.json" text={json({ env: {
         ANTHROPIC_BASE_URL: f.at, ANTHROPIC_AUTH_TOKEN: f.key, ANTHROPIC_MODEL: f.model,
         ...Object.fromEntries(['OPUS', 'SONNET', 'HAIKU', 'FABLE'].map((x) => ['ANTHROPIC_DEFAULT_' + x + '_MODEL', f.model])),
         ...(f.context && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(f.context) }),
@@ -58,7 +57,7 @@ const APPS: AppGuide[] = [
     id: 'opencode', name: 'OpenCode', what: 'An open source coding assistant in the terminal.', docs: 'https://opencode.ai/docs/providers',
     show: (f) => <>
       <Do n={1}>Add this to <span class="mono">~/.config/opencode/opencode.json</span> on your computer.</Do>
-      <Code text={json({
+      <CodeBox name="~/.config/opencode/opencode.json" text={json({
         $schema: 'https://opencode.ai/config.json', model: 'halos/' + f.model,
         providers: { halos: {
           name: 'halOS', env: ['HALOS_API_KEY'], package: '@opencode/ai/providers/openai-compatible', settings: { baseURL: f.at + '/v1' },
@@ -74,7 +73,7 @@ const APPS: AppGuide[] = [
     show: (f) => <>
       <Do n={1}>Open the list of configs above Continue’s message box and press the cog next to Local Config. That opens <span class="mono">~/.continue/config.yaml</span>.</Do>
       <Do n={2}>Put this in. If you have other models there, add only the part under <span class="mono">models</span>.</Do>
-      <Code text={`name: halOS
+      <CodeBox name="~/.continue/config.yaml" text={`name: halOS
 version: 0.0.1
 schema: v1
 models:
@@ -124,7 +123,7 @@ models:
       <p class="lead">Look for a setting called base URL, API address or endpoint, and choose “OpenAI compatible” if the app asks for a type.</p>
       <Values list={[['Address for OpenAI apps', f.at + '/v1'], ['Address for Anthropic apps', f.at], ['Key', f.key], ['Model', f.model], ...size(f)]} />
       <p class="lead">To see if a computer reaches halOS with your key, run this in its terminal. It lists the model.</p>
-      <Code text={`curl ${f.at}/v1/models -H "Authorization: Bearer ${f.key}"`} />
+      <CodeBox name="In a terminal" text={`curl ${f.at}/v1/models -H "Authorization: Bearer ${f.key}"`} />
     </>,
   },
 ]

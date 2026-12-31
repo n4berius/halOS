@@ -54,7 +54,7 @@ export function Created() {
   return (
     <>
       <div class="r" role="group" aria-label="Time range">
-        {SPANS.map(([id, name]) => <button key={id} type="button" class={'b' + (span === id ? ' p' : '')} aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
+        {SPANS.map(([id, name]) => <button key={id} type="button" class="b" aria-pressed={span === id} onClick={() => setSpan(id)}>{name}</button>)}
       </div>
       {error && <p class="err" role="alert">{error}</p>}
       <section class="pn c">

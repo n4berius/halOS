@@ -1,5 +1,6 @@
 // Artifacts: everything made in halOS, kept on the machine. Each person sees their own, and admins
 // see everybody's.
+import { makersFor } from '../pick'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { artifactFile, del, type Artifact, type Artifacts as Kept, type CreatedTally } from '../api'
 import { ago, bytes, date, energy, plain, took } from '../format'
@@ -7,7 +8,7 @@ import { useMoney } from '../money'
 import { ask, isAdmin, say, useGet, useStore } from '../store'
 import { Markdown } from '../markdown'
 import { Turn3d } from '../turn3d'
-import { Wait } from '../ui'
+import { Empty, Wait } from '../ui'
 
 const KINDS: [Artifact['kind'], string, string][] = [
   ['picture', 'Picture', 'Pictures'], ['music', 'Music', 'Music'], ['sound', 'Sound effect', 'Sound effects'], ['speech', 'Speech', 'Speech'], ['document', 'Document', 'Documents'], ['video', 'Video', 'Videos'], ['mesh', '3D model', '3D models'],
@@ -93,7 +94,8 @@ function Viewer({ a, by, close, remove }: { a: Artifact; by: string; close: () =
 }
 
 export function Artifacts() {
-  const { session } = useStore()
+  const { session, overview } = useStore()
+  const canDraw = !!makersFor(overview?.makers, 'pictures').length
   const admin = isAdmin()
   const me = session?.user?.name ?? ''
   const [kind, setKind] = useState('')
@@ -118,7 +120,9 @@ export function Artifacts() {
       <p class="mut">What you make in halOS is kept here: pictures, 3D models, music, sound effects, speech, written-down recordings and the replies you save from Chat.{' '}
         {admin ? 'As an admin you also see what everyone else made.' : <b>The admins of this machine can see and delete what you make.</b>}</p>
       {data.full && <p class="err" role="alert">{data.full}</p>}
-      {data.items.length === 0 && <section class="pn c"><h2>Nothing yet</h2><p class="mut">Make a picture or a sound, or press <b>Save to Artifacts</b> under a reply in Chat.</p></section>}
+      {data.items.length === 0 && <Empty title="Nothing yet" icon="M6 3h8l4 4v14H6zM14 3v4h4"
+        actions={<>{canDraw && <a class="b p" href="#/chat/pictures">Make a picture</a>}<a class={'b' + (canDraw ? '' : ' p')} href="#/chat">Open Chat</a></>}>
+        <p class="mut">Make a picture or a sound, or press <b>Save to Artifacts</b> under a reply in Chat.</p></Empty>}
       {(kinds.length > 1 || people.length > 1) && <div class="r">
         {kinds.length > 1 && <label class="f grow">Show<select class="in" value={kind} onChange={(ev) => { setKind(ev.currentTarget.value); setShown(PAGE) }}>
           <option value="">Everything</option>
