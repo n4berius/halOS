@@ -121,6 +121,10 @@ jobs:
         if: matrix.group == 'api'
         timeout-minutes: 10
         run: python3 dev/ollama_test.py
+      - name: Tune for me
+        if: matrix.group == 'api'
+        timeout-minutes: 10
+        run: python3 dev/tune_test.py
       - name: Email, the network address and the way back to an earlier version
         if: matrix.group == 'settings'
         timeout-minutes: 10

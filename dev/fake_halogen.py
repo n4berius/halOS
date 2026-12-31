@@ -484,7 +484,11 @@ class Request:
 
     def write(self, g):
         st, out, t0 = self.st, "", time.monotonic()
-        tps = float(ENV.get("FAKE_TPS") or g["tps"]) / (4 if worse() else 1)
+        tps = float(ENV.get("FAKE_TPS") or g["tps"])
+        # Without guessing ahead it writes slower, so that "Tune for me" has something to find.
+        if ENV.get("HALOGEN_DRAFTER_DEFAULT") == "0":
+            tps *= 0.5
+        tps /= 4 if worse() else 1
         parts = [("reasoning", p) for p in pieces(reasoning(self.text))] if self.think else []
         parts += [("content", p) for p in pieces(answer(st.c, self.text))]
         try:

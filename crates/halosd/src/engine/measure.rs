@@ -91,6 +91,11 @@ pub fn claim(app: &App) -> Option<Claim<'_>> {
         .map(|_| Claim(app))
 }
 
+/// For a claim that was handed to another thread and forgotten.
+pub(crate) fn release(app: &App) {
+    app.speed.claimed.store(false, Ordering::SeqCst);
+}
+
 pub fn claimed(app: &App) -> bool {
     app.speed.claimed.load(Ordering::SeqCst)
 }

@@ -11,4 +11,5 @@ pub mod recall;
 pub mod selftest;
 pub mod setups;
 pub mod speed;
+pub mod tune;
 pub mod updates;

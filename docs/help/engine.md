@@ -22,7 +22,7 @@ Each engine has a link to its own issues on GitHub, for problems with the engine
 
 You don't need every engine on your machine. halOS comes with none of them: each is downloaded to the system drive the first time you use it, or when you choose **Install**. The Engines page shows which are installed and what each takes.
 
-**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
+**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it: the button stays while it runs or starts, and says so. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
 
 An uninstalled engine stays away. The self-test, switching models on request, apps and restoring a backup don't bring it back. It comes back when you choose **Install**, start it or one of its models, choose a version of it, or download a model for it (for music, speech and pictures).
 
@@ -48,6 +48,14 @@ A setup is a set of settings you can choose with one click, under **Setups** on 
 **Use this** only fills in the settings. Nothing happens until you choose **Restart and apply**, and you can change every value first. Adapters are turned on and off on their own page and aren't part of a saved setup.
 
 **Share yours** turns your settings into a short text to copy or to post on GitHub. **Paste a setup** reads such a text, or lines such as `HALOGEN_KV_SLOTS=8` from a model card. Only settings halOS knows are taken, never folders, names or other variables, and you see what will change first.
+
+## Tune for me
+
+On the **Settings** tab, **Tune for me** tries a few speed settings of the running model on this machine and keeps the fastest that fits. The model restarts for each try and can't answer until it is done. The card says about how long that takes.
+
+It only changes settings that decide speed. How long a conversation can be and the quality of answers stay as they are. **Stop and keep my settings** ends it at any time. Afterward, **Go back to my settings** undoes it, and your old settings are also under **Setups** as "Before tuning".
+
+The button shows for models on llama.cpp and Halogen. Halogen usually starts with its fastest settings already, so there may be nothing to gain.
 
 ## GPU and NPU
 
