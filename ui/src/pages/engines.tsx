@@ -7,6 +7,7 @@ import { bytes, web } from '../format'
 import { say, useGet, useStore } from '../store'
 import { Btn, Chip, EngineChip, Wait } from '../ui'
 import { SwitchModels } from './switching'
+import { SecondModel } from './second'
 import { Install, Versions, day } from './updates'
 
 const SOUND: Record<SoundEngine['state'], [string, '' | 'ok' | 'in2']> = {
@@ -77,7 +78,7 @@ export function Engines() {
         <p class="mut sm grow">{updates?.checked ? 'Last checked for updates ' + day(updates.checked) + '.' : 'Not checked for updates since the last start.'} Nothing updates by itself.{drive ? ' ' + bytes(drive.free) + ' free on the system drive, where engines are kept.' : ''}</p>
         <Btn busy="Checking" run={async () => { await post('/updates/check'); reload(); say('Checked for updates') }}>Check for updates</Btn>
       </div>
-      <div class="sh"><h2>Chat</h2><p class="mut">One runs at a time. Using a model switches to its engine.</p></div>
+      <div class="sh"><h2>Chat</h2><p class="mut">Using a model switches to its engine. A second model can stay loaded beside it.</p></div>
       {[...overview.engines].sort((a, b) => Number(a.experimental) - Number(b.experimental)).map((e) => (
         <section key={e.id} class="pn c">
           <div class="r">
@@ -99,6 +100,7 @@ export function Engines() {
           <Progress e={e} />
         </section>
       ))}
+      <SecondModel />
       <SwitchModels />
       <div class="sh"><h2>Music and sound effects</h2><p class="mut">Runs beside your chat model and never takes its place.</p></div>
       <AddOn id="audio" e={sound} state={SOUND[sound.state]} models={overview.audio.filter((m) => !m.engine).map((m) => m.name)} open="#/chat/sounds" make="Make music or sounds" done={reload}

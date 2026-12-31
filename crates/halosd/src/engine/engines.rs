@@ -618,6 +618,7 @@ pub(crate) fn start(app: &Shared, id: &str, op: &Op, once: bool) -> Result<()> {
     // The chat model gets the memory first.
     crate::audio::release(app);
     crate::images::release(app);
+    crate::second::release(app);
     let say = |state, text: String| *lock(&op.phase) = (state, text);
     if run(podman(app).args(["image", "exists", &e.image])).is_err() {
         say(
@@ -760,7 +761,7 @@ fn start_here(app: &App, e: &Engine, op: &Op) -> Result<()> {
     bail!("{} is still not answering", e.name)
 }
 
-fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String> {
+pub(crate) fn podman_args(app: &App, e: &Engine, choice: &Choice, env: &str) -> Vec<String> {
     let mut a: Vec<String> = ["run", "--detach", "--replace", "--name", unit::NAME]
         .map(String::from)
         .into();

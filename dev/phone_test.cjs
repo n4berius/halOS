@@ -265,6 +265,11 @@ async function main() {
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/switching', { on: true, admins_only: false, keep: 5, off: {} })
+    // A second model beside the first, on the Engines page.
+    const second = (await api('GET', '/second')).choices.filter((c) => c.fits)
+    const chat1 = (await api('GET', '/engines/halogen')).config.model
+    const other = second.find((c) => c.model !== chat1)
+    if (other) await api('PUT', '/second', { engine: other.engine, model: other.model, context: other.contexts[0] })
     await api('PUT', '/pool', { on: true })
     await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.

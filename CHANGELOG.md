@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.4
+
+- **A second model can stay loaded.** Under **Engines** → **Second model**, choose one more chat model: apps use either by name, with no waiting. halOS checks that both fit in memory, and the first model always comes first. Only tried on stand-ins, not yet on a real graphics chip.
+
 ## 0.3.2
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.

@@ -13,8 +13,8 @@ use crate::engine::{self, Engine};
 use crate::remember::{self, Report, Setup};
 use crate::system::{self, ENGINE_ID, MODELS, QUADLETS, RUN, SECURE, as_engine_user, run};
 use crate::{
-    adapters, config, fallback, firmware, live, loom, model, parts, power, said, unit, vault,
-    versions,
+    adapters, config, fallback, firmware, live, loom, model, parts, power, said, second, unit,
+    vault, versions,
 };
 
 fn service() -> String {
@@ -154,6 +154,10 @@ pub fn start_with(id: &str, once: bool, ran: &AtomicBool) -> Result<()> {
     still_wanted(&config::load()?, &e)?;
     // Before the engine that runs is stopped: it may be a newer start's.
     goes_on(&starter_file(), &me())?;
+    // The first model gets the memory first. The web service brings the second one back.
+    if let Err(e) = second::stop() {
+        eprintln!("halos: couldn't stop the second model: {e:#}");
+    }
     stop_running()?;
     model::prepare_cache(Path::new(MODELS), id, unit::keeps_cache(&e, &choice))?;
     let npu_on = !choice.npu_models.is_empty();

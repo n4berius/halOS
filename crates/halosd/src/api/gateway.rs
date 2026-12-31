@@ -30,7 +30,7 @@ use crate::pool::route::{self, Far, To};
 use crate::room::Room;
 use crate::usage::{Named, Over, Sum, Turn};
 use crate::{
-    audio, costs, engines, idle, images, line, makers, mesh, pool, report, speech, switch,
+    audio, costs, engines, idle, images, line, makers, mesh, pool, report, second, speech, switch,
 };
 
 /// The longest answer that is read whole to see how many tokens it took, and what is kept of the
@@ -799,6 +799,48 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     {
         return refuse(StatusCode::NOT_IMPLEMENTED, why);
     }
+    if app.config().is_ok_and(|c| c.second.is_some()) {
+        let reads_only = from_app && who.role != Role::Admin;
+        let path = req.uri().path();
+        if req.method() == Method::GET
+            && (path == "/v1/models" || path.starts_with("/v1/models/"))
+            && let Some(r) = both(app.clone(), who.clone(), path.to_owned(), reads_only).await?
+        {
+            return Ok(r);
+        }
+        let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
+        if req.method() == Method::POST && switch::writes(path) && is_json(req.headers()) && small {
+            let (mut parts, body) = req.into_parts();
+            let (share, said) = (who.share(), length(&parts.headers));
+            let body = match idle::whole(&app, Some(&share), body, said).await {
+                Ok(read) => read,
+                Err(refused) => return Ok(refused),
+            };
+            let wanted = serde_json::from_slice::<Wanted>(&body)
+                .ok()
+                .and_then(|w| w.model);
+            match wanted.and_then(|w| Some((second::means(&app, &w)?, w))) {
+                // Beside the first model: nothing that is about that one holds it up.
+                Some((true, w)) => {
+                    parts.extensions.insert(ToSecond(switch::Asked(w)));
+                    let req = Request::from_parts(parts, Body::from(body));
+                    let held = Held {
+                        _turn: Some(turn),
+                        _inside: None,
+                        _going: None,
+                        _using: None,
+                    };
+                    return forward(app, Some(who), req, held).await;
+                }
+                Some((false, _)) => {
+                    let why = "The second model is still loading. Try again in a moment.";
+                    let fail = Fail(StatusCode::SERVICE_UNAVAILABLE, why.into());
+                    return Ok(([(header::RETRY_AFTER, "5")], fail).into_response());
+                }
+                None => req = Request::from_parts(parts, Body::from(body)),
+            }
+        }
+    }
     if route::elsewhere(&app) {
         if req.method() == Method::GET && req.uri().path() == "/v1/models" {
             let path = "/v1/models".to_owned();
@@ -972,6 +1014,52 @@ async fn switchable(app: Shared, who: Caller, path: String) -> Answer<Option<Res
     .await
 }
 
+/// A request for the second model, with the name the app wrote.
+#[derive(Clone)]
+struct ToSecond(switch::Asked);
+
+#[derive(serde::Deserialize)]
+struct Wanted {
+    model: Option<String>,
+}
+
+/// The list of models, or one of them, with the second one in it. None: it doesn't answer yet.
+async fn both(
+    app: Shared,
+    who: Caller,
+    path: String,
+    reads_only: bool,
+) -> Answer<Option<Response>> {
+    blocking(move || {
+        let Some(second) = second::serving(&app) else {
+            return Ok(None);
+        };
+        let switched = match switch::settings(&app).on && !reads_only {
+            true => switch::list(&app, &who)?,
+            false => None,
+        };
+        let mut list = switched
+            .or_else(|| engines::running(&app).and_then(|(e, _)| engines::models_list(&app, &e)))
+            .unwrap_or_else(|| json!({ "object": "list", "data": [] }));
+        if let Some(data) = list["data"].as_array_mut()
+            && !data.iter().any(|m| m["id"] == second.name.as_str())
+        {
+            data.push(json!({ "id": second.name, "object": "model", "owned_by": "halos" }));
+        }
+        if route::elsewhere(&app) {
+            list = route::with_workers(&app, list);
+        }
+        let Some(id) = path.strip_prefix("/v1/models/") else {
+            return Ok(Some(Json(list).into_response()));
+        };
+        let one = list["data"]
+            .as_array()
+            .and_then(|d| d.iter().find(|m| m["id"] == id));
+        Ok(one.map(|m| Json(m.clone()).into_response()))
+    })
+    .await
+}
+
 /// What apps call the model on this machine, running or asleep.
 async fn name_here(app: Shared) -> Answer<String> {
     blocking(move || {
@@ -1067,7 +1155,25 @@ fn near(app: &App, who: Option<&Caller>, method: &Method) -> Option<(f64, Option
 }
 
 async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> Answer<Response> {
-    let Some((e, key)) = engines::running(&app) else {
+    let beside = match req.extensions().get::<ToSecond>() {
+        None => None,
+        Some(to) => match second::serving(&app) {
+            Some(second) => Some((second, to.0.clone())),
+            None => {
+                let why = "The second model stopped. Try again in a moment.";
+                return refuse(StatusCode::SERVICE_UNAVAILABLE, why);
+            }
+        },
+    };
+    let found = match &beside {
+        // The same key opens both.
+        Some((second, _)) => app
+            .config()
+            .ok()
+            .map(|c| (second.engine.clone(), c.api_key)),
+        None => engines::running(&app),
+    };
+    let Some((e, key)) = found else {
         return refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "No engine is running. Start one in halOS first.",
@@ -1078,9 +1184,14 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
     let to = engine_address(e.port, path)?;
     // The app may call the model by another name than the engine does.
     let mut length = None;
-    if let Some(asked) = parts.extensions.get::<switch::Asked>()
-        && let Some(name) = switch::engines_name(&app, asked)
-    {
+    let renamed = match &beside {
+        Some((second, asked)) => (asked.0 != second.name).then(|| second.name.clone()),
+        None => parts
+            .extensions
+            .get::<switch::Asked>()
+            .and_then(|asked| switch::engines_name(&app, asked)),
+    };
+    if let Some(name) = renamed {
         let Ok(read) = axum::body::to_bytes(body, route::LARGEST).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
         };
@@ -1090,7 +1201,10 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         body = new.map_or_else(|| Body::from(read), Body::from);
     }
     // llama.cpp doesn't know an adapter by name: halOS says which one, in the request.
-    let on = crate::adapters::told_per_request(&app, &e);
+    let on = beside
+        .is_none()
+        .then(|| crate::adapters::told_per_request(&app, &e))
+        .flatten();
     if let Some(on) = &on {
         if parts.method == Method::GET
             && to.path() == "/v1/models"
@@ -1109,13 +1223,18 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
             };
         }
     }
-    let model = answering(&app, to.path());
+    let model = match &beside {
+        Some((second, _)) => second.model.clone(),
+        None => answering(&app, to.path()),
+    };
     let counts = parts.method == Method::POST;
     let making = counts.then(|| making_of(&app, to.path())).flatten();
     let near = near(&app, who.as_ref(), &parts.method);
     // The engine takes requests in the order they come, so the ones it has no room for wait here.
     // Helpers on the NPU have a line of their own.
-    let place = match engines::slots(&app) {
+    // The second engine lines up its own.
+    let room = beside.is_none().then(|| engines::slots(&app)).flatten();
+    let place = match room {
         Some(room) if counts && model.id != HELPERS => {
             let since = SystemTime::now().duration_since(UNIX_EPOCH);
             let at = since.map_or(0, |d| d.as_millis() as u64);
@@ -1155,6 +1274,7 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         // request as text whatever it says it is.
         sized: !(is_form(&parts.headers) && UPLOADS.contains(&parts.uri.path())),
         far: false,
+        beside: beside.is_some(),
         near,
         making,
     };
@@ -1188,6 +1308,7 @@ async fn there(app: Shared, who: Caller, req: Request, turn: Turn, far: Far) -> 
         name: far.name,
         sized: true,
         far: true,
+        beside: false,
         near,
         // Another machine's time and electricity aren't this one's to count.
         making: None,
@@ -1213,6 +1334,8 @@ struct Sent {
     sized: bool,
     /// Answered by another machine.
     far: bool,
+    /// Answered by the second model.
+    beside: bool,
     /// How far the caller's limit is used.
     near: Option<(f64, Option<u64>)>,
     /// What it makes beside text, and the name of the model that does.
@@ -1222,7 +1345,7 @@ struct Sent {
 impl Sent {
     /// Whether this machine's main model answers it, so that its speed says something.
     fn timed(&self) -> bool {
-        !self.far && self.model.id != HELPERS
+        !self.far && !self.beside && self.model.id != HELPERS
     }
 }
 

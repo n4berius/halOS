@@ -42,6 +42,7 @@ fn everything_has_a_port_of_its_own() {
         (crate::apps::PORT, "paired halOS apps"),
         (crate::pool::PORT, "the link between a lead and its workers"),
         (crate::comfyui::PORT, "the way in to ComfyUI"),
+        (halos::second::PORT, "the second model"),
     ] {
         take(&mut taken, port, owner);
     }

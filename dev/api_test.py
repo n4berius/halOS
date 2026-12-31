@@ -825,6 +825,52 @@ class Test:
         a.api("POST", "/engines/halogen/start")
         self.running()
 
+    def second(self):
+        a, nobody = self.admin, Client(self.base)
+        step("A second model stays loaded beside the first, and apps use either by name")
+        first = self.engine()["model"]["id"]
+        v = a.api("GET", "/second")
+        check(v["state"] == "off" and v["chosen"] is None, f"at first: {v}")
+        other = next(c for c in v["choices"] if c["model"] != first and c["fits"] and c["engine"] == "halogen")
+        want = {"model": other["model"], "engine": other["engine"], "context": 32768}
+        a.api("PUT", "/second", {**want, "context": 1000}, expect=400)
+        a.api("PUT", "/second", {**want, "model": "nothing"}, expect=400)
+        a.api("PUT", "/second", want)
+        state = lambda: a.api("GET", "/second")
+        now = wait("the second model", lambda: (lambda v: v["state"] == "running" and v)(state()), 90)
+        name, main = now["call"], self.engine()["model_name"]
+        check(name and name != main, f"both are called {name}: {now}")
+        check(now["memory"]["first"] > 0 and now["memory"]["second"] > 0, f"memory: {now}")
+        a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "two", "kind": "user"})["secret"]}
+        ask = lambda model: nobody.raw("POST", "/v1/chat/completions", {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}]}, bearer, timeout=60)
+        for model, answers in ((name, name), (other["model"], name), (main, main), ("some-other-name", main)):
+            r = ask(model)
+            got = json.loads(r.read())
+            check(r.status == 200 and got.get("model") == answers, f"asked {model}: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(main in listed and name in listed, f"the list: {listed}")
+        step("The model of the second one can't be deleted")
+        a.api("DELETE", "/models/" + other["model"], expect=409)
+        step("It stops while the first model starts again, and comes back")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/restart")
+        wait("the second model to stop", lambda: state()["state"] in ("waiting", "starting"), 30)
+        self.running(after=t)
+        wait("the second model again", lambda: state()["state"] == "running", 90)
+        step("It doesn't run while the first one is stopped")
+        a.api("POST", "/engines/halogen/stop")
+        wait("the second model to wait", lambda: state()["state"] == "waiting", 30)
+        r = ask(name)
+        check(r.status == 503, f"with nothing running: {r.status} {r.read()}")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
+        a.api("PUT", "/second", {"model": None})
+        check(state()["state"] == "off", f"off: {state()}")
+        r = ask(name)
+        check(r.status == 200 and json.loads(r.read()).get("model") == main, "its name goes to the first one now")
+
     def switching(self):
         a, nobody = self.admin, Client(self.base)
         step("A request loads the model it names, once an admin turns that on")
@@ -2134,7 +2180,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.second, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)
