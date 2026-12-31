@@ -105,7 +105,8 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
         {fields}
         {f.sleeps && <p class="mut sm">“Sleep when idle” still frees the model’s memory. But while folding is on, the machine doesn’t rest and save power.</p>}
         {f.agent_world && <p class="mut sm">Agent World doesn’t stop folding. Both use the graphics chip while the character takes a turn, so each goes a bit slower.</p>}
-        <div class="r"><Btn kind="p" run={async () => { await save(true); say('Saved') }}>Save</Btn></div>
+        <div class="r"><Btn kind="p" run={async () => { await save(true); say('Saved') }}>Save</Btn>
+          {f.installed && <button type="button" class="b d" onClick={() => uninstall('folding', 'Folding@home', reload)}>Uninstall</button>}</div>
       </section>
     </>
   )

@@ -57,6 +57,8 @@ RUN set -eu; \
     echo 'halos-engine:524288:65536' >> /etc/subuid; echo 'halos-engine:524288:65536' >> /etc/subgid; \
     systemctl enable firewalld.service sshd.service halos-storage.service halos-engine.service halos-menu.service; \
     systemctl mask getty@tty1.service autovt@tty1.service kmsconvt@tty1.service bootc-fetch-apply-updates.timer; \
+    : 'systemd-resolved answers to halos.local. A second program that does makes it unreliable.'; \
+    systemctl mask avahi-daemon.service avahi-daemon.socket; \
     : 'Engines in containers may use the GPU. -n: there is no running system here to load it into.'; \
     semodule -n -i /tmp/halos-gpu.cil; rm /tmp/halos-gpu.cil; \
     [ "$(firewall-offline-cmd --get-default-zone)" = public ] || firewall-offline-cmd --set-default-zone=public; \

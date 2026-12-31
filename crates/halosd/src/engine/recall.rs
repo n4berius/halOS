@@ -21,7 +21,9 @@ use serde_json::{Value, json};
 use crate::app::{Answer, App, bad, blocking, now, refuse};
 use crate::auth::Admin;
 use crate::engines::{Op, WebConfig};
-use crate::{Body, Shared, accept, engines, installed, models, newer, selftest, switch, updates};
+use crate::{
+    Body, Shared, accept, engines, installed, models, newer, selftest, switch, tune, updates,
+};
 
 /// What is tried when a start doesn't work.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,7 +71,7 @@ fn note(app: &App, f: impl FnOnce(&mut Remembered)) {
 /// Keeps the settings of the model an engine is set to, before the engine is set to another. A
 /// choice the self-test made for a moment isn't anybody's settings.
 pub fn keep(app: &App, engine: &str, was: &Choice) {
-    if was.model.is_some() && !selftest::sets(app, engine, was) {
+    if was.model.is_some() && !selftest::sets(app, engine, was) && !tune::sets(app, engine, was) {
         note(app, |r| r.stash(engine, was));
     }
 }
@@ -138,7 +140,7 @@ pub fn did_not_start(app: &App, engine: &str) {
         return;
     };
     // The self-test's own choices are nobody's settings.
-    if !selftest::sets(app, engine, &c) {
+    if !selftest::sets(app, engine, &c) && !tune::sets(app, engine, &c) {
         note(app, |r| r.did_not_start(engine, &c));
     }
 }

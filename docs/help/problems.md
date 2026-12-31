@@ -28,4 +28,4 @@ Open **Logs**. Pick what you want to look at, such as halOS, the engine or music
 
 **Report an issue** in the menu opens a form on GitHub. Everyone can read it, so leave out passwords, keys and names.
 
-**Download report**, under **Logs**, puts all the logs in one file. halOS takes out keys, passwords, addresses and names. Read it before you post it, because what people typed can still be in it.
+**Download report**, under **Logs**, puts all the logs in one file. It goes back 3 days; the system's and the kernel's are those since the machine last started. halOS takes out keys, passwords, addresses and names. Read it before you post it, because what people typed can still be in it.
