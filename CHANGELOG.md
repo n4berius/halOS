@@ -2,6 +2,7 @@
 
 ## 0.3.3
 
+- **Uninstall no longer goes missing.** The button was hidden on **Engines** while an engine such as vLLM was starting, and after a first start that failed before it was downloaded. It was also hidden while ComfyUI ran and while Folding@home was on. Now it is there, and says what to stop first. Only tried on stand-ins.
 - **halos.local is answered by one program.** A second one also answered to it, which could make the name stop working now and then. Not yet tried on real hardware.
 - **System → Logs** shows fewer ordinary lines as problems: an engine's usual start and stop messages, what podman says while the machine shuts down, and what the machine says each time it starts. **Debug** still shows everything.
 - The **report** you can download now goes back 3 days, so that trouble fixed long ago isn't in it. The **Logs** page keeps the older lines.

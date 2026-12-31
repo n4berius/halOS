@@ -22,7 +22,7 @@ Each engine has a link to its own issues on GitHub, for problems with the engine
 
 You don't need every engine on your machine. halOS comes with none of them: each is downloaded to the system drive the first time you use it, or when you choose **Install**. The Engines page shows which are installed and what each takes.
 
-**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
+**Uninstall** takes an engine off the system drive, with every version of it, and says how much that frees. Its models and settings stay. The dialog names any models that no other installed engine can run: they stay on the drive, unused. Stop an engine before you uninstall it: the button stays while it runs or starts, and says so. The programs that **Benchmarks** uses can be uninstalled too, and the next benchmark downloads them again.
 
 An uninstalled engine stays away. The self-test, switching models on request, apps and restoring a backup don't bring it back. It comes back when you choose **Install**, start it or one of its models, choose a version of it, or download a model for it (for music, speech and pictures).
 
