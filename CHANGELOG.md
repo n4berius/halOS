@@ -2,6 +2,7 @@
 
 ## 0.3.4
 
+- **Invite links.** Under **Users and keys**, **Invite someone** makes a link. Whoever opens it chooses their own name and password, and gets the limit you picked. It works once, for up to 7 days. Only tried on stand-ins.
 - **Tune for me.** On an engine's page, one button tries a few speed settings of the running model, keeps the fastest that fits, and can go back in one press. Conversation length and answer quality aren't traded for speed. For llama.cpp and Halogen. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.3.3

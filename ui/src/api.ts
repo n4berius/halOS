@@ -692,6 +692,19 @@ export interface User {
   limit: UsedLimit | null // for chats and all their keys together
   memory_mb: number | null // their own room for memories. null: the same as everybody
 }
+// Invite links (admin). A link is this page's address and #/invite/CODE; it makes one standard user.
+// GET /api/invites -> Invite[]   POST /api/invites {label, preset, days: 1|3|7} -> {code, invite}
+// DELETE /api/invites/{id} -> {}
+// Without a sign-in: POST /api/invite {code} -> {expires}
+// POST /api/invite/accept {code, name, password} -> Session, signed in
+export interface Invite {
+  id: string
+  label: string // who the admin made it for. May be empty
+  preset: string | null // the limit they get. null: none
+  by: string
+  created: number
+  expires: number
+}
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
 // PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)

@@ -37,6 +37,7 @@ const world = () => ({
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
+  invites: [{ id: 'a', label: 'Grandma with a rather long name to fit a phone', preset: 'Standard' as string | null, by: 'halos_admin', created: now(), expires: now() + 2 * 86400 }],
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
@@ -179,6 +180,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined, tour: w.user?.name === 'halos_admin' ? w.tour : undefined })
   if (r === 'POST /tour/done') { w.tour = 'done'; return {} }
   if (r === 'GET /session') return session()
+  if (r === 'POST /invite') { if (b.code !== 'demo') throw new Fail(404, 'This invite link doesn’t work anymore. Ask for a new one.'); return { expires: now() + 86400 } }
+  if (r === 'POST /invite/accept') { w.user = { name: String(b.name), role: 'user' }; return session() }
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
     const u = w.users.find((x) => x.name === b.name)
@@ -328,6 +331,9 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'GET /memory-room') return { each_mb: 100, all_mb: 1000, free: 41 * GB, people: w.users.map((u, i) => ({ name: u.name, used: [2.4e6, 83e6, 1e5][i % 3], most: 100e6, own: false })) }
   if (r === 'PUT /memory-room') return {}
   if (r === 'GET /users') return w.users
+  if (r === 'GET /invites') return w.invites
+  if (r === 'POST /invites') { const invite = { id: 'i' + Date.now(), label: String(b.label), preset: b.preset as string | null, by: w.user!.name, created: now(), expires: now() + Number(b.days) * 86400 }; w.invites.push(invite); return { code: '9f2c41d07ab8e35c6410d9b2f7a1c8e04b3d5f6a7c9e1d20', invite } }
+  if ((m = r.match(/^DELETE \/invites\/(.+)$/))) { w.invites = w.invites.filter((i) => i.id !== m![1]); return {} }
   if (r === 'GET /me/factors') return { passkeys: [], https: null, totp: false, recovery_left: 0 }
   if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, limit: null, memory_mb: null, passkeys: 0, totp: false }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else { const u = w.users.find((u) => u.name === m![2])!; if (b.role) u.role = b.role; if ('limit' in b) u.limit = used(b.limit, u.tokens_month) } return {} }

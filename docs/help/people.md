@@ -8,6 +8,14 @@ Open **Users and keys**.
 
 `halos_admin` is the main admin. It can't be removed.
 
+## Invite links
+
+**Invite someone** makes a link to send to a person, such as in a message. They open it, choose their own name and password, and are a **user**, never an admin. You choose their limit when you make the link.
+
+A link works once, for 1, 3 or 7 days. halOS shows it only when you make it, and anyone who has it can use it. **Cancel** stops one that wasn't used. Links you made also stop when you change your password, or stop being an admin.
+
+The link starts with the address you opened halOS at. An address such as `halos.local` or `192.168.1.20` only works on your home network. For someone elsewhere, open halOS at an address they can reach, then make the link there.
+
 ## Limits
 
 You can limit how much a person or a key may use. By the week is the recommended kind, and you pick the day the week starts on. A second limit for any 5 hours can go on top. Daily, monthly and once-and-for-all limits work too.

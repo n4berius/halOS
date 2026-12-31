@@ -16,6 +16,7 @@ import { Credentials } from './pages/credentials'
 import { Dashboard } from './pages/dashboard'
 import { Engines } from './pages/engines'
 import { Gate } from './pages/gate'
+import { InvitePage } from './pages/invites'
 import { Halogen } from './pages/halogen'
 import { Help } from './pages/help'
 import { InstallPage, LivePanel } from './pages/live'
@@ -81,6 +82,7 @@ export function App() {
   if (to === 'keep' && code) return <Keep code={code} />
   if (s.power) return <PowerScreen />
   if (!s.session) return <main class="gate"><section class="pn c"><Brand />{error ? <><p role="alert">{error}</p><p class="mut">This page keeps trying by itself.</p></> : <p class="mut" role="status">Loading</p>}</section></main>
+  if (to === 'invite' && code && s.session.state !== 'locked') return <><InvitePage code={code} /><AskHost /><Toasts /></>
   return <>{s.session.state === 'ready' ? isAdmin() ? <InstallFirst /> : <Frame /> : <Gate />}<AskHost /><Toasts /></>
 }
 
