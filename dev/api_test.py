@@ -869,7 +869,10 @@ class Test:
         a.api("PUT", "/second", {"model": None})
         check(state()["state"] == "off", f"off: {state()}")
         r = ask(name)
-        check(r.status == 200 and json.loads(r.read()).get("model") == main, "its name goes to the first one now")
+        got = r.read().decode()
+        check(r.status == 404 and f"loaded: {main}" in got, f"its name is the first engine's business now: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(name not in listed, f"the list: {listed}")
 
     def switching(self):
         a, nobody = self.admin, Client(self.base)
