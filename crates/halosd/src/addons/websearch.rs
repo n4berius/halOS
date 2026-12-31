@@ -303,6 +303,7 @@ fn ask(app: &App, s: &Settings, query: &str, most: usize) -> Answer<Value> {
             .get(format!("{}/search", at.searxng))
             .query("q", query)
             .query("format", "json")
+            .header(searxng::ASKS_AS.0, searxng::ASKS_AS.1)
             .call(),
         Source::Brave => agent
             .get(format!("{}/res/v1/web/search", at.brave))
@@ -490,6 +491,8 @@ fn start_container(app: &App) -> anyhow::Result<()> {
     let e = searxng::engine();
     let settings = app.env.secure.join("searxng.yml");
     fs::write(&settings, searxng::SETTINGS)?;
+    let limiter = app.env.secure.join("searxng-limiter.toml");
+    fs::write(&limiter, searxng::LIMITER)?;
     let args = [
         "run",
         "--detach",
@@ -502,6 +505,10 @@ fn start_container(app: &App) -> anyhow::Result<()> {
         &format!(
             "--volume={}:/etc/searxng/settings.yml:ro",
             settings.display()
+        ),
+        &format!(
+            "--volume={}:/etc/searxng/limiter.toml:ro",
+            limiter.display()
         ),
         &e.image,
         searxng::APP,
