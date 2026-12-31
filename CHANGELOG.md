@@ -3,6 +3,7 @@
 ## 0.3.2
 
 - **The SearXNG add-on for Web search starts.** It failed with "control process exited with error code". If an add-on start fails again, **Settings** → **Web search** and **Logs** now show its last words. Tried in a virtual machine, not yet on real hardware.
+- **Halogen 0.27.1.** 3D models work with NPU models on, a picture or transcription request goes to the NPU model it names, and a badly written tool call now ends in an error that says to retry.
 
 ## 0.3.1
 
