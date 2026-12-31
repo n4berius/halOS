@@ -83,6 +83,10 @@ case "$stage" in
     # The install's random key must be gone: only the TPM opens it.
     ok "only the TPM has a key" "cryptsetup luksDump --dump-json-metadata /dev/disk/by-partlabel/halos-secure | jq -e '.keyslots | length == 1'"
     ok "Halogen is in the list" "halos engine list | grep '^halogen '"
+    # The add-on for web search, as an admin installs it. Only a real system has SELinux and
+    # containers without root, which is where it failed to start.
+    ok "web search starts SearXNG" "web /api/websearch -X PUT -d '{\"on\": true, \"source\": \"searxng\", \"key\": \"\", \"searches_day\": 100, \"pages_day\": 300, \"searches_month\": 1000}' && web /api/engines/searxng/install -X POST && for _ in \$(seq 150); do curl -sf -m 5 http://127.0.0.1:8186/healthz && break; sleep 2; done; curl -sf -m 5 'http://127.0.0.1:8186/search?q=halos&format=json' | jq -e .results > /dev/null || { web /api/websearch | jq .searxng; journalctl --no-pager -o cat -n 40 _SYSTEMD_USER_UNIT=halos-searxng.service; false; }"
+    ok "and it goes again" "web /api/websearch -X PUT -d '{\"on\": false, \"source\": \"searxng\", \"key\": \"\", \"searches_day\": 100, \"pages_day\": 300, \"searches_month\": 1000}' && for _ in \$(seq 30); do web /api/websearch | jq -e '.searxng.running | not' > /dev/null && break; sleep 2; done; web /api/engines/searxng/uninstall -X POST"
     ok "Halogen says why it can't start here" "! halos engine start halogen 2> /tmp/why && grep 'no model is chosen' /tmp/why"
     ok "the web shows the network" "web /api/network | jq -e '.ports[] | select(.connected and (.address | startswith(\"10.0.2.\")))' > /tmp/port && jq -e '.automatic and .address != \"\" and .gateway != \"\"' /tmp/port || { cat /tmp/port; false; }"
     # The same address, but fixed, so that this test stays connected.
