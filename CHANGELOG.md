@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.4
+
+- **Library docs for your coding agents.** halOS can keep the documentation of the libraries you use, and your agents search it on this machine, so their code fits your version. An admin turns it on under **Settings** → **Library docs**, adds libraries, and makes a key that may use them. An agent can ask for a library, and nothing is downloaded until you say yes. Only tried on stand-ins, not yet with real packages or on real hardware.
+
 ## 0.3.3
 
 - **A Loom package can use its full length of conversation on Halogen.** Choosing more than 262,144 tokens under **Engines** → **Halogen** stopped the start with an error about "HALOGEN_ROPE_YARN". The page now also offers only the lengths the package was made for, and shows its own as the usual one. Only tried on stand-ins, not yet on real hardware.

@@ -103,6 +103,8 @@ pub struct Web {
     pub phoned: BTreeMap<String, u64>,
     /// Web search and page reading for apps.
     pub websearch: crate::websearch::Settings,
+    /// Documentation for apps.
+    pub docs: crate::docs::Settings,
     /// And to the webhook.
     pub hook: Option<crate::webhook::Settings>,
     pub hooked: BTreeMap<String, u64>,
@@ -178,6 +180,9 @@ pub struct Key {
     /// Whether it may search the web and read pages. Only an admin gives that.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web: bool,
+    /// Whether it may look things up in the documentation kept here. Only an admin gives that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub docs: bool,
 }
 
 fn yes() -> bool {
@@ -278,6 +283,8 @@ pub struct Kept {
     proxy: crate::proxy::Settings,
     #[serde(default)]
     websearch: crate::websearch::Settings,
+    #[serde(default)]
+    docs: crate::docs::Settings,
 }
 
 impl Kept {
@@ -308,6 +315,7 @@ impl Web {
             sleep_minutes: self.sleep_minutes,
             proxy: self.proxy.clone(),
             websearch: self.websearch.clone(),
+            docs: self.docs.clone(),
         }
     }
 
@@ -335,6 +343,7 @@ impl Web {
         self.sleep_minutes = k.sleep_minutes;
         self.proxy = k.proxy;
         self.websearch = k.websearch;
+        self.docs = k.docs;
         // A name can belong to someone else now.
         self.sessions.retain(|_, s| s.user == ADMIN);
         self.last_login.retain(|name, _| name == ADMIN);
@@ -1465,6 +1474,7 @@ fn key_json(app: &App, w: &Web, k: &Key) -> Value {
         "limit_by_admin": k.limit.is_some() && k.limit_by_admin,
         "memory": k.memory,
         "web": k.web,
+        "docs": k.docs,
     })
 }
 
@@ -1492,6 +1502,8 @@ pub struct NewKey {
     memory: Access,
     #[serde(default)]
     web: bool,
+    #[serde(default)]
+    docs: bool,
 }
 
 pub async fn add_key(
@@ -1546,6 +1558,12 @@ pub async fn add_key(
             "Only an admin can let a key use the web.",
         );
     }
+    if b.docs && (service || me.role != Role::Admin) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "Only an admin can let a key use the library docs.",
+        );
+    }
     let plans = app.web(|w| w.plans.clone())?;
     let limit = b.limit.map(|l| l.settled(&plans)).transpose()?;
     let secret = format!("hal_{}", random_hex(24)?);
@@ -1564,6 +1582,7 @@ pub async fn add_key(
         limit_by_admin: me.role == Role::Admin,
         memory: b.memory,
         web: b.web,
+        docs: b.docs,
     };
     app.change_web(|w| {
         if w.role(&key.owner).is_none() {
@@ -1731,6 +1750,7 @@ pub fn test_key(id: &str, owner: &str, memory: Access) -> Key {
         limit_by_admin: false,
         memory,
         web: false,
+        docs: false,
     }
 }
 

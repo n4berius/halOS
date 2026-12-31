@@ -26,6 +26,7 @@ import { PowerPanel, UpdatesPanel } from './pages/updates'
 import { About, PowerOff, Recovery } from './pages/system'
 import { ChipsPanel } from './pages/chips'
 import { WebPanel } from './pages/web'
+import { DocsPanel } from './pages/docs'
 import { Tour, startTour, isMain } from './tour'
 
 export const I = ({ d, s = 16 }: { d: string; s?: number }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -72,6 +73,7 @@ export const SECTIONS: Section[] = [
   { id: 'power', group: 'This machine', name: 'Power', words: 'restart shut down performance quiet balanced watts', body: () => <><PowerPanel /><PowerOff /></> },
   { id: 'folding', group: 'This machine', name: 'Folding@home', words: 'folding research idle donate science', body: () => <FoldingPanel /> },
   { id: 'web', group: 'Apps', name: 'Web search', words: 'internet search scrape read pages agent brave tavily searxng', body: WebPanel },
+  { id: 'docs', group: 'Apps', name: 'Library docs', words: 'documentation context7 mcp agent api reference libraries', body: DocsPanel },
   { id: 'network', group: 'Network', name: 'Network and address', words: 'ip dns hostname port bond wifi', body: () => <NetworkPanel /> },
   { id: 'https', group: 'Network', name: 'HTTPS', words: 'certificate lets encrypt tls domain', body: () => <HttpsPanel /> },
   { id: 'proxy', group: 'Network', name: 'Reverse proxy', words: 'forwarded headers nginx caddy traefik', body: () => <ProxyPanel /> },

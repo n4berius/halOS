@@ -324,6 +324,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /websearch') return { on: true, source: 'brave', has_brave: true, has_tavily: false, searches_day: 100, pages_day: 300, searches_month: 1000, searched_month: 312, used: [{ id: 'a', name: 'Office laptop agent (halos_admin)', searches: 14, pages: 52 }, { id: 'b', name: 'Home Assistant (sam)', searches: 3, pages: 1 }], searxng: { running: false, installed: false, installing: false, install_error: '', start_error: '' } }
   if (r === 'PUT /websearch') return {}
+  if (r === 'GET /docs') return { on: true, limit_gb: 1, weekly: false, used: 34e6, asked: [{ id: 1, from: 'pypi', what: 'fastapi', version: '0.118', by: 'Office laptop agent' }], jobs: [{ name: 'express', version: '5', error: '' }], libraries: [{ id: 1, name: 'react.dev', version: 'newest', licence: 'CC BY', address: 'https://github.com/reactjs/react.dev', bytes: 4e6, checked: now() - 3600 }, { id: 2, name: 'next', version: '14.2.35', licence: 'MIT', address: 'https://github.com/vercel/next.js', bytes: 7e6, checked: now() - 86400 * 3 }] }
+  if (r === 'PUT /docs' || r === 'POST /docs/libraries' || r === 'POST /docs/check' || r === 'DELETE /docs/failed') return {}
   if (r === 'POST /websearch/try') return { found: 5, no_answer_from: null }
   if (r === 'GET /memory-room') return { each_mb: 100, all_mb: 1000, free: 41 * GB, people: w.users.map((u, i) => ({ name: u.name, used: [2.4e6, 83e6, 1e5][i % 3], most: 100e6, own: false })) }
   if (r === 'PUT /memory-room') return {}
