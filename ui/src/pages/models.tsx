@@ -158,7 +158,7 @@ function Installed({ data, reload }: { data: Models; reload: () => void }) {
           <div class="r nw mr-do">
             {m.kind === 'npu' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/engines/halogen/hardware">Set up</a>)
               : m.makes === '3D models' ? (m.in_use ? <Chip kind="ok">In use</Chip> : <a class="b" href="#/chat/3d">Make a 3D model</a>)
-              : m.makes ? <a class="b" href="#/chat/sounds">{audioUse(m.makes)[1]}</a>
+              : m.makes ? <a class="b" href={'#/chat/' + audioUse(m.makes)[0]}>{audioUse(m.makes)[1]}</a>
                 : m.in_use ? <Chip kind="ok">In use</Chip> : m.engine && <Btn label={'Use ' + m.name} busy="Starting" run={() => use(m, now)}>Use</Btn>}
           </div>
         </div>

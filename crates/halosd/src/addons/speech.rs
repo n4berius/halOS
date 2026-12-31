@@ -177,6 +177,40 @@ fn language(given: Option<&str>) -> Result<Option<String>, String> {
     Ok(Some(l.to_owned()))
 }
 
+/// The longest text for a package the engine runs. VoxCPM2 takes 511 of its own tokens.
+const PACKAGE_TEXT: usize = 2000;
+
+/// The same for a voice package the engine runs, which has its own voices and words. halOS's page
+/// gets WAV, which needs no other program.
+pub fn checked_package(m: &Model, request: &Map<String, Value>) -> Result<(Value, Format), String> {
+    let text = |key: &str| {
+        let t = request.get(key).and_then(Value::as_str).map(str::trim);
+        t.filter(|t| !t.is_empty())
+    };
+    let input = text("input").filter(|t| t.chars().count() <= PACKAGE_TEXT);
+    let input = input.ok_or_else(|| {
+        format!("Put the text to read in \"input\", at most {PACKAGE_TEXT} letters.")
+    })?;
+    if request.contains_key("stream_format") || request.get("stream").is_some_and(|s| s != false) {
+        return Err("Speech comes in one piece. Leave \"stream\" out.".into());
+    }
+    if !matches!(text("response_format"), None | Some("wav")) {
+        return Err("This model gives WAV. Leave \"response_format\" out.".into());
+    }
+    let voice = text("voice").unwrap_or("default");
+    let mut out =
+        json!({ "model": m.id, "input": input, "voice": voice, "response_format": "wav" });
+    if let Some(manner) = text("instructions") {
+        out["instructions"] = json!(manner);
+    }
+    for key in ["seed", "speed"] {
+        if let Some(n) = request.get(key).filter(|n| n.is_number()) {
+            out[key] = n.clone();
+        }
+    }
+    Ok((out, Format::Wav))
+}
+
 // ---- Changing what sound a file holds -------------------------------------------------------------
 
 /// What ffmpeg reads. Nothing that names other files or addresses, such as a playlist.

@@ -178,7 +178,9 @@ def loom(c):
     c.geom, c.header = "loom", c.model
     # A package that makes 3D models reads no text, so it has no tokenizer.
     c.mesh = any("mesh" in v.get("services", {}) for v in card.get("variants", {}).values())
-    if not c.mesh and not isfile(ENV.get("HALOGEN_TOKENIZER", "/tokenizer") + "/tokenizer.json"):
+    # Since Halogen 0.25, a speech package reads text with the tokenizer its own card names.
+    speech = any(s.get("kind") == "speech" for s in card.get("services", {}).values())
+    if not c.mesh and not speech and not isfile(ENV.get("HALOGEN_TOKENIZER", "/tokenizer") + "/tokenizer.json"):
         if not isfile(d + "/tokenizer.json"):
             no_tokenizer("/tokenizer")
         say(f"halogen: no /tokenizer mount, using the Loom program's own tokenizer in {d}")

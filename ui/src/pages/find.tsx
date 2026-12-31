@@ -280,7 +280,7 @@ function Known({ m, here, room, terms }: { m: CatalogModel; here: InstalledModel
   if (m.state === 'downloading') return <a class="b" href="#/models/downloads">See the download</a>
   if (m.state === 'installed') {
     if (m.makes === '3D models') return <a class="b" href="#/chat/3d">Make a 3D model</a>
-    return m.makes ? <a class="b" href="#/chat/sounds">Make {m.makes === 'Music' ? 'music' : 'sounds'}</a>
+    return m.makes ? <a class="b" href={'#/chat/' + audioUse(m.makes)[0]}>{audioUse(m.makes)[1]}</a>
       : <Btn kind="p" busy="Starting" disabled={!fits} label={'Use ' + m.name} run={() => use(here ?? { ...m, accepted: null }, now)}>Use this model</Btn>
   }
   return <Btn kind={m.best ? 'p' : ''} busy="Starting" disabled={!room || !fits} label={'Download ' + m.name} run={async () => { if (m.terms) terms({ model: m }); else await wanted(m.name, m.refusals_removed && m.repo, { catalog: m.id }) }}>Download</Btn>

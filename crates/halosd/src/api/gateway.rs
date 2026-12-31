@@ -108,6 +108,9 @@ fn making_of(app: &App, path: &str) -> Option<(made::Kind, String)> {
     };
     let model = match kind {
         made::Kind::Mesh => engines::chosen(app).unwrap_or_default().name,
+        made::Kind::Speech if engines::makes_audio(app) => {
+            engines::chosen(app).unwrap_or_default().name
+        }
         _ => "Small models on the NPU".to_owned(),
     };
     Some((kind, model))

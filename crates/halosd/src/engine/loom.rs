@@ -27,6 +27,8 @@ pub struct Programs {
     all: Mutex<Vec<Program>>,
     /// The packages that make 3D models, which halOS names itself. See `mesh`.
     mesh: Mutex<Vec<Program>>,
+    /// The folders already said to be left out.
+    left_out: Mutex<HashSet<String>>,
 }
 
 /// One program with one version of its weights.
@@ -165,8 +167,15 @@ fn programs(
     commit: &str,
     files: &BTreeMap<&str, u64>,
 ) -> Result<Vec<Program>> {
+    // Packages halOS has no way to run are not errors: they aren't offered, and halOS says so once.
     if sounds::is_speech(card) {
+        if !sounds::offers(card) {
+            return Ok(left_out(app, folder));
+        }
         return Ok(vec![speech(app, e, card, folder, commit, files)?]);
+    }
+    if card["presets"]["chat"].is_null() {
+        return Ok(left_out(app, folder));
     }
     let wanted = weights(card)?;
     let prefix = format!("{folder}/");
@@ -222,7 +231,15 @@ fn programs(
     Ok(out)
 }
 
-/// A program that makes audio: its weights are the maker's own, converted after the download.
+fn left_out(app: &Shared, folder: &str) -> Vec<Program> {
+    if lock(&app.programs.left_out).insert(folder.to_owned()) {
+        eprintln!("halosd: {folder} isn't offered: this version of halOS can't run it yet.");
+    }
+    Vec::new()
+}
+
+/// A program that makes audio: its weights are the maker's own, converted after the download, or
+/// someone's prepared copy of them.
 fn speech(
     app: &Shared,
     e: &Engine,
@@ -245,21 +262,22 @@ fn speech(
         .filter(|(p, _)| !r.files.iter().any(|f| f.0 == p))
         .collect();
     let hub = hub(app);
-    let t = hub.tree(r.repo, Some(r.revision))?;
+    let (repo, revision) = r.prepared.unwrap_or((r.repo, r.revision));
+    let t = hub.tree(repo, Some(revision))?;
     let mut size = own.iter().map(|o| o.1).sum::<u64>();
     let mut weights = Vec::new();
     for (path, from, convert) in r.files {
         size += t
             .files
             .get(*from)
-            .with_context(|| format!("{} has no {from}", r.repo))?
+            .with_context(|| format!("{repo} has no {from}"))?
             .size;
         weights.push(ModelFile {
             path: (*path).into(),
             sha256: hub.sha256(&t, from)?,
-            from: (path != from || convert.is_some()).then(|| Source {
-                repo: r.repo.into(),
-                revision: r.revision.into(),
+            from: (repo != r.repo || path != from || convert.is_some()).then(|| Source {
+                repo: repo.into(),
+                revision: revision.into(),
                 path: (*from).into(),
                 github: false,
             }),

@@ -1154,7 +1154,7 @@ pub fn makes_other(app: &App) -> Option<&'static str> {
 pub fn makes_audio(app: &App) -> bool {
     matches!(
         makes_other(app),
-        Some(halos::engine::MUSIC | halos::engine::SOUND_EFFECTS)
+        Some(halos::engine::MUSIC | halos::engine::SOUND_EFFECTS | halos::engine::SPEECH)
     )
 }
 
