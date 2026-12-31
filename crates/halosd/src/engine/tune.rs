@@ -393,6 +393,8 @@ fn run(app: &Shared, engine: &str, model: &str) -> Result<()> {
             outcome: Outcome::Testing,
         }];
     });
+    // Gone before the first measurement, so that every one runs alike.
+    crate::second::release(app);
     let first = match measure::quick(app, &app.tune.cancel) {
         Ok(m) => m,
         Err(Stopped::Cancelled) => return Ok(()),

@@ -37,6 +37,7 @@ const world = () => ({
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
   jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
+  invites: [{ id: 'a', label: 'Grandma with a rather long name to fit a phone', preset: 'Standard' as string | null, by: 'halos_admin', created: now(), expires: now() + 2 * 86400 }],
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
   chats: [] as any[],
@@ -179,6 +180,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   const session = () => ({ passkey_at: null, state: !w.password ? 'setup' : w.user ? 'ready' : 'signed_out', version: '0.1.0', hostname: 'halos', user: w.user ?? undefined, tour: w.user?.name === 'halos_admin' ? w.tour : undefined })
   if (r === 'POST /tour/done') { w.tour = 'done'; return {} }
   if (r === 'GET /session') return session()
+  if (r === 'POST /invite') { if (b.code !== 'demo') throw new Fail(404, 'This invite link doesn’t work anymore. Ask for a new one.'); return { expires: now() + 86400 } }
+  if (r === 'POST /invite/accept') { w.user = { name: String(b.name), role: 'user' }; return session() }
   if (r === 'POST /setup') { w.password = true; w.user = { name: 'halos_admin', role: 'admin' }; return session() }
   if (r === 'POST /login') {
     const u = w.users.find((x) => x.name === b.name)
@@ -191,6 +194,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'POST /me/password') { if (b.current === 'wrong') throw new Fail(400, 'The current password is not right.'); return {} }
   const admin = w.user.role === 'admin'
   if (r === 'GET /overview') return {
+    core: { model: summary().model?.name ?? null, size: 95 }, folding: false, going: [],
     engines: [summary()], makers: [], audio: [], sound_engine: { name: 'audio.cpp', about: 'Makes music and sound effects, beside the model that chats.', version: '0.9.9', state: 'no_model', issues_url: 'https://github.com/0xShug0/audio.cpp/issues', installed: false, uninstalled: false, disk: 0, installing: false, install_error: '' }, images: [], picture_engine: { name: 'stable-diffusion.cpp', about: 'Makes and changes pictures, beside the model that chats.', version: 'eaff304', state: 'no_model', issues_url: 'https://github.com/leejet/stable-diffusion.cpp/issues', installed: false, uninstalled: false, disk: 0, installing: false, install_error: '' }, comfyui: admin, now: w.engine.state === 'running' ? { ...metric(now(), false), requests: 1, queued: 0, pool_used: 38 } : null,
     engine_now: admin && w.engine.state === 'running' ? { offers: ['decode_tps', 'prefill_tps', 'requests', 'queued', 'pool_used', 'cache_hit', 'draft_hit', 'first_token_s', 'longest_tokens'], slots: 4, waiting_for_memory: 0, saved: { entries: 9, bytes: 1.05e9, dropped: 0, disk_bytes: 12e9, disk_budget: 64 * GB } } : null, own: admin ? [{ name: 'Web page, API and downloads', memory: 41e6, cpu: 0.31 }, { name: 'Menu on the display', memory: 3.4e6, cpu: 0.02 }, { name: 'Keeps the engine\'s container', memory: 28e6, cpu: 0 }] : [], restarting: false, version: '0.1.0', me: w.user?.name ?? '', system_drive: admin ? { total: 100 * GB, free: w.image ? 76 * GB : 82 * GB } : null, bench_tools: null,
     jobs: admin ? [...w.jobs].sort((a, c) => Number(['running', 'paused'].includes(c.state)) - Number(['running', 'paused'].includes(a.state))) : [],
@@ -227,6 +231,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     { at: now() - 280, kind: 'heard', who: 'Juniper', text: 'The mill needs one more pair of hands.' },
   ] }
   if (r === 'GET /folding') return { offered: true, on: true, state: 'folding', minutes: 15, user: 'Ada', team: 0, has_passkey: true, paused_until: 0, progress: 0.42, ppd: 1288660, watts: 131, month_wh: 31000, month_units: 12, per_kwh: 0.3, currency: 'USD', no_gpu: false, no_program: false, failed: '', sleeps: true, installed: true, installing: false, install_error: '' }
+  if (r === 'GET /second') return { chosen: { engine: 'llama', model: 'qwen3-8b', context: 32768 }, memory: { first: 88, second: 12, total: 128 }, state: 'running', why: '', call: 'qwen3-8b',
+    choices: [{ engine: 'llama', engine_name: 'llama.cpp', model: 'qwen3-8b', name: 'Qwen3 8B', gib: 12, fits: true, contexts: [32768, 65536, 131072] }] }
   if (r === 'GET /sleep') return { minutes: w.sleep }
   if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }
   if (r === 'GET /usage') {
@@ -325,10 +331,15 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if (r === 'PUT /settings') { w.hf = !!b.hf_token; return {} }
   if (r === 'GET /websearch') return { on: true, source: 'brave', has_brave: true, has_tavily: false, searches_day: 100, pages_day: 300, searches_month: 1000, searched_month: 312, used: [{ id: 'a', name: 'Office laptop agent (halos_admin)', searches: 14, pages: 52 }, { id: 'b', name: 'Home Assistant (sam)', searches: 3, pages: 1 }], searxng: { running: false, installed: false, installing: false, install_error: '', start_error: '' } }
   if (r === 'PUT /websearch') return {}
+  if (r === 'GET /docs') return { on: true, limit_gb: 1, weekly: false, used: 34e6, asked: [{ id: 1, from: 'pypi', what: 'fastapi', version: '0.118', by: 'Office laptop agent' }], jobs: [{ name: 'express', version: '5', error: '' }], libraries: [{ id: 1, name: 'react.dev', version: 'newest', licence: 'CC BY', address: 'https://github.com/reactjs/react.dev', bytes: 4e6, checked: now() - 3600 }, { id: 2, name: 'next', version: '14.2.35', licence: 'MIT', address: 'https://github.com/vercel/next.js', bytes: 7e6, checked: now() - 86400 * 3 }] }
+  if (r === 'PUT /docs' || r === 'POST /docs/libraries' || r === 'POST /docs/check' || r === 'DELETE /docs/failed') return {}
   if (r === 'POST /websearch/try') return { found: 5, no_answer_from: null }
   if (r === 'GET /memory-room') return { each_mb: 100, all_mb: 1000, free: 41 * GB, people: w.users.map((u, i) => ({ name: u.name, used: [2.4e6, 83e6, 1e5][i % 3], most: 100e6, own: false })) }
   if (r === 'PUT /memory-room') return {}
   if (r === 'GET /users') return w.users
+  if (r === 'GET /invites') return w.invites
+  if (r === 'POST /invites') { const invite = { id: 'i' + Date.now(), label: String(b.label), preset: b.preset as string | null, by: w.user!.name, created: now(), expires: now() + Number(b.days) * 86400 }; w.invites.push(invite); return { code: '9f2c41d07ab8e35c6410d9b2f7a1c8e04b3d5f6a7c9e1d20', invite } }
+  if ((m = r.match(/^DELETE \/invites\/(.+)$/))) { w.invites = w.invites.filter((i) => i.id !== m![1]); return {} }
   if (r === 'GET /me/factors') return { passkeys: [], https: null, totp: false, recovery_left: 0 }
   if (r === 'POST /users') { if (w.users.some((u) => u.name === b.name)) throw new Fail(400, 'Someone already has that name.'); w.users.push({ name: b.name, role: b.role, main: false, tokens_month: 0, created: now(), last_login: null, limit: null, memory_mb: null, passkeys: 0, totp: false }); return {} }
   if ((m = r.match(/^(PUT|DELETE) \/users\/(.+)$/))) { if (m[1] === 'DELETE') w.users = w.users.filter((u) => u.name !== m![2]); else { const u = w.users.find((u) => u.name === m![2])!; if (b.role) u.role = b.role; if ('limit' in b) u.limit = used(b.limit, u.tokens_month) } return {} }

@@ -178,7 +178,7 @@ def send(base, method, path, body, headers, length=None):
 # the test fails until it is.
 ROUTES = {
     "anyone": """
-    GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}
+    GET /session, GET /glance, POST /setup, POST /login, POST /logout, POST /unlock, POST /login/passkey, POST /login/passkey/finish, POST /network/keep/{code}, POST /invite, POST /invite/accept
     """,
     "someone": """
     GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, PUT /apps/{id}, DELETE /apps/{id},
@@ -186,14 +186,14 @@ ROUTES = {
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /made/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /projects, GET /projects/{id}, PUT /projects/{id}, DELETE /projects/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
-    GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch
+    GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch, GET /docs
     """,
     "admin": """
-    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
+    GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name}, GET /invites, POST /invites, DELETE /invites/{id},
     DELETE /users/{name}, PUT /keys/{id}, GET /memory-room, PUT /memory-room, GET /settings, PUT /settings, GET /recovery-key, POST /recovery-key, POST /backup, GET /backup/auto,
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
-    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
+    POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /second, PUT /second, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /update-check, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, GET /comfyui, PUT /comfyui, POST /comfyui/install, POST /comfyui/start, POST /comfyui/stop, DELETE /comfyui/nodes/{name}, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /tune, POST /tune, DELETE /tune, POST /tune/stop, POST /tune/undo, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
@@ -201,7 +201,7 @@ ROUTES = {
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, POST /engines/{id}/install, DELETE /engines/{id}/install,
-    PUT /websearch, POST /websearch/try, GET /folding, PUT /folding, POST /folding/pause, GET /agentworld, PUT /agentworld, POST /agentworld/pause, GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    PUT /websearch, POST /websearch/try, PUT /docs, POST /docs/libraries, DELETE /docs/libraries/{id}, POST /docs/check, DELETE /docs/failed, POST /docs/asked/{id}, GET /folding, PUT /folding, POST /folding/pause, GET /agentworld, PUT /agentworld, POST /agentworld/pause, GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}, POST /engines/{id}/saves, DELETE /engines/{id}/saves/{save}, POST /failed-start/dismiss, POST /failed-start/retry
     """,
 }
@@ -498,6 +498,7 @@ class Test:
         check(s["user"] == {"name": "sam", "role": "user"}, f"login: {s}")
         o = sam.api("GET", "/overview")
         check(o["jobs"] == [] and o["alerts"] == [] and o["engines"], "a user sees engines, and no jobs or alerts")
+        check(o["going"] == [] and o["folding"] is False and set(o["core"]) == {"model", "size"}, f"beside the chat: {o['going']}, {o['core']}")
         told, all_told = sam.api("GET", "/endpoints"), a.api("GET", "/endpoints")
         check(all(sorted(r) == ["by", "path", "state"] for r in told["rows"]), f"the list of addresses says more than it should: {told}")
         only_admin = [r for r in all_told["rows"] if r not in told["rows"]]
@@ -829,6 +830,70 @@ class Test:
         a.api("POST", "/engines/halogen/start")
         self.running()
 
+    def second(self):
+        a, nobody = self.admin, Client(self.base)
+        step("A second model stays loaded beside the first, and apps use either by name")
+        first = self.engine()["model"]["id"]
+        v = a.api("GET", "/second")
+        check(v["state"] == "off" and v["chosen"] is None, f"at first: {v}")
+        other = next(c for c in v["choices"] if c["model"] != first and c["fits"] and c["engine"] == "halogen")
+        want = {"model": other["model"], "engine": other["engine"], "context": 32768}
+        a.api("PUT", "/second", {**want, "context": 1000}, expect=400)
+        a.api("PUT", "/second", {**want, "model": "nothing"}, expect=400)
+        a.api("PUT", "/second", want)
+        state = lambda: a.api("GET", "/second")
+        now = wait("the second model", lambda: (lambda v: v["state"] == "running" and v)(state()), 90)
+        name, main = now["call"], self.engine()["model_name"]
+        check(name and name != main, f"both are called {name}: {now}")
+        check(now["memory"]["first"] > 0 and now["memory"]["second"] > 0, f"memory: {now}")
+        a.api("PUT", "/switching", {"on": True, "admins_only": False, "keep": 1, "off": {}})
+        bearer = {"Authorization": "Bearer " + a.api("POST", "/keys", {"name": "two", "kind": "user"})["secret"]}
+        ask = lambda model: nobody.raw("POST", "/v1/chat/completions", {"model": model, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}]}, bearer, timeout=60)
+        for model, answers in ((name, name), (other["model"], name), (main, main), ("some-other-name", main)):
+            r = ask(model)
+            got = json.loads(r.read())
+            check(r.status == 200 and got.get("model") == answers, f"asked {model}: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(main in listed and name in listed, f"the list: {listed}")
+        step("Its answers count like any other: for the key, against its limit, and in Costs")
+        in_costs = lambda: next((x["input"] + x["output"] for x in a.api("GET", "/costs?range=all")["models"] if x["id"] == other["model"]), 0)
+        before = in_costs()
+        tiny = a.api("POST", "/keys", {"name": "tiny", "kind": "user", "limit": {"tokens": 5, "every": "day"}})
+        def one():
+            r = nobody.raw("POST", "/v1/chat/completions", {"model": name, "max_tokens": 8, "messages": [{"role": "user", "content": "Hi"}]}, {"Authorization": "Bearer " + tiny["secret"]}, timeout=60)
+            return r.status, r.read()
+        status, body = one()
+        used = json.loads(body)["usage"]
+        check(status == 200, f"the first answer is within the limit: {status} {body}")
+        row = wait("the key's use", lambda: (lambda x: x["requests"] and x)(next((x for x in a.api("GET", "/usage?range=all")["rows"] if (x["kind"], x["name"]) == ("key", "tiny")), {"requests": 0})), 10)
+        check((row["input"], row["output"]) == (used["prompt_tokens"], used["completion_tokens"]), f"the key's row: {row}, the answer said {used}")
+        status, body = one()
+        check(status == 429, f"over its limit: {status} {body}")
+        check(in_costs() >= before + used["prompt_tokens"] + used["completion_tokens"], f"costs: {before}, then {in_costs()}")
+        step("The model of the second one can't be deleted")
+        a.api("DELETE", "/models/" + other["model"], expect=409)
+        step("It stops while the first model starts again, and comes back")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/restart")
+        wait("the second model to stop", lambda: state()["state"] in ("waiting", "starting"), 30)
+        self.running(after=t)
+        wait("the second model again", lambda: state()["state"] == "running", 90)
+        step("It doesn't run while the first one is stopped")
+        a.api("POST", "/engines/halogen/stop")
+        wait("the second model to wait", lambda: state()["state"] == "waiting", 30)
+        r = ask(name)
+        check(r.status == 503, f"with nothing running: {r.status} {r.read()}")
+        a.api("POST", "/engines/halogen/start")
+        self.running()
+        a.api("PUT", "/switching", {"on": False, "admins_only": False, "keep": 1, "off": {}})
+        a.api("PUT", "/second", {"model": None})
+        check(state()["state"] == "off", f"off: {state()}")
+        r = ask(name)
+        got = r.read().decode()
+        check(r.status == 404 and f"loaded: {main}" in got, f"its name is the first engine's business now: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(nobody.raw("GET", "/v1/models", headers=bearer).read())["data"]]
+        check(name not in listed, f"the list: {listed}")
+
     def switching(self):
         a, nobody = self.admin, Client(self.base)
         step("A request loads the model it names, once an admin turns that on")
@@ -1060,7 +1125,7 @@ class Test:
         step("The sign-in page shows the machine at work, to those who may see it")
         g = wait("the model on the sign-in page", lambda: (v := Client(self.base).api("GET", "/glance"))["state"] == "ready" and v, 30)
         check(g["shown"] and g["model"], f"glance: {g}")
-        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting"}, f"it says more than it should: {g}")
+        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting", "folding"}, f"it says more than it should: {g}")
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
         a.api("PUT", "/glance/show", {"show": "nobody"})
         check(Client(self.base).api("GET", "/glance") == {"shown": False}, "shown to nobody")
@@ -2171,7 +2236,7 @@ def main():
             run = Run()
             run.start()
         t = Test((o.base or run.base).rstrip("/"), o.hf or (run and run.hf), o.model)
-        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
+        for part in (t.setup, *([t.second_drive] if run else []), t.download, *([t.on_the_second_drive] if run else []), t.use, t.chat, t.change, t.cache, t.keys, t.users, t.memories, t.sleep, t.switching, t.second, t.selftest, t.uninstall, t.stop, t.fair, t.accounts, *([t.more] if o.more else [])):
             part()
         if o.more and not o.base:
             from_the_network(t.saved)

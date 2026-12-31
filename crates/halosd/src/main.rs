@@ -18,22 +18,22 @@ mod storage;
 
 // Every module is known by its own name, whichever folder it is in.
 use addons::{
-    agentworld, audio, audio_time, comfyui, folding, images, made, makers, mesh, sounds, speech,
-    websearch,
+    agentworld, audio, audio_time, comfyui, docs, folding, images, made, makers, mesh, sounds,
+    speech, websearch,
 };
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
 use chat::{artifacts, chats, memories, projects};
 use engine::{
-    bench, check, engines, estimate, installed, loom, measure, recall, selftest, setups, speed,
-    tune, updates,
+    bench, check, engines, estimate, installed, loom, measure, recall, second, selftest, setups,
+    speed, tune, updates,
 };
-use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
+use host::{dns, glance, going, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
     accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,
 };
 use quota::{asks, costs, limits, usage};
-use signin::{apps, auth, factors, proxy, recovery, tries, visitor};
+use signin::{apps, auth, factors, invites, proxy, recovery, tries, visitor};
 use storage::{autosave, backup, copies, drives, sends, shares, usb};
 
 use std::net::SocketAddr;
@@ -106,6 +106,10 @@ fn routes(app: Shared) -> Router {
         .route("/me/totp/finish", post(factors::add_totp))
         .route("/me/totp/remove", post(factors::remove_totp))
         .route("/users/{name}/factors", delete(factors::remove_all))
+        .route("/invites", get(invites::list).post(invites::add))
+        .route("/invites/{id}", delete(invites::remove))
+        .route("/invite", post(invites::look))
+        .route("/invite/accept", post(invites::accept))
         .route("/usage", get(usage::get))
         .route("/usage/me", get(auth::my_usage))
         .route("/made", get(made::get))
@@ -234,6 +238,7 @@ fn routes(app: Shared) -> Router {
         .route("/folding", get(folding::get).put(folding::set))
         .route("/folding/pause", post(folding::pause))
         .route("/switching", get(switch::get).put(switch::set))
+        .route("/second", get(second::get).put(second::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
         .route("/updates", get(updates::get))
         .route("/updates/check", post(updates::check))
@@ -319,6 +324,12 @@ fn routes(app: Shared) -> Router {
         .route("/engines/{id}/{action}", post(engines::act))
         .route("/websearch", get(websearch::get).put(websearch::set))
         .route("/websearch/try", post(websearch::try_search))
+        .route("/docs", get(docs::get).put(docs::set))
+        .route("/docs/libraries", post(docs::add))
+        .route("/docs/libraries/{id}", delete(docs::remove))
+        .route("/docs/check", post(docs::check))
+        .route("/docs/failed", delete(docs::dismiss))
+        .route("/docs/asked/{id}", post(docs::answer))
         .layer(middleware::from_fn(same_page))
         .fallback(|| async {
             Fail(
@@ -595,6 +606,7 @@ async fn main() -> Result<()> {
     });
     every(&app, Duration::from_secs(1), |a| a.jobs.measure());
     every(&app, Duration::from_secs(5), idle::look);
+    every(&app, Duration::from_secs(2), second::look);
     folding::load(&app);
     every(&app, Duration::from_secs(5), folding::look);
     tokio::spawn(agentworld::run(app.clone()));
@@ -606,6 +618,7 @@ async fn main() -> Result<()> {
     // What ComfyUI made, and whether it still runs.
     every(&app, Duration::from_secs(10), comfyui::look);
     every(&app, Duration::from_secs(10), websearch::look);
+    every(&app, Duration::from_secs(3600), docs::look);
     // While developing only when asked for, like HTTPS.
     if comfyui::offered(&app) && (!app.env.dev() || std::env::var("HALOS_LISTEN_COMFY").is_ok()) {
         match listen("HALOS_LISTEN_COMFY", comfyui::PORT).await {
@@ -743,7 +756,7 @@ mod tests {
 
     /// What answers somebody who hasn't signed in. All of it is listed here, so that a new address
     /// is closed unless somebody opens it on purpose.
-    const FOR_ALL: [(&str, &str); 10] = [
+    const FOR_ALL: [(&str, &str); 12] = [
         ("GET", "/api/session"),
         ("GET", "/api/glance"),
         ("POST", "/api/setup"),
@@ -753,6 +766,9 @@ mod tests {
         ("POST", "/api/login/passkey"),
         ("POST", "/api/login/passkey/finish"),
         ("GET", "/.well-known/acme-challenge/x"),
+        // The code of an invite link stands for the admin who made it.
+        ("POST", "/api/invite"),
+        ("POST", "/api/invite/accept"),
         // Its code stands for the admin who changed the network settings.
         ("POST", "/api/network/keep/x"),
     ];

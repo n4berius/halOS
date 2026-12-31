@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod auth;
 pub mod factors;
+pub mod invites;
 pub mod proxy;
 pub mod recovery;
 pub mod tries;

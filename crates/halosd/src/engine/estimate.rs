@@ -34,7 +34,11 @@ pub struct Need {
 }
 
 impl Need {
-    fn used(&self) -> f64 {
+    /// What the engine wants left free beside what it uses, in GiB.
+    pub fn reserve(&self) -> f64 {
+        self.reserve
+    }
+    pub fn used(&self) -> f64 {
         self.model + self.talk + self.work + self.npu
     }
     fn verdict(&self, total: f64) -> &'static str {

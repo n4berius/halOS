@@ -31,6 +31,7 @@ export type Glance = { shown: false } | {
   tps: number | null // null: the engine doesn't say
   running: number | null
   waiting: number | null
+  folding: boolean // Folding@home works
 }
 export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 // Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
@@ -121,6 +122,8 @@ export interface Maker {
   loaded?: boolean; views?: boolean; back?: { engine: string; id: string; name: string } // 3D models: whether the engine is set to it, whether it takes several pictures, and the chat model before it
 }
 
+export interface Going { name: string; what: string; page: string; part: number | null /* how far it is, 0 to 1 */ }
+
 // POST /api/update-check {back} -> {}     back: to the version before. Otherwise: keep the update
 /** The short test after a model or engine update. */
 export interface UpdateCheck {
@@ -134,6 +137,9 @@ export interface UpdateCheck {
 
 export interface Overview {
   engines: EngineSummary[]
+  core: { model: string | null; size: number | null } // the model as the core on a new chat draws it
+  folding: boolean // Folding@home works right now
+  going: Going[] // what goes on beside the chat: an admin's machine, and what is made for you
   failed_start: FailedStart | null // admins
   update_check: UpdateCheck | null // admins
   audio: { id: string; name: string; makes: Makes; engine?: string }[] // the models that are ready: audio.cpp's, and with `engine` the package that engine is set to run
@@ -704,6 +710,19 @@ export interface User {
   limit: UsedLimit | null // for chats and all their keys together
   memory_mb: number | null // their own room for memories. null: the same as everybody
 }
+// Invite links (admin). A link is this page's address and #/invite/CODE; it makes one standard user.
+// GET /api/invites -> Invite[]   POST /api/invites {label, preset, days: 1|3|7} -> {code, invite}
+// DELETE /api/invites/{id} -> {}
+// Without a sign-in: POST /api/invite {code} -> {expires}
+// POST /api/invite/accept {code, name, password} -> Session, signed in
+export interface Invite {
+  id: string
+  label: string // who the admin made it for. May be empty
+  preset: string | null // the limit they get. null: none
+  by: string
+  created: number
+  expires: number
+}
 // GET /api/keys -> Key[]   (a user sees only their own)
 // POST /api/keys {name, kind, owner?, scope?, expires?, limit?} -> {secret, key: Key}   the secret is shown once
 // PUT /api/keys/{id} {limit: Limit | null} -> {}   (admin)     DELETE /api/keys/{id} -> {}   (a user: 403 for a key with an admin's limit)
@@ -751,8 +770,24 @@ export interface WebSearch {
   searxng: { running: boolean; installed: boolean; installing: boolean; install_error: string; start_error: string }
 }
 
+export type DocsFrom = 'npm' | 'pypi' | 'crates' | 'github' | 'link'
+/** GET /docs. Someone who isn't an admin gets only `on`. PUT /docs takes `on`, `limit_gb` and `weekly`.
+ * POST /docs/libraries takes `from`, `what`, `version` and `folder`; DELETE /docs/libraries/{id};
+ * POST /docs/check looks for newer ones; POST /docs/asked/{id} takes `get`; DELETE /docs/failed
+ * takes the ones that didn't arrive off the list. */
+export interface DocsInfo {
+  on: boolean
+  limit_gb: number
+  weekly: boolean
+  used: number // bytes of text
+  libraries: { id: number; name: string; version: string; licence: string; address: string; bytes: number; checked: number }[]
+  asked: { id: number; from: DocsFrom; what: string; version: string; by: string }[]
+  jobs: { name: string; version: string; error: string /* empty while it is being fetched */ }[]
+}
+
 export interface Key {
   web?: boolean // may search the web and read pages
+  docs?: boolean // may look things up in the library docs
   id: string
   name: string
   kind: 'user' | 'service' // service: for an LLM proxy or Prometheus, admin only
@@ -1040,6 +1075,16 @@ export interface Switching {
   models: { key: string; name: string; call: string; engine: string; allowed: boolean; why_not: 'accept' | 'engine' | 'too_big' | null }[]
   waiting: number
   loading: string | null
+}
+
+// GET /api/second (admin) -> Second. PUT {model, engine, context} or {model: null} -> Second
+export interface Second {
+  chosen: { engine: string; model: string; context: number | null } | null
+  memory: { first: number; second: number; total: number } | null // GB, about
+  choices: { engine: string; engine_name: string; model: string; name: string; gib: number; fits: boolean; contexts: number[] }[]
+  state: 'off' | 'waiting' | 'starting' | 'running' | 'no_room' | 'failed'
+  why: string
+  call: string | null // the name apps use, once it answers
 }
 
 export const post = <T = unknown>(p: string, b: unknown = {}) => api<T>('POST', p, b)

@@ -1045,8 +1045,13 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             .map(|s| if admin { s } else { s.for_everyone() })
             .collect();
         let now = app.machine.now();
+        // The model as the sign-in page draws it, on a new chat.
+        let (_, core_model, core_size) = engines::at_a_glance(&app);
         Ok(Json(json!({
             "engines": engines,
+            "core": { "model": core_model, "size": core_size },
+            "folding": crate::folding::working(&app).is_some(),
+            "going": crate::going::list(&app, &me.name, admin),
             "audio": crate::audio::ready(&app),
             "sound_engine": crate::installed::for_viewer(crate::audio::program(&app), admin),
             "images": crate::images::ready(&app),

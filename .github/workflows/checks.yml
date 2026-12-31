@@ -145,6 +145,10 @@ jobs:
         if: matrix.group == 'settings'
         timeout-minutes: 10
         run: python3 dev/web_test.py
+      - name: Library docs
+        if: matrix.group == 'settings'
+        timeout-minutes: 10
+        run: python3 dev/docs_test.py
       - name: Agent World on stand-ins
         if: matrix.group == 'settings'
         timeout-minutes: 10

@@ -24,7 +24,7 @@ function Unlock() {
 }
 
 /** The form at one side, the machine at the other. On a phone the machine comes first. */
-function Door({ children }: { children: ComponentChildren }) {
+export function Door({ children }: { children: ComponentChildren }) {
   const { session } = useStore()
   const today = season()
   const glance = useGlance(session!.state !== 'locked')

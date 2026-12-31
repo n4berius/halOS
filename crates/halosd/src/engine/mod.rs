@@ -8,6 +8,7 @@ pub mod installed;
 pub mod loom;
 pub mod measure;
 pub mod recall;
+pub mod second;
 pub mod selftest;
 pub mod setups;
 pub mod speed;
