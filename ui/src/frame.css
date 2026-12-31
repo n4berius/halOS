@@ -209,3 +209,22 @@ button.item { border: 0; background: none; text-align: left; cursor: pointer; wi
 /* A new chat without opening the menu. */
 .ib.phone { display: none; }
 @media (max-width: 860px) { .ib.phone { display: inline-grid; place-items: center; } }
+.hellocore { width: min(260px, 60vw, 30vh); aspect-ratio: 1; align-self: center; }
+.doing { display: flex; flex-direction: column; border-top: 1px solid var(--ln); padding-top: 6px; flex: none; }
+.doing a { position: relative; display: flex; align-items: center; gap: 8px; padding: 5px 8px 6px; font-size: 13px; color: inherit; text-decoration: none; border-radius: var(--radius-s); white-space: nowrap; min-width: 0; }
+.doing a:hover { background: var(--side-hover); }
+.doing b { font-weight: 600; }
+.doing .mut { overflow: hidden; text-overflow: ellipsis; margin-left: auto; font-size: 12px; }
+.doing i { position: absolute; left: 24px; right: 8px; bottom: 1px; height: 2px; background: var(--ok); border-radius: 2px; max-width: calc(100% - 32px); }
+.beat { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--ok); animation: beat 2s ease-in-out infinite; }
+@keyframes beat { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .beat { animation: none; } }
+.doing-phone { display: none; }
+@media (max-width: 860px) {
+  .links .doing { display: none; }
+  .doing-phone { display: block; min-width: 0; }
+  .doing-phone .doing { flex-direction: row; overflow-x: auto; gap: 4px; border: 0; padding: 2px 0 0; }
+  .doing-phone .doing a { flex: none; background: var(--side-hover); border-radius: 999px; padding: 4px 10px; }
+  .doing-phone .doing .mut { margin-left: 0; max-width: 90px; }
+  .doing-phone .doing i { display: none; }
+}

@@ -168,6 +168,17 @@ export function ChatSide({ sub, picked }: { sub: string[]; picked: () => void })
   )
 }
 
+/** MOCKUP: what the machine is doing beside chat. */
+export function Doing() {
+  if (sessionStorage.getItem('mock-folding') !== '1') return null
+  const rows: [string, string, string, number | null][] = [
+    ['Folding@home', '42 %', '#/settings/folding', .42],
+    ['Agent World', 'Marlow is playing', '#/chat/agentworld', null],
+    ['Making a song', 'for you', '#/chat/sounds', null],
+  ]
+  return <div class="doing" aria-label="Going on now">{rows.map(([name, what, href, done]) => <a key={name} href={href}><span class="beat" /><b>{name}</b><span class="mut">{what}</span>{done !== null && <i style={{ width: done * 100 + '%' }} />}</a>)}</div>
+}
+
 /** The machine at the foot of the sidebar: what runs, and everything about you. */
 export function MachineCard({ report }: { report: ComponentChildren }) {
   const s = useStore()
