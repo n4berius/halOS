@@ -69,6 +69,7 @@ ok "the web pages are there" "web / | grep '<title>halOS'"
 ok "the web service listens for HTTPS" "ss -ltnH 'sport = :443' | grep LISTEN"
 ok "the network can reach them" "firewall-cmd --query-service=http"
 ok "it answers to halos.local" "for _ in \$(seq 20); do resolvectl mdns | grep -v Global | grep yes && break; sleep 1; done; busctl get-property org.freedesktop.resolve1 /org/freedesktop/resolve1 org.freedesktop.resolve1.Manager LLMNRHostname | grep -x 's \"halos\"' && ss -lunH 'sport = :5353' | grep ."
+ok "nothing else answers to it" "! systemctl is-active -q avahi-daemon.service avahi-daemon.socket"
 ok "nothing else is open but SSH and finding the machine" "[ -z \"\$(firewall-cmd --list-ports)\" ] && ! firewall-cmd --list-services | tr ' ' '\n' | grep -vxE 'ssh|mdns|dhcpv6-client|https?'"
 ok "a wrong password is refused on the web" "! web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"not the password\"}'"
 ok "halos_admin signs in on the web" "web /api/login -d '{\"name\": \"halos_admin\", \"password\": \"vm test password\"}' | grep '\"ready\"'"
@@ -85,7 +86,8 @@ case "$stage" in
     ok "Halogen is in the list" "halos engine list | grep '^halogen '"
     # The add-on for web search, as an admin installs it. Only a real system has SELinux and
     # containers without root, which is where it failed to start.
-    ok "web search starts SearXNG" "web /api/websearch -X PUT -d '{\"on\": true, \"source\": \"searxng\", \"key\": \"\", \"searches_day\": 100, \"pages_day\": 300, \"searches_month\": 1000}' && web /api/engines/searxng/install -X POST && for _ in \$(seq 150); do curl -sf -m 5 http://127.0.0.1:8186/healthz && break; sleep 2; done; curl -sf -m 5 'http://127.0.0.1:8186/search?q=halos&format=json' | jq -e .results > /dev/null || { web /api/websearch | jq .searxng; journalctl --no-pager -o cat -n 40 _SYSTEMD_USER_UNIT=halos-searxng.service; false; }"
+    ok "web search starts SearXNG" "web /api/websearch -X PUT -d '{\"on\": true, \"source\": \"searxng\", \"key\": \"\", \"searches_day\": 100, \"pages_day\": 300, \"searches_month\": 1000}' && web /api/engines/searxng/install -X POST && for _ in \$(seq 150); do curl -sf -m 5 -H 'X-Forwarded-For: 127.0.0.1' http://127.0.0.1:8186/healthz && break; sleep 2; done; web /api/websearch/try -d '{}' | jq -e '.found >= 0' > /dev/null || { web /api/websearch | jq .searxng; journalctl --no-pager -o cat -n 40 _SYSTEMD_USER_UNIT=halos-searxng.service; false; }"
+    ok "it loads its sources without complaint" "! journalctl --no-pager -o cat _SYSTEMD_USER_UNIT=halos-searxng.service | grep -E 'contact_url|ahmia|torch|limiter.toml|X-Forwarded-For'"
     ok "and it goes again" "web /api/websearch -X PUT -d '{\"on\": false, \"source\": \"searxng\", \"key\": \"\", \"searches_day\": 100, \"pages_day\": 300, \"searches_month\": 1000}' && for _ in \$(seq 30); do web /api/websearch | jq -e '.searxng.running | not' > /dev/null && break; sleep 2; done; web /api/engines/searxng/uninstall -X POST"
     ok "Halogen says why it can't start here" "! halos engine start halogen 2> /tmp/why && grep 'no model is chosen' /tmp/why"
     ok "the web shows the network" "web /api/network | jq -e '.ports[] | select(.connected and (.address | startswith(\"10.0.2.\")))' > /tmp/port && jq -e '.automatic and .address != \"\" and .gateway != \"\"' /tmp/port || { cat /tmp/port; false; }"

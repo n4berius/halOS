@@ -6,7 +6,12 @@
 
 ## 0.3.3
 
+- **Uninstall no longer goes missing.** The button was hidden on **Engines** while an engine such as vLLM was starting, and after a first start that failed before it was downloaded. It was also hidden while ComfyUI ran and while Folding@home was on. Now it is there, and says what to stop first. Only tried on stand-ins.
+- **halos.local is answered by one program.** A second one also answered to it, which could make the name stop working now and then. Not yet tried on real hardware.
+- **System → Logs** shows fewer ordinary lines as problems: an engine's usual start and stop messages, what podman says while the machine shuts down, and what the machine says each time it starts. **Debug** still shows everything.
+- The **report** you can download now goes back 3 days, so that trouble fixed long ago isn't in it. The **Logs** page keeps the older lines.
 - **A Loom package can use its full length of conversation on Halogen.** Choosing more than 262,144 tokens under **Engines** → **Halogen** stopped the start with an error about "HALOGEN_ROPE_YARN". The page now also offers only the lengths the package was made for, and shows its own as the usual one. Only tried on stand-ins, not yet on real hardware.
+- **Web search with SearXNG** can ask Wikipedia, Wikidata and OpenStreetMap now. It tells them it is halOS, with the address of halOS's public page and nothing about you. Two sources that only work through Tor are left out, and some errors it put in **Logs** are gone. Tried in a virtual machine, not yet on real hardware.
 
 ## 0.3.2
 

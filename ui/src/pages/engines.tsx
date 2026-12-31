@@ -36,7 +36,7 @@ function AddOn({ id, e, state, about, models, open, make, done }: {
           </a>
         )}
         {!e.installed && !e.installing && e.state !== 'downloading' && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(id)}>Install</Btn>}
-        {e.installed && !e.installing && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(id, e.name, done)}>Uninstall</Btn>}
+        {e.installed && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(id, e.name, done)}>Uninstall</Btn>}
       </div>
       <Installing id={id} name={e.name} installing={e.installing} error={e.install_error} />
     </section>
@@ -92,7 +92,8 @@ export function Engines() {
               {(e.installed || e.state !== 'stopped') && <StartStop e={e} />}
               {!e.installed && !e.installing && (e.state === 'not_set_up' || e.state === 'stopped') && <Btn busy="Installing" label={'Install ' + e.name} run={() => install(e.id)}>Install</Btn>}
               <a class="b" href={'#/engines/' + e.id}>Settings</a>
-              {e.installed && !e.installing && e.state !== 'installing' && e.state !== 'starting' && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(e.id, e.name, reload)}>Uninstall</Btn>}
+              {/* Never hidden while it is busy: a press says what to stop first. After a failed start it also clears what is left. */}
+              {(e.installed || e.state === 'failed') && <Btn kind="d" busy="Checking" label={'Uninstall ' + e.name} run={() => uninstall(e.id, e.name, reload)}>Uninstall</Btn>}
             </div>
           </div>
           {updates?.items.filter((u) => u.id === e.id && (e.installed || u.busy || u.message)).map((u) => <Newer key={u.id} u={u} checked={!!updates.checked} open={() => setOpen(u)} choose={() => setPick(u)} />)}

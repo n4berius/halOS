@@ -58,6 +58,7 @@ function Panel({ data, reload }: { data: WebSearch; reload: () => void }) {
           {SOURCES.map(([s, name, what]) => <button key={s} type="button" class="pick" aria-pressed={source === s} onClick={() => { setSource(s); setKey(''); setTried('') }}><h2>{name}</h2><span class="mut sm">{what}</span></button>)}
         </div>
         <p class="note">{sees}</p>
+        {source !== 'searxng' && x.installed && <div class="r"><span class="mut sm grow">SearXNG is still installed.</span><Btn kind="d" busy="Checking" label="Uninstall SearXNG" run={() => uninstall('searxng', 'SearXNG', reload)}>Uninstall SearXNG</Btn></div>}
         {source === 'searxng' && <>
           <Installing id="searxng" name="SearXNG" installing={x.installing} error={x.install_error} />
           {!x.installed && !x.installing && <div class="r"><Btn kind="p" run={() => install('searxng').then(reload)}>Install SearXNG</Btn><span class="mut sm">About 100 MB to download.</span></div>}
