@@ -757,8 +757,24 @@ export interface WebSearch {
   searxng: { running: boolean; installed: boolean; installing: boolean; install_error: string; start_error: string }
 }
 
+export type DocsFrom = 'npm' | 'pypi' | 'crates' | 'github' | 'link'
+/** GET /docs. Someone who isn't an admin gets only `on`. PUT /docs takes `on`, `limit_gb` and `weekly`.
+ * POST /docs/libraries takes `from`, `what`, `version` and `folder`; DELETE /docs/libraries/{id};
+ * POST /docs/check looks for newer ones; POST /docs/asked/{id} takes `get`; DELETE /docs/failed
+ * takes the ones that didn't arrive off the list. */
+export interface DocsInfo {
+  on: boolean
+  limit_gb: number
+  weekly: boolean
+  used: number // bytes of text
+  libraries: { id: number; name: string; version: string; licence: string; address: string; bytes: number; checked: number }[]
+  asked: { id: number; from: DocsFrom; what: string; version: string; by: string }[]
+  jobs: { name: string; version: string; error: string /* empty while it is being fetched */ }[]
+}
+
 export interface Key {
   web?: boolean // may search the web and read pages
+  docs?: boolean // may look things up in the library docs
   id: string
   name: string
   kind: 'user' | 'service' // service: for an LLM proxy or Prometheus, admin only

@@ -60,6 +60,9 @@ struct Asked {
     url: String,
     #[serde(default)]
     offset: usize,
+    /// All of the text at once, not a part: for documentation halOS keeps.
+    #[serde(default)]
+    whole: bool,
 }
 
 async fn read(fetcher: &fetch::Fetcher, asked: Asked) -> Result<Value> {
@@ -73,6 +76,9 @@ async fn read(fetcher: &fetch::Fetcher, asked: Asked) -> Result<Value> {
     let t = watched(PARSE, give_up, parse)
         .await
         .map_err(|_| anyhow!("That page can't be read."))??;
+    if asked.whole {
+        return Ok(json!({ "url": at, "title": t.title, "text": t.text }));
+    }
     let (part, more) = text::part(&t.text, asked.offset);
     Ok(json!({ "url": at, "title": t.title, "text": part, "more": more }))
 }
