@@ -180,7 +180,10 @@ def loom(c):
     # A package that makes 3D models reads no text, so it has no tokenizer.
     c.mesh = any("mesh" in v.get("services", {}) for v in card.get("variants", {}).values())
     # Since Halogen 0.25, a speech package reads text with the tokenizer its own card names.
-    speech = any(s.get("kind") == "speech" for s in card.get("services", {}).values())
+    kinds = [s.get("kind") for s in card.get("services", {}).values()]
+    speech = "speech" in kinds
+    # A package that writes down recordings answers to its own name, or to none.
+    c.writes_down = "recognition" in kinds
     if not c.mesh and not speech and not isfile(ENV.get("HALOGEN_TOKENIZER", "/tokenizer") + "/tokenizer.json"):
         if not isfile(d + "/tokenizer.json"):
             no_tokenizer("/tokenizer")
@@ -1100,7 +1103,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def transcribe(self, raw):
         named = re.search(rb'name="model"\r\n(?:[^\r\n]+\r\n)*\r\n([^\r\n]*)', raw)
-        self.npu_model(named.group(1).decode() if named else None, "asr", any_name=True)
+        named = named.group(1).decode() if named else None
+        if getattr(self.st.c, "writes_down", False):
+            if named not in (None, self.st.c.model):
+                raise Bad(404, f"model {named} is not served here", "not_found_error")
+        else:
+            self.npu_model(named, "asr", any_name=True)
         if b"RIFF" not in raw[:4096]:
             raise Bad(400, "file must be a WAV file, PCM or float")
         text = f"This is a made-up transcript of a recording of {len(raw)} bytes."

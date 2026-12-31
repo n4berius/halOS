@@ -1,6 +1,9 @@
 {
  "about": "What each engine's models can do beside writing text, and the options they take. Pages build from this: another engine that learns one of these jobs is added here.",
  "packages": {
+  "transcribe": {
+   "wav": true
+  },
   "mesh": {
    "fields": [
     {

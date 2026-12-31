@@ -1159,6 +1159,11 @@ pub fn makes_audio(app: &App) -> bool {
     )
 }
 
+/// Whether the model the engine is set to writes down recordings.
+pub fn writes_down(app: &App) -> bool {
+    makes_other(app) == Some(halos::engine::TRANSCRIPTION)
+}
+
 /// The engine that answers requests, if one does.
 pub fn running(app: &App) -> Option<(Arc<Engine>, String)> {
     if lock(&app.engine.live).seen != Seen::Running {

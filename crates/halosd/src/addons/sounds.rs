@@ -1,4 +1,4 @@
-//! The community's packages that make music, sound effects and speech. Their weights come as their
+//! The community's packages that make music, sound effects and speech, or write down recordings. Their weights come as their
 //! maker published them and have to be converted first, or someone published them already converted.
 //! halOS offers only the ones it has a recipe for, and only as long as the package's own script is
 //! the one the recipe was written from.
@@ -28,7 +28,7 @@ pub struct Recipe {
     pub terms: bool,
 }
 
-const RECIPES: [Recipe; 3] = [
+const RECIPES: [Recipe; 4] = [
     Recipe {
         id: "wenis/ace-music-v1-flash",
         makes: halos::engine::MUSIC,
@@ -123,6 +123,29 @@ const RECIPES: [Recipe; 3] = [
         ],
         terms: false,
     },
+    Recipe {
+        id: "wenis/cohere-transcribe-2-0",
+        makes: halos::engine::TRANSCRIPTION,
+        about: "Writes down what a recording says, in 14 languages. A Loom program made by wenis. \
+                halOS hasn't tested it.",
+        repo: "CohereLabs/cohere-transcribe-2.0",
+        revision: "e7a14c47621a0b2f905fe22e42f601ac0e218201",
+        // Its script needs PyTorch, so halOS takes the files its makers prepared with it.
+        prepared: Some((
+            "peonist-ai/cohere-transcribe-2-0-loom",
+            "fda6da4e9ab0c7c1f3c8b57010a0b519a202ed61",
+        )),
+        script: "2fdf39bd0d9545d4b49c5e8f22cef88433ddab50fafe33eb55af52389df5be16",
+        files: &[
+            ("tokenizer.json", "tokenizer.json", None),
+            (
+                "parameter/cohere_asr2_bf16.safetensors",
+                "parameter/cohere_asr2_bf16.safetensors",
+                None,
+            ),
+        ],
+        terms: false,
+    },
 ];
 
 /// The version of the repository whose terms are shown.
@@ -139,9 +162,20 @@ pub fn has_terms(repo: &str) -> bool {
     terms_at(repo).is_some()
 }
 
-/// Whether this is a package that makes audio.
+/// The service a package without a chat preset offers, if it takes or gives sound.
+fn service(card: &Value) -> Option<&'static str> {
+    if !card["presets"]["chat"].is_null() {
+        return None;
+    }
+    let named = card["presets"]["default"]["service"].as_str()?;
+    ["speech", "transcription"]
+        .into_iter()
+        .find(|s| *s == named)
+}
+
+/// Whether this is a package that makes audio, or writes down what is said.
 pub fn is_speech(card: &Value) -> bool {
-    card["presets"]["chat"].is_null() && card["presets"]["default"]["service"] == "speech"
+    service(card).is_some()
 }
 
 /// The recipe for this package, if the package is still the one it was written for. `script` is
@@ -159,7 +193,8 @@ pub fn recipe(card: &Value, script: &str) -> Result<&'static Recipe> {
     );
     // Every file the package opens must be one the recipe makes.
     let made: BTreeSet<&str> = r.files.iter().map(|f| f.0).collect();
-    let service = &card["variants"]["default"]["services"]["speech"];
+    let name = service(card).context("not a package for sound")?;
+    let service = &card["variants"]["default"]["services"][name];
     let parameters = service["parameters"].as_object().context("no weights")?;
     for group in parameters.values() {
         ensure!(

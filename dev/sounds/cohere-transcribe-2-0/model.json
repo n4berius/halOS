@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "model": {
+    "id": "wenis/cohere-transcribe-2-0",
+    "name": "Cohere Transcribe 2.0 (Loom Recognition)"
+  },
+  "origins": {
+    "checkpoint": {
+      "kind": "hf",
+      "repository": "CohereLabs/cohere-transcribe-2.0",
+      "revision": "e7a14c47621a0b2f905fe22e42f601ac0e218201"
+    }
+  },
+  "programs": {
+    "source": {
+      "inputs": [
+        {
+          "path": "program/prepare.loom",
+          "data": [
+            "program/weights.loom"
+          ]
+        },
+        "program/control.loom",
+        "program/service.loom"
+      ],
+      "libraries": [
+        "motif/linear_tiled.loom",
+        "motif/rmsnorm.loom",
+        "program/featurizer_subsampler.loom",
+        "program/encoder.loom",
+        "program/decoder.loom"
+      ]
+    }
+  },
+  "services": {
+    "transcription": {
+      "kind": "recognition",
+      "version": 1
+    }
+  },
+  "variants": {
+    "default": {
+      "services": {
+        "transcription": {
+          "programs": [
+            "source"
+          ],
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "format": "huggingface-json"
+            }
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/cohere_asr2_bf16.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "presets": {
+    "default": {
+      "service": "transcription",
+      "variant": "default",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      }
+    }
+  }
+}
