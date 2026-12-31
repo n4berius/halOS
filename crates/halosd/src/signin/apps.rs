@@ -875,7 +875,7 @@ mod tests {
             ("POST", "/api/me/passkeys", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/me/totp", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
-            ("POST", "/api/users", &admin, StatusCode::FORBIDDEN),
+            ("PUT", "/api/users/sam", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/invites", &admin, StatusCode::FORBIDDEN),
             ("POST", "/api/invite/accept", &admin, StatusCode::FORBIDDEN),
             (

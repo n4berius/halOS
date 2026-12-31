@@ -191,7 +191,8 @@ async fn tried<T: Send + 'static>(
     if code.len() != CODE * 2 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
         return gone();
     }
-    let turn = tries::begin("invite", "", Some(from))?;
+    // Counted by address alone: a stranger's wrong codes must not make other people wait.
+    let turn = tries::begin("invite", &from.to_string(), Some(from))?;
     tokio::time::sleep(turn.wait).await;
     match blocking(look).await {
         Ok(Some(found)) => {
