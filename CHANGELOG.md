@@ -5,6 +5,7 @@
 - **Folding@home** can be linked to your account at Folding@home: paste your account token under
   **Settings** → **Folding@home**, and the machine shows up on their site. It hasn't been tried with
   a real account.
+- **Tune for me.** On an engine's page, one button tries a few speed settings of the running model, keeps the fastest that fits, and can go back in one press. Conversation length and answer quality aren't traded for speed. For llama.cpp and Halogen. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.3.3
 

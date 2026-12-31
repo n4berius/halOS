@@ -49,6 +49,14 @@ A setup is a set of settings you can choose with one click, under **Setups** on 
 
 **Share yours** turns your settings into a short text to copy or to post on GitHub. **Paste a setup** reads such a text, or lines such as `HALOGEN_KV_SLOTS=8` from a model card. Only settings halOS knows are taken, never folders, names or other variables, and you see what will change first.
 
+## Tune for me
+
+On the **Settings** tab, **Tune for me** tries a few speed settings of the running model on this machine and keeps the fastest that fits. The model restarts for each try and can't answer until it is done. The card says about how long that takes.
+
+It only changes settings that decide speed. How long a conversation can be and the quality of answers stay as they are. **Stop and keep my settings** ends it at any time. Afterward, **Go back to my settings** undoes it, and your old settings are also under **Setups** as "Before tuning".
+
+The button shows for models on llama.cpp and Halogen. Halogen usually starts with its fastest settings already, so there may be nothing to gain.
+
 ## GPU and NPU
 
 The **GPU** is the graphics part of the processor, and it runs the main model. The **NPU** is a second, low-power part for small helper models, such as turning speech into text. They are listed by what they do. Where Halogen runs only one model of a kind, turning one on turns the other off.
