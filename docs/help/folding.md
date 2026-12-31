@@ -16,7 +16,8 @@ If you have an account at Folding@home, you can have this machine show up among 
 
 1. On their site, sign in and copy your **account token**.
 2. In halOS, with Folding@home turned on, paste it under **Your Folding@home account** and press **Link**. It links the next time it folds.
-3. Afterwards you can make a new token on their site. This machine stays linked. Anyone who has a token can add machines to your account, so don't share it.
+3. halOS keeps the token only until it is linked. Folding@home's program keeps a copy in its own folder, which **Uninstall** removes.
+4. Afterwards you can make a new token on their site. This machine stays linked. Anyone who has a token can add machines to your account, so don't share it.
 
 Linking doesn't choose who gets the points: put your name (and passkey, if you have one) under **Settings** on the same page.
 

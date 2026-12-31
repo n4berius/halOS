@@ -23,6 +23,8 @@ def main():
     try:
         run.start()
         check_all(Test(run.base, run.hf, None), state, world)
+        step("The account token is in nothing halOS wrote")
+        check(TOKEN not in "".join(run.lines), "the token was logged")
         print("All good.")
     except Exception:
         print("".join(run.lines[-30:]))
@@ -85,14 +87,18 @@ def check_all(t, state, world):
     check(link("bad-" + TOKEN)["account"] == "waiting", get())
     wait("halOS to say it wasn't accepted", lambda: get()["account"] == "failed", 60)
     check(TOKEN not in kept_by_halos(), "a refused token was kept")
+
+    def links():
+        with open(os.path.join(folder, "kept.json")) as k:
+            return [o["token"] for o in json.load(k)["told"] if o["cmd"] == "link"]
+
+    wait("the client to be told to forget it", lambda: links()[-1] == "", 30)
     f = link(TOKEN)
     check(f["account"] == "waiting" and TOKEN not in json.dumps(f), f)
     f = wait("it to link", lambda: (x := get())["account"] == "linked" and x, 60)
     check(f["machine_name"] == "den" and TOKEN not in json.dumps(f), f)
     wait("the token to be forgotten", lambda: TOKEN not in kept_by_halos(), 30)
-    with open(os.path.join(folder, "kept.json")) as k:
-        told = [o for o in json.load(k)["told"] if o["cmd"] == "link"]
-    check([o["token"] for o in told] == ["bad-" + TOKEN, TOKEN], told)
+    check(links() == ["bad-" + TOKEN, "", TOKEN], links())
 
     step("A request is answered, and the client stops beside it")
     r = a.raw("POST", "/v1/chat/completions", {"model": t.model["name"], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5})

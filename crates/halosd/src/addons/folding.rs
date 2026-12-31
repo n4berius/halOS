@@ -94,6 +94,9 @@ struct Saved {
     linked: String,
     /// The client had the token and didn't link.
     link_failed: bool,
+    /// The client was given a token and hasn't linked: it keeps it, and asks Folding@home with it
+    /// again and again, until it is told to forget it.
+    client_has: bool,
 }
 
 impl Default for Saved {
@@ -113,6 +116,7 @@ impl Default for Saved {
             machine_name: String::new(),
             linked: String::new(),
             link_failed: false,
+            client_has: false,
         }
     }
 }
@@ -165,7 +169,7 @@ pub fn forget(app: &App) {
     let mut s = saved(app);
     s.account_token.clear();
     s.linked.clear();
-    s.link_failed = false;
+    (s.link_failed, s.client_has) = (false, false);
     if let Err(e) = save(app, &s) {
         eprintln!("halosd: Folding@home: {e:#}");
     }
@@ -339,6 +343,7 @@ pub fn look(app: &Shared) {
     let mut tell = s.clone();
     if lock(&app.folding.now).link_sent.is_some() {
         tell.account_token.clear();
+        tell.client_has = false;
     }
     let said = talk(&tell);
     // Somebody came while the client was answering.
@@ -347,8 +352,14 @@ pub fn look(app: &Shared) {
     }
     match said {
         Ok(state) => {
-            if !tell.account_token.is_empty() && !linked(&state) {
-                lock(&app.folding.now).link_sent = Some(Instant::now());
+            if !linked(&state) && (!tell.account_token.is_empty() || tell.client_has) {
+                let given = !tell.account_token.is_empty();
+                lock(&app.folding.now).link_sent = given.then(Instant::now);
+                let mut kept = saved(app);
+                kept.client_has = given;
+                if let Err(e) = save(app, &kept) {
+                    eprintln!("halosd: Folding@home: {e:#}");
+                }
             }
             note(app, s, &state);
         }
@@ -432,6 +443,7 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     // A token that was typed meanwhile is for the next look.
     let same = kept.account_token == s.account_token;
     if linked(state) {
+        kept.client_has = false;
         let name = state["info"]["mach_name"].as_str().unwrap_or_default();
         kept.linked = [name, &kept.machine_name, "this machine"]
             .into_iter()
@@ -447,6 +459,8 @@ fn note(app: &App, mut s: Saved, state: &Value) {
         if same && too_long && !kept.account_token.is_empty() {
             kept.account_token.clear();
             kept.link_failed = true;
+            // The client is told to forget it at the next look.
+            lock(&app.folding.now).link_sent = None;
         }
     }
     if failing {
@@ -615,7 +629,8 @@ fn orders(s: &Saved, state: &Value) -> Vec<Value> {
     if group["paused"] != false || group["finish"] == true {
         all.push(json!({ "cmd": "state", "state": "fold" }));
     }
-    if !s.account_token.is_empty() && !linked(state) {
+    // An empty token makes it forget one that was refused or taken back.
+    if !linked(state) && (!s.account_token.is_empty() || s.client_has) {
         all.push(json!({ "cmd": "link", "token": s.account_token, "name": name_of(s) }));
     }
     all
@@ -892,6 +907,14 @@ mod tests {
         let link = json!({ "cmd": "link", "token": "abcDEF123-_456", "name": "den" });
         let mut state = json!({ "info": {}, "config": {}, "groups": { "": { "config": {} } } });
         assert!(orders(&s, &state).contains(&link));
+        // Refused or taken back: the client is told to forget it.
+        let forget = json!({ "cmd": "link", "token": "", "name": "den" });
+        let held = Saved {
+            client_has: true,
+            account_token: String::new(),
+            ..s.clone()
+        };
+        assert!(orders(&held, &state).contains(&forget));
         state["info"]["account"] = "someone".into();
         assert!(!orders(&s, &state).contains(&link));
         // As halOS wants it, so nothing to say, until the account adds a group of its own.

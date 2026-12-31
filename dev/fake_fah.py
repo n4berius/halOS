@@ -83,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
             k["config"].update(new)
         elif order["cmd"] == "link":
             # A token that starts with "bad" is one their server doesn't know.
-            if not order["token"].startswith("bad"):
+            if order["token"] and not order["token"].startswith("bad"):
                 k["account"] = order["name"]
         elif order["cmd"] == "state":
             k["group"]["paused"] = order["state"] == "pause"
