@@ -296,7 +296,8 @@ pub fn stamp(app: &App) -> Result<Stamp> {
     let model = choice.model.unwrap_or_default();
     Ok(Stamp {
         engine: e.id.clone(),
-        engine_version: engines::summary(app, &e).version,
+        // The version of the process that answers: after an update it is the old one until the restart.
+        engine_version: engines::running_version(app, &e.id).unwrap_or_else(|| e.version.clone()),
         revision: e
             .any_model(&model)
             .map_or_else(|_| String::new(), |m| m.revision.clone()),
