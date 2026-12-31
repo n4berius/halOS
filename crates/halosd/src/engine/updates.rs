@@ -720,10 +720,27 @@ pub async fn install(
             } else if lock(&app.updates.found).contains_key(id) {
                 download_engine(app, id)?;
             }
+            if id != HALOS {
+                test_before_the_switch(app, id)?;
+            }
             restart(app, id, w.at)
         })
     })
     .await
+}
+
+/// While the version before still runs, to compare the new one with it.
+fn test_before_the_switch(app: &App, id: &str) -> Result<()> {
+    let e = app.engine(id)?;
+    lock(&app.updates.busy).insert(id.into(), (true, "Testing how the model does now".into()));
+    crate::check::before(app, Some((id, &e.version)), None);
+    Ok(())
+}
+
+/// Takes an engine back to the version before its last update.
+pub fn go_back(app: Shared, id: String) -> Answer<()> {
+    let _ = in_background(app, id, "Going back", engine_back)?;
+    Ok(())
 }
 
 /// Whether the newest halOS is downloaded. It asks again: a newer one may be out since the last look,

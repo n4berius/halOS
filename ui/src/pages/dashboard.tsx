@@ -1,7 +1,7 @@
 import type { EngineDetail, EngineNow, EngineSummary, History, InstalledModel, Models } from '../api'
 import { Alerts } from '../app'
 import { CHARTS, Chart, historyOf, seconds } from '../charts'
-import { Progress, StartStop, WentBack, use, wakeTime } from '../engine'
+import { CheckedUpdate, Progress, StartStop, WentBack, use, wakeTime } from '../engine'
 import { bytes, duration, num } from '../format'
 import { activeJobs, go, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, CopyLine, EngineChip, Fit, MemoryMap, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
@@ -85,6 +85,7 @@ function Status({ e }: { e: EngineSummary }) {
       {e.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       <Progress e={e} />
       <WentBack />
+      <CheckedUpdate />
       <div class="r">
         {(e.state === 'running' || e.state === 'asleep') && <a class="b p" href="#/chat">Open chat</a>}
         <StartStop e={e} primary />

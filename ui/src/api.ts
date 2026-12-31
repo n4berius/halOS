@@ -123,12 +123,25 @@ export interface Maker {
 }
 
 export interface Going { name: string; what: string; page: string; part: number | null /* how far it is, 0 to 1 */ }
+
+// POST /api/update-check {back} -> {}     back: to the version before. Otherwise: keep the update
+/** The short test after a model or engine update. */
+export interface UpdateCheck {
+  state: 'waiting' | 'checking' | 'same' | 'worse' | 'unknown'
+  model: string // its name
+  update: string // what was updated, such as "Halogen 0.27.0 to 0.27.1"
+  back_to: string | null // what "Go back" brings back. null: there is nothing to go back to
+  why: string // unknown: why there is nothing to compare
+  rows: { label: string; unit: string; before: number; now: number; of: number | null; worse: boolean }[]
+}
+
 export interface Overview {
   engines: EngineSummary[]
   core: { model: string | null; size: number | null } // the model as the core on a new chat draws it
   folding: boolean // Folding@home works right now
   going: Going[] // what goes on beside the chat: an admin's machine, and what is made for you
   failed_start: FailedStart | null // admins
+  update_check: UpdateCheck | null // admins
   audio: { id: string; name: string; makes: Makes; engine?: string }[] // the models that are ready: audio.cpp's, and with `engine` the package that engine is set to run
   sound_engine: SoundEngine
   images: { id: string; name: string; new_pictures: boolean; changes: boolean }[] // the models ready to make pictures

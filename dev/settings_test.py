@@ -475,6 +475,14 @@ def waiting_versions(a, dir_):
     check(kept == sorted([shipped, program(shipped, "a")]), f"the one that runs and the one chosen: {kept}")
     a.api("POST", "/updates/halogen/back")
     wait("the one that ran", lambda: (u := row())["version"] == "99.1.0" and not u["downloaded"] and not u["busy"] and engine()["state"] == "running", 60)
+    step("After a change of version halOS tests the model again, and can go back from there")
+    told = lambda: a.api("GET", "/overview")["update_check"]
+    a.api("POST", "/updates/halogen/install", {"version": "0.1.0"})
+    c = wait("the check", lambda: (c := told()) and c["state"] in ("same", "worse", "unknown") and c, 120)
+    check(c["state"] == "same" and c["back_to"].endswith(" 99.1.0") and "0.1.0" in c["update"], f"{c}")
+    a.api("POST", "/update-check", {"back": True})
+    wait("the version from before", lambda: (u := row())["version"] == "99.1.0" and not u["busy"] and engine()["state"] == "running", 60)
+    check(told() is None, f"answered: {told()}")
     a.api("POST", "/engines/halogen/stop")
     wait("the engine to stop", lambda: engine()["state"] == "stopped", 30)
     step("Nor is one that was chosen while the engine was stopped, and never started")
@@ -483,6 +491,16 @@ def waiting_versions(a, dir_):
         wait("the version", lambda: (u := row())["version"] == version and not u["busy"] and u, 30)
     kept = on_the_drive(dir_, shipped)
     check(kept == sorted([shipped, program(shipped, "a")]), f"the one that ran stays: {kept}")
+    step("An update of a stopped engine goes through, and says there was nothing to compare with")
+    told = lambda: a.api("GET", "/overview")["update_check"]
+    check(told() is None, f"nothing to say while it is stopped: {told()}")
+    a.api("POST", "/engines/halogen/start")
+    wait("the engine to run", lambda: engine()["state"] == "running", 60)
+    c = wait("the note", lambda: (c := told()) and c["state"] == "unknown" and c, 30)
+    check("nothing to compare" in c["why"] and c["rows"] == [], f"{c}")
+    a.api("POST", "/update-check", {"back": False})
+    a.api("POST", "/engines/halogen/stop")
+    wait("the engine to stop", lambda: engine()["state"] == "stopped", 30)
 
 
 def patches(a):

@@ -894,6 +894,15 @@ pub fn alerts(app: &App) -> Vec<Value> {
             "/models/installed",
         );
     }
+    if let Some((id, name)) = crate::check::alert(app) {
+        add(
+            format!("update-check-{id}"),
+            "warning",
+            format!("{name} does worse since the update"),
+            "Compare it with before, and go back if you want.".into(),
+            "/dashboard",
+        );
+    }
     for (id, name) in crate::newer::news(app) {
         add(
             format!("model-{id}"),
@@ -1054,6 +1063,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "jobs": if admin { app.jobs.json() } else { vec![] },
             "alerts": if admin { alerts(&app) } else { vec![] },
             "failed_start": if admin { crate::recall::failed_start(&app) } else { Value::Null },
+            "update_check": if admin { crate::check::status(&app) } else { Value::Null },
             "now": now,
             "own": if admin { crate::own::parts(&app) } else { vec![] },
             "engine_now": if admin { engine_now(&app) } else { Value::Null },

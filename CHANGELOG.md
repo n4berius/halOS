@@ -13,6 +13,11 @@
 - These were only tried on stand-ins, not yet on real hardware.
 - **Library docs for your coding agents.** halOS can keep the documentation of the libraries you use, and your agents search it on this machine, so their code fits your version. An admin turns it on under **Settings** → **Library docs**, adds libraries, and makes a key that may use them. An agent can ask for a library, and nothing is downloaded until you say yes. Only tried on stand-ins, not yet with real packages or on real hardware.
 - **A second model can stay loaded.** Under **Engines** → **Second model**, choose one more chat model: apps use either by name, with no waiting. halOS checks that both fit in memory, and the first model always comes first. Only tried on stand-ins, not yet on a real graphics chip.
+- **halOS checks a model after an update.** When you update the engine or the model that is
+  running, halOS tests its speed and asks a few easy questions before and after. If it got slower
+  or answers worse, the **Overview** says so and offers to go back. Nothing goes back by itself.
+  The test takes a minute or two and waits while someone is using the model. Only tried on
+  stand-ins, not yet on real hardware.
 
 ## 0.3.3
 

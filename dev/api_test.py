@@ -87,13 +87,17 @@ def free_port():
         return s.getsockname()[1]
 
 
+# While this file exists, the engine's stand-in is slower and answers wrongly.
+WORSE = os.path.join(tempfile.gettempdir(), f"halos-worse-{os.getpid()}")
+
+
 class Run:
     """dev/run.sh on free ports, with its output kept for when something fails."""
 
     def __init__(self, **env):
         port, hf = free_port(), free_port()
         self.base, self.hf, self.lines = f"http://127.0.0.1:{port}", f"http://127.0.0.1:{hf}", []
-        defaults = {"FAKE_LOAD_S": "3", "FAKE_PULL_S": "2"}
+        defaults = {"FAKE_LOAD_S": "3", "FAKE_PULL_S": "2", "FAKE_WORSE": WORSE}
         self.p = subprocess.Popen([os.path.join(HERE, "run.sh")], env={**defaults, **os.environ, "HALOS_LISTEN": f"127.0.0.1:{port}", "FAKE_HF_PORT": str(hf), **env}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.ready = threading.Event()
         threading.Thread(target=self.read, daemon=True).start()
@@ -190,7 +194,7 @@ ROUTES = {
     PUT /backup/auto, DELETE /backup/auto, POST /backup/auto/run, POST /backup/restore, GET /https, PUT /https, DELETE /https, GET /mail, PUT /mail,
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /second, PUT /second, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
-    PUT /updates/patches, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
+    PUT /updates/patches, POST /update-check, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
     DELETE /audio/{id}, POST /audio/{id}/download, GET /comfyui, PUT /comfyui, POST /comfyui/install, POST /comfyui/start, POST /comfyui/stop, DELETE /comfyui/nodes/{name}, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /tune, POST /tune, DELETE /tune, POST /tune/stop, POST /tune/undo, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
@@ -1801,6 +1805,39 @@ class Test:
         wait("the end", lambda: self.job(job)["state"] == "cancelled", 10)
         self.fake(rate=0)
         check((m := row())["size"] == first["size"] and m["in_use"] and m["update"], f"it should be as before: {m}")
+        step("After an update halOS tests the model again, and offers to go back when it does worse")
+        told = lambda: a.api("GET", "/overview")["update_check"]
+        over = lambda: (c := told()) and c["state"] in ("same", "worse", "unknown") and c
+        worse = WORSE
+        later = lambda: a.api("GET", "/overview")["alerts"]
+        for slow in (False, True):
+            self.running()
+            wait("the next second", lambda: time.time() >= self.engine()["since"] + 1, 10, every=0.1)
+            look(publish=gated)
+            # The new files are put in place while the engine goes on with the old ones.
+            self.finish(a.api("POST", f"/models/{first['id']}/update", {"at": int(time.time()) + 3600})["job"])
+            a.api("POST", "/updates/halogen/cancel")
+            check(told() is None, f"nothing to say before the new one runs: {told()}")
+            if slow:
+                open(worse, "w").close()
+            wait("the next second", lambda: time.time() >= self.engine()["since"] + 1, 10, every=0.1)
+            a.api("POST", "/engines/halogen/restart")
+            c = wait("the check", over, 120)
+            rows = {r["label"]: r for r in c["rows"]}
+            alerted = any(x["id"].startswith("update-check-") for x in later())
+            if slow:
+                check(c["state"] == "worse" and c["back_to"] and alerted, f"it should be pointed out: {c}")
+                check(rows["Writing"]["worse"] and rows["Test questions right"]["now"] == 0, f"{rows}")
+                a.api("POST", "/update-check", {"back": True})
+                check((m := row())["update"] and m["previous"] is None, f"the version before is back: {m}")
+                os.remove(worse)
+            else:
+                check(c["state"] == "same" and not alerted and rows["Test questions right"]["now"] == 8, f"nothing changed: {c}")
+                a.api("POST", "/update-check", {"back": False})
+                check((m := row())["previous"] is not None, f"the update is kept: {m}")
+            check(told() is None, f"answered: {told()}")
+        a.api("POST", "/update-check", {"back": False}, expect=404)
+        self.running()
         step("An update that doesn't start is taken back by itself")
         look(**{"break": gated})
         self.finish(a.api("POST", f"/models/{first['id']}/update", {})["job"])

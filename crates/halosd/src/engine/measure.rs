@@ -388,7 +388,6 @@ pub fn quick(app: &App, cancel: &AtomicBool) -> Result<Measured, Stopped> {
 }
 
 /// The running model's answer to one question, without thinking aloud where it can be left out.
-#[allow(dead_code)] // for the check after an update, which asks known questions
 pub fn reply(app: &App, prompt: &str, max_tokens: u32) -> Result<String> {
     let engine = connect(app)?;
     let body = json!({
@@ -409,7 +408,6 @@ pub fn reply(app: &App, prompt: &str, max_tokens: u32) -> Result<String> {
 }
 
 /// What a reply says: the answer, or the thinking where the reply ended before there was one.
-#[allow(dead_code)] // used by `reply`
 fn said(message: &Value) -> Result<String> {
     ["content", "reasoning_content", "reasoning"]
         .iter()
