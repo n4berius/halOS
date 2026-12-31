@@ -90,6 +90,10 @@ pub struct Env {
     pub agent_world: String,
     /// Where searches go.
     pub search: crate::websearch::Services,
+    /// The documentation kept for apps. It isn't private, so it stays with the models.
+    pub docs: PathBuf,
+    /// Where documentation comes from.
+    pub doc_sites: crate::docs::Sites,
     /// The socket of halos-web, which reads pages.
     pub web_socket: PathBuf,
     /// The list of public prices. See costs.rs.
@@ -129,6 +133,8 @@ impl Env {
                 halos::drives::DRIVES.into()
             },
             engine_dirs: updates::engine_dirs(&secure),
+            docs: var("HALOS_DOCS_DIR").map_or(models.with_file_name("docs"), Into::into),
+            doc_sites: crate::docs::Sites::read(var),
             secure,
             models,
             podman: var("HALOS_PODMAN"),
@@ -235,6 +241,7 @@ pub struct App {
     pub phone: crate::phone::Phone,
     pub webhook: crate::webhook::Webhook,
     pub websearch: crate::websearch::Web,
+    pub docs: crate::docs::Docs,
     pub network: crate::network::Network,
     pub audio: crate::audio::Audio,
     pub images: crate::images::Images,
@@ -244,6 +251,7 @@ pub struct App {
     /// What the files that requests carry to be worked on hold.
     pub uploads: crate::room::Rooms,
     pub installed: crate::installed::Installed,
+    pub second: crate::second::Second,
     pub http: reqwest::Client,
     config_lock: Mutex<()>,
     config_kept: Mutex<Option<(Option<FileStamp>, Config)>>,
@@ -297,6 +305,7 @@ impl App {
             phone: Default::default(),
             webhook: Default::default(),
             websearch: Default::default(),
+            docs: Default::default(),
             network: Default::default(),
             audio: Default::default(),
             images: Default::default(),
@@ -308,6 +317,7 @@ impl App {
                 crate::room::UPLOADS_EACH,
             ),
             installed: Default::default(),
+            second: Default::default(),
             // For engines and add-ons only, which halOS follows nowhere. See halos::run::to_container.
             http: reqwest::Client::builder()
                 .no_proxy()

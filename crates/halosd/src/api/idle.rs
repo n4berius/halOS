@@ -484,6 +484,8 @@ pub(crate) fn test_app(name: &str) -> Shared {
     fs::create_dir_all(&env.secure).unwrap();
     env.engine_dirs = vec![env.secure.join("engines")];
     env.models = env.secure.join("models");
+    env.docs = env.secure.join("docs");
+    env.web_socket = env.secure.join("web.sock");
     env.podman = Some("true".into());
     Arc::new(App::new(env).unwrap())
 }

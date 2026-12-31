@@ -226,6 +226,14 @@ fn stop_container(app: &App) -> Result<()> {
     Ok(())
 }
 
+/// How far its piece of work is, 0 to 1, while it folds. None: it doesn't just now. Cheap: it asks
+/// nothing of the client or the container.
+pub fn working(app: &App) -> Option<f64> {
+    let up = app.folding.up.load(Ordering::SeqCst);
+    let progress = lock(&app.folding.now).progress;
+    progress.filter(|_| up)
+}
+
 /// Stops the client, and returns once it is gone. Call it before something that needs the graphics
 /// chip's memory, such as loading a model.
 pub fn release(app: &App) {

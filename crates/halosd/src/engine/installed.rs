@@ -619,6 +619,9 @@ fn uninstall(app: &Shared, id: &str) -> Answer<u64> {
             if app.config()?.active.as_deref() == Some(id) {
                 engines::stop_now(app, id)?;
             }
+            if app.config()?.second.is_some_and(|s| s.engine == id) {
+                crate::second::release(app);
+            }
             let Some(turn) = engines::hold(app).filter(|_| !engines::has_op(app, id)) else {
                 return refuse(StatusCode::CONFLICT, meanwhile);
             };

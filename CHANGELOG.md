@@ -2,10 +2,17 @@
 
 ## 0.3.4
 
+- **Invite links.** Under **Users and keys**, **Invite someone** makes a link. Whoever opens it chooses their own name and password, and gets the limit you picked. It works once, for up to 7 days. Only tried on stand-ins.
 - **Folding@home** can be linked to your account at Folding@home: paste your account token under
   **Settings** → **Folding@home**, and the machine shows up on their site. It hasn't been tried with
   a real account.
 - **Tune for me.** On an engine's page, one button tries a few speed settings of the running model, keeps the fastest that fits, and can go back in one press. Conversation length and answer quality aren't traded for speed. For llama.cpp and Halogen. Only tried on stand-ins, not yet on real hardware.
+- **A new chat shows the model as a ball of light**, as the sign-in page does, without any numbers. While Folding@home works, a protein folds there instead, on the sign-in page too.
+- **What is going on**, at the bottom of the menu (under the top bar on a phone): what you are having made, and for admins also Folding@home, Agent World and ComfyUI. Each one opens its page.
+- A sleeping model is now called "Model asleep" at the bottom of the menu, not "Model not running".
+- These were only tried on stand-ins, not yet on real hardware.
+- **Library docs for your coding agents.** halOS can keep the documentation of the libraries you use, and your agents search it on this machine, so their code fits your version. An admin turns it on under **Settings** → **Library docs**, adds libraries, and makes a key that may use them. An agent can ask for a library, and nothing is downloaded until you say yes. Only tried on stand-ins, not yet with real packages or on real hardware.
+- **A second model can stay loaded.** Under **Engines** → **Second model**, choose one more chat model: apps use either by name, with no waiting. halOS checks that both fit in memory, and the first model always comes first. Only tried on stand-ins, not yet on a real graphics chip.
 
 ## 0.3.3
 

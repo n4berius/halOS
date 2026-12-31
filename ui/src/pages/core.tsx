@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { api, get, type Glance, type GlanceShow } from '../api'
 import { startCore, type Pulse } from '../core'
-import { say, useGet } from '../store'
+import { isAdmin, say, theEngine, useGet, useStore } from '../store'
 import { Wait } from '../ui'
 
 export function useGlance(ask: boolean): Glance | null {
@@ -27,6 +27,25 @@ export function useGlance(ask: boolean): Glance | null {
   return glance
 }
 
+const FOLDS = 'Folding@home is folding a protein'
+
+/** The core above the question of a new chat: the model, without numbers, or a protein while Folding@home works. */
+export function ChatCore() {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const { overview } = useStore()
+  const e = theEngine(overview)
+  const folding = !!overview?.folding
+  const pulse = useRef<Pulse>({ name: 'halOS', state: 'unknown', size: null, tps: 0, running: 0, waiting: 0 })
+  pulse.current = { name: overview?.core.model ?? 'halOS', state: e?.state === 'asleep' ? 'asleep' : 'ready', size: overview?.core.size ?? null, tps: 0, running: 0, waiting: 0, folding }
+  useEffect(() => startCore(canvas.current!, () => pulse.current, () => {}), [])
+  return (
+    <div class="chatcore">
+      <canvas ref={canvas} aria-hidden="true" />
+      {folding && <p class="mut sm">{isAdmin() ? <a href="#/settings/folding">{FOLDS}</a> : FOLDS}</p>}
+    </div>
+  )
+}
+
 const SAYS = { ready: 'ready', loading: 'loading', asleep: 'asleep', off: '' }
 
 export function Core({ host, glance }: { host: string; glance: Glance | null }) {
@@ -35,7 +54,7 @@ export function Core({ host, glance }: { host: string; glance: Glance | null }) 
   const g = glance?.shown ? glance : null
   const pulse = useRef<Pulse>({ name: 'halOS', state: 'unknown', size: null, tps: 0, running: 0, waiting: 0 })
   pulse.current = !g ? { name: 'halOS', state: 'unknown', size: null, tps: 0, running: 0, waiting: 0 }
-    : { name: g.model ?? 'halOS', state: g.state, size: g.size, tps: g.tps ?? 0, running: g.running ?? 0, waiting: g.waiting ?? 0 }
+    : { name: g.model ?? 'halOS', state: g.state, size: g.size, tps: g.tps ?? 0, running: g.running ?? 0, waiting: g.waiting ?? 0, folding: g.folding }
   useEffect(() => startCore(canvas.current!, () => pulse.current, setTps), [])
   const number = (n: number | null | undefined) => n ?? '–'
   return (
@@ -43,6 +62,7 @@ export function Core({ host, glance }: { host: string; glance: Glance | null }) 
       <p class="host">{host}</p>
       {g && <p class="model"><i />{g.model ? <><b>{g.model}</b><span>· {g.state === 'ready' && g.running ? 'answering' : SAYS[g.state]}</span></> : <b>No model is running</b>}</p>}
       <canvas ref={canvas} aria-hidden="true" />
+      {g?.folding && <p class="folds">{FOLDS}</p>}
       {g && <dl>
         <div><dt>tokens / s</dt><dd>{g.tps === null ? '–' : tps}</dd></div>
         <div><dt>in progress</dt><dd>{number(g.running)}</dd></div>
@@ -71,7 +91,7 @@ export function GlancePanel() {
   return (
     <section class="pn c">
       <h2>Sign-in page</h2>
-      <p class="mut">It can show the running model, its speed and how many requests there are, before anyone signs in. Never who asks, or what.</p>
+      <p class="mut">It can show the running model, its speed, how many requests there are and whether Folding@home is working, before anyone signs in. Never who asks, or what.</p>
       <div class="c tight" role="radiogroup" aria-label="Who sees the activity on the sign-in page">
         {CHOICES.map(([id, name, what]) => (
           <label key={id} class="radio"><input type="radio" name="glance" checked={data.show === id} onChange={() => choose(id)} /><span>{name}<span class="mut sm" style={{ display: 'block' }}>{what}</span></span></label>

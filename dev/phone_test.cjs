@@ -31,7 +31,7 @@ const PAGES = [
   'engines/halogen/version', 'engines/halogen/log', 'models/get', 'models/get/llama', 'models/get/pictures', 'models/installed',
   'models/share',
   'models/downloads', 'storage', 'credentials/users', 'credentials/keys', 'credentials/tokens', 'credentials/limits',
-  'credentials/huggingface', 'connect', 'connect/halos', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/web', 'settings/web', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
+  'credentials/huggingface', 'connect', 'connect/halos', 'connect/endpoints', 'connect/memories', 'connect/memories/codex', 'connect/memories/other', 'connect/web', 'settings/web', 'connect/docs', 'settings/docs', 'connect/claudecode', 'connect/homeassistant', 'connect/ollama', 'connect/opencode', 'connect/continue', 'connect/zed', 'connect/other',
   'reporting/engine', 'reporting/system', 'reporting/tokens', 'reporting/created', 'reporting/costs', 'reporting/prometheus', 'benchmarks/quality', 'benchmarks/speed',
   'system/general', 'system/updates', 'system/network', 'system/signin', 'system/alerts', 'system/backup', 'system/test', 'system/logs',
   'settings/appearance', 'settings/power', 'settings/folding', 'settings/machines', 'settings/https', 'settings/proxy', 'settings/ssh', 'settings/password',
@@ -256,15 +256,25 @@ async function main() {
     await api('PUT', '/engines/halogen/config', { ...config, extra: { HALOGEN_AGENT_GUARD: unbroken } })
     await until('the way back', async () => { const o = await overview(); return o.failed_start && o.engines.find((e) => e.id === 'halogen').state === 'running' })
     await api('POST', '/users', { ...USER, role: 'user' })
+    const invite = await api('POST', '/invites', { label: 'Grandma_who_has_a_long_name_without_any_spaces_in_it', preset: 'Standard', days: 7 })
     await api('POST', '/keys', { name: 'Open WebUI on the living room computer', kind: 'user', limit: { tokens: 20000000, every: 'month' } })
     await api('POST', '/keys', { name: 'prometheus-and-grafana-on-the-home-server', kind: 'service', scope: 'metrics' })
     // Web search on, with a key that has used it, so its table has a long name in it.
     await api('PUT', '/websearch', { on: true, source: 'brave', key: 'a-key', searches_day: 100, pages_day: 300, searches_month: 1000 })
     await api('POST', '/keys', { name: 'research-agent-on-the-office-laptop-that-reads-everything', kind: 'user', web: true })
+    // Library docs on, with a key, and one that didn't arrive, under a long name.
+    await api('PUT', '/docs', { on: true, limit_gb: 1, weekly: false })
+    await api('POST', '/keys', { name: 'coding-agent-on-the-office-laptop-that-looks-up-docs', kind: 'user', docs: true })
+    await api('POST', '/docs/libraries', { from: 'github', what: 'an-organisation-with-a-long-name/' + 'a-library-with-a-very-long-name-'.repeat(2) })
     await api('POST', '/memories', { title: 'Where the Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2 weights came from', project: 'a-project-with-a-very-long-name-and-no-spaces-in-it', text: 'https://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     await api('PUT', '/shares', { kind: 'smb', server: 'nas', folder: 'llm', user: 'tester', password: 'secret', write: true })
     await api('PUT', '/costs', { ...await api('GET', '/costs').then(({ currency, per_dollar, per_kwh, extra_watts, paid, prices }) => ({ currency, per_dollar, per_kwh, extra_watts, paid, prices })), per_kwh: 0.14, paid: 2499 })
     await api('PUT', '/switching', { on: true, admins_only: false, keep: 5, off: {} })
+    // A second model beside the first, on the Engines page.
+    const second = (await api('GET', '/second')).choices.filter((c) => c.fits)
+    const chat1 = (await api('GET', '/engines/halogen')).config.model
+    const other = second.find((c) => c.model !== chat1)
+    if (other) await api('PUT', '/second', { engine: other.engine, model: other.model, context: other.contexts[0] })
     await api('PUT', '/pool', { on: true })
     await api('POST', '/artifacts', { text: '# Notes on huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2\n\nhttps://huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2/tree/main' })
     // One answer in the chat, with a long word in the question.
@@ -393,6 +403,9 @@ async function main() {
     await visit(page, base, '').catch(() => {})
     await page.getByRole('heading', { name: 'Sign in' }).waitFor()
     await atEveryWidth('sign in', (where) => look(page, where))
+    await visit(page, base, 'invite/' + invite.code).catch(() => {})
+    await page.getByRole('heading', { name: 'You’re invited' }).waitFor()
+    await atEveryWidth('an invite link', (where) => look(page, where))
     await api('POST', '/login', USER)
     for (const to of USER_PAGES) {
       await visit(page, base, to)

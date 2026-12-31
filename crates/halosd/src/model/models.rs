@@ -531,6 +531,16 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
                 ),
             );
         }
+        let second = conf.second.as_ref();
+        if second.is_some_and(|s| s.choice.model.as_ref() == Some(&id)) {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} is the second model. Turn that off first, under Engines.",
+                    m.name
+                ),
+            );
+        }
         if let Some(other) = e
             .all_models()
             .find(|o| o.needs.contains(&id) && installed(&app, e, o))

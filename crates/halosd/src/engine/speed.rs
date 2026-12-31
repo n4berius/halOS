@@ -62,6 +62,8 @@ pub struct Score {
 static NEVER: AtomicBool = AtomicBool::new(false);
 
 fn run(app: &App) -> Result<()> {
+    // The numbers are the first model's alone.
+    crate::second::release(app);
     let (e, _) = engines::running(app).context("no model is running. Start one first")?;
     let summary = engines::summary(app, &e);
     let engine = measure::connect(app)?;

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from api_test import PASSWORD, Run, Test, check, step, wait
+from api_test import Client, PASSWORD, Run, Test, check, step, wait
 from fake_world import KEY, World
 
 PASSKEY = "0123456789abcdef" * 2
@@ -99,6 +99,19 @@ def check_all(t, state, world):
     check(f["machine_name"] == "den" and TOKEN not in json.dumps(f), f)
     wait("the token to be forgotten", lambda: TOKEN not in kept_by_halos(), 30)
     check(links() == ["bad-" + TOKEN, "", TOKEN], links())
+
+    step("Every signed-in page and the sign-in page can show a protein, and only an admin the numbers")
+    wait("it on the sign-in page", lambda: Client(t.base).api("GET", "/glance")["folding"], 10)
+    o = a.api("GET", "/overview")
+    check(o["folding"] and o["going"] == [{"name": "Folding@home", "what": "42 %", "page": "settings/folding", "part": 0.42}], o["going"])
+    a.api("POST", "/users", {"name": "dana", "password": "a long password of dana", "role": "user"})
+    dana = Client(t.base)
+    dana.api("POST", "/login", {"name": "dana", "password": "a long password of dana"})
+    o = dana.api("GET", "/overview")
+    check(o["folding"] and o["going"] == [], f"a user is told more than that it folds: {o['going']}")
+    a.api("PUT", "/glance/show", {"show": "nobody"})
+    check(Client(t.base).api("GET", "/glance") == {"shown": False}, "shown to nobody")
+    a.api("PUT", "/glance/show", {"show": "local"})
 
     step("A request is answered, and the client stops beside it")
     r = a.raw("POST", "/v1/chat/completions", {"model": t.model["name"], "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5})

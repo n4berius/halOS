@@ -32,6 +32,9 @@ pub struct Config {
     /// these again.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub uninstalled: BTreeSet<String>,
+    /// A second model that stays loaded beside the engine that runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second: Option<Worked>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,6 +85,7 @@ impl Config {
         self.active.take_if(|e| e == id);
         self.last.take_if(|e| e == id);
         self.last_worked.take_if(|w| w.engine == id);
+        self.second.take_if(|w| w.engine == id);
     }
 }
 

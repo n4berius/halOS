@@ -211,7 +211,33 @@ pub fn check_adapters(
     Ok(())
 }
 
+/// Where a container runs. The engine that chats has one place, a second model another.
+pub struct Place<'a> {
+    pub name: &'a str,
+    /// The port it is reached on, on this machine only. Inside, the engine keeps its own.
+    pub port: u16,
+    /// More lines for `[Container]`.
+    pub own: &'a str,
+}
+
 pub fn quadlet(
+    engine: &Engine,
+    model: Option<&Model>,
+    choice: &Choice,
+    env: &BTreeMap<String, String>,
+    env_path: &str,
+    adapters: &[&Adapter],
+) -> Result<String> {
+    let place = Place {
+        name: NAME,
+        port: engine.port,
+        own: "",
+    };
+    quadlet_at(&place, engine, model, choice, env, env_path, adapters)
+}
+
+pub fn quadlet_at(
+    place: &Place,
     engine: &Engine,
     model: Option<&Model>,
     choice: &Choice,
@@ -232,8 +258,8 @@ pub fn quadlet(
          [Container]\n\
          Image={image}\n\
          Pull=never\n\
-         ContainerName={NAME}\n\
-         PublishPort=127.0.0.1:{port}:{port}\n\
+         ContainerName={name}\n\
+         PublishPort=127.0.0.1:{host}:{port}\n\
          Network={NETWORK}\n\
          EnvironmentFile={env_path}\n\
          DropCapability=all\n\
@@ -242,8 +268,11 @@ pub fn quadlet(
          StopTimeout=60\n",
         id = engine.id,
         image = engine.image,
+        name = place.name,
+        host = place.port,
         port = engine.port,
     )?;
+    u += place.own;
     if !engine.writable.is_empty() {
         // Podman's own temporary folders are in memory, which a model needs. These are on disk.
         u += "ReadOnlyTmpfs=false\nTmpfs=/run\n";
