@@ -1,6 +1,7 @@
-//! The community's packages that make music and sound effects. Their weights come as their maker
-//! published them and have to be converted first, so halOS offers only the ones it has a recipe for,
-//! and only as long as the package's own script is the one the recipe was written from.
+//! The community's packages that make music, sound effects and speech. Their weights come as their
+//! maker published them and have to be converted first, or someone published them already converted.
+//! halOS offers only the ones it has a recipe for, and only as long as the package's own script is
+//! the one the recipe was written from.
 
 use std::collections::BTreeSet;
 
@@ -16,6 +17,8 @@ pub struct Recipe {
     pub about: &'static str,
     pub repo: &'static str,
     pub revision: &'static str,
+    /// The repository that holds the files ready to use, where halOS doesn't convert them itself.
+    pub prepared: Option<(&'static str, &'static str)>,
     /// sha256 of the prepare_weights.py this was written from.
     pub script: &'static str,
     /// Where each file goes in the package, where it comes from in the repository, and how it is
@@ -25,7 +28,7 @@ pub struct Recipe {
     pub terms: bool,
 }
 
-const RECIPES: [Recipe; 2] = [
+const RECIPES: [Recipe; 3] = [
     Recipe {
         id: "wenis/ace-music-v1-flash",
         makes: halos::engine::MUSIC,
@@ -33,6 +36,7 @@ const RECIPES: [Recipe; 2] = [
                 wenis. halOS hasn't tested it.",
         repo: "ACE-Music/ACE-Music-V1-Flash",
         revision: "24af681c6be59f85cca8213a898de2e0b854ea04",
+        prepared: None,
         script: "3635022b698854f329c3714048437dc66734f550b04448201c72c1e8f9f79a91",
         files: &[
             ("weights/lm/tokenizer.json", "lm/tokenizer.json", None),
@@ -64,6 +68,7 @@ const RECIPES: [Recipe; 2] = [
                 wenis. halOS hasn't tested it.",
         repo: "OpenMOSS-Team/MOSS-SoundEffect-v2.0",
         revision: "517659da401f2702565ddafda9379efc7ccfc6ab",
+        prepared: None,
         script: "987ec89674fb650d7a9ef4ec1c5396b98967a462a01bcdc4f58c586a9209b825",
         files: &[
             ("tokenizer.json", "tokenizer/tokenizer.json", None),
@@ -82,6 +87,39 @@ const RECIPES: [Recipe; 2] = [
                 "vae/vae_128d_48k.pth",
                 Some(MOSS_VAE),
             ),
+        ],
+        terms: false,
+    },
+    Recipe {
+        id: "wenis/voxcpm2",
+        makes: halos::engine::SPEECH,
+        about: "Reads text aloud in 30 languages, in a voice you can describe. A Loom program made \
+                by wenis. halOS hasn't tested it.",
+        repo: "openbmb/VoxCPM2",
+        revision: "7936080b41163874f38610f46f438e2c0757f9fd",
+        // Its script needs PyTorch, so halOS takes the files its makers prepared with it.
+        prepared: Some((
+            "peonist-ai/voxcpm2-loom",
+            "365929a8586fbd82a2ac140513d225e68bcac758",
+        )),
+        script: "19930db8550a313c8c5b504a534be7aabe42e6e154ed74b15f8638b0bcdaf6ec",
+        files: &[
+            (
+                "parameter/tokenizer_voxcpm2.json",
+                "parameter/tokenizer_voxcpm2.json",
+                None,
+            ),
+            (
+                "weights/model.safetensors",
+                "weights/model.safetensors",
+                None,
+            ),
+            (
+                "parameter/audiovae_v2_cl.safetensors",
+                "parameter/audiovae_v2_cl.safetensors",
+                None,
+            ),
+            ("voice/default_voice.pcm", "voice/default_voice.pcm", None),
         ],
         terms: false,
     },
@@ -138,5 +176,19 @@ pub fn recipe(card: &Value, script: &str) -> Result<&'static Recipe> {
         let p = t["path"].as_str().context("no path")?;
         ensure!(made.contains(p), "it needs {p}, which halOS doesn't make");
     }
+    for voice in service["voices"]
+        .as_object()
+        .into_iter()
+        .flat_map(|v| v.values())
+    {
+        let p = voice["file"]["path"].as_str().context("no voice file")?;
+        ensure!(made.contains(p), "it needs {p}, which halOS doesn't make");
+    }
     Ok(r)
+}
+
+/// Whether halOS has a recipe for this package.
+pub fn offers(card: &Value) -> bool {
+    let id = card["model"]["id"].as_str();
+    RECIPES.iter().any(|r| Some(r.id) == id)
 }

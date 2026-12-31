@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "model": {
+    "id": "wenis/voxcpm2",
+    "name": "VoxCPM2 2B (48 kHz Studio TTS & Voice Cloning)"
+  },
+  "origins": {
+    "checkpoint": {
+      "kind": "hf",
+      "repository": "openbmb/VoxCPM2",
+      "revision": "7936080b41163874f38610f46f438e2c0757f9fd"
+    }
+  },
+  "programs": {
+    "source": {
+      "inputs": [
+        {
+          "path": "program/prepare.loom",
+          "data": [
+            "program/weights.loom"
+          ]
+        },
+        "program/control.loom",
+        "program/service.loom"
+      ],
+      "libraries": [
+        "motif/linear.loom",
+        "motif/rmsnorm.loom",
+        "motif/random.loom",
+        "program/minicpm4.loom",
+        "program/locenc_locdit.loom",
+        "program/audiovae_v2.loom"
+      ]
+    }
+  },
+  "services": {
+    "speech": {
+      "kind": "speech",
+      "version": 2,
+      "interface": {
+        "input": "Multilingual text with optional style instructions (plain text or JSON) and optional uploaded voice ID",
+        "output": {
+          "sample_rate": 48000,
+          "channels": 1,
+          "block_samples": 7680,
+          "internal_dtype": "f32",
+          "pcm_dtype": "s16le"
+        },
+        "voices": [
+          {
+            "id": "default",
+            "license": "Apache-2.0"
+          }
+        ]
+      }
+    }
+  },
+  "variants": {
+    "default": {
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "tokenizers": {
+            "text": {
+              "path": "parameter/tokenizer_voxcpm2.json",
+              "format": "huggingface-json"
+            }
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "weights/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            },
+            "audiovae": {
+              "files": [
+                {
+                  "path": "parameter/audiovae_v2_cl.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "voices": {
+            "default": {
+              "file": {
+                "path": "voice/default_voice.pcm"
+              },
+              "content_type": "audio/pcm;rate=16000;channels=1;format=f32le"
+            }
+          }
+        }
+      }
+    }
+  },
+  "presets": {
+    "default": {
+      "service": "speech",
+      "variant": "default",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 16
+      }
+    }
+  }
+}

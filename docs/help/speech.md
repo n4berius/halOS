@@ -1,6 +1,6 @@
 # Speech
 
-halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working.
+halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also read aloud itself, with a voice package in place of the chat model.
 
 ## Set it up
 
@@ -11,6 +11,18 @@ halOS reads text aloud, and writes down what a recording says. audio.cpp does th
 The first download also brings audio.cpp.
 
 Halogen can do both on the NPU as well. Turn on one of its speech models under **Engines**, **Halogen**, **GPU and NPU**, and Halogen is offered as an engine on this page. halOS hasn't tried these on real hardware yet.
+
+## A voice that Halogen runs
+
+**VoxCPM2** reads text aloud in 30 languages, in a voice you describe. The community made it for Halogen 0.25 or newer, and halOS hasn't tried it on real hardware yet.
+
+1. Open **Models**, then **Find models**, and download **VoxCPM2**. It is about 5 GB.
+2. Use it. It takes the place of your chat model, so chat waits until you switch back.
+3. Open **Chat**, then **Speech**, and choose **Halogen, instead of chat** as the **Engine**.
+
+Under **Voice and manner**, say what the voice should be like, such as "A calm older narrator", or leave it empty. It takes at most 2,000 letters at a time, and fewer in Chinese or Japanese. It gives a WAV file.
+
+An app sends `input`, `"voice": "default"` and, if it likes, `instructions` for the voice to `/v1/audio/speech`, and gets WAV back.
 
 ## Read text aloud
 

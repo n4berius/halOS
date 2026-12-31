@@ -22,6 +22,30 @@
     }
    ]
   },
+  "speak": {
+   "longest": 2000,
+   "fields": [
+    {
+     "key": "instructions",
+     "label": "Voice and manner (optional)",
+     "kind": "text",
+     "max": 500,
+     "placeholder": "A warm, cheerful young narrator"
+    },
+    {
+     "key": "voice",
+     "label": "Voice",
+     "kind": "fixed",
+     "default": "default"
+    },
+    {
+     "key": "response_format",
+     "label": "Format",
+     "kind": "fixed",
+     "default": "wav"
+    }
+   ]
+  },
   "music": {
    "fields": [
     {

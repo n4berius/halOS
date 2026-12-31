@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.2
+
+- **VoxCPM2, a new voice for reading text aloud.** Download it under **Models** and use it: it then reads under **Chat** → **Speech**, in 30 languages, and you can describe the voice you want. It needs Halogen 0.25 or newer, and chat waits while it is in use. Copying a voice from a recording is left to apps. Only tried on stand-ins, not yet on real hardware.
+- A community package that halOS can't run is left out of **Models**, as before, but **System → Logs** no longer fills with errors about it.
+
 ## 0.3.1
 
 - **The halOS app can open, save and delete chats again while it may manage halOS.** With **Manage halOS** switched on for an app, halOS answered all three with an error. Only tried on stand-ins.

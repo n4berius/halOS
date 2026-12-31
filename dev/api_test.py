@@ -1217,6 +1217,33 @@ class Test:
         check(r.status == 200, f"{path}: {r.status} {text[:300]}")
         return base64.b64decode(json.loads(text)["data"][0]["b64_json"])
 
+    def voices(self):
+        a = self.admin
+        step("A voice package: its prepared files, under Speech, and apps ask the engine")
+        listed = lambda: [m for m in a.api("GET", "/models")["recommended"] if m["makes"] == "Read aloud"]
+        wait("the voice package", listed, 20)
+        voice = listed()[0]
+        check(voice["terms"] is None and not any("Cohere" in m["name"] for m in a.api("GET", "/models")["recommended"]), f"offered: {voice}")
+        self.finish(a.api("POST", "/models/download", {"catalog": voice["id"]})["job"])
+        before = self.engine()["model"]["id"]
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": voice["id"]})
+        self.running(after=t)
+        check(self.engine()["model"]["makes"] == "Read aloud", f"engine: {self.engine()['model']}")
+        maker = next(m for m in a.api("GET", "/overview")["makers"] if m["job"] == "speak" and m["how"] == "instead")
+        check([f["key"] for f in maker["fields"]] == ["instructions", "voice", "response_format"], f"maker: {maker}")
+        ask = {"model": maker["id"], "input": "Dinner is ready.", "instructions": "A calm narrator", "voice": "default", "response_format": "wav"}
+        for headers in ({"x-halos-patient": "1"}, {}):
+            r = a.raw("POST", "/v1/audio/speech", ask, headers)
+            sound = r.read()
+            check(r.status == 200 and sound[:4] == b"RIFF", f"speech: {r.status} {sound[:120]}")
+        r = a.raw("POST", "/v1/audio/speech", {**ask, "response_format": "mp3"}, {"x-halos-patient": "1"})
+        said = r.read()
+        check(b"gives WAV" in said, f"mp3: {said[:200]}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
+
     def threed(self):
         a = self.admin
         step("3D models: the licence first, then the download")
@@ -1465,6 +1492,7 @@ class Test:
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
         self.threed()
+        self.voices()
         step("The self-test swaps a sound model in, and the user's back out")
         config = a.api("GET", "/engines/halogen")["config"]
         check(a.api("GET", "/self-test")["swap_for_sound"], "no sound model to swap in")

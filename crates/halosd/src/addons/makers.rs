@@ -122,7 +122,9 @@ fn helpers_on(app: &App) -> Vec<(std::sync::Arc<Engine>, Model, &'static Maker)>
 pub fn ready(app: &App) -> Vec<Value> {
     let mut all = Vec::new();
     if let Some((e, m)) = crate::audio::package(app) {
-        let job = if crate::audio::is_music(&m) {
+        let job = if crate::speech::reads_aloud(&m) {
+            "speak"
+        } else if crate::audio::is_music(&m) {
             "music"
         } else {
             "sounds"

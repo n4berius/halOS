@@ -129,6 +129,7 @@ export function Choose({ speech = false }: { speech?: boolean }) {
       ))}</div>
       <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after they were last used.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
       {!speech && !!data.packages && <p class="mut sm">{data.packages} can also make these itself, in place of the chat model: download a package marked Music or Sound effects under <a href="#/models/find">Models</a>, then use it.</p>}
+      {speech && !!data.packages && <p class="mut sm">{data.packages} can also read text aloud itself, in place of the chat model: download a package marked Read aloud under <a href="#/models/find">Models</a>, then use it.</p>}
       {models.some((m) => m.makes === 'Music') && <Credit />}
       {terms && <Terms model={terms} close={() => setTerms(null)} then={() => get(terms)} />}
     </section>
