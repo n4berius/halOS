@@ -2,7 +2,7 @@
 
 The engine is the program that runs a model. **Engines** lists them by what they make.
 
-For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. Using a model switches to its engine. A [second model](#a-second-model) can stay loaded beside it. llama.cpp has not yet been tried on real hardware.
+For **chat**, halOS has **Halogen**, and **llama.cpp** for GGUF files, which most models on Hugging Face come as. Using a model switches to its engine. A second model can stay loaded beside it. llama.cpp has not yet been tried on real hardware.
 
 An engine marked **Experimental** is new and not proven on this hardware. It may fail to start or answer wrongly. It is listed last, its models are never suggested, and nothing of it is downloaded until you choose one. There are four so far, each with its own models under **Models**: [Gufo](https://github.com/gufo-org/gufo), [Tessera](https://github.com/kindlingai/tessera), [vLLM](https://github.com/vllm-project/vllm) and **Loom**, AMD's own server for Loom programs. Gufo is written for AMD Ryzen AI chips and runs a few chosen models; its makers measured it as quick on this kind of machine, which halOS has not checked. Apps have to send the model's own name to it too. Tessera's first start builds code for your GPU and can take five minutes or more. halOS keeps it, so later starts are quicker. Apps have to send the model's own name to Tessera, as **Connect an app** shows it. **Overview** shows less about them than about the others, and halOS doesn't update them by itself.
 
