@@ -27,7 +27,7 @@ Always use the variable, never the value.
 | `--side-hover` | `#eaeae6` | `#1d1d20` | a row under the pointer |
 | `--on` | `#e4e4df` | `#27272b` | the chosen row, your own chat message |
 | `--ink` | `#1a1b1e` | `#e9e9ea` | text |
-| `--mut` | `#666a72` | `#9a9ca3` | text that explains |
+| `--mut` | `#62666e` | `#9a9ca3` | text that explains |
 | `--ln` | `#e7e7e3` | `#2a2a2e` | lines between things |
 | `--ctl` | `#cfcfc9` | `#3d3e43` | borders of controls |
 | `--fr` | `#ecece8` | `#27282c` | empty track of a bar, plain label |

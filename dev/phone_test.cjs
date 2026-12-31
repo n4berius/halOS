@@ -58,7 +58,7 @@ function faults() {
   const unseen = (el) => { for (let p = el; p; p = p.parentElement) if (getComputedStyle(p).clipPath === 'inset(50%)') return true; return false }
   const hidden = (el) => unseen(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || el.closest('.fall, [hidden], details:not([open]) > :not(summary)')
   // Things that lie over the page on purpose.
-  const above = (el) => el.closest('.pop, .clist, .toasts, .tip, .lost, .stick, .arrows.picked')
+  const above = (el) => el.closest('.menu-pop, .pop, .clist, .toasts, .tip, .lost, .stick, .arrows.picked')
   // The nearest ancestor that cuts off or scrolls what sticks out of it, sideways.
   const holder = (from) => {
     for (let p = from; p && p !== document.body; p = p.parentElement) {
@@ -85,7 +85,8 @@ function faults() {
   }
   const light = (c) => { const [r, g, b] = c.slice(0, 3).map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
   const faint = (el) => {
-    if (el.closest(':disabled, [aria-disabled="true"]')) return
+    // A code block's heading lies over the dark block without being inside it.
+    if (el.closest(':disabled, [aria-disabled="true"], .codeblock .r')) return
     const s = getComputedStyle(el), fg = rgba(s.color), bg = behind(el)
     if (!fg || !bg) return
     const [a, b] = [light(fg.map((v, i) => i < 3 ? v * fg[3] + bg[i] * (1 - fg[3]) : v)), light(bg)]
@@ -148,6 +149,8 @@ async function look(page, where) {
   looked++
   const all = await page.evaluate(faults)
   for (const f of all) found.set(f, [...(found.get(f) ?? []), where])
+  // Said as it is found, so that a run that is cut short has not been for nothing.
+  for (const f of all) if (found.get(f).length === 1) console.log(`  ${where}: ${f}`)
   if (SHOTS) {
     fs.mkdirSync(SHOTS, { recursive: true })
     await page.screenshot({ path: path.join(SHOTS, where.replace(/[^a-z0-9]+/gi, '-') + (all.length ? '-BAD' : '') + '.png'), fullPage: !dialog })
@@ -399,8 +402,11 @@ async function main() {
     await page.getByRole('button', { name: 'Model', exact: true }).click()
     await unfold(page)
     await atEveryWidth('models/get, a search by model', (where) => look(page, where))
-    await page.getByRole('button', { name: /^Filters/ }).click()
-    await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    // A wide screen has the filters open already.
+    if (touch) {
+      await page.getByRole('button', { name: /^Filters/ }).click()
+      await atEveryWidth('models/get, the filters', (where) => look(page, where))
+    }
     // Folding rows have to hold their names on a wide screen too: once, two styles of the same name squeezed them.
     console.log('The model lists on a wide screen')
     await page.setViewportSize({ width: 2000, height: HEIGHT })

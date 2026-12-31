@@ -8,6 +8,7 @@
 - **States such as Running are tinted labels**, so they stand out.
 - **Small trend lines on Overview**, under the engine's numbers (the last hour) and the token counts (each day).
 - **Empty pages say what to do next**, with a button where there is one.
+- **Easier to read.** **Report an issue** in the menu at the foot of the sidebar was nearly invisible in the light theme. Grey text is a little darker. Tab rows fade at an edge where there are more tabs, and pages with several blue buttons now have fewer.
 
 ## 0.3.4
 

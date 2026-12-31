@@ -1,6 +1,6 @@
 /* The new look: flat surfaces, hairlines in place of boxes, one accent, controls sized for the job. */
 :root {
-  --bg: #fcfcfb; --pn: #fff; --ink: #1a1b1e; --mut: #666a72; --ln: #e7e7e3; --ctl: #cfcfc9;
+  --bg: #fcfcfb; --pn: #fff; --ink: #1a1b1e; --mut: #62666e; --ln: #e7e7e3; --ctl: #cfcfc9;
   --acs: #eef2ff; --side: #f4f4f1; --side-hover: #eaeae6; --on: #e4e4df; --fr: #ecece8;
   --radius: 10px; --radius-s: 7px; --tap: 34px; --gap: 14px; --gap-page: 28px;
 }
@@ -42,6 +42,8 @@ h2 { font-size: 15px; } h3 { font-size: 14px; }
 .brand svg { width: 22px; height: 22px; } .nav .greet { color: var(--mut); }
 .nav .bar1 { display: flex; align-items: center; gap: 4px; }
 .nav :focus-visible { outline-color: var(--ac); }
+/* The sidebar is light or dark with the page, so its links are too, also in the menu at its foot. */
+.nav a, .nav a:hover { color: var(--ink); }
 .links { flex: 1; min-height: 0; gap: 8px; }
 .modes { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--side-hover); flex: none; }
 .nav .modes a { flex: 1; justify-content: center; min-height: calc(var(--tap) - 6px); padding: 0 4px; color: var(--mut); border-radius: 7px; }
