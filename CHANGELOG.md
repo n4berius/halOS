@@ -2,6 +2,7 @@
 
 ## 0.3.3
 
+- **Uninstall no longer goes missing.** The button was hidden on **Engines** while an engine such as vLLM was starting, and after a first start that failed before it was downloaded. It was also hidden while ComfyUI ran and while Folding@home was on. Now it is there, and says what to stop first. Only tried on stand-ins.
 - **A Loom package can use its full length of conversation on Halogen.** Choosing more than 262,144 tokens under **Engines** → **Halogen** stopped the start with an error about "HALOGEN_ROPE_YARN". The page now also offers only the lengths the package was made for, and shows its own as the usual one. Only tried on stand-ins, not yet on real hardware.
 
 ## 0.3.2
