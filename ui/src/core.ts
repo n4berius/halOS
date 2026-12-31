@@ -8,6 +8,7 @@ export interface Pulse {
   tps: number
   running: number
   waiting: number
+  folding?: boolean // Folding@home has the graphics chip: a protein folds in the middle instead
 }
 type Point = [number, number, number]
 
@@ -88,6 +89,36 @@ export function look(name: string) {
 // still look different. A size nobody states is drawn in between.
 export const scaleOf = (size: number | null) => (size === null ? 0.8 : Math.max(0.5, Math.min(1.05, 0.5 + (0.55 * Math.log(size / 8)) / Math.log(25))))
 
+// ---- The protein, while Folding@home works -------------------------------------------------------------
+
+const RESIDUES = 150
+/** One chain twice: folded into helices and strands packed into a ball, and loose. */
+function protein() {
+  const R = random(hash('protein'))
+  const folded: Point[] = [], loose: Point[] = []
+  // Six stretches that cross the ball, each a helix or a flat zigzag, joined by their ends.
+  const ends: Point[] = [[-.55, -.5, .1], [-.2, .55, .35], [.15, -.55, .3], [.5, .45, .05], [.3, -.4, -.4], [-.15, .45, -.35], [-.5, -.25, -.3]]
+  const each = RESIDUES / 6
+  for (let i = 0; i < RESIDUES; i++) {
+    const s = Math.min(5, Math.floor(i / each)), f = (i - s * each) / each, a = ends[s], b = ends[s + 1]
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d), u = d.map((v) => v / len)
+    const n = [u[2], 0, -u[0]], nl = Math.hypot(...n) || 1, e1 = n.map((v) => v / nl)
+    const e2 = [u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2], u[0] * e1[1] - u[1] * e1[0]]
+    const helix = s % 2 === 0, turn = i * 1.75, wide = helix ? .15 * Math.min(1, Math.sin(Math.PI * f) * 3) : .045
+    const x = Math.cos(turn) * wide, y = helix ? Math.sin(turn) * wide : (i % 2 ? .02 : -.02)
+    folded.push([0, 1, 2].map((k) => (a[k] + d[k] * f + e1[k] * x + e2[k] * y) * 1.05) as Point)
+  }
+  // Loose: a wide, slow wander.
+  const at: Point = [0, 0, 0], v: Point = [R() - .5, R() - .5, R() - .5]
+  for (let i = 0; i < RESIDUES; i++) {
+    for (let k = 0; k < 3; k++) { v[k] = v[k] * .9 + (R() - .5) * .45 - at[k] * .035; at[k] += v[k] * .11 }
+    loose.push([...at])
+  }
+  const far = Math.max(...loose.map((p) => Math.hypot(...p)))
+  return { folded, loose: loose.map((p) => p.map((x) => x / far) as Point) }
+}
+const ease = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+
 /** Draws on the canvas until stop(). `pulse` is asked at every picture for what the machine does. */
 export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps: number) => void) {
   const ctx = cv.getContext('2d')
@@ -139,6 +170,58 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
     ctx.stroke(near)
   }
 
+  const chain = protein()
+  let time = 0
+  // Loose, folding from one end to the other, held, and let go again.
+  const fold = (dt: number, isDark: boolean) => {
+    clock += dt
+    time = (time + dt) % 16
+    const w = cv.width, px = w / 600
+    C = w / 2
+    S = w * .36
+    ca = Math.cos(clock * .28)
+    sa = Math.sin(clock * .28)
+    const tilt = .35 + Math.sin(clock * .21) * .15
+    cb = Math.cos(tilt)
+    sb = Math.sin(tilt)
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.clearRect(0, 0, w, w)
+    const hue = (i: number) => 215 - (i / RESIDUES) * 215 // blue at one end to red at the other, as proteins are usually drawn
+    const pts = chain.folded.map((f, i) => {
+      const late = (i / RESIDUES) * 4
+      const t = time < 13 ? ease((time - 1.5 - late) / 4) : 1 - ease((time - 13) / 2.6)
+      const l = chain.loose[i], j = (1 - t) * .045 + .006
+      return proj([0, 1, 2].map((k) => l[k] + (f[k] - l[k]) * t + Math.sin(clock * 2.3 + i * 1.7 + k * 2) * j) as Point)
+    })
+    // a faint shell, as round the other core
+    ctx.strokeStyle = isDark ? 'hsl(190 40% 60%)' : 'hsl(190 40% 40%)'
+    ctx.lineWidth = 1.4 * px
+    for (let i = 0; i < 2; i++) {
+      ctx.globalAlpha = .28
+      ctx.beginPath()
+      for (let j = 0; j <= 90; j++) {
+        const q = proj(circle(1.14, 1.2 + i * 1.3, .5 - i, (j / 90) * 6.2832 + clock * (i ? -.3 : .2)))
+        if (j) ctx.lineTo(q[0], q[1])
+        else ctx.moveTo(q[0], q[1])
+      }
+      ctx.stroke()
+    }
+    ctx.lineCap = ctx.lineJoin = 'round'
+    const order = pts.map((_, i) => i).slice(1).sort((a, b) => pts[a][2] + pts[a - 1][2] - pts[b][2] - pts[b - 1][2])
+    for (const i of order) { // far first
+      const a = pts[i - 1], b = pts[i], deep = Math.max(0, Math.min(1, (b[2] + 1) / 2))
+      ctx.globalAlpha = .35 + deep * .65
+      ctx.strokeStyle = `hsl(${hue(i)} ${isDark ? 85 : 70}% ${isDark ? 40 + deep * 28 : 56 - deep * 16}%)`
+      ctx.lineWidth = (7 + deep * 11) * px * b[3]
+      ctx.beginPath()
+      ctx.moveTo(a[0], a[1])
+      ctx.lineTo(b[0], b[1])
+      ctx.stroke()
+    }
+    ctx.globalAlpha = 1
+  }
+
   const draw = (dt: number) => {
     const now = pulse()
     const off = now.state === 'off', asleep = now.state === 'asleep', loading = now.state === 'loading'
@@ -154,6 +237,7 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
       painted = `${off} ${isDark}`
       colors(off)
     }
+    if (now.folding) return fold(dt, isDark)
     const calm = 1 - Math.exp(-dt * 2.2)
     const target = off ? 0 : asleep ? 0.03 : loading ? 0.35 : now.running ? Math.min(1, 0.35 + now.running * 0.12 + now.tps / 250 + now.waiting * 0.02) : 0.1
     energy += (target - energy) * calm
@@ -260,7 +344,7 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
 
   const size = () => {
     const n = Math.round(cv.clientWidth * Math.min(devicePixelRatio || 1, 1.6))
-    if (n && n !== cv.width) {
+    if (n && (n !== cv.width || n !== cv.height)) {
       cv.width = cv.height = n
       stillOf = ''
     }
@@ -277,6 +361,7 @@ export function startCore(cv: HTMLCanvasElement, pulse: () => Pulse, speed: (tps
     const key = JSON.stringify(pulse()) + document.documentElement.classList.contains('dark')
     if (key === stillOf) return
     stillOf = key
+    time = 10 // folding: the folded shape
     for (let i = 0; i < 60; i++) draw(0.05)
   }
   frame = requestAnimationFrame(tick)

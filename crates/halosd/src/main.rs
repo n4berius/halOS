@@ -28,7 +28,7 @@ use engine::{
     bench, engines, estimate, installed, loom, measure, recall, selftest, setups, speed, tune,
     updates,
 };
-use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
+use host::{dns, glance, going, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
     accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,
 };

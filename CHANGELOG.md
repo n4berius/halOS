@@ -4,6 +4,10 @@
 
 - **Invite links.** Under **Users and keys**, **Invite someone** makes a link. Whoever opens it chooses their own name and password, and gets the limit you picked. It works once, for up to 7 days. Only tried on stand-ins.
 - **Tune for me.** On an engine's page, one button tries a few speed settings of the running model, keeps the fastest that fits, and can go back in one press. Conversation length and answer quality aren't traded for speed. For llama.cpp and Halogen. Only tried on stand-ins, not yet on real hardware.
+- **A new chat shows the model as a ball of light**, as the sign-in page does, without any numbers. While Folding@home works, a protein folds there instead, on the sign-in page too.
+- **What is going on**, at the bottom of the menu (under the top bar on a phone): what you are having made, and for admins also Folding@home, Agent World and ComfyUI. Each one opens its page.
+- A sleeping model is now called "Model asleep" at the bottom of the menu, not "Model not running".
+- These were only tried on stand-ins, not yet on real hardware.
 
 ## 0.3.3
 

@@ -12,6 +12,8 @@ Your name, team number and passkey are optional. With them, Folding@home counts 
 
 If piece after piece of work fails, halOS stops folding and says so on the page, so that no more work is wasted. Press **Try again** to start it again.
 
+While it folds, a protein turns on new chats and on the sign-in page, and admins see how far it is at the bottom of the menu. The sign-in page shows it only to those who may see its activity there (**Settings**, **Sign-in**).
+
 ## Chat and apps come first
 
 Folding stops as soon as someone sends a request, and the request doesn't wait for it. Loading a model waits a few seconds until folding has given back its memory. Work that is half done is kept and goes on later.

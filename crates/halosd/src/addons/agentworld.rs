@@ -135,6 +135,15 @@ pub fn asking(app: &App) -> bool {
     now().saturating_sub(lock(&app.agentworld.now).asked) < 15
 }
 
+/// The character's name, while it plays. None: it takes no turns just now.
+pub fn playing(app: &App) -> Option<String> {
+    let name = {
+        let n = lock(&app.agentworld.now);
+        (n.state == "playing").then(|| n.name.clone())
+    };
+    name.filter(|_| is_on(app))
+}
+
 fn set_state(app: &App, state: &'static str, note: &str) {
     let mut n = lock(&app.agentworld.now);
     n.state = state;

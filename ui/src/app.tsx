@@ -30,7 +30,7 @@ import { Storage } from './pages/storage'
 import { Talk } from './pages/talk'
 import { helpFor } from './guide'
 import { Tour, isMain, startTour } from './tour'
-import { ChatSide, I, ICON, MachineCard, Palette, Settings, sectionOf, type Place } from './shell'
+import { ChatSide, I, ICON, MachineCard, Doing, Palette, Settings, sectionOf, type Place } from './shell'
 import { LogsPanel } from './pages/logs'
 import { SelfTestPanel } from './pages/selftest'
 import { Artifacts } from './pages/artifacts'
@@ -216,6 +216,7 @@ function Frame() {
     <div class="app">
       <nav class="nav" aria-label="Main">
         <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !own(CHATS, sub[0]) && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
+        <div class="doing-phone"><Doing picked={done} /></div>
         <div class={'links' + (menu ? ' open' : '')}>
           <div class="modes" role="group" aria-label="Part of halOS">
             <a href="#/chat" aria-current={mode === 'chat' ? 'true' : undefined} onClick={done}>Chat</a>
@@ -228,6 +229,7 @@ function Frame() {
             })}
             {today && <Falling key={today.id} today={today} />}
           </div>
+          <Doing picked={done} />
           <MachineCard report={<>{admin ? <AdminReport /> : <Report />}<Source /></>} />
         </div>
       </nav>
