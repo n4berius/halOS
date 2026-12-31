@@ -190,7 +190,9 @@ def loom_program():
 HERE = os.path.dirname(os.path.abspath(__file__))
 TINY = os.path.join(HERE, "..", "crates", "halosd", "testdata", "convert")
 # The two packages that make audio, and the commit of their weights.
-SOUNDS = ["ace-music-v1-flash", "moss-soundeffect-v2"]
+SOUNDS = ["ace-music-v1-flash", "moss-soundeffect-v2", "voxcpm2"]
+# Its makers publish it ready to use, apart from the weights it was made from.
+VOXCPM2 = ("peonist-ai/voxcpm2-loom", "365929a8586fbd82a2ac140513d225e68bcac758")
 
 
 def sound_card(name):
@@ -214,6 +216,10 @@ def sound_repos():
             "tokenizer/tokenizer.json": words, "text_encoder/model-00001-of-00002.safetensors": Big("moss-te", 6 * MB),
             "transformer/diffusion_pytorch_model.safetensors": tiny("moss-dit.in"), "vae/vae_128d_48k.pth": tiny("moss-vae.in")},
     }
+    yield Repo(VOXCPM2[0], {
+        "parameter/tokenizer_voxcpm2.json": words, "weights/model.safetensors": Big("vox-model", 8 * MB),
+        "parameter/audiovae_v2_cl.safetensors": Big("vox-vae", 2 * MB), "voice/default_voice.pcm": Text("\0\0\0\0")},
+        40, ["license:apache-2.0"], VOXCPM2[1])
     for name, files in made.items():
         origin = sound_card(name)["origins"]["checkpoint"]
         yield Repo(origin["repository"], files, 40, ["license:other"], origin["revision"])
@@ -401,6 +407,8 @@ def textiles():
         for p in sound_card(name)["programs"]["source"]["inputs"]:
             path = p if isinstance(p, str) else p["path"]
             out[at + path] = Text(f"// {path}\n")
+    # A kind of package halOS can't run: it isn't offered.
+    out["programs/wenis/cohere-transcribe-2-0/model.json"] = Text(js({"model": {"id": "wenis/cohere-transcribe-2-0", "name": "Cohere Transcribe"}, "presets": {"default": {"service": "recognition"}}}))
     return {**out, "README.md": Text("# textiles"), base + "model.json": Text(js(card)), base + "README.md": Text("x"), base + "packing/prep.py": Text("x"),
             base + "tokenizer.json": q3["tokenizer/tokenizer.json"], **{base + p: f for p, f in loom_program().items()}}
 

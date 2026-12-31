@@ -891,7 +891,9 @@ pub async fn answer(
         let f = Fail(StatusCode::BAD_REQUEST, why);
         return (f.0, Json(in_their_form(&f))).into_response();
     }
-    let checked = if reads_aloud(&m) {
+    let checked = if reads_aloud(&m) && m.format == Format::Loom {
+        speech::checked_package(&m, &request)
+    } else if reads_aloud(&m) {
         speech::checked(&m, &request)
     } else {
         checked(&m, &request).map(|r| (r, speech::Format::Wav))

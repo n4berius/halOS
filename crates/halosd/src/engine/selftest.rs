@@ -19,7 +19,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use halos::config::Choice;
-use halos::engine::{Engine, Format, MUSIC, Model};
+use halos::engine::{Engine, Format, MUSIC, Model, SOUND_EFFECTS};
 use halos::{audio, iommu, power, system, unit};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -460,12 +460,17 @@ fn make_sound(app: &App, m: &Model) -> Result<String> {
     ))
 }
 
+/// Music or sound effects, which this part tries. Speech is asked for otherwise.
+fn makes_sound(m: &Model) -> bool {
+    matches!(m.makes(), Some(MUSIC | SOUND_EFFECTS))
+}
+
 /// A model on this machine that makes audio. A sound effect is quicker than a song.
 fn sound_model<'a>(app: &App, e: &'a Engine) -> Option<&'a Model> {
     let mut all: Vec<&Model> = e
         .models
         .iter()
-        .filter(|m| m.makes_audio() && models::installed(app, e, m))
+        .filter(|m| makes_sound(m) && models::installed(app, e, m))
         .collect();
     all.sort_by_key(|m| m.makes() == Some(MUSIC));
     all.first().copied()
@@ -880,7 +885,7 @@ impl Run<'_> {
             return self.skip(title, &engines::no_audio(e));
         }
         let running = state(app, e) == "running";
-        if running && let Some(m) = chosen(app, e).filter(|m| m.makes_audio()) {
+        if running && let Some(m) = chosen(app, e).filter(|m| makes_sound(m)) {
             self.step("Making a sound");
             let since = now();
             let done = make_sound(app, m);
