@@ -108,7 +108,43 @@ function Panel({ f, reload }: { f: Folding; reload: () => void }) {
         <div class="r"><Btn kind="p" run={async () => { await save(true); say('Saved') }}>Save</Btn>
           {f.installed && <button type="button" class="b d" onClick={() => uninstall('folding', 'Folding@home', reload)}>Uninstall</button>}</div>
       </section>
+      <Account f={f} reload={reload} />
     </>
+  )
+}
+
+const SITE = 'https://app.foldingathome.org'
+
+/** Linking this machine to an account at Folding@home. */
+function Account({ f, reload }: { f: Folding; reload: () => void }) {
+  const [token, setToken] = useState('')
+  const [name, setName] = useState(f.machine_name)
+  const site = <a href={SITE} target="_blank" rel="noreferrer">Folding@home’s site</a>
+  const link = async (token: string) => {
+    await put('/folding/link', { token: token.trim(), name })
+    setToken('')
+    reload()
+  }
+  return (
+    <section class="pn c">
+      <h2>Your Folding@home account</h2>
+      {f.account === 'linked' ? <>
+        <p><b>Linked.</b> Your account on {site} shows this machine as <b>{f.machine_name}</b>, whenever it is folding.</p>
+        {!f.user && <p class="note wa">Your work is still counted for “Anonymous”. Add your name under Settings above to get the points.</p>}
+        <p class="note">halOS stays in charge. Folding still gives way to your own work, and pausing or changing settings on their site doesn’t stick. Use the settings here.</p>
+        <p class="mut sm">To unlink, remove this machine on their site.</p>
+      </> : f.account === 'waiting' ? <>
+        <p><b>Waiting.</b> This machine links to your account the next time it folds.</p>
+        <div class="r"><Btn run={() => link('')}>Cancel</Btn></div>
+      </> : <>
+        <p class="mut">Optional. See this machine among your machines on {site}.</p>
+        {f.account === 'failed' && <p class="note er">Folding@home didn’t accept it. Copy a fresh token from their site and try again.</p>}
+        <Field label="Account token" type="password" auto="off" value={token} set={setToken} placeholder="Copy it from your account on their site"
+          help="halOS uses it once to link, then forgets it. Make a new token on their site afterwards: this machine stays linked." />
+        <Field label="Name for this machine" value={name} set={setName} />
+        <div class="r"><Btn kind="p" run={async () => { if (!token.trim()) throw new Error('Paste your account token first.'); await link(token) }}>Link</Btn></div>
+      </>}
+    </section>
   )
 }
 

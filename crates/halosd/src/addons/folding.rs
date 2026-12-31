@@ -61,10 +61,12 @@ struct Now {
     nearly: Vec<String>,
     /// When its use of power was last counted.
     counted: Option<Instant>,
+    /// When this client was given the account token.
+    link_sent: Option<Instant>,
 }
 
 /// What is kept, in the encrypted area.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
     on: bool,
@@ -83,6 +85,18 @@ struct Saved {
     /// The container in which piece after piece of work failed. It isn't started again until an
     /// admin asks, or an update brings another.
     gave_up: String,
+    /// Folding@home's account token, only until the client has linked with it. Anyone who has it
+    /// can link machines to the account, so it never leaves halOS but for the client.
+    account_token: String,
+    /// What the account should call this machine.
+    machine_name: String,
+    /// The name the account shows, once the client says it is linked. Empty: it isn't.
+    linked: String,
+    /// The client had the token and didn't link.
+    link_failed: bool,
+    /// The client was given a token and hasn't linked: it keeps it, and asks Folding@home with it
+    /// again and again, until it is told to forget it.
+    client_has: bool,
 }
 
 impl Default for Saved {
@@ -98,6 +112,11 @@ impl Default for Saved {
             watt_hours: 0.0,
             units: 0,
             gave_up: String::new(),
+            account_token: String::new(),
+            machine_name: String::new(),
+            linked: String::new(),
+            link_failed: false,
+            client_has: false,
         }
     }
 }
@@ -146,6 +165,14 @@ fn remove_folder(app: &App) {
 
 /// Removes the work in progress and what the client downloaded, when it is uninstalled.
 pub fn forget(app: &App) {
+    // The client's own key goes with its folder, and with it the link to an account.
+    let mut s = saved(app);
+    s.account_token.clear();
+    s.linked.clear();
+    (s.link_failed, s.client_has) = (false, false);
+    if let Err(e) = save(app, &s) {
+        eprintln!("halosd: Folding@home: {e:#}");
+    }
     remove_folder(app);
     if !app.env.dev() {
         let args = ["volume", "rm", "--force", folding::VOLUME];
@@ -229,6 +256,7 @@ fn halt(app: &App) {
     n.progress = None;
     n.ppd = None;
     n.counted = None;
+    n.link_sent = None;
     // A unit that is cut off here didn't fail.
     n.tried.clear();
 }
@@ -307,6 +335,7 @@ pub fn look(app: &Shared) {
         app.folding.up.store(true, Ordering::SeqCst);
         let started = start_container(app);
         let mut n = lock(&app.folding.now);
+        n.link_sent = None;
         n.failed = match &started {
             Ok(()) => String::new(),
             Err(e) => format!("{e:#}"),
@@ -318,13 +347,30 @@ pub fn look(app: &Shared) {
         }
         return;
     }
-    let said = talk(&s);
+    // The token is given to a client once: saying it again would only ask their server again.
+    let mut tell = s.clone();
+    if lock(&app.folding.now).link_sent.is_some() {
+        tell.account_token.clear();
+        tell.client_has = false;
+    }
+    let said = talk(&tell);
     // Somebody came while the client was answering.
     if lock(&app.folding.now).last_use != asked {
         return halt(app);
     }
     match said {
-        Ok(state) => note(app, s, &state),
+        Ok(state) => {
+            if !linked(&state) && (!tell.account_token.is_empty() || tell.client_has) {
+                let given = !tell.account_token.is_empty();
+                lock(&app.folding.now).link_sent = given.then(Instant::now);
+                let mut kept = saved(app);
+                kept.client_has = given;
+                if let Err(e) = save(app, &kept) {
+                    eprintln!("halosd: Folding@home: {e:#}");
+                }
+            }
+            note(app, s, &state);
+        }
         // It takes a moment to answer after its start.
         Err(e) => eprintln!("halosd: Folding@home doesn't answer yet: {e:#}"),
     }
@@ -341,6 +387,18 @@ fn fetch(app: &Shared) {
     if let Err(e) = installed::install(app, Arc::new(engine)) {
         eprintln!("halosd: Folding@home: {e:#}");
     }
+}
+
+/// How long the client has to link with a token before halOS drops it.
+fn link_wait(app: &App) -> Duration {
+    Duration::from_secs(if app.env.dev() { 15 } else { 120 })
+}
+
+/// Whether the client says it belongs to an account.
+fn linked(state: &Value) -> bool {
+    state["info"]["account"]
+        .as_str()
+        .is_some_and(|a| !a.is_empty())
 }
 
 /// Takes in what the client says, and counts the power it used since the last look.
@@ -385,10 +443,34 @@ fn note(app: &App, mut s: Saved, state: &Value) {
     let gone = |i: &&String| !working.contains(i) && !nearly.contains(i);
     s.units += n.nearly.iter().filter(gone).count() as u64;
     n.nearly = nearly;
+    let too_long = n.link_sent.is_some_and(|t| t.elapsed() > link_wait(app));
     drop(n);
     // The settings may have changed meanwhile: only the counts are written back.
     let mut kept = saved(app);
     (kept.month, kept.watt_hours, kept.units) = (s.month, s.watt_hours, s.units);
+    // A token that was typed meanwhile is for the next look.
+    let same = kept.account_token == s.account_token;
+    if linked(state) {
+        kept.client_has = false;
+        let name = state["info"]["mach_name"].as_str().unwrap_or_default();
+        kept.linked = [name, &kept.machine_name, "this machine"]
+            .into_iter()
+            .find(|n| !n.is_empty())
+            .unwrap_or_default()
+            .into();
+        kept.link_failed = false;
+        if same {
+            kept.account_token.clear();
+        }
+    } else {
+        kept.linked.clear();
+        if same && too_long && !kept.account_token.is_empty() {
+            kept.account_token.clear();
+            kept.link_failed = true;
+            // The client is told to forget it at the next look.
+            lock(&app.folding.now).link_sent = None;
+        }
+    }
     if failing {
         eprintln!("halosd: Folding@home: piece after piece of work failed, so it stops");
         kept.gave_up = folding::engine().image;
@@ -505,6 +587,15 @@ fn send_message(c: &mut impl Write, value: &Value) -> io::Result<()> {
     c.write_all(&frame)
 }
 
+/// What an account is to call this machine.
+fn name_of(s: &Saved) -> String {
+    if s.machine_name.is_empty() {
+        machine::hostname()
+    } else {
+        s.machine_name.clone()
+    }
+}
+
 /// What the client should be told, if its answer shows it isn't so yet.
 fn orders(s: &Saved, state: &Value) -> Vec<Value> {
     let mut all = Vec::new();
@@ -523,7 +614,12 @@ fn orders(s: &Saved, state: &Value) -> Vec<Value> {
         .collect();
     let enabled = |id: &&&String| group["gpus"][id.as_str()]["enabled"] == true;
     let config = &state["config"];
-    if config["user"] != user
+    // An account can add groups of its own, which could fold on the processor too.
+    let others = state["groups"]
+        .as_object()
+        .is_some_and(|g| g.keys().any(|name| !name.is_empty()));
+    if others
+        || config["user"] != user
         || config["team"] != s.team
         || config["passkey"] != s.passkey.as_str()
         || group["cpus"] != 0
@@ -540,6 +636,10 @@ fn orders(s: &Saved, state: &Value) -> Vec<Value> {
     }
     if group["paused"] != false || group["finish"] == true {
         all.push(json!({ "cmd": "state", "state": "fold" }));
+    }
+    // An empty token makes it forget one that was refused or taken back.
+    if !linked(state) && (!s.account_token.is_empty() || s.client_has) {
+        all.push(json!({ "cmd": "link", "token": s.account_token, "name": name_of(s) }));
     }
     all
 }
@@ -629,7 +729,17 @@ fn page(app: &App) -> Answer<Value> {
     };
     let settings = app.web(|w| w.costs.clone())?;
     let this_month = s.month == month_of(now());
+    let (account, name) = if !s.linked.is_empty() {
+        ("linked", s.linked.clone())
+    } else if !s.account_token.is_empty() {
+        ("waiting", name_of(&s))
+    } else if s.link_failed {
+        ("failed", name_of(&s))
+    } else {
+        ("no", name_of(&s))
+    };
     let mut out = json!({
+        "account": account, "machine_name": name,
         "offered": offered(app), "on": s.on, "state": state, "minutes": s.minutes,
         "user": s.user, "team": s.team, "has_passkey": !s.passkey.is_empty(),
         "paused_until": s.paused_until, "progress": n.progress, "ppd": n.ppd,
@@ -728,6 +838,44 @@ pub async fn set(
 }
 
 #[derive(Deserialize)]
+pub struct Link {
+    /// Empty: forget one that is waiting.
+    token: String,
+    name: String,
+}
+
+fn right_link(token: &str, name: &str) -> Result<(), &'static str> {
+    let part = |c: char| c.is_ascii_alphanumeric() || "-_+/=".contains(c);
+    if !token.is_empty() && !((10..=200).contains(&token.len()) && token.chars().all(part)) {
+        return Err("That doesn't look like an account token. Copy all of it, and nothing else.");
+    }
+    let odd = |c: char| c.is_control() || "<>;&'\"".contains(c);
+    if name.chars().count() > 64 || name.chars().any(odd) {
+        return Err("A name has at most 64 characters, and none of < > ; & ' \"");
+    }
+    Ok(())
+}
+
+/// Takes a token to link the client to an account with, the next time it runs.
+pub async fn link(State(app): State<Shared>, _: Admin, Body(b): Body<Link>) -> Answer<Json<Value>> {
+    let (token, name) = (b.token.trim().to_owned(), b.name.trim().to_owned());
+    blocking(move || {
+        if let Err(why) = right_link(&token, &name) {
+            return refuse(StatusCode::BAD_REQUEST, why);
+        }
+        let mut s = saved(&app);
+        if !s.on {
+            return refuse(StatusCode::CONFLICT, "Turn Folding@home on first.");
+        }
+        (s.account_token, s.machine_name, s.link_failed) = (token, name, false);
+        save(&app, &s)?;
+        lock(&app.folding.now).link_sent = None;
+        Ok(Json(page(&app)?))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
 pub struct Pause {
     /// A time in Unix seconds, at most two days away. 0: no pause.
     until: u64,
@@ -756,6 +904,46 @@ pub async fn pause(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_is_linked_once_and_keeps_to_halos() {
+        let s = Saved {
+            account_token: "abcDEF123-_456".into(),
+            machine_name: "den".into(),
+            ..Saved::default()
+        };
+        let link = json!({ "cmd": "link", "token": "abcDEF123-_456", "name": "den" });
+        let mut state = json!({ "info": {}, "config": {}, "groups": { "": { "config": {} } } });
+        assert!(orders(&s, &state).contains(&link));
+        // Refused or taken back: the client is told to forget it.
+        let forget = json!({ "cmd": "link", "token": "", "name": "den" });
+        let held = Saved {
+            client_has: true,
+            account_token: String::new(),
+            ..s.clone()
+        };
+        assert!(orders(&held, &state).contains(&forget));
+        state["info"]["account"] = "someone".into();
+        assert!(!orders(&s, &state).contains(&link));
+        // As halOS wants it, so nothing to say, until the account adds a group of its own.
+        let group = json!({ "cpus": 0, "paused": false, "finish": false, "gpus": {} });
+        state["groups"][""]["config"] = group;
+        state["config"] = json!({ "user": "Anonymous", "team": 0, "passkey": "" });
+        assert!(orders(&Saved::default(), &state).is_empty());
+        state["groups"]["extra"] = json!({ "config": { "cpus": 8 } });
+        let again = orders(&Saved::default(), &state);
+        assert_eq!(again[0]["cmd"], "config");
+        assert!(again[0]["config"]["groups"].get("extra").is_none());
+    }
+
+    #[test]
+    fn only_a_whole_token_is_taken() {
+        assert!(right_link("", "").is_ok());
+        assert!(right_link("abcDEF123-_456", "den").is_ok());
+        assert!(right_link("short", "den").is_err());
+        assert!(right_link("token: abcDEF123456", "den").is_err());
+        assert!(right_link("abcDEF123456", "a<b").is_err());
+    }
 
     #[test]
     fn a_month_is_told_from_a_time() {

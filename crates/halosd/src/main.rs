@@ -237,6 +237,7 @@ fn routes(app: Shared) -> Router {
         .route("/agentworld/pause", post(agentworld::pause))
         .route("/folding", get(folding::get).put(folding::set))
         .route("/folding/pause", post(folding::pause))
+        .route("/folding/link", put(folding::link))
         .route("/switching", get(switch::get).put(switch::set))
         .route("/second", get(second::get).put(second::set))
         .route("/iommu", get(iommu::get).put(iommu::set))
