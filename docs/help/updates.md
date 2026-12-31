@@ -16,7 +16,7 @@ When you update the engine or the model that is running, halOS first tests how f
 
 **Overview** shows the result. If the model is clearly slower, or gets fewer questions right, **Go back** returns to the version before and **Keep the update** closes the note. halOS never goes back by itself for this. An update that doesn't start at all is different: then halOS goes back by itself where it can.
 
-halOS can't compare if the model wasn't running before the update, or if you changed its settings in between. It says so then.
+If the model wasn't running before the update, or somebody was using it, halOS has nothing to compare with, and says so. The same if you changed its settings in between. The update goes ahead either way.
 
 ## Security patches
 

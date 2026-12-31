@@ -178,10 +178,24 @@ fn says(reply: &str, answer: &str) -> bool {
         .any(|word| word == answer)
 }
 
+/// The engine and model that are set up to run, running or not, if the model writes text.
+fn chosen(app: &App) -> Option<(String, String, String, String)> {
+    let conf = app.config().ok()?;
+    let e = app.engine(conf.current()?).ok()?;
+    let model = conf.engines.get(&e.id)?.model.clone()?;
+    let m = e.model(&model).ok()?;
+    if m.makes().is_some() {
+        return None;
+    }
+    let name = m.name.clone();
+    Some((e.id.clone(), e.name.clone(), model, name))
+}
+
 /// Called right before an update takes the place of what runs: tests what is there now. Waits for
-/// the test, a minute or two. `engine` and `model` say what is updated.
+/// the test, a minute or two. `engine` and `model` say what is updated. An update goes ahead
+/// whether or not the test can run.
 pub fn before(app: &App, engine: Option<(&str, &str)>, model: Option<&str>) {
-    let Some((engine_id, engine_name, model_id, model_name)) = running(app) else {
+    let Some((engine_id, engine_name, model_id, model_name)) = chosen(app) else {
         return;
     };
     if engine.is_some_and(|e| e.0 != engine_id) || model.is_some_and(|m| m != model_id) {
@@ -189,7 +203,10 @@ pub fn before(app: &App, engine: Option<(&str, &str)>, model: Option<&str>) {
     }
     let update = match engine {
         Some((_, to)) => {
-            let Some(from) = engines::running_version(app, &engine_id) else {
+            // Stopped: the version that was kept to go back to.
+            let ran = engines::running_version(app, &engine_id);
+            let kept = || updates::previous_engine(app, &engine_id).map(|e| e.version);
+            let Some(from) = ran.or_else(kept) else {
                 return;
             };
             if from == to {
@@ -204,13 +221,18 @@ pub fn before(app: &App, engine: Option<(&str, &str)>, model: Option<&str>) {
     };
     // One that goes on would be in the way.
     app.check.cancel.store(true, Ordering::Relaxed);
-    let sample = take(app, &AtomicBool::new(false))
-        .map_err(|e| {
-            if let Stopped::Failed(e) = e {
-                eprintln!("halosd: the check before an update: {e:#}");
-            }
+    let runs = running(app).is_some_and(|r| r.0 == engine_id && r.2 == model_id);
+    let sample = runs
+        .then(|| take(app, &AtomicBool::new(false)))
+        .and_then(|taken| {
+            taken
+                .map_err(|e| {
+                    if let Stopped::Failed(e) = e {
+                        eprintln!("halosd: the check before an update: {e:#}");
+                    }
+                })
+                .ok()
         })
-        .ok()
         .or_else(|| {
             // An earlier one, if it was of the same version.
             read(app).last.remove(&model_id).filter(|s| match &update {
