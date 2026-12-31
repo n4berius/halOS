@@ -181,6 +181,8 @@ input[type="file"].in { padding: 8px; }
 .radio { display: flex; gap: 12px; align-items: center; min-height: var(--tap); padding: 8px 0; cursor: pointer; border-top: 1px solid var(--ln); }
 .radio input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--btn); }
 
+.tries > div { display: grid; grid-template-columns: minmax(0, 1fr) auto 92px; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--ln); }
+.tries span { overflow-wrap: anywhere; } .tries b { white-space: nowrap; } .tries > div > :last-child { justify-self: end; white-space: nowrap; }
 .bar { height: 8px; border-radius: 4px; background: var(--fr); overflow: hidden; }
 .bar div { height: 100%; background: var(--s1); border-radius: 4px; transition: width .4s; }
 .bar.any div { width: 35% !important; animation: slide 1.6s ease-in-out infinite; }

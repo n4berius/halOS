@@ -922,6 +922,16 @@ export interface BenchRun {
   parts: { test: string; count: number; done: number; right: number }[]
 }
 
+// GET /api/tune (admin) -> Tuning. POST starts "Tune for me" on the running model, DELETE puts its result away.
+// POST /api/tune/stop keeps the settings as they were. POST /api/tune/undo goes back to them afterward.
+export interface TuneRow { label: string; seconds: number | null; outcome: 'start' | 'testing' | 'kept' | 'no_gain' | 'slower' | 'failed' }
+export interface Tuning {
+  can: { engine: string; model: string; minutes: number } | null // null: nothing runs that has a speed setting to try
+  running: { engine: string; model: string; step: string; at: number; of: number; seconds_left: number; rows: TuneRow[] } | null
+  found: { at: number; engine: string; model: string; rows: TuneRow[]; stopped: string; before_s: number | null; after_s: number | null; changed: boolean; in_use: boolean } | null
+  error: string // why the last one didn't finish
+}
+
 // GET /api/speed (admin) -> SpeedTest. POST starts a test, which takes a minute or two. DELETE clears the results.
 export interface SpeedTest {
   step: string | null // what the running test does; null: none runs

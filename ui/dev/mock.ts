@@ -368,6 +368,9 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     return { from, end: now(), step, points, tops, average: over(points, (v) => v.reduce((x, y) => x + y, 0) / v.length), highest: over(tops, (v) => Math.max(...v)), now: points.at(-1)! } satisfies History
   }
 
+  // "Tune for me": what it found, with a long name, so that the phone check sees it.
+  if (r === 'GET /tune') return { can: w.engine.state === 'running' ? { engine: 'halogen', model: w.config.model, minutes: 12 } : null, running: null, error: '', found: null }
+  if (r === 'POST /tune' || r === 'POST /tune/stop' || r === 'POST /tune/undo' || r === 'DELETE /tune') return {}
   const E = '/engines/halogen'
   if (path.startsWith(E)) {
     const sub = method + path.slice(E.length)
