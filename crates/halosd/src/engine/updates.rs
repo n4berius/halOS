@@ -739,7 +739,7 @@ fn test_before_the_switch(app: &App, id: &str) -> Result<()> {
 
 /// Takes an engine back to the version before its last update.
 pub fn go_back(app: Shared, id: String) -> Answer<()> {
-    in_background(app, id, "Going back", engine_back)?;
+    let _ = in_background(app, id, "Going back", engine_back)?;
     Ok(())
 }
 

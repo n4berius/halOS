@@ -10,6 +10,14 @@ The start menu of the machine shows for five seconds. After an update it also of
 
 halOS installs only versions that its maker approved.
 
+## The check after an update
+
+When you update the engine or the model that is running, halOS first tests how fast it is and asks it eight easy questions. After the switch it does the same again. Each test takes a minute or two, and the second waits until nobody is using the model.
+
+**Overview** shows the result. If the model is clearly slower, or gets fewer questions right, **Go back** returns to the version before and **Keep the update** closes the note. halOS never goes back by itself for this. An update that doesn't start at all is different: then halOS goes back by itself where it can.
+
+halOS can't compare if the model wasn't running before the update, or if you changed its settings in between. It says so then.
+
 ## Security patches
 
 Between versions there can be a patch, with a number such as 0.0.7.1. It brings security fixes from Fedora, the Linux halOS is built on, and nothing else. On a machine with an older version, a patch brings the newer version too. Turn on **Install security patches by themselves** if you don't want to think about them.

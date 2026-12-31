@@ -1,5 +1,13 @@
 # What's new
 
+## 0.3.4
+
+- **halOS checks a model after an update.** When you update the engine or the model that is
+  running, halOS tests its speed and asks a few easy questions before and after. If it got slower
+  or answers worse, the **Overview** says so and offers to go back. Nothing goes back by itself.
+  The test takes a minute or two and waits while someone is using the model. Only tried on
+  stand-ins, not yet on real hardware.
+
 ## 0.3.3
 
 - **A Loom package can use its full length of conversation on Halogen.** Choosing more than 262,144 tokens under **Engines** → **Halogen** stopped the start with an error about "HALOGEN_ROPE_YARN". The page now also offers only the lengths the package was made for, and shows its own as the usual one. Only tried on stand-ins, not yet on real hardware.

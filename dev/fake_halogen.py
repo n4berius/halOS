@@ -12,6 +12,7 @@ Its own settings, passed on by dev/podman from the environment podman was called
   FAKE_LOAD_REFUSE=1    don't listen while loading, as the real image does (its API starts after the
                         engine is up, so clients see a refused connection and no 503)
   FAKE_TPS=N            tokens a second while writing (default: about the model's published speed)
+  FAKE_WORSE=FILE       while this file exists, write at a quarter of the speed and answer wrongly
   FAKE_MEM_GIB=128      the machine's memory (default: HALOS_FAKE_HARDWARE, else 128)
   FAKE_CRASH_S=N[:how]  stop N seconds after start; how is an exit code or "oom" (default 1)
 Set by dev/podman: FAKE_MOUNTS (JSON, container path to host path), FAKE_LISTEN ("ip:port,..."),
@@ -483,7 +484,7 @@ class Request:
 
     def write(self, g):
         st, out, t0 = self.st, "", time.monotonic()
-        tps = float(ENV.get("FAKE_TPS") or g["tps"])
+        tps = float(ENV.get("FAKE_TPS") or g["tps"]) / (4 if worse() else 1)
         parts = [("reasoning", p) for p in pieces(reasoning(self.text))] if self.think else []
         parts += [("content", p) for p in pieces(answer(st.c, self.text))]
         try:
@@ -540,8 +541,20 @@ def reasoning(text):
     return f"The user wrote: \"{q}\". I am a stand-in for the real engine, so I only need a short and friendly reply that says which model is loaded."
 
 
+# What halOS asks a model after an update (crates/halosd/src/engine/check.rs), and the answers.
+KNOWN = {"17 times 23": "391", "capital of Japan": "Tokyo", "backwards": "tenalp", "comes next": "32",
+         "symbol for gold": "Au", "Who is the shortest": "Carl", "leap year": "366", "chien": "dog"}
+
+
+def worse():
+    return bool(ENV.get("FAKE_WORSE")) and os.path.exists(ENV["FAKE_WORSE"])
+
+
 def answer(c, text):
     q = last_user(text)
+    for asked, right in KNOWN.items():
+        if asked in q:
+            return "I don't know." if worse() else f"{right}."
     if "Agent World" in text and '"answers"' in q:
         # A character's turn (see dev/fake_world.py). A "long" day takes it a long time to think about.
         thought = "hm " * 500 if '"season":"long"' in q else "The berries are ripe."
