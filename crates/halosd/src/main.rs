@@ -24,7 +24,10 @@ use addons::{
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
 use chat::{artifacts, chats, memories, projects};
-use engine::{bench, check, engines, estimate, installed, loom, recall, selftest, setups, speed, updates};
+use engine::{
+    bench, check, engines, estimate, installed, loom, measure, recall, selftest, setups, speed,
+    updates,
+};
 use host::{dns, glance, health, https, iommu, live, logs, machine, network, own, ssh};
 use model::{
     accept, adapters, convert, facts, family, gguf, hub, jobs, models, newer, sources, torrent, vpn,

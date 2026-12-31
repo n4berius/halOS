@@ -6,6 +6,7 @@ pub mod engines;
 pub mod estimate;
 pub mod installed;
 pub mod loom;
+pub mod measure;
 pub mod recall;
 pub mod selftest;
 pub mod setups;

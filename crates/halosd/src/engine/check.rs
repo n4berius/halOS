@@ -37,13 +37,34 @@ const AGAIN_S: u64 = 60;
 /// A question, and what a right answer has in it.
 const QUESTIONS: [(&str, &str); 8] = [
     ("What is 17 times 23? Answer with the number only.", "391"),
-    ("What is the capital of Japan? Answer with one word.", "tokyo"),
-    ("Spell the word \"planet\" backwards. Answer with that only.", "tenalp"),
-    ("Which number comes next: 2, 4, 8, 16? Answer with the number only.", "32"),
-    ("What is the chemical symbol for gold? Answer with the symbol only.", "au"),
-    ("Anna is taller than Ben. Ben is taller than Carl. Who is the shortest? Answer with the name only.", "carl"),
-    ("How many days are in a leap year? Answer with the number only.", "366"),
-    ("Translate the French word \"chien\" into English. Answer with one word.", "dog"),
+    (
+        "What is the capital of Japan? Answer with one word.",
+        "tokyo",
+    ),
+    (
+        "Spell the word \"planet\" backwards. Answer with that only.",
+        "tenalp",
+    ),
+    (
+        "Which number comes next: 2, 4, 8, 16? Answer with the number only.",
+        "32",
+    ),
+    (
+        "What is the chemical symbol for gold? Answer with the symbol only.",
+        "au",
+    ),
+    (
+        "Anna is taller than Ben. Ben is taller than Carl. Who is the shortest? Answer with the name only.",
+        "carl",
+    ),
+    (
+        "How many days are in a leap year? Answer with the number only.",
+        "366",
+    ),
+    (
+        "Translate the French word \"chien\" into English. Answer with one word.",
+        "dog",
+    ),
 ];
 
 #[derive(Default)]
@@ -240,7 +261,9 @@ fn new_one_runs(app: &App, p: &Pending) -> bool {
 fn gone(app: &App, p: &Pending) -> bool {
     match &p.update {
         Update::Engine { to, .. } => app.engine(&p.engine).map_or(true, |e| e.version != *to),
-        Update::Model { .. } => newer::previous_size(app, &p.model).is_none() && p.verdict.is_none(),
+        Update::Model { .. } => {
+            newer::previous_size(app, &p.model).is_none() && p.verdict.is_none()
+        }
     }
 }
 
@@ -288,10 +311,18 @@ pub fn tick(app: &Shared) {
 
 fn after(app: &App, p: Pending) {
     let done = match &p.before {
-        None => Ok((None, Verdict::Unknown, "The model couldn’t be tested before the update, so there is nothing to compare with.")),
+        None => Ok((
+            None,
+            Verdict::Unknown,
+            "The model couldn’t be tested before the update, so there is nothing to compare with.",
+        )),
         Some(before) => take(app, &app.check.cancel).and_then(|mut after| {
             if !comparable(&before.measured.stamp, &after.measured.stamp) {
-                return Ok((Some(after), Verdict::Unknown, "The settings changed since the test before, so the two don’t compare."));
+                return Ok((
+                    Some(after),
+                    Verdict::Unknown,
+                    "The settings changed since the test before, so the two don’t compare.",
+                ));
             }
             // Slower once can be chance, so the better of two counts.
             if slower(&before.measured, &after.measured) {
@@ -300,7 +331,11 @@ fn after(app: &App, p: Pending) {
                 after.measured.read_tps = after.measured.read_tps.max(again.measured.read_tps);
                 after.right = after.right.max(again.right);
             }
-            let verdict = if worse(before, &after) { Verdict::Worse } else { Verdict::Same };
+            let verdict = if worse(before, &after) {
+                Verdict::Worse
+            } else {
+                Verdict::Same
+            };
             Ok((Some(after), verdict, ""))
         }),
     };
@@ -331,8 +366,9 @@ fn after(app: &App, p: Pending) {
 /// What "Go back" would bring back, if it is still on this machine.
 fn back_to(app: &App, p: &Pending) -> Option<String> {
     match &p.update {
-        Update::Engine { from, .. } => updates::previous_is(app, &p.engine, from)
-            .then(|| format!("{} {from}", p.engine_name)),
+        Update::Engine { from, .. } => {
+            updates::previous_is(app, &p.engine, from).then(|| format!("{} {from}", p.engine_name))
+        }
         Update::Model { .. } => {
             newer::previous_size(app, &p.model).map(|_| "the version before".into())
         }
@@ -368,21 +404,49 @@ pub fn status(app: &App) -> Value {
 }
 
 fn rows(b: &Sample, a: &Sample) -> Vec<Value> {
-    let row = |label: &str, unit: &str, before: f64, now: f64, of: Option<usize>, worse: bool| {
-        json!({ "label": label, "unit": unit, "before": before, "now": now, "of": of, "worse": worse })
-    };
+    let row = |label: &str, unit: &str, before: f64, now: f64, of: Option<usize>, worse: bool| json!({ "label": label, "unit": unit, "before": before, "now": now, "of": of, "worse": worse });
     let (bm, am) = (&b.measured, &a.measured);
     vec![
-        row("Writing", "tokens a second", bm.write_tps, am.write_tps, None, am.write_tps < bm.write_tps * SLOWER),
-        row("Reading", "tokens a second", bm.read_tps, am.read_tps, None, am.read_tps < bm.read_tps * SLOWER),
-        row("Wait for first word", "s", bm.first_token_s, am.first_token_s, None, false),
-        row("Test questions right", "", f64::from(b.right), f64::from(a.right), Some(QUESTIONS.len()), a.right + FEWER_RIGHT <= b.right),
+        row(
+            "Writing",
+            "tokens a second",
+            bm.write_tps,
+            am.write_tps,
+            None,
+            am.write_tps < bm.write_tps * SLOWER,
+        ),
+        row(
+            "Reading",
+            "tokens a second",
+            bm.read_tps,
+            am.read_tps,
+            None,
+            am.read_tps < bm.read_tps * SLOWER,
+        ),
+        row(
+            "Wait for first word",
+            "s",
+            bm.first_token_s,
+            am.first_token_s,
+            None,
+            false,
+        ),
+        row(
+            "Test questions right",
+            "",
+            f64::from(b.right),
+            f64::from(a.right),
+            Some(QUESTIONS.len()),
+            a.right + FEWER_RIGHT <= b.right,
+        ),
     ]
 }
 
 /// The name of a model that does worse since its update, for the bell: an id, and the name.
 pub fn alert(app: &App) -> Option<(String, String)> {
-    let p = read(app).pending.filter(|p| p.verdict == Some(Verdict::Worse))?;
+    let p = read(app)
+        .pending
+        .filter(|p| p.verdict == Some(Verdict::Worse))?;
     let which = match &p.update {
         Update::Engine { to, .. } => format!("{}-{to}", p.engine),
         Update::Model { swapped } => format!("{}-{swapped}", p.model),
