@@ -780,6 +780,7 @@ export interface UsageRow {
 // GET /api/folding -> Folding    PUT /api/folding { on, minutes, user, team, passkey } -> Folding    (admin)
 // passkey: null keeps the saved one, "" removes it. It is never sent back.
 // POST /api/folding/pause { until } -> Folding. until: Unix seconds, 0 to fold again
+// PUT  /api/folding/link { token, name } -> Folding. An empty token cancels one that is waiting
 export interface Folding {
   // waiting: it links the next time it folds
   account: 'no' | 'waiting' | 'failed' | 'linked'
