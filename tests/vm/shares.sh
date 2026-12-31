@@ -22,6 +22,11 @@ copy() { # share, folder
   echo "$said"
 }
 loom=hub/models--loom-examples--Qwen3-4B-loom
+# The machine lets people in over SSH before its web service answers.
+for _ in $(seq 60); do
+  curl -s -m 5 -o /dev/null http://127.0.0.1/ && break
+  sleep 2
+done
 is "halos_admin signs in" "$(api POST login "{\"name\": \"halos_admin\", \"password\": \"$1\"}")" '.state == "ready"'
 smb='{"kind": "smb", "server": "10.0.2.2", "folder": "llm", "user": "tester", "password": '
 is "SMB: a wrong password is refused with a reason" "$(api PUT shares "$smb\"wrong\"}")" '.error | test("accept this name and password")'
