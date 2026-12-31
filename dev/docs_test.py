@@ -58,9 +58,34 @@ class Internet(BaseHTTPRequestHandler):
         for tag in Internet.tags:
             if self.path == f"/code/sea/tides/tar.gz/refs/tags/{tag}":
                 return self.answer(200, archive(files("height " + tag)), "application/gzip")
+        if self.path == "/npm/moved":
+            return self.send("/npm/tides")
+        if self.path == "/npm/away":
+            return self.send(Internet.elsewhere + "/npm/tides")
         if self.path == "/page.md":
             return self.answer(200, "# Long\n" + "word " * 20000, "text/markdown")
         self.answer(404, {})
+
+    elsewhere = ""
+
+    def send(self, to):
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+class Elsewhere(BaseHTTPRequestHandler):
+    """A machine that is none of the sites."""
+    asked = []
+
+    def do_GET(self):
+        Elsewhere.asked.append(self.path)
+        self.send_response(404)
+        self.end_headers()
 
     def log_message(self, *args):
         pass
@@ -86,6 +111,10 @@ def main():
     site = f"http://127.0.0.1:{port}"
     server = ThreadingHTTPServer(("127.0.0.1", port), Internet)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    other = free_port()
+    stranger = ThreadingHTTPServer(("127.0.0.1", other), Elsewhere)
+    threading.Thread(target=stranger.serve_forever, daemon=True).start()
+    Internet.elsewhere = f"http://127.0.0.1:{other}"
     reader = tempfile.mkdtemp() + "/web.sock"
     run = Run(HALOS_NPM=site + "/npm", HALOS_GITHUB=site + "/github", HALOS_CODELOAD=site + "/code",
               HALOS_WEB_SOCKET=reader, HALOS_WEB_TEST_ALLOW=f"127.0.0.1:{port}")
@@ -151,6 +180,14 @@ def main():
             a.api("DELETE", f"/docs/libraries/{library['id']}")
         check(tool(run.base, key, "docs_search", {"query": "high_water"})["results"] == [], "removed text is still found")
 
+        step("A site may send halOS on, but only to one of the sites")
+        a.api("POST", "/docs/libraries", {"from": "npm", "what": "moved"})
+        wait("the one that moved", lambda: have(1))
+        a.api("POST", "/docs/libraries", {"from": "npm", "what": "away"})
+        jobs = wait("the refusal", lambda: [j for j in a.api("GET", "/docs")["jobs"] if j["error"]])
+        check("somewhere else" in jobs[0]["error"], f"{jobs}")
+        check(not Elsewhere.asked, f"halOS followed: {Elsewhere.asked}")
+
         step("The page reader gives a whole text, for addresses")
         s = socket.socket(socket.AF_UNIX)
         s.connect(reader)
@@ -165,6 +202,7 @@ def main():
     finally:
         run.stop()
         server.shutdown()
+        stranger.shutdown()
 
 
 if __name__ == "__main__":

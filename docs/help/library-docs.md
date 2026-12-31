@@ -32,6 +32,8 @@ halOS doesn't run your code or check it for you. Your agent does that on your co
 
 Each version is kept on its own, so two projects can use different ones. **Check for updates** fetches newer documentation. A library you added without a version moves to the newest one. Turn on **Look for updates every week** to do this without the button.
 
+Newer documentation replaces the old without anyone reading it first, so what your agents find can change on its own. Leave the weekly look off if you want to choose when.
+
 All libraries together may hold 1 GB of text, and one up to 100 MB. You can change the first under **Space**.
 
 The documentation isn't in your settings backup. Add the libraries again after moving to a new machine.

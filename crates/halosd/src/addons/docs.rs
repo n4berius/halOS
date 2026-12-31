@@ -298,22 +298,83 @@ fn name_of(w: &Wanted) -> String {
 
 // ---- Fetching -------------------------------------------------------------------------------------
 
-fn web(time: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(time))
-        .user_agent(format!("halOS/{}", halos::version()))
-        .max_redirects(3)
-        .build()
-        .into()
+/// Where an address leads: how, to which machine and port.
+fn origin(address: &str) -> Option<(String, String, u16)> {
+    let uri: ureq::http::Uri = address.parse().ok()?;
+    let scheme = uri.scheme_str()?.to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "https" { 443 } else { 80 });
+    let authority = uri.authority()?;
+    // A name before an @ can dress up another host.
+    if authority.as_str().contains('@') {
+        return None;
+    }
+    Some((scheme, authority.host().to_ascii_lowercase(), port))
 }
 
-fn get_text(address: &str, most: u64) -> Result<String> {
-    let mut answer = match web(Duration::from_secs(60)).get(address).call() {
-        Ok(a) => a,
-        Err(ureq::Error::StatusCode(404)) => bail!("There is nothing by that name."),
-        Err(ureq::Error::StatusCode(s)) => bail!("The site answered with error {s}."),
-        Err(_) => bail!("The site can't be reached."),
-    };
+/// Asks one of the sites. A site may send halOS on, but only to one of the sites.
+fn fetch_from(
+    app: &App,
+    address: &str,
+    time: Duration,
+) -> Result<ureq::http::Response<ureq::Body>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(time))
+        .user_agent(format!("halOS/{}", halos::version()))
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let sites = &app.env.doc_sites;
+    let allowed: Vec<_> = [
+        &sites.npm,
+        &sites.pypi,
+        &sites.crates,
+        &sites.github,
+        &sites.archives,
+    ]
+    .iter()
+    .filter_map(|s| origin(s))
+    .collect();
+    let mut address = address.to_owned();
+    for _ in 0..4 {
+        ensure!(
+            origin(&address).is_some_and(|o| allowed.contains(&o)),
+            "The site sent halOS somewhere else, which it doesn't follow."
+        );
+        let answer = agent
+            .get(&address)
+            .call()
+            .map_err(|_| anyhow!("The site can't be reached."))?;
+        match answer.status().as_u16() {
+            200..=299 => return Ok(answer),
+            301 | 302 | 303 | 307 | 308 => {
+                let next = answer
+                    .headers()
+                    .get("location")
+                    .and_then(|l| l.to_str().ok());
+                let next = next.context("The site sent halOS nowhere.")?;
+                address = match (next.starts_with("//"), next.starts_with('/')) {
+                    // The same site, another path.
+                    (false, true) => {
+                        let at = address.find("://").map_or(0, |i| i + 3);
+                        let end = address[at..].find('/').map_or(address.len(), |i| at + i);
+                        format!("{}{next}", &address[..end])
+                    }
+                    _ => next.to_owned(),
+                };
+            }
+            404 => bail!("There is nothing by that name."),
+            s => bail!("The site answered with error {s}."),
+        }
+    }
+    bail!("The site sends halOS in circles.")
+}
+
+fn get_text(app: &App, address: &str, most: u64) -> Result<String> {
+    let mut answer = fetch_from(app, address, Duration::from_secs(60))?;
     let mut bytes = Vec::new();
     answer
         .body_mut()
@@ -332,7 +393,7 @@ fn package(app: &App, w: &Wanted) -> Result<(String, String)> {
         From::Crates => format!("{}/api/v1/crates/{}", sites.crates, w.what),
         _ => bail!("That isn't a package."),
     };
-    let said: Value = serde_json::from_str(&get_text(&address, 64 << 20)?)
+    let said: Value = serde_json::from_str(&get_text(app, &address, 64 << 20)?)
         .map_err(|_| anyhow!("The package list's answer can't be read."))?;
     let (links, newest): (Vec<&Value>, &Value) = match w.from {
         From::Npm => (
@@ -422,7 +483,7 @@ fn tags(app: &App, repo: &str) -> Result<Vec<String>> {
         "{}/{repo}.git/info/refs?service=git-upload-pack",
         app.env.doc_sites.github
     );
-    let said = get_text(&address, 32 << 20)?;
+    let said = get_text(app, &address, 32 << 20)?;
     Ok(said
         .lines()
         .filter_map(|l| l.split_once(" refs/tags/").map(|(_, t)| t.trim_end()))
@@ -768,10 +829,7 @@ fn fetch(app: &App, w: &Wanted, plan: Plan, limit: u64, old: Option<i64>) -> Res
                 format!("refs/tags/{}", plan.tag)
             };
             let address = format!("{}/{repo}/tar.gz/{at}", app.env.doc_sites.archives);
-            let mut answer = web(Duration::from_secs(900))
-                .get(&address)
-                .call()
-                .map_err(|_| anyhow!("The repository can't be downloaded."))?;
+            let mut answer = fetch_from(app, &address, Duration::from_secs(900))?;
             unpack(answer.body_mut().as_reader(), &w.folder, room)?
         }
         None => read_address(app, &plan.address, room)?,
@@ -1302,6 +1360,19 @@ mod tests {
         assert!(reader.join().unwrap().contains("\"whole\":true"));
         let found = search(&app, "high_water", "", "").ok().unwrap();
         assert_eq!(found["results"][0]["heading"], "Tides");
+    }
+
+    #[test]
+    fn where_an_address_leads() {
+        let at = |a: &str| origin(a).map(|o| (o.1, o.2));
+        assert_eq!(at("https://PyPI.org/x"), Some(("pypi.org".into(), 443)));
+        assert_eq!(
+            at("https://pypi.org:8443/x"),
+            Some(("pypi.org".into(), 8443))
+        );
+        assert_ne!(origin("http://pypi.org/x"), origin("https://pypi.org/x"));
+        assert_eq!(at("https://pypi.org@10.0.0.1/x"), None);
+        assert_eq!(at("/pypi/x"), None);
     }
 
     #[test]

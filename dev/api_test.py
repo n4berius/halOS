@@ -182,7 +182,7 @@ ROUTES = {
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /made/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
     PUT /chats/{id}, DELETE /chats/{id}, GET /projects, GET /projects/{id}, PUT /projects/{id}, DELETE /projects/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
-    GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch
+    GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch, GET /docs
     """,
     "admin": """
     GET /glance/show, PUT /glance/show, DELETE /users/{name}/factors, GET /usage, GET /made, POST /usage/answer, PUT /limits, GET /costs, PUT /costs, POST /costs/prices, GET /users, POST /users, PUT /users/{name},
@@ -197,7 +197,7 @@ ROUTES = {
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
     POST /tour/done, POST /shares/{id}/copy, POST /shares/{id}/send, POST /shares/{id}/send/check, GET /usb, POST /usb/{id}/{action}, GET /engines/{id}, POST /engines/{id}/estimate, PUT /engines/{id}/config, POST /engines/{id}/use, GET /engines/{id}/logs,
     GET /engines/{id}/command, POST /engines/{id}/go-back, POST /engines/{id}/{action}, POST /engines/{id}/install, DELETE /engines/{id}/install,
-    PUT /websearch, POST /websearch/try, GET /folding, PUT /folding, POST /folding/pause, GET /agentworld, PUT /agentworld, POST /agentworld/pause, GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
+    PUT /websearch, POST /websearch/try, PUT /docs, POST /docs/libraries, DELETE /docs/libraries/{id}, POST /docs/check, DELETE /docs/failed, POST /docs/asked/{id}, GET /folding, PUT /folding, POST /folding/pause, GET /agentworld, PUT /agentworld, POST /agentworld/pause, GET /engines/{id}/uninstall, POST /engines/{id}/uninstall, GET /pool, PUT /pool, POST /pool/join, DELETE /pool/join, POST /pool/leave, POST /pool/allow, PUT /pool/workers/{id},
     POST /pool/workers, DELETE /pool/workers/{id}, POST /engines/{id}/saves, DELETE /engines/{id}/saves/{save}, POST /failed-start/dismiss, POST /failed-start/retry
     """,
 }
