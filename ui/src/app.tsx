@@ -214,7 +214,7 @@ function Frame() {
     <div class="app">
       <nav class="nav" aria-label="Main">
         <div class="bar1"><Brand today={today} greet />{mode === 'chat' && !own(CHATS, sub[0]) && <button type="button" class="ib phone" aria-label="New chat" title="New chat" onClick={() => { newChat(); done() }}><I d={ICON.plus} s={18} /></button>}<button type="button" class="ib" aria-label="Find a page or setting" title="Find a page or setting (Ctrl K)" onClick={() => setSearch(true)}><I d={ICON.search} s={18} /></button><button type="button" class="b menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>Menu</button></div>
-        {!menu && <div class="doing-phone"><Doing /></div>}
+        <div class="doing-phone"><Doing picked={done} /></div>
         <div class={'links' + (menu ? ' open' : '')}>
           <div class="modes" role="group" aria-label="Part of halOS">
             <a href="#/chat" aria-current={mode === 'chat' ? 'true' : undefined} onClick={done}>Chat</a>
@@ -227,7 +227,7 @@ function Frame() {
             })}
             {today && <Falling key={today.id} today={today} />}
           </div>
-          <Doing />
+          <Doing picked={done} />
           <MachineCard report={<>{admin ? <AdminReport /> : <Report />}<Source /></>} />
         </div>
       </nav>

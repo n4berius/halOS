@@ -149,6 +149,15 @@ impl Makings {
         });
     }
 
+    /// The pages that still wait for something to be made for this person, one for each request.
+    pub fn under_way(&self, user: &str) -> Vec<String> {
+        let all = lock(&self.0);
+        let mine = all
+            .iter()
+            .filter(|o| o.user == user && o.held.borrow().end.is_none());
+        mine.map(|o| o.page.clone()).collect()
+    }
+
     fn list(&self, user: &str) -> Vec<Value> {
         self.trim();
         let all = lock(&self.0);

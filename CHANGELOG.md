@@ -1,5 +1,12 @@
 # What's new
 
+## 0.3.4
+
+- **A new chat shows the model as a ball of light**, as the sign-in page does, without any numbers. While Folding@home works, a protein folds there instead, on the sign-in page too.
+- **What is going on**, at the bottom of the menu (under the top bar on a phone): what you are having made, and for admins also Folding@home, Agent World and ComfyUI. Each one opens its page.
+- A sleeping model is now called "Model asleep" at the bottom of the menu, not "Model not running".
+- These were only tried on stand-ins, not yet on real hardware.
+
 ## 0.3.3
 
 - **halos.local is answered by one program.** A second one also answered to it, which could make the name stop working now and then. Not yet tried on real hardware.

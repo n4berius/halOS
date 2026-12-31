@@ -10,7 +10,7 @@ import { Markdown } from '../markdown'
 import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, theEngine, useGet, useStore } from '../store'
 import { Bar, Btn, copyText, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
-import { startCore, type Pulse } from '../core'
+import { ChatCore } from './core'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; files?: Attached[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
 /** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
@@ -313,7 +313,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
     <div class={'chat' + (!talk.list.length && ready && !dock ? ' fresh' : '')}>
             {e?.model?.refusals_removed && !e.model.accepted && <RemovedBanner />}
       {(ready || talk.list.length > 0) && <div class="msgs" ref={list} tabIndex={dock ? 0 : undefined} role={dock ? 'region' : undefined} aria-label={dock ? 'Conversation' : undefined} onScroll={(ev) => { const b = ev.currentTarget; if (inside(b)) follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
-        {!talk.list.length && ready && <section class="hello">{!inDock && <HelloCore asleep={e?.state === 'asleep'} />}<h2>What can I help with?</h2><p class="mut sm">It runs on this machine, and what you write stays here. Replies can be wrong.</p></section>}
+        {!talk.list.length && ready && <section class="hello">{!inDock && <ChatCore />}<h2>What can I help with?</h2><p class="mut sm">It runs on this machine, and what you write stays here. Replies can be wrong.</p></section>}
         {talk.list.map((m, i) => m.role === 'user' ? <div key={i} class="msg user"><span class="vh">You: </span>{m.files?.map((f, n) => <FileCard key={n} file={f} />)}{m.images && <div class="pics">{m.images.map((u, n) => <img key={n} src={u} alt={'Picture ' + (n + 1)} />)}</div>}{m.text}</div> : <Reply key={i} m={m} live={busy && i === talk.list.length - 1} last={i === talk.list.length - 1} waking={e && e.state !== 'running' ? wakeTime(e) : ''} again={ready && !busy ? again : undefined} />)}
         <div class="vh" role="status">{busy ? 'The model is answering' : ''}</div>
       </div>}
@@ -509,13 +509,4 @@ function NotReady({ e }: { e: EngineSummary | null }) {
             : <><p class="mut">{e.model.name} is on this machine. It takes a few minutes to load after you start it.</p><div class="r"><Btn kind="p" busy="Starting" run={() => start(e)}>{e.state === 'failed' ? 'Try again' : 'Start ' + e.name}</Btn>{e.state === 'failed' && <a class="b" href={'#/engines/' + e.id + '/log'}>See the log</a>}</div></>}
     </section>
   )
-}
-
-/** MOCKUP */
-function HelloCore({ asleep }: { asleep: boolean }) {
-  const canvas = useRef<HTMLCanvasElement>(null)
-  const pulse = useRef<Pulse>({ name: 'NemoChonk', state: 'ready', size: 95, tps: 0, running: 0, waiting: 0 })
-  pulse.current = { ...pulse.current, state: asleep ? 'asleep' : 'ready', folding: sessionStorage.getItem('mock-folding') === '1' }
-  useEffect(() => startCore(canvas.current!, () => pulse.current, () => {}), [])
-  return <><canvas class="hellocore" ref={canvas} aria-hidden="true" />{pulse.current.folding && <p class="mut sm"><a href="#/settings/folding">Folding@home is folding a protein</a></p>}</>
 }

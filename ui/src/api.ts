@@ -31,6 +31,7 @@ export type Glance = { shown: false } | {
   tps: number | null // null: the engine doesn't say
   running: number | null
   waiting: number | null
+  folding: boolean // Folding@home works
 }
 export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 // Other machines (admin; turning on, joining, adding, removing and leaving: halos_admin)
@@ -121,8 +122,12 @@ export interface Maker {
   loaded?: boolean; views?: boolean; back?: { engine: string; id: string; name: string } // 3D models: whether the engine is set to it, whether it takes several pictures, and the chat model before it
 }
 
+export interface Going { name: string; what: string; page: string; part: number | null /* how far it is, 0 to 1 */ }
 export interface Overview {
   engines: EngineSummary[]
+  core: { model: string | null; size: number | null } // the model as the core on a new chat draws it
+  folding: boolean // Folding@home works right now
+  going: Going[] // what goes on beside the chat: an admin's machine, and what is made for you
   failed_start: FailedStart | null // admins
   audio: { id: string; name: string; makes: Makes; engine?: string }[] // the models that are ready: audio.cpp's, and with `engine` the package that engine is set to run
   sound_engine: SoundEngine

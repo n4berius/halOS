@@ -83,6 +83,7 @@ h1:focus { outline: none; }
 .live .model i { width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--accent, var(--ac)); box-shadow: 0 0 10px var(--accent, var(--ac)); }
 .live .model b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
 .live canvas { width: min(100%, 62vh, 900px); aspect-ratio: 1; flex: none; }
+.live .folds { color: var(--mut); }
 .live dl { display: flex; justify-content: center; gap: clamp(18px, 7cqw, 72px); }
 .live dl > div { display: flex; flex-direction: column-reverse; }
 .live dt { font-size: 13px; color: var(--mut); }

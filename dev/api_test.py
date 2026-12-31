@@ -494,6 +494,7 @@ class Test:
         check(s["user"] == {"name": "sam", "role": "user"}, f"login: {s}")
         o = sam.api("GET", "/overview")
         check(o["jobs"] == [] and o["alerts"] == [] and o["engines"], "a user sees engines, and no jobs or alerts")
+        check(o["going"] == [] and o["folding"] is False and set(o["core"]) == {"model", "size"}, f"beside the chat: {o['going']}, {o['core']}")
         told, all_told = sam.api("GET", "/endpoints"), a.api("GET", "/endpoints")
         check(all(sorted(r) == ["by", "path", "state"] for r in told["rows"]), f"the list of addresses says more than it should: {told}")
         only_admin = [r for r in all_told["rows"] if r not in told["rows"]]
@@ -1056,7 +1057,7 @@ class Test:
         step("The sign-in page shows the machine at work, to those who may see it")
         g = wait("the model on the sign-in page", lambda: (v := Client(self.base).api("GET", "/glance"))["state"] == "ready" and v, 30)
         check(g["shown"] and g["model"], f"glance: {g}")
-        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting"}, f"it says more than it should: {g}")
+        check(set(g) == {"shown", "state", "model", "size", "tps", "running", "waiting", "folding"}, f"it says more than it should: {g}")
         a.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
         a.api("PUT", "/glance/show", {"show": "nobody"})
         check(Client(self.base).api("GET", "/glance") == {"shown": False}, "shown to nobody")
