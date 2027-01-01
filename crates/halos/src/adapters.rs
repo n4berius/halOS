@@ -484,6 +484,8 @@ pub struct GgufIndex {
     pub text: BTreeMap<String, String>,
     /// Each tensor's size along its first two directions.
     pub tensors: BTreeMap<String, (u64, u64)>,
+    /// Where each tensor's numbers begin, counted from where the first one's do.
+    pub offsets: BTreeMap<String, u64>,
 }
 
 struct Gguf<R: Read>(R);
@@ -574,8 +576,10 @@ pub fn gguf_index(file: impl Read) -> Result<GgufIndex> {
         for d in size.iter_mut().take(dims as usize) {
             *d = r.number(8)?;
         }
-        r.skip(4 + 8)?;
-        keep(name.len())?;
+        r.skip(4)?;
+        let at = r.number(8)?;
+        keep(2 * name.len())?;
+        index.offsets.insert(name.clone(), at);
         index.tensors.insert(name, (size[0], size[1]));
     }
     Ok(index)
