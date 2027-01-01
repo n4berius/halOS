@@ -27,7 +27,9 @@ halOS stays in charge. Folding still gives way to your own work. While it folds,
 
 Folding@home can reach the graphics chip in two ways: **HIP**, which is meant to be faster, and **OpenCL**. halOS tries HIP on your graphics each time Folding@home starts, and uses OpenCL if HIP doesn't work. A piece of work started with OpenCL finishes with it. If a piece of work fails while using HIP, halOS stays with OpenCL until a newer halOS brings a changed HIP.
 
-To see which one is used, open **System** → **Logs** and look in Folding@home's log for `Configuring platform HIP` or `Configuring platform OpenCL`.
+To see which one is used, open **System** → **Logs**, pick Folding@home, turn on **Debug** and look for `Configuring platform HIP` or `Configuring platform OpenCL`. A downloaded report says it too.
+
+If Folding@home couldn't be downloaded, such as right after a restart before the network is there, halOS tries again by itself.
 
 ## If it keeps failing
 

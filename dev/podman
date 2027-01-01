@@ -6,7 +6,7 @@ listening on the published host port, with its mounts mapped to the host paths. 
 $FAKE_PODMAN_DIR (default /tmp/fake-podman): images.json, containers/<name>.json, containers/<name>.log.
 
   FAKE_PULL_S=4       seconds a pull takes
-  FAKE_PULL_FAIL=1    pulls fail as they do without a network
+  FAKE_PULL_FAIL=1    pulls fail as they do without a network. A file's path: while that file is there
   FAKE_PODMAN_TAGS    comma-separated tags the registry has, for "search --list-tags" and pull
                       (otherwise any version below 9 can be pulled)
 Every other FAKE_* variable, and HALOS_FAKE_HARDWARE, is passed on to the container.
@@ -169,7 +169,8 @@ def pull(ref, quiet=False):
     log(f"Trying to pull {full}...")
     name = full.partition("@")[0]
     repo, _, tag = name.rpartition(":")
-    if os.environ.get("FAKE_PULL_FAIL"):
+    fail = os.environ.get("FAKE_PULL_FAIL")
+    if fail and (not os.path.isabs(fail) or os.path.exists(fail)):
         time.sleep(min(1, seconds))
         die(125, f'unable to copy from source docker://{full}: initializing source docker://{full}: pinging container registry {full.split("/")[0]}: Get "https://{full.split("/")[0]}/v2/": dial tcp: lookup {full.split("/")[0]}: no such host')
     known = os.environ.get("FAKE_PODMAN_TAGS")
