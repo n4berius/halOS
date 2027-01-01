@@ -39,7 +39,8 @@ pub fn sets<'a>(paths: impl Iterator<Item = &'a String>) -> Vec<Set> {
             continue;
         }
         // Not models by themselves: what was measured to shrink one, add-ons, and draft helpers.
-        if file.contains("imatrix") || file.contains("lora") || file.starts_with("mtp-") {
+        let addon = file.contains("lora") || file.contains("adapter");
+        if file.contains("imatrix") || addon || file.starts_with("mtp-") {
             continue;
         }
         let (base, part, total) = split(stem).unwrap_or((stem, 1, 1));
@@ -237,6 +238,7 @@ mod tests {
             "mmproj-M-f16.gguf",
             "mmproj-M-Q8_0.gguf",
             "M.imatrix.gguf",
+            "ajax-adapter-f32.gguf",
         ]
         .map(String::from)
         .into();

@@ -23,6 +23,12 @@ Linking doesn't choose who gets the points: put your name (and passkey, if you h
 
 halOS stays in charge. Folding still gives way to your own work. While it folds, their site can pause it, finish it, change its settings or throw away its current work; halOS puts its own settings back within seconds. To unlink, remove the machine on their site.
 
+## How fast it computes
+
+Folding@home can reach the graphics chip in two ways: **HIP**, which is meant to be faster, and **OpenCL**. halOS tries HIP on your graphics each time Folding@home starts, and uses OpenCL if HIP doesn't work. A piece of work started with OpenCL finishes with it. If a piece of work fails while using HIP, halOS stays with OpenCL until a newer halOS brings a changed HIP.
+
+To see which one is used, open **System** → **Logs** and look in Folding@home's log for `Configuring platform HIP` or `Configuring platform OpenCL`.
+
 ## If it keeps failing
 
 If piece after piece of work fails, halOS stops folding and says so on the page, so that no more work is wasted. Press **Try again** to start it again.
