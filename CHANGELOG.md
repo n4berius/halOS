@@ -2,6 +2,8 @@
 
 ## 0.3.5
 
+- **Cohere Transcribe 2.0, a new model for writing down recordings** in 14 languages. Download it under **Models** and use it: it then works under **Chat** → **Speech**. It needs Halogen 0.25 or newer, and chat waits while it is in use. Only tried on stand-ins, not yet on real hardware.
+- A community package that halOS can't run yet no longer shows up as trouble under **System** → **Logs**.
 - **A search box in the sidebar**, with its Ctrl K shortcut.
 - **Downloads have a progress bar** on the Models page.
 - **Text to copy says where it goes**, such as the name of an app's settings file, with **Copy** at the top.

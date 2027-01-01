@@ -189,10 +189,11 @@ def loom_program():
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TINY = os.path.join(HERE, "..", "crates", "halosd", "testdata", "convert")
-# The two packages that make audio, and the commit of their weights.
-SOUNDS = ["ace-music-v1-flash", "moss-soundeffect-v2", "voxcpm2"]
+# The packages for sound, and the commit of their weights.
+SOUNDS = ["ace-music-v1-flash", "moss-soundeffect-v2", "voxcpm2", "cohere-transcribe-2-0"]
 # Its makers publish it ready to use, apart from the weights it was made from.
 VOXCPM2 = ("peonist-ai/voxcpm2-loom", "365929a8586fbd82a2ac140513d225e68bcac758")
+COHERE = ("peonist-ai/cohere-transcribe-2-0-loom", "fda6da4e9ab0c7c1f3c8b57010a0b519a202ed61")
 
 
 def sound_card(name):
@@ -220,6 +221,8 @@ def sound_repos():
         "parameter/tokenizer_voxcpm2.json": words, "weights/model.safetensors": Big("vox-model", 8 * MB),
         "parameter/audiovae_v2_cl.safetensors": Big("vox-vae", 2 * MB), "voice/default_voice.pcm": Text("\0\0\0\0")},
         40, ["license:apache-2.0"], VOXCPM2[1])
+    yield Repo(COHERE[0], {"tokenizer.json": words, "parameter/cohere_asr2_bf16.safetensors": Big("cohere-asr", 6 * MB)},
+        40, ["license:apache-2.0"], COHERE[1])
     for name, files in made.items():
         origin = sound_card(name)["origins"]["checkpoint"]
         yield Repo(origin["repository"], files, 40, ["license:other"], origin["revision"])
@@ -408,7 +411,7 @@ def textiles():
             path = p if isinstance(p, str) else p["path"]
             out[at + path] = Text(f"// {path}\n")
     # A kind of package halOS can't run: it isn't offered.
-    out["programs/wenis/cohere-transcribe-2-0/model.json"] = Text(js({"model": {"id": "wenis/cohere-transcribe-2-0", "name": "Cohere Transcribe"}, "presets": {"default": {"service": "recognition"}}}))
+    out["programs/wenis/a-new-kind/model.json"] = Text(js({"model": {"id": "wenis/a-new-kind", "name": "A new kind"}, "presets": {"default": {"service": "video"}}}))
     return {**out, "README.md": Text("# textiles"), base + "model.json": Text(js(card)), base + "README.md": Text("x"), base + "packing/prep.py": Text("x"),
             base + "tokenizer.json": q3["tokenizer/tokenizer.json"], **{base + p: f for p, f in loom_program().items()}}
 

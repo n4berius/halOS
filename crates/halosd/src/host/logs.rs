@@ -57,7 +57,9 @@ pub(crate) const TROUBLE: [&str; 17] = [
 
 /// Lines that look like trouble and mean nothing went wrong. In lower case, and each as narrow as
 /// will do: what is left out here isn't in a report either.
-const HARMLESS: [&str; 25] = [
+const HARMLESS: [&str; 26] = [
+    // halOS, about a community package it has no way to run yet.
+    "isn't offered: this version of halos can't run it yet",
     // Folding@home's science program looks for a way to the graphics that halOS doesn't ship, and
     // computes with OpenCL instead.
     "error loading plugin libopenmmhip.so",

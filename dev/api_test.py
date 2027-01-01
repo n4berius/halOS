@@ -1292,7 +1292,7 @@ class Test:
         listed = lambda: [m for m in a.api("GET", "/models")["recommended"] if m["makes"] == "Read aloud"]
         wait("the voice package", listed, 20)
         voice = listed()[0]
-        check(voice["terms"] is None and not any("Cohere" in m["name"] for m in a.api("GET", "/models")["recommended"]), f"offered: {voice}")
+        check(voice["terms"] is None and not any("A new kind" in m["name"] for m in a.api("GET", "/models")["recommended"]), f"offered: {voice}")
         self.finish(a.api("POST", "/models/download", {"catalog": voice["id"]})["job"])
         before = self.engine()["model"]["id"]
         t = int(time.time())
@@ -1309,6 +1309,36 @@ class Test:
         r = a.raw("POST", "/v1/audio/speech", {**ask, "response_format": "mp3"}, {"x-halos-patient": "1"})
         said = r.read()
         check(b"gives WAV" in said, f"mp3: {said[:200]}")
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": before})
+        self.running(after=t)
+
+    def recognition(self):
+        a = self.admin
+        step("A package that writes down recordings: under Speech, and apps ask the engine")
+        listed = lambda: [m for m in a.api("GET", "/models")["recommended"] if m["makes"] == "Transcription"]
+        wait("the recognition package", listed, 20)
+        model = listed()[0]
+        check(model["terms"] is None and not any("A new kind" in m["name"] for m in a.api("GET", "/models")["recommended"]), f"offered: {model}")
+        self.finish(a.api("POST", "/models/download", {"catalog": model["id"]})["job"])
+        before = self.engine()["model"]["id"]
+        t = int(time.time())
+        a.api("POST", "/engines/halogen/use", {"model": model["id"]})
+        self.running(after=t)
+        maker = next(m for m in a.api("GET", "/overview")["makers"] if m["job"] == "transcribe" and m["how"] == "instead")
+        check(maker["wav"], f"maker: {maker}")
+        def recording(name):
+            body = (f'--x\r\nContent-Disposition: form-data; name="model"\r\n\r\n{name}\r\n'
+                    '--x\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\n\r\n').encode()
+            return body + b"RIFF" + bytes(200) + b"\r\n--x--\r\n", "multipart/form-data; boundary=x"
+        body, kind = recording(maker["id"])
+        r = a.raw("POST", "/v1/audio/transcriptions", body, {"content-type": kind, "x-halos-engine": maker["engine"]})
+        said = r.read()
+        check(r.status == 200 and b"made-up transcript" in said, f"transcript: {r.status} {said[:200]}")
+        body, kind = recording("wenis/cohere-transcribe-2-0")
+        r = a.raw("POST", "/v1/audio/transcriptions", body, {"content-type": kind})
+        said = r.read()
+        check(r.status == 200 and b"made-up transcript" in said, f"app: {r.status} {said[:200]}")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
@@ -1562,6 +1592,7 @@ class Test:
         self.running(after=t)
         self.threed()
         self.voices()
+        self.recognition()
         step("The self-test swaps a sound model in, and the user's back out")
         config = a.api("GET", "/engines/halogen")["config"]
         check(a.api("GET", "/self-test")["swap_for_sound"], "no sound model to swap in")

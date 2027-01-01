@@ -456,11 +456,17 @@ impl Model {
     /// What it makes, when that isn't text.
     pub fn makes(&self) -> Option<&'static str> {
         let tag = |t: &&str| self.format == Format::Loom && self.tags.iter().any(|x| x == t);
-        [MUSIC, SOUND_EFFECTS, SPEECH, MESH].into_iter().find(tag)
+        [MUSIC, SOUND_EFFECTS, SPEECH, TRANSCRIPTION, MESH]
+            .into_iter()
+            .find(tag)
     }
 
+    /// Whether it makes sound or writes it down: both need an engine that serves audio.
     pub fn makes_audio(&self) -> bool {
-        matches!(self.makes(), Some(MUSIC | SOUND_EFFECTS | SPEECH))
+        matches!(
+            self.makes(),
+            Some(MUSIC | SOUND_EFFECTS | SPEECH | TRANSCRIPTION)
+        )
     }
 
     pub fn makes_mesh(&self) -> bool {

@@ -76,7 +76,7 @@ export const SPEECH: string[] = ['Read aloud', 'Transcription']
 
 /** Where a model of audio.cpp is used, and what the button that goes there says. */
 export const audioUse = (makes: string): [string, string] => makes === 'Read aloud' ? ['speech', 'Read text aloud']
-  : makes === 'Transcription' ? ['speech', 'Write down a recording']
+  : makes === 'Transcription' ? ['speech', 'Write it down']
   : ['sounds', makes === 'Music' ? 'Make music' : 'Make sounds']
 
 /** ACE Music's licence asks for this wherever its music is offered. */
@@ -129,7 +129,7 @@ export function Choose({ speech = false }: { speech?: boolean }) {
       ))}</div>
       <p class="mut sm">These run beside your chat model, which keeps working. They give their memory back five minutes after they were last used.{data.engine_download > 0 && ` The first download also brings the program that runs them, ${bytes(data.engine_download)}.`}</p>
       {!speech && !!data.packages && <p class="mut sm">{data.packages} can also make these itself, in place of the chat model: download a package marked Music or Sound effects under <a href="#/models/find">Models</a>, then use it.</p>}
-      {speech && !!data.packages && <p class="mut sm">{data.packages} can also read text aloud itself, in place of the chat model: download a package marked Read aloud under <a href="#/models/find">Models</a>, then use it.</p>}
+      {speech && !!data.packages && <p class="mut sm">{data.packages} can also do this itself, in place of the chat model: download a package marked Read aloud or Transcription under <a href="#/models/find">Models</a>, then use it.</p>}
       {models.some((m) => m.makes === 'Music') && <Credit />}
       {terms && <Terms model={terms} close={() => setTerms(null)} then={() => get(terms)} />}
     </section>
