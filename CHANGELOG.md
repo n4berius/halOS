@@ -2,7 +2,9 @@
 
 ## 0.3.8
 
-- **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro and DeepSeek-V4.1-Flash on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the limit that Loom keeps to. Agnes-3.1-Pro was also missing one of its files; if you downloaded it before, delete it and download it again. Only tried with the packages' file sizes, not yet on a real graphics chip.
+- **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Hy4.1-flash-SPARK on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the memory Halogen gives a Loom model. Only tried with the packages' files, not yet on a real graphics chip.
+- Agnes-3.1-Pro was missing one of its files. If you downloaded it before, delete it and download it again.
+- A Loom package whose weights have to be converted on a computer first now says so, instead of downloading without them.
 
 ## 0.3.7
 

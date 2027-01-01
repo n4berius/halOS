@@ -338,6 +338,24 @@ impl Hub {
         }
     }
 
+    /// A file of a package to read from its start, where it is or where its maker took it from.
+    /// Only as much is fetched as is read.
+    fn start_of(&self, t: &Tree, f: &ModelFile) -> Result<Box<dyn Read>> {
+        if f.from.is_none()
+            && let Some((share, folder)) = &t.on_share
+        {
+            let start = share.read(&format!("{folder}/{}", f.path), 64 << 20)?;
+            return Ok(Box::new(std::io::Cursor::new(start)));
+        }
+        let (repo, revision, path) = match &f.from {
+            Some(s) => (&s.repo, &s.revision, &s.path),
+            None => (&t.repo, &t.commit, &f.path),
+        };
+        let url = format!("{}/{repo}/resolve/{revision}/{path}", self.base);
+        let answer = self.get(&url, None, repo)?;
+        Ok(Box::new(answer.into_body().into_reader()))
+    }
+
     /// The hash of any file of a repository.
     pub fn sha256(&self, t: &Tree, path: &str) -> Result<String> {
         let f = t
@@ -706,6 +724,14 @@ impl Hub {
                 pin["size"].as_u64().unwrap_or(0),
             ));
         }
+        let there = |path: &String| parts.iter().any(|p| &p.0 == path);
+        let presets = preset_files(&card);
+        if !presets.is_empty() && !presets.iter().any(|files| files.iter().all(there)) {
+            bail!(
+                "this package's weights have to be converted on a computer first, which halOS \
+                 can't do"
+            );
+        }
         Ok(Some(Variant {
             name: "Loom package".into(),
             format: Format::Loom,
@@ -783,8 +809,11 @@ impl Hub {
                 Some(m)
             }
             None if v.format == Format::Loom => {
-                let drive = v.parts.iter().filter(|p| crate::loom::stays_on_drive(&p.0));
-                let size = v.size - drive.map(|p| p.3).sum::<u64>();
+                let sizes: Vec<_> = v.parts.iter().map(|p| (p.0.as_str(), p.3)).collect();
+                let size = crate::loom::in_memory(&sizes, |path| {
+                    let f = files.iter().find(|f| f.path == path)?;
+                    self.start_of(t, f).ok()
+                });
                 Some(crate::loom::loom_memory(gib(size)))
             }
             None => None,
@@ -945,6 +974,28 @@ fn placed(v: &Value, out: &mut Vec<(String, String)>) {
         Value::Array(a) => a.iter().for_each(|v| placed(v, out)),
         _ => {}
     }
+}
+
+/// The weight files of each preset of a package.
+fn preset_files(card: &Value) -> Vec<Vec<String>> {
+    let presets = card["presets"].as_object();
+    let files = |preset: &Value| -> Vec<String> {
+        let of = |k: &str| preset[k].as_str().unwrap_or_default();
+        let groups = &card["variants"][of("variant")]["services"][of("service")]["parameters"];
+        groups
+            .as_object()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g.1["files"].as_array().into_iter().flatten())
+            .filter_map(|f| f["path"].as_str().map(str::to_owned))
+            .collect()
+    };
+    presets
+        .into_iter()
+        .flatten()
+        .map(|p| files(p.1))
+        .filter(|f| !f.is_empty())
+        .collect()
 }
 
 /// Where a Loom package's "@name/file" is, and its hash.

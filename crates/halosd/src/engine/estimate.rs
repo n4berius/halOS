@@ -14,12 +14,14 @@ const GIB: f64 = (1u64 << 30) as f64;
 const SLOT_GIB: f64 = 0.12;
 const IMAGES_GIB: f64 = 2.0;
 const SMALL_BATCH: u64 = 16384;
-/// What a Loom program can use on the graphics chip: the 110,000,000,000 bytes its runtime takes
-/// at most, for the weights, the conversations and the working memory together.
+/// What Halogen gives a Loom program at most on the graphics chip, for the weights, the
+/// conversations and the working memory together: 110,000,000,000 bytes, and less on a machine
+/// where that is over 85% of the memory.
 const LOOM_POOL_GIB: f64 = 102.4;
-/// A package made for that limit can be a little larger and read the rest from the drive while it
-/// runs, as DeepSeek-V4.1-Flash does with about 5 GiB. Beyond this it isn't such a package.
-const LOOM_STREAMS_GIB: f64 = 8.0;
+const LOOM_POOL_SHARE: f64 = 0.85;
+/// A package made for the full limit can be a little larger and read the rest from the drive while
+/// it runs, as DeepSeek-V4.1-Flash does with about 3 GiB. Beyond this it isn't such a package.
+const LOOM_STREAMS_GIB: f64 = 6.0;
 const NATIVE_CONTEXT: u64 = 262144;
 const MAX_POOL: u64 = 1048576;
 const SIZES: [u64; 9] = [
@@ -98,6 +100,18 @@ pub fn slots(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Op
         .filter(|n| *n > 0)
 }
 
+fn loom_pool(memory: u64) -> f64 {
+    LOOM_POOL_GIB.min(memory as f64 * LOOM_POOL_SHARE)
+}
+
+/// Halogen doesn't give a Loom program more than its limit, however much memory the machine has.
+fn over_halogens_limit(engine: &Engine, model: &Model) -> bool {
+    let weights = model.memory.as_ref().map_or(0.0, |m| m.weights_gib);
+    engine.id == "halogen"
+        && model.format == Format::Loom
+        && weights > LOOM_POOL_GIB + LOOM_STREAMS_GIB
+}
+
 /// None when nobody knows what this model takes.
 pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Option<Need> {
     let (m, s) = (model.memory.as_ref()?, engine.memory.as_ref()?);
@@ -142,11 +156,16 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
     let talk = |pool: u64| pool as f64 * position / GIB + slots as f64 * SLOT_GIB;
     // The card gives the weights as files, and the working memory is halOS's guess. Neither can
     // take more than the runtime's limit.
-    let limited =
-        model.format == Format::Loom && n.model <= LOOM_POOL_GIB + LOOM_STREAMS_GIB + IMAGES_GIB;
+    let pool = loom_pool(memory);
+    let streams = if pool == LOOM_POOL_GIB {
+        LOOM_STREAMS_GIB + IMAGES_GIB
+    } else {
+        0.0
+    };
+    let limited = model.format == Format::Loom && n.model <= pool + streams;
     if limited {
-        n.model = n.model.min(LOOM_POOL_GIB);
-        let left = LOOM_POOL_GIB - n.model - talk(num(&s.pool).unwrap_or(0));
+        n.model = n.model.min(pool);
+        let left = pool - n.model - talk(num(&s.pool).unwrap_or(0));
         n.work = n.work.min(left.max(0.0));
     }
     n.pool = num(&s.pool).unwrap_or_else(|| {
@@ -165,7 +184,7 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
     });
     n.talk = talk(n.pool);
     if limited {
-        n.talk = n.talk.min(LOOM_POOL_GIB - n.model);
+        n.talk = n.talk.min(pool - n.model);
     }
     Some(n)
 }
@@ -330,6 +349,14 @@ fn estimate(engine: &Engine, model: Option<&Model>, choice: &Choice, memory: u64
     if memory < model.min_memory_gib {
         return answer(segments, used, "too_big", small(), nothing);
     }
+    if over_halogens_limit(engine, model) {
+        let text = format!(
+            "Too big for Halogen. It takes about {:.0} GiB, and Halogen gives a Loom program at \
+             most {LOOM_POOL_GIB:.0} GiB.",
+            n.model
+        );
+        return answer(segments, used, "too_big", text, nothing);
+    }
     let verdict = n.verdict(total);
     let fix = if verdict == "fits" {
         None
@@ -453,6 +480,9 @@ mod tests {
         assert_eq!(at(105.3, 94)["verdict"], "too_big");
         assert_eq!(at(158.5, 125)["verdict"], "too_big");
         assert_eq!(at(120.0, 125)["verdict"], "too_big");
+        // Halogen's limit holds on a larger machine too.
+        assert_eq!(at(161.0, 188)["verdict"], "too_big");
+        assert_eq!(at(105.3, 188)["verdict"], "fits");
     }
 
     #[test]
