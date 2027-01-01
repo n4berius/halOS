@@ -20,9 +20,25 @@ Halogen can do both on the NPU as well. Turn on one of its speech models under *
 2. Use it. It takes the place of your chat model, so chat waits until you switch back.
 3. Open **Chat**, then **Speech**, and choose **Halogen, instead of chat** as the **Engine**.
 
+## Copy a voice
+
+VoxCPM2 can also read in a voice copied from a short recording. Only copy your own voice, or the voice of someone who said you may. halOS hasn't tried this on real hardware yet.
+
+1. With VoxCPM2 in use, open **Chat**, then **Speech**, and press **Add a voice** under **Your voices**.
+2. Give it a name. Press **Choose a file**, or **Record**. Use 5 to 30 seconds of one person speaking, with no music or noise.
+3. If you like, type what the recording says. The copy is usually closer then.
+4. Tick the box to say you may copy this voice, and press **Save voice**.
+5. Above, choose the name under **Voice**, type your text and press **Read aloud**. Under **Manner** you can say how to speak. Leave it empty for the closest copy: what the recording says isn't used with a manner, or with a very long text.
+
+You can keep 10 voices. Other people who sign in, admins too, can't see, hear or use yours. Somebody with full access to the machine itself could still read the files. The recordings are on the encrypted part of the drive, and are not in backups of the settings. **Remove** deletes a recording, and removing an account deletes its voices. Speech you make is kept under **Artifacts** like any other, where admins can see it.
+
+An app with your own API key can ask for one of your voices by its name: `"voice": "Grandma"`. A key that belongs to nobody in particular, such as a service token, can't. halOS doesn't let apps add or remove voices.
+
+## A described voice
+
 Under **Voice and manner**, say what the voice should be like, such as "A calm older narrator", or leave it empty. It takes at most 2,000 letters at a time, and fewer in Chinese or Japanese. It gives a WAV file.
 
-An app sends `input`, `"voice": "default"` and, if it likes, `instructions` for the voice to `/v1/audio/speech`, and gets WAV back.
+For a described voice, an app sends `input`, `"voice": "default"` and, if it likes, `instructions` for the voice to `/v1/audio/speech`, and gets WAV back.
 
 ## Writing down that Halogen does
 
@@ -40,7 +56,7 @@ An app sends the recording as `file` to `/v1/audio/transcriptions`, with `"model
 
 Choose the **Engine** and the **Model**. Type or paste the text, choose a voice and the language of the text, and press **Read aloud**. You can listen and save it: audio.cpp gives an MP3 file, Halogen a WAV file. Halogen takes at most 4,096 letters at a time.
 
-The voices are each model's own. halOS offers no way to copy a real person's voice.
+The voices are each model's own, except for the voices you copy with VoxCPM2.
 
 ## Write down a recording
 

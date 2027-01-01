@@ -87,7 +87,7 @@ fn save_list(app: &App, user: &str, all: &[Entry]) -> Result<()> {
     write_file(&file, &serde_json::to_vec(all)?, 0o600)
 }
 
-pub(super) fn is_id(id: &str) -> bool {
+pub(crate) fn is_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 

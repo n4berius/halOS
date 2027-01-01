@@ -135,6 +135,9 @@ pub fn ready(app: &App) -> Vec<Value> {
         if let Some(Value::Object(more)) = DECLARED.packages.get(job) {
             c.extend(more.clone());
         }
+        if m.id == crate::voices::CLONES {
+            c.insert("clones".into(), true.into());
+        }
         all.push(Value::Object(c));
     }
     for mut c in crate::mesh::choices(app) {

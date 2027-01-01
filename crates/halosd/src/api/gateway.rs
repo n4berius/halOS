@@ -544,6 +544,15 @@ fn engine_address(port: u16, path: &str) -> Answer<reqwest::Url> {
     ))
 }
 
+/// Whether an address is one of the engine's own for voices, however it is written.
+fn engines_voices(path: &str) -> bool {
+    engine_address(1, path).is_ok_and(|u| {
+        u.path()
+            .to_ascii_lowercase()
+            .starts_with("/v1/audio/voices")
+    })
+}
+
 /// In the form apps know from OpenAI, so that they show the reason.
 fn in_their_form(f: &Fail, kind: &str) -> Json<serde_json::Value> {
     Json(json!({ "error": { "message": f.1, "type": kind, "code": kind } }))
@@ -644,6 +653,13 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     let path = req.uri().path();
     if !req.method().is_safe() && (path.contains('%') || path.contains("//")) {
         return refuse(StatusCode::NOT_FOUND, "That isn't part of the model API.");
+    }
+    // halOS keeps voices itself, each person's own: see `voices`.
+    if engines_voices(req.uri().path()) {
+        return refuse(
+            StatusCode::NOT_FOUND,
+            "halOS keeps voices itself. Add one on its web page under Chat, Speech.",
+        );
     }
     let paired = req.extensions().get::<FromApp>().map(|a| a.caller.clone());
     let from_app = paired.is_some();

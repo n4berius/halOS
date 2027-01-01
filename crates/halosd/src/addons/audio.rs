@@ -25,6 +25,7 @@ use crate::jobs::What;
 use crate::made::{self, End, Timer};
 use crate::speech::{self, reads_aloud, transcribes};
 use crate::usage::{Named, Sum, Turn};
+use crate::voices::{self, Voice};
 use crate::{Shared, engines, idle, installed, models};
 
 /// Where apps ask for a sound.
@@ -197,7 +198,10 @@ pub async fn wanted_package(
     patient: bool,
 ) -> Option<(Model, Map<String, Value>)> {
     let request: Map<String, Value> = serde_json::from_slice(&body).ok()?;
-    if !patient && !request.contains_key("options") {
+    let as_here = patient || request.contains_key("options");
+    // A voice by name is one of the caller's, which only halOS knows.
+    let by_name = own_voice(&request).is_some();
+    if !as_here && !by_name {
         return None;
     }
     blocking(move || {
@@ -208,10 +212,89 @@ pub async fn wanted_package(
         let meant = name.is_some_and(|n| {
             n == m.id || (!n.is_empty() && n == engines::summary(&app, &e).model_name)
         });
-        Ok(meant.then_some((m, request)))
+        Ok((meant && (as_here || m.id == voices::CLONES)).then_some((m, request)))
     })
     .await
     .ok()?
+}
+
+/// The voice a request names, unless it is the package's own.
+fn own_voice(request: &Map<String, Value>) -> Option<&str> {
+    let voice = request.get("voice").and_then(Value::as_str).map(str::trim);
+    voice.filter(|v| !v.is_empty() && *v != "default")
+}
+
+/// What a package is told to do with a copied voice. `manner`: how to speak, if the request says.
+/// Else what the recording says, which makes a closer copy. The package can't do both.
+fn told(manner: Option<&str>, words: &str, input: &str) -> Option<String> {
+    if let Some(manner) = manner {
+        return Some(manner.to_owned());
+    }
+    // Both have to fit in what the package can take at once.
+    if words.is_empty() || words.chars().count() + input.chars().count() > 1800 {
+        return None;
+    }
+    Some(json!({ "prompt_text": words, "mode": "ultimate" }).to_string())
+}
+
+/// Lends the engine a voice under a name nobody can guess, asks, and takes it back.
+async fn spoken_with(
+    app: Shared,
+    port: u16,
+    key: String,
+    mut request: Value,
+    voice: Voice,
+) -> Answer<(StatusCode, Bytes)> {
+    let id = system::random_hex(16)?;
+    request["voice"] = id.clone().into();
+    let at = |path: &str| {
+        let url = format!("http://127.0.0.1:{port}{path}");
+        app.http.post(url).bearer_auth(&key).timeout(PATIENCE)
+    };
+    let edge = format!("halos-{}", system::random_hex(16)?);
+    let mut body = format!(
+        "--{edge}\r\nContent-Disposition: form-data; name=\"id\"\r\n\r\n{id}\r\n\
+         --{edge}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\n\
+         Content-Type: audio/wav\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(&voice.wav);
+    body.extend_from_slice(format!("\r\n--{edge}--\r\n").as_bytes());
+    let failed = unanswered("making it");
+    let lent = at("/v1/audio/voices")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={edge}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(&failed)?;
+    let status = lent.status();
+    let answer = if status.is_success() {
+        async {
+            let r = at(PATH)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(request.to_string())
+                .send()
+                .await?;
+            Ok::<_, reqwest::Error>((r.status(), r.bytes().await?))
+        }
+        .await
+        .map_err(&failed)
+    } else {
+        lent.bytes().await.map(|why| (status, why)).map_err(&failed)
+    };
+    // Also after a failure: the engine has room for only a few.
+    let back = at("/v1/audio/voices/remove")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({ "id": id }).to_string())
+        .send()
+        .await;
+    if status.is_success() && !back.is_ok_and(|r| r.status().is_success()) {
+        eprintln!("halosd: audio: the engine didn't give a voice back");
+    }
+    answer
 }
 
 /// The same request in the words of Halogen's packages: no "options", and other names.
@@ -239,7 +322,12 @@ fn in_package_words(request: &Value, name: &str) -> Value {
 }
 
 /// Asks the engine itself for the sound of the package it runs, waking it if it sleeps.
-async fn ask_engine(app: &Shared, m: &Model, request: &Value) -> Answer<reqwest::Response> {
+async fn ask_engine(
+    app: &Shared,
+    m: &Model,
+    request: &Value,
+    voice: Option<Voice>,
+) -> Answer<(StatusCode, Bytes)> {
     if idle::must_wait(app) {
         idle::wake(app).await?;
     }
@@ -257,15 +345,25 @@ async fn ask_engine(app: &Shared, m: &Model, request: &Value) -> Answer<reqwest:
         }
     })
     .await?;
-    app.http
+    let request = in_package_words(request, &name);
+    if let Some(voice) = voice {
+        // On its own, so that the voice is taken back also when the caller goes away.
+        let task = tokio::spawn(spoken_with(app.clone(), port, key, request, voice));
+        return task.await.map_err(anyhow::Error::from)?;
+    }
+    let failed = unanswered("making it");
+    let answer = app
+        .http
         .post(format!("http://127.0.0.1:{port}{PATH}"))
         .bearer_auth(key)
         .header(header::CONTENT_TYPE, "application/json")
         .timeout(PATIENCE)
-        .body(in_package_words(request, &name).to_string())
+        .body(request.to_string())
         .send()
         .await
-        .map_err(unanswered("making it"))
+        .map_err(&failed)?;
+    let status = answer.status();
+    Ok((status, answer.bytes().await.map_err(&failed)?))
 }
 
 /// Whether a model that writes down recordings is here.
@@ -693,6 +791,7 @@ async fn produce(
     owner: Option<String>,
     admin: bool,
     timer: Option<&mut Timer>,
+    voice: Option<Voice>,
 ) -> Answer<Bytes> {
     let _turn = app.audio.turn.lock().await;
     if let Some(t) = timer {
@@ -711,22 +810,23 @@ async fn produce(
     let failed = unanswered("making it");
     // A package runs in the engine; audio.cpp's models are files of its own.
     let mut _inside = None;
-    let answer = if m.format == Format::Loom {
+    let (status, body) = if m.format == Format::Loom {
         _inside = Some(idle::enter(app, &Method::POST, PATH));
-        ask_engine(app, m, &request).await?
+        ask_engine(app, m, &request, voice).await?
     } else {
         let port = ready_for(app, m, admin).await?;
-        app.http
+        let answer = app
+            .http
             .post(format!("http://127.0.0.1:{port}{PATH}"))
             .header(header::CONTENT_TYPE, "application/json")
             .timeout(PATIENCE)
             .body(request.to_string())
             .send()
             .await
-            .map_err(&failed)?
+            .map_err(&failed)?;
+        let status = answer.status();
+        (status, answer.bytes().await.map_err(&failed)?)
     };
-    let status = answer.status();
-    let body = answer.bytes().await.map_err(&failed)?;
     if !status.is_success() {
         let said: Value = serde_json::from_slice(&body).unwrap_or_default();
         let message = said["error"]["message"]
@@ -770,7 +870,7 @@ pub async fn sample(app: &Shared, m: &Model) -> Result<Bytes, String> {
     };
     let request = json!({ "model": m.id, "input": "rain on a tin roof",
                           "response_format": "wav", "options": options });
-    produce(app, m, request, None, true, None)
+    produce(app, m, request, None, true, None, None)
         .await
         .map_err(|f| f.1)
 }
@@ -813,6 +913,7 @@ async fn counted(
     request: Value,
     format: speech::Format,
     reference: String,
+    voice: Option<Voice>,
 ) -> Answer<Bytes> {
     // Only a sign-in: an app that uses somebody's key isn't their page.
     let owner = who.key.is_none().then(|| who.name.clone());
@@ -832,7 +933,8 @@ async fn counted(
         format!("{} seconds long, {} steps", size.length, size.steps)
     };
     let mut timer = Timer::new(&app, &who, made_kind, &m.name, detail);
-    let sound = produce(&app, &m, request, owner.clone(), admin, Some(&mut timer)).await;
+    let timed = Some(&mut timer);
+    let sound = produce(&app, &m, request, owner.clone(), admin, timed, voice).await;
     let sound = match sound {
         Ok(s) => speech::in_format(&app, s, format).await,
         Err(e) => Err(e),
@@ -891,6 +993,32 @@ pub async fn answer(
         let f = Fail(StatusCode::BAD_REQUEST, why);
         return (f.0, Json(in_their_form(&f))).into_response();
     }
+    // A voice of the caller's own. A key that is nobody's has none.
+    let mut voice = None;
+    if m.id == voices::CLONES
+        && let Some(named) = own_voice(&request)
+    {
+        let (app, user, named) = (app.clone(), who.name.clone(), named.to_owned());
+        let nobodys = who.kind == "service";
+        let found = blocking(move || {
+            let found = match nobodys {
+                true => None,
+                false => voices::find(&app, &user, &named)?,
+            };
+            match found {
+                Some(v) => Ok(v),
+                None => refuse(
+                    StatusCode::BAD_REQUEST,
+                    "You have no voice of that name. Leave \"voice\" out, or add one in halOS.",
+                ),
+            }
+        })
+        .await;
+        match found {
+            Ok(v) => voice = Some(v),
+            Err(f) => return (f.0, Json(in_their_form(&f))).into_response(),
+        }
+    }
     let checked = if reads_aloud(&m) && m.format == Format::Loom {
         speech::checked_package(&m, &request)
     } else if reads_aloud(&m) {
@@ -898,14 +1026,25 @@ pub async fn answer(
     } else {
         checked(&m, &request).map(|r| (r, speech::Format::Wav))
     };
-    let (request, format) = match checked {
+    let (mut request, format) = match checked {
         Ok(r) => r,
         Err(why) => {
             let f = Fail(StatusCode::BAD_REQUEST, why);
             return (f.0, Json(in_their_form(&f))).into_response();
         }
     };
-    let work = counted(app, who, m, request, format, reference);
+    if let Some(v) = &voice {
+        let input = request["input"].as_str().unwrap_or_default();
+        match told(request["instructions"].as_str(), &v.words, input) {
+            Some(t) => request["instructions"] = t.into(),
+            None => {
+                if let Some(o) = request.as_object_mut() {
+                    o.remove("instructions");
+                }
+            }
+        }
+    }
+    let work = counted(app, who, m, request, format, reference, voice);
     // The caller's place is taken for as long as the work goes on, also when the answer is on
     // its way before the work is done.
     let made = async move {

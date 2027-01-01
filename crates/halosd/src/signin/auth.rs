@@ -1353,6 +1353,7 @@ pub fn create_account(
     crate::artifacts::forget(app, name);
     app.making.forget(name);
     memories::forget(app, name);
+    crate::voices::forget(app, name);
     app.change_web(|w| {
         w.memory_room.own.remove(name);
         Ok(())
@@ -1478,6 +1479,7 @@ pub async fn remove_user(
     crate::artifacts::forget(&app, &name);
     app.making.forget(&name);
     memories::forget(&app, &name);
+    crate::voices::forget(&app, &name);
     crate::usage::sweep(&app)?;
     Ok(Json(json!({})))
 }
