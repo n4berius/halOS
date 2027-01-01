@@ -75,7 +75,7 @@
       "help": "How much text stays ready across everyone. This setting uses the most memory.",
       "type": "int",
       "min": 8192,
-      "max": 2097152,
+      "max": 4194304,
       "default": "Twice the longest conversation",
       "presets": [
         {
@@ -109,6 +109,18 @@
         {
           "value": "1048576",
           "label": "1,048,576 tokens"
+        },
+        {
+          "value": "2097152",
+          "label": "2,097,152 tokens"
+        },
+        {
+          "value": "3145728",
+          "label": "3,145,728 tokens"
+        },
+        {
+          "value": "4194304",
+          "label": "4,194,304 tokens"
         }
       ]
     },
