@@ -282,6 +282,9 @@ pub fn load(app: &App) {
 
 /// Why it shouldn't run now, in words for the page. None: nothing is in its way.
 fn in_the_way(app: &App, s: &Saved) -> Option<&'static str> {
+    if crate::pool::closed::is_closed(app) {
+        return Some("offline");
+    }
     if s.paused_until > now() {
         return Some("paused");
     }
@@ -852,6 +855,12 @@ pub async fn set(
             return refuse(
                 StatusCode::CONFLICT,
                 "halOS is running without being installed. Install it to use Folding@home.",
+            );
+        }
+        if b.on && crate::pool::closed::is_closed(&app) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Folding@home needs the internet, and this machine is on a network without it.",
             );
         }
         let mut s = saved(&app);

@@ -552,6 +552,13 @@ async fn main() -> Result<()> {
         }
     });
     pool::settle(&app).await;
+    // While developing only when asked for, like HTTPS.
+    if !app.env.dev() || std::env::var("HALOS_LISTEN_NEXUS").is_ok() {
+        app::logged(
+            "downloads through halOS Nexus",
+            pool::closed::listen(app.clone()).await,
+        );
+    }
     apps::settle(&app).await;
     // A code runs out, and a removed user takes their apps along.
     let kept = app.clone();

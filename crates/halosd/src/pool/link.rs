@@ -221,6 +221,7 @@ fn for_nexus(app: Shared) -> Router<Shared> {
     use crate::{engines, installed, logs, machine, models, newer, selftest, updates};
     Router::new()
         .route("/link/accounts", get(accounts))
+        .route("/link/closed", put(pass_downloads))
         .route("/api/jobs", get(all_jobs))
         .route("/api/models/terms", get(models::terms))
         .route("/api/models/check", post(newer::check))
@@ -436,6 +437,7 @@ async fn finish(
         name,
         address,
         nexus,
+        closed: None,
     };
     let done = app.clone();
     blocking(move || {
@@ -443,7 +445,10 @@ async fn finish(
             k.lead = Some(lead);
             k.on = true;
             Ok(())
-        })
+        })?;
+        // A new pairing starts open: settings left over from one before go.
+        super::closed::sync(&done);
+        Ok(())
     })
     .await?;
     let proof = code::proof(&key, "worker", &peer, &me);
@@ -463,6 +468,8 @@ pub fn mine(app: &App) -> Status {
         .ok()
         .and_then(|c| c.active)
         .and_then(|id| app.engine(&id).ok());
+    // Asked first: it takes the same lock as `shared` below.
+    let closed = super::closed::is_closed(app);
     let summary = active.as_ref().map(|e| crate::engines::summary(app, e));
     Status {
         protocol: PROTOCOL,
@@ -481,6 +488,7 @@ pub fn mine(app: &App) -> Status {
         gpu_busy: crate::machine::gpu_busy(),
         temp_c: crate::machine::temperature(),
         tokens_per_s: crate::machine::writing_now(app),
+        closed,
     }
 }
 
@@ -495,6 +503,34 @@ async fn accounts(State(app): State<Shared>) -> Answer<Json<Value>> {
             return refuse(StatusCode::FORBIDDEN, "Only halOS Nexus may ask for this.");
         }
         Ok(Json(crate::auth::for_nexus(&app)?))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Closed {
+    /// Where Nexus passes downloads on. None: this machine downloads itself again.
+    port: Option<u16>,
+}
+
+/// Only where downloads come from changes: Nexus can't say how they are checked.
+async fn pass_downloads(State(app): State<Shared>, Body(b): Body<Closed>) -> Answer<Json<Value>> {
+    blocking(move || {
+        if b.port == Some(0) {
+            return refuse(StatusCode::BAD_REQUEST, "That isn't a port.");
+        }
+        // First, so that a failure leaves things as they are.
+        super::closed::write(&app, b.port.is_some())?;
+        change(&app, |k| {
+            if let Some(l) = k.lead.as_mut().filter(|l| l.nexus) {
+                l.closed = b.port;
+            }
+            Ok(())
+        })?;
+        if b.port.is_some() {
+            crate::folding::release(&app);
+        }
+        Ok(Json(json!({})))
     })
     .await
 }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Runs inside the system, as root. Usage: check.sh memory|keep|kept|install|installed|secure|replace|replaced [web]
 # For an update and the way back: check.sh fresh|before|update|after|return|again|refuse|older|unsigned [version]
+# For a network without internet: check.sh close|take|cut|open [version]
 # Functions that only run inside ok look unused. The number depends on the version.
 # shellcheck disable=SC2317,SC2329
 set -uo pipefail
@@ -53,7 +54,7 @@ answers() { printf '%s\n' "$@" > /run/halos/answers; }
 
 ok "SELinux is on" "getenforce | grep -x Enforcing"
 ok "the display shows the menu" "systemctl is-active halos-menu"
-case "$stage" in installed | replaced | before | update | after | return | again | refuse | older | unsigned) live="" ;; *) live=yes ;; esac
+case "$stage" in installed | replaced | before | update | after | return | again | refuse | older | unsigned | close | take | cut | open) live="" ;; *) live=yes ;; esac
 if [ -n "$live" ]; then
   ok "it knows it isn't installed" "halos live | jq -e .live"
   ok "it is called halos" "hostname | grep -x halos || { hostnamectl >&2; false; }"
@@ -78,6 +79,8 @@ registry() {
     ok "updates of halOS need its approval" "jq -e '.transports.docker[\"ghcr.io/n4berius/halos\"] == [{type: \"sigstoreSigned\", keyPaths: [\"/usr/share/halos/keys/main.pem\", \"/usr/share/halos/keys/spare.pem\"], signedIdentity: {type: \"matchRepository\"}}]' $([ -e /usr/etc ] && echo /usr)/etc/containers/policy.json"
     trust main spare
   fi
+  # On the closed network halOS itself says where the registry is.
+  [ ! -e /etc/halos-test/closed ] || return 0
   printf '[[registry]]\nprefix = "ghcr.io/n4berius"\nlocation = "10.0.2.2:5000"\ninsecure = true\n' > /etc/containers/registries.conf.d/test.conf
 }
 web_install() { # keep, erase
@@ -195,6 +198,37 @@ case "$stage" in
     ok "it can be taken without an approval" "halos update download --unsigned"
     ok "it waits for a restart" "bootc status --format=json | jq -e '.status.staged.image.version == \"$how\"'"
     ok "the next one needs an approval again" "! grep policy.json /proc/self/mounts && jq -e '.transports.docker[\"ghcr.io/n4berius/halos\"][0].type == \"sigstoreSigned\"' /etc/containers/policy.json && ! bootc upgrade --check"
+    exit "$failed"
+    ;;
+  # As if halOS Nexus had paired with the machine and set it to a network without internet.
+  close)
+    rm /etc/containers/registries.conf.d/test.conf /etc/containers/registries.d/test.yaml
+    touch /etc/halos-test/closed
+    install -m 600 /tmp/link.json /var/lib/halos/secure/link.json
+    ok "halOS starts again" "systemctl restart halosd && for _ in \$(seq 30); do curl -sf http://127.0.0.1/ > /dev/null && exit; sleep 1; done; exit 1"
+    ok "halOS says where containers come from now" "grep -x 'location = \"127.0.0.1:8742/ghcr.io\"' /etc/containers/registries.conf.d/50-halos-nexus.conf && grep 127.0.0.1:8742/ghcr.io/n4berius/halos /etc/containers/registries.d/halos-nexus.yaml"
+    sign_in
+    ok "the web page looks for updates through Nexus" "updates_look"
+    exit "$failed"
+    ;;
+  # The approved one, through Nexus.
+  take)
+    sign_in
+    ok "the web page offers version $how" "updates_look | tee /dev/stderr | jq -e \"$row | .available == \\\"$how\\\"\""
+    ok "it is downloaded" "halos update download"
+    ok "it waits for a restart" "bootc status --format=json | jq -e '.status.staged.image.version == \"$how\"'"
+    exit "$failed"
+    ;;
+  # Without Nexus there is no other way.
+  cut)
+    ok "nothing is looked up" "! bootc upgrade --check"
+    ok "nothing is downloaded" "! halos update download"
+    exit "$failed"
+    ;;
+  open)
+    rm /var/lib/halos/secure/link.json /etc/halos-test/closed
+    ok "halOS starts again" "systemctl restart halosd && sleep 5"
+    ok "the settings for containers are gone" "[ ! -e /etc/containers/registries.conf.d/50-halos-nexus.conf ] && [ ! -e /etc/containers/registries.d/halos-nexus.yaml ]"
     exit "$failed"
     ;;
   return)

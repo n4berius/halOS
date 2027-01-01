@@ -435,6 +435,12 @@ pub struct Download {
 
 pub async fn download(State(app): State<Shared>, _: Admin, Body(b): Body<Download>) -> Json_ {
     blocking(move || {
+        if crate::pool::closed::is_closed(&app) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "This machine is on a network without internet. Copy the model to it from the Library in halOS Nexus.",
+            );
+        }
         let program = b.catalog.as_deref().and_then(|id| app.programs.find(id));
         if let Some(p) = &program
             && p.model.makes_audio()

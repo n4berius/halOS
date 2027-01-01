@@ -30,7 +30,7 @@ printf '%s\n' '#!ipxe' "set custom_url $address" 'set menu custom-url' 'set halo
 python3 -m http.server -d "$files" 8000 > "$out/http.log" 2>&1 &
 web=$!
 failed=""
-trap 'kill "${qemu:-}" "$web" 2> /dev/null || true' EXIT
+trap 'kill "${qemu:-}" "$web" $(jobs -p) 2> /dev/null || true' EXIT
 
 vm() { # name of the logs, firmware, its settings, more arguments...
   local log="$1" code="$2" vars="$3"; shift 3
@@ -77,7 +77,7 @@ check() { # name of the logs, stage
   # Later stages say more about a failure, so they still run.
   remote "echo '$password' | sudo -S -p '' bash /tmp/check.sh $2" || failed=1
   # After these it restarts by itself.
-  case "$2" in update* | return* | refuse* | older* | unsigned*) return ;; esac
+  case "$2" in update* | return* | refuse* | older* | unsigned* | close* | take* | cut* | open*) return ;; esac
   shot "$1"
   curl -sf -m 10 http://127.0.0.1:18080/ | grep '<title>halOS' > /dev/null \
     || { echo "FAIL  the web UI can't be reached over the network" >&2; exit 1; }
@@ -190,7 +190,30 @@ update() {
   # The main key lost: the spare one approves.
   offer "$new.4" spare; check updated "update $new.4"; runs updated "$new.4"
   check updated "return $new"; runs updated "$new"
+  closed "$new"
   off updated
+}
+# The same on a network without internet: the machine reaches the registry only through halOS Nexus,
+# here a stand-in. It still asks for the approval, and still takes nothing older.
+closed() { # the version it runs
+  local new="$1" port=8900 dir="$out/nexus" nexus
+  mkdir "$dir"
+  "$here/nexus.py" link "$port" "$dir"
+  "$here/nexus.py" "$port" "$dir" "$here/../../engines" 2> "$out/nexus.log" &
+  nexus=$!
+  sshpass -p "$password" scp -q "${opts[@]}" -P 2222 "$dir/link.json" halos_admin@127.0.0.1:/tmp/
+  check updated "close $new"
+  offer "$new.5"; check updated "refuse $new"
+  offer "$new.6" stranger; check updated "refuse $new"
+  offer 0.0.0.2 main; check updated "older $new"
+  offer "$new.7" main; check updated "take $new.7"
+  for asked in /engines/ /v2/ghcr.io/n4berius/halos/manifests/ /v2/ghcr.io/n4berius/halos/blobs/; do
+    if grep -q "GET $asked" "$out/nexus.log"; then echo "ok    Nexus was asked for $asked"
+    else echo "FAIL  Nexus wasn't asked for $asked"; failed=1; fi
+  done
+  kill "$nexus"; wait "$nexus" || true
+  check updated "cut $new"
+  check updated "open $new"
 }
 
 if [ "$only" = update ]; then
