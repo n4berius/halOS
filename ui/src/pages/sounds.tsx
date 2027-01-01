@@ -76,7 +76,7 @@ export const SPEECH: string[] = ['Read aloud', 'Transcription']
 
 /** Where a model of audio.cpp is used, and what the button that goes there says. */
 export const audioUse = (makes: string): [string, string] => makes === 'Read aloud' ? ['speech', 'Read text aloud']
-  : makes === 'Transcription' ? ['speech', 'Write down a recording']
+  : makes === 'Transcription' ? ['speech', 'Write it down']
   : ['sounds', makes === 'Music' ? 'Make music' : 'Make sounds']
 
 /** ACE Music's licence asks for this wherever its music is offered. */
