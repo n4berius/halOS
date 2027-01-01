@@ -251,7 +251,7 @@ pub async fn add(
         };
         let count = samples.len() / 2;
         if count < SHORTEST_S * RATE {
-            return bad("That recording is too short. Use at least 5 seconds of speech.");
+            return bad("That recording is too short. Use at least 2 seconds of speech.");
         }
         if count > LONGEST_SAMPLES {
             return bad("That recording is too long. Use at most 30 seconds.");

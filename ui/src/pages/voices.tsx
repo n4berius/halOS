@@ -93,7 +93,7 @@ function Add({ close, added }: { close: () => void; added: () => unknown }) {
       const wav = await asWav(file)
       const seconds = (wav.size - 44) / 32000
       if (seconds > 30.7) throw new Error('That is ' + Math.round(seconds) + ' seconds long. Use at most 30 seconds.')
-      if (seconds < 2) throw new Error('That is too short. Use at least 5 seconds of speech.')
+      if (seconds < 2) throw new Error('That is too short. Use at least 2 seconds of speech. 5 or more copies better.')
       setSound({ file: wav, from, seconds: Math.round(seconds) })
     } catch (e) {
       setError((e as Error).message)
