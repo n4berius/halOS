@@ -24,8 +24,9 @@ const LOOM_POOL_SHARE: f64 = 0.85;
 const LOOM_STREAMS_GIB: f64 = 6.0;
 const NATIVE_CONTEXT: u64 = 262144;
 const MAX_POOL: u64 = 1048576;
-const SIZES: [u64; 9] = [
-    1048576, 786432, 524288, 393216, 262144, 196608, 131072, 65536, 32768,
+const SIZES: [u64; 12] = [
+    4194304, 3145728, 2097152, 1048576, 786432, 524288, 393216, 262144, 196608, 131072, 65536,
+    32768,
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -534,6 +535,26 @@ mod tests {
                 .unwrap()
         };
         assert!(more("1048576") > more("262144") + 9.0);
+    }
+
+    #[test]
+    fn four_million_positions_can_be_chosen_and_are_counted() {
+        let e = halogen();
+        let pool = e.setting("HALOGEN_KV_POOL_POSITIONS").unwrap();
+        assert!(pool.check_value("4194304").is_ok());
+        assert!(pool.check_value("4194305").is_err());
+        let set = [
+            ("HALOGEN_KV_POOL_POSITIONS", "4194304"),
+            ("HALOGEN_KV8", "on"),
+        ];
+        assert_eq!(verdict("qwen4-35b-a3b", &set, 125)["verdict"], "fits");
+        // Too much for the large model. With the smaller prompt batch already chosen, the way out
+        // is the next size that fits, not a far smaller one.
+        let mut small = set.to_vec();
+        small.push(("HALOGEN_MAX_TOK", "16384"));
+        let big = verdict("qwen3.8-flash-next", &small, 125);
+        assert_eq!(big["verdict"], "too_big", "{big}");
+        assert_eq!(big["fix"]["HALOGEN_KV_POOL_POSITIONS"], "2097152", "{big}");
     }
 
     #[test]

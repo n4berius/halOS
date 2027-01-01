@@ -5,6 +5,7 @@
 - **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Hy4.1-flash-SPARK on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the memory Halogen gives a Loom model. Only tried with the packages' files, not yet on a real graphics chip.
 - Agnes-3.1-Pro was missing one of its files. If you downloaded it before, delete it and download it again.
 - A Loom package whose weights have to be converted on a computer first now says so, instead of downloading without them.
+- **Memory for conversations can be set up to 4,194,304 tokens** on Halogen (before: 2,097,152). That much fits a 128 GB machine only with Qwen4-35B-A3B and **Compact conversation memory** on; the Engines page says whether your choice fits. Only tried on stand-ins, not yet on a real graphics chip.
 
 ## 0.3.7
 
