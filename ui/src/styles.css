@@ -3,7 +3,7 @@
   --bg: #f1f2f0; --pn: #fff; --ink: #15171b; --mut: #5a5f69; --ln: #dcded9; --ctl: #868b95;
   --halo: #2456e6; --ac: #1f4ad6; --acs: #e6ecff; --btn: #1f4ad6; --btnh: #1839ac;
   --s1: #2456e6; --s2: #d9661f; --s3: #1f9e8f; --s4: #8a5bd1; --s5: #9a9fa8; --s6: #c9356f; --fr: #e3e5e1;
-  --ok: #0b6b2b; --okb: #dcf3e2; --wa: #7a4a00; --wab: #fdecc8; --er: #a81f22; --erb: #fde2e1;
+  --ok: #0b6b2b; --okb: #dcf3e2; --wa: #7a4a00; --wab: #fdecc8; --managed: #ff9a3c; --er: #a81f22; --erb: #fde2e1;
   --side: #15171b; --side-hover: #25282e; --side-text: #c4c8d0; --code: #15171b; --code-text: #dfe2e8;
   --gap: 16px; --gap-page: 22px; --pad: 22px; --radius: 12px; --radius-s: 8px; --tap: 44px;
   --font: 'Hanken Grotesk', system-ui, sans-serif; --mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -136,6 +136,9 @@ textarea.in { width: 100%; height: auto; resize: vertical; padding-block: 10px; 
 .note { padding: 12px 14px; border-radius: var(--radius-s); background: var(--acs); }
 .note.wa { background: var(--wab); color: var(--wa); }
 .note.er { background: var(--erb); color: var(--er); }
+/* Somebody else manages this machine. Orange with dark letters in both looks, so that it isn't missed. */
+.managed { margin: 0; padding: 10px 16px; background: var(--managed); color: #1c1000; font-size: 13px; overflow-wrap: anywhere; }
+.managed a { color: inherit; font-weight: 600; }
 .note > .r { margin-top: 10px; }
 .removed { border: 1px solid currentColor; }
 .fold { display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }

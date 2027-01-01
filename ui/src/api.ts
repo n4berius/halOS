@@ -19,6 +19,7 @@ export interface Session {
   // For halos_admin only. due: the first sign-in, so the tour starts. offer: a machine from before the tour
   tour?: 'due' | 'offer' | 'done'
   works_for: string | null // this machine is a worker of that one
+  nexus: string | null // halOS Nexus manages this machine: its name, or empty before signing in
   machines: boolean // adding machines is turned on
 }
 // The machine at work, for the sign-in page. No sign-in needed.
@@ -44,7 +45,9 @@ export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 export interface Pool {
   on: boolean
   works_for: string | null
-  code: string | null // waiting for a lead
+  nexus: string | null // connected to halOS Nexus of this name, and still serving its own people
+  code: string | null // waiting for a lead or for halOS Nexus
+  code_for_nexus: boolean
   lead_address: string | null // on a worker: where its lead may call from
   new_address: string | null // the lead called from somewhere else. POST /api/pool/allow {address} -> Pool
   workers: Machine[]
@@ -166,6 +169,7 @@ export interface Overview {
   own: { name: string; memory: number; cpu: number /* percent of the whole processor */ }[] // what halOS uses beside the engine (admin)
   restarting: boolean // into an update, or back from one
   version: string // of halOS. Another one than before: this page is of an earlier version
+  nexus: string | null // halOS Nexus manages this machine: its name
   me: string // who is signed in. Another than the page's: someone else signed in since, in another tab
   system_drive?: { total: number; free: number } | null // admin: the drive the engines are on
   bench_tools?: { disk: number } | null // admin: the benchmarks' programs, while they are on the drive

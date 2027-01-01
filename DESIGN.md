@@ -42,6 +42,9 @@ Always use the variable, never the value.
 States have a text colour and a tint: `--ok`/`--okb` (green, working), `--wa`/`--wab` (amber, look at this),
 `--er`/`--erb` (red, broken or destructive). Charts and memory bars use `--s1` to `--s6`, in that order.
 
+`--managed` (orange, `#ff9a3c`, dark letters, the same in light and dark) is only for the band that says
+halOS Nexus manages the machine.
+
 ## 3. Type
 
 Hanken Grotesk for everything, JetBrains Mono for code, keys, addresses and file names.

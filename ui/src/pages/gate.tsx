@@ -9,6 +9,7 @@ import { go, setSession, useStore } from '../store'
 import { Btn, Field, Form } from '../ui'
 import { Falling, season } from '../seasonal'
 import { Core, useGlance } from './core'
+import { NexusNote } from './machines'
 
 function Unlock() {
   const [key, setKey] = useState('')
@@ -32,7 +33,7 @@ export function Door({ children }: { children: ComponentChildren }) {
     <div class="door">
       <main class="door-form">
         {today && <div class="door-fall" aria-hidden="true"><Falling today={today} /></div>}
-        <section class="c"><Brand today={today} greet />{children}</section>
+        <section class="c"><Brand today={today} greet /><NexusNote />{children}</section>
       </main>
       <Core host={session!.hostname} glance={glance} />
     </div>
@@ -54,7 +55,7 @@ function SignIn() {
   const [code, setCode] = useState<string | null>(null)
   const [at, setAt] = useState(session!.passkey_at)
   // After signing out the page still has the answer from before, and a passkey may have come since.
-  useEffect(() => { get<Session>('/session').then((s) => setAt(s.passkey_at), () => {}) }, [])
+  useEffect(() => { get<Session>('/session').then((s) => { setAt(s.passkey_at); if (s.state === 'signed_out') setSession(s) }, () => {}) }, [])
   const run = async () => {
     if (setup && password !== again) throw new Error('The two passwords are not the same.')
     const s = await post<Session & { code_needed?: boolean }>(setup ? '/setup' : '/login', setup ? { password } : { name: name.trim(), password, code })

@@ -140,21 +140,59 @@ export function PoolPanel() {
   const { data, error, reload } = useGet<Pool>('/pool', '', 3000)
   if (!data) return <Wait error={error} retry={reload} />
   if (data.works_for || session!.user?.name !== 'halos_admin') return null
+  if (data.nexus) return <Connected to={data.nexus} data={data} reload={reload} />
   return (
     <section class="pn c">
       <h2>Other machines</h2>
-      <p class="mut">Advanced. Let this machine lead other halOS machines, or follow one. Requests to a worker pass through the lead, which can cost a little bandwidth. halOS sets up its own firewall.</p>
+      <p class="mut">Advanced. Let this machine lead other halOS machines, follow one, or connect to halOS Nexus. Requests to a worker pass through the lead, which can cost a little bandwidth. halOS sets up its own firewall.</p>
       {data.code ? <>
-        <p>On the lead, choose "Add a machine" and type this machine's address and this code.</p>
+        <p>{data.code_for_nexus ? 'In halOS Nexus' : 'On the lead'}, choose "Add a machine" and type this machine's address and this code.</p>
         <p class="mono" style={{ fontSize: '32px', letterSpacing: '6px' }} aria-label="Code">{data.code.slice(0, 3)} {data.code.slice(3)}</p>
-        <p class="mut sm">It works for 10 minutes. The lead can then change the model here, update and restart this machine.</p>
+        <p class="mut sm">It works for 10 minutes. {data.code_for_nexus ? 'Nexus then manages this machine: models, engines, updates and logs.' : 'The lead can then change the model here, update and restart this machine.'}</p>
+        {data.code_for_nexus && <p class="note wa sm"><b>Before you connect to halOS Nexus:</b> only halos_admin will be able to sign in here. Other people and their paired apps are signed out, and API keys made here stop working, so programs must use the address of Nexus with a new key from there. Whoever connects it can copy its users and API keys into Nexus. Limits, chats and memories stay here. Nothing is deleted, and it all works again when you disconnect.</p>}
         <div class="r"><Btn run={async () => { await del('/pool/join'); await reload() }}>Cancel</Btn></div>
       </> : <>
         <div class="r nw"><div class="fill">Add other machines<div class="mut sm">Shows a Machines page.</div></div>
           <Toggle on={data.on} label="Add other machines" disabled={data.workers.length > 0} set={(on) => { put('/pool', { on }).then(reload).then(again).catch((e) => say((e as Error).message, true)) }} /></div>
-        {!data.workers.length && <div class="r"><Btn run={async () => { await post('/pool/join'); await reload() }}>Join another halOS</Btn></div>}
+        {!data.workers.length && <div class="r"><Btn run={async () => { await post('/pool/join'); await reload() }}>Join another halOS</Btn><Btn run={async () => { await post('/pool/join?for=nexus'); await reload() }}>Connect to halOS Nexus</Btn></div>}
       </>}
     </section>
+  )
+}
+
+/** Under Settings, while halOS Nexus manages this machine. */
+function Connected({ to, data, reload }: { to: string; data: Pool; reload: () => unknown }) {
+  const [leaving, setLeaving] = useState(false)
+  const [password, setPassword] = useState('')
+  return (
+    <section class="pn c">
+      <h2>halOS Nexus</h2>
+      <p class="mut">Connected to halOS Nexus on {to}. It can change the model here, and update and restart this machine. Only halos_admin can sign in here. Programs use the address of halOS Nexus, with keys made there. The users, keys, limits, chats and memories on this machine are set aside, not deleted: they work again when you disconnect. Nexus can copy the users and keys if its admin asks for that.</p>
+      {data.new_address && <div class="note er" role="alert">
+        <p>{to} now calls from {data.new_address} instead of {data.lead_address}, so this machine doesn't answer it. Allow it if your router gave it a new address.</p>
+        <Btn run={async () => { await post('/pool/allow', { address: data.new_address }); await reload() }}>Allow {data.new_address}</Btn>
+      </div>}
+      <div class="r"><button type="button" class="b" onClick={() => setLeaving(true)}>Disconnect</button></div>
+      {leaving && <Dialog title={'Disconnect from ' + to + '?'} close={() => setLeaving(false)}>
+        <Form ok="Disconnect" danger onCancel={() => setLeaving(false)} run={async () => { await post('/pool/leave', { password }); setLeaving(false); await reload() }}>
+          <Field label="halos_admin password of this machine" type="password" value={password} set={setPassword} auto="current-password" focus />
+        </Form>
+      </Dialog>}
+    </section>
+  )
+}
+
+/** On every page, and at sign-in, while halOS Nexus manages this machine. */
+export function NexusNote() {
+  const { session, overview } = useStore()
+  const name = overview ? overview.nexus : session!.nexus
+  if (name == null) return null
+  return (
+    <p class="managed" role="status">
+      <b>This machine is managed by halOS Nexus{name && ' on ' + name}.</b> Only halos_admin can sign in here, and API keys made here are off.
+      {!session!.user && ' Everyone else signs in at halOS Nexus.'}
+      {session!.user?.name === 'halos_admin' && <> <a href="#/settings/machines">Disconnect</a></>}
+    </p>
   )
 }
 
