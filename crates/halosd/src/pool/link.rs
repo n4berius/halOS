@@ -184,7 +184,7 @@ pub fn allowed(method: &Method, path: &str) -> bool {
 
 /// The same handlers as the worker's own page uses, for the few things `allowed` lists.
 fn routes(app: Shared) -> Router {
-    use crate::{accept, engines, gateway, jobs, machine, models, updates};
+    use crate::{accept, engines, gateway, jobs, machine, models, newer, updates};
     let lead = Router::new()
         .route("/link/status", get(status))
         .route("/link/leave", post(leave))
@@ -199,7 +199,15 @@ fn routes(app: Shared) -> Router {
         .route("/api/updates", get(updates::get))
         .route("/api/updates/check", post(updates::check))
         .route("/api/updates/{id}/install", post(updates::install))
+        .route("/api/jobs", get(all_jobs))
         .route("/api/jobs/{id}/{action}", post(jobs::act))
+        // halOS Nexus asks for these too: it manages all of a machine's models and versions.
+        .route("/api/models/terms", get(models::terms))
+        .route("/api/models/check", post(newer::check))
+        .route("/api/models/{id}/update", post(newer::update))
+        .route("/api/models/{id}/back", post(newer::back))
+        .route("/api/updates/{id}/back", post(updates::back))
+        .route("/api/updates/{id}/cancel", post(updates::cancel))
         .route("/api/system/power", post(machine::power))
         .route(
             "/v1/{*path}",
@@ -410,6 +418,10 @@ pub fn mine(app: &App) -> Status {
         temp_c: crate::machine::temperature(),
         tokens_per_s: crate::machine::writing_now(app),
     }
+}
+
+async fn all_jobs(State(app): State<Shared>) -> Json<Value> {
+    Json(json!(app.jobs.json()))
 }
 
 /// Only halOS Nexus gets these: a lead never asks.

@@ -2,7 +2,7 @@
 
 ## 0.3.9
 
-- **A machine can be connected to halOS Nexus**, a separate web app that looks after several halOS machines. Under **Settings** → **Other machines** choose **Join another halOS**, and type the address and code in Nexus. While it is connected, an orange band says so and **only halos_admin can sign in on the machine**. Other people, their paired apps, invite links and the machine's API keys are refused until you disconnect: programs use the address of Nexus instead. Nothing on the machine is deleted. Nexus itself isn't released yet. Only tried on stand-ins.
+- **A machine can be connected to halOS Nexus**, a separate web app that looks after several halOS machines. Under **Settings** → **Other machines** choose **Join another halOS**, and type the address and code in Nexus. While it is connected, an orange band says so and **only halos_admin can sign in on the machine**. Other people, their paired apps, invite links and the machine's API keys are refused until you disconnect: programs use the address of Nexus instead. Nothing on the machine is deleted. From Nexus you can download and delete models, update halOS and the engines, and restart the machine. Nexus itself isn't released yet. Only tried on stand-ins.
 
 ## 0.3.8
 
