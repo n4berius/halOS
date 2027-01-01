@@ -504,6 +504,10 @@ fn begin_as(app: &Shared, id: &str, asked: bool, fallback: Fallback) -> Answer<A
     if asked {
         installed::wanted(app, id)?;
     }
+    println!(
+        "halosd: {id} is to start with {}",
+        choice.model.as_deref().unwrap_or("its own model")
+    );
     // A model needs the memory that Folding@home may hold.
     crate::folding::release(app);
     let op = Arc::new(Op {
@@ -819,6 +823,12 @@ pub fn stop_now(app: &App, id: &str) -> Answer<()> {
         return Ok(());
     }
     *lock(&app.engine.failed) = None;
+    // Said, so that a log tells a stopped start from one that failed.
+    match &lock(&app.engine.live).seen {
+        Seen::Nothing => {}
+        Seen::Loading => println!("halosd: {id} is stopped while it was still loading"),
+        _ => println!("halosd: {id} is stopped"),
+    }
     idle::over(app, false);
     idle::awake(app);
     let _turn = take_turn(app, None);

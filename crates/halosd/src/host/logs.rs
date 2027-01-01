@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
-use halos::{audio, images, iommu, unit};
+use halos::{audio, images, iommu, second, unit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,9 +22,10 @@ use crate::engines;
 const HIDDEN: &str = "[hidden]";
 
 /// (id, name) in the order the page shows them.
-const SOURCES: [(&str, &str); 9] = [
+const SOURCES: [(&str, &str); 10] = [
     ("halos", "halOS"),
     ("engine", "Engine"),
+    ("second", "Second model"),
     ("audio", "Music and sounds"),
     ("images", "Pictures"),
     ("comfyui", "ComfyUI"),
@@ -147,6 +148,7 @@ fn read(app: &App, source: &str, debug: bool, lines: usize, recent: bool) -> Str
     let text = match source {
         "halos" => services(&["-u", "halosd.service", "-u", "halos-*.service"]),
         "engine" => container(app, unit::NAME, far, since),
+        "second" => container(app, second::CONTAINER, far, since),
         "audio" => container(app, audio::CONTAINER, far, since),
         "images" => container(app, images::CONTAINER, far, since),
         "comfyui" => container(app, halos::comfyui::CONTAINER, far, since),
@@ -173,20 +175,23 @@ fn marked(line: &str) -> bool {
     TROUBLE.iter().any(|w| line.contains(w))
 }
 
+/// The containers halOS runs.
+const CONTAINERS: [&str; 7] = [
+    unit::NAME,
+    second::CONTAINER,
+    audio::CONTAINER,
+    images::CONTAINER,
+    halos::comfyui::CONTAINER,
+    halos::folding::CONTAINER,
+    halos::searxng::CONTAINER,
+];
+
 /// What a container writes to its error output, the journal takes for errors, whatever it says.
 fn from_container(line: &str) -> bool {
     // The time, the machine, then who wrote it: halos-engine-main[123]:
     let who = line.split_whitespace().nth(2).unwrap_or_default();
     let who = who.split(['[', ':']).next().unwrap_or_default();
-    [
-        unit::NAME,
-        audio::CONTAINER,
-        images::CONTAINER,
-        halos::comfyui::CONTAINER,
-        halos::folding::CONTAINER,
-        halos::searxng::CONTAINER,
-    ]
-    .contains(&who)
+    CONTAINERS.contains(&who)
 }
 
 /// The newest `lines` for which `wanted` says yes, given each in lower case.
@@ -552,13 +557,19 @@ fn report_text(app: &App) -> String {
     }
     for (id, name) in SOURCES {
         let (debug, lines) = match id {
-            "halos" | "engine" | "audio" => (true, 300),
+            "halos" | "engine" | "second" | "audio" => (true, 300),
             _ => (false, 200),
         };
         let text = read(app, id, debug, lines, true);
         let what = if debug { "newest lines" } else { "problems" };
         all += &format!("\n==== {name} ({what}) ====\n");
         all += if text.is_empty() { "Nothing.\n" } else { &text };
+        if id == "folding" && crate::folding::is_on(app) {
+            let log = container(app, halos::folding::CONTAINER, 5000, &[RECENT]);
+            all += "Folding@home is turned on. The newest lines about how it computes:\n";
+            let how = crate::folding::computes_with(&log);
+            all += if how.is_empty() { "None.\n" } else { &how };
+        }
     }
     without_names(&without_secrets(&all, &kept(app)), &names(&app.env.secure))
 }
@@ -599,6 +610,27 @@ mod tests {
             trouble(text, 10),
             "I1:WU7:Failed to create OpenCL context\n"
         );
+    }
+
+    #[test]
+    fn no_container_of_halos_is_left_out() {
+        for who in CONTAINERS {
+            let line =
+                format!("2026-12-01T10:00:00+00:00 halos {who}[7]: INFO:     Shutting down\n");
+            assert_eq!(warnings(&line, 10), "", "{who}");
+        }
+        assert!(CONTAINERS.contains(&"halos-engine-second"));
+    }
+
+    #[test]
+    fn a_report_says_how_folding_computes() {
+        let log = "halos-folding[9]: HIP is on.\n\
+                   halos-folding[9]: 06:00:00:I1:WU7:Configuring platform OpenCL\n\
+                   halos-folding[9]: 07:00:00:I1:WU8:Configuring platform HIP\n\
+                   halos-folding[9]: 07:00:01:I1:WU8:Completed 1%\n";
+        let how = crate::folding::computes_with(log);
+        assert_eq!(how.lines().count(), 2);
+        assert!(how.contains("HIP is on.") && how.ends_with("platform HIP\n"));
     }
 
     #[test]

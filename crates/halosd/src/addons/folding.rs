@@ -63,6 +63,8 @@ struct Now {
     counted: Option<Instant>,
     /// When this client was given the account token.
     link_sent: Option<Instant>,
+    /// When its container was last asked for, and how often without getting it.
+    fetched: Option<(Instant, u32)>,
 }
 
 /// What is kept, in the encrypted area.
@@ -376,13 +378,37 @@ pub fn look(app: &Shared) {
     }
 }
 
+/// How long after a download that didn't work it is tried again: a minute, then twice as long each
+/// time, up to an hour.
+fn retry_wait(app: &App, tries: u32) -> Duration {
+    // While developing nobody waits for minutes.
+    let first = if app.env.dev() { 2 } else { 60 };
+    Duration::from_secs((first << tries.saturating_sub(1).min(6)).min(3600))
+}
+
 /// A new halOS can name a newer container than the machine has. It is turned on, so it is fetched.
-/// After a download that failed it waits for somebody to press Save.
+/// A download that didn't work is tried again by itself: right after a restart the network may not
+/// be there yet.
 fn fetch(app: &Shared) {
     let (going, failed) = installed::progress(app, folding::ID);
-    let engine = folding::engine();
-    if going || !failed.is_empty() || engines::has_image(app, &engine) {
+    if going {
         return;
+    }
+    let engine = folding::engine();
+    if engines::has_image(app, &engine) {
+        lock(&app.folding.now).fetched = None;
+        return;
+    }
+    {
+        let mut n = lock(&app.folding.now);
+        let tries = match n.fetched {
+            Some((at, tries)) if !failed.is_empty() && at.elapsed() < retry_wait(app, tries) => {
+                return;
+            }
+            Some((_, tries)) => tries,
+            None => 0,
+        };
+        n.fetched = Some((Instant::now(), tries + 1));
     }
     if let Err(e) = installed::install(app, Arc::new(engine)) {
         eprintln!("halosd: Folding@home: {e:#}");
@@ -392,6 +418,23 @@ fn fetch(app: &Shared) {
 /// How long the client has to link with a token before halOS drops it.
 fn link_wait(app: &App) -> Duration {
     Duration::from_secs(if app.env.dev() { 15 } else { 120 })
+}
+
+/// For a report: what the log says about the two ways to the graphics, HIP and OpenCL. None of it
+/// is trouble, so a report would leave it out.
+pub fn computes_with(log: &str) -> String {
+    let last = |wanted: fn(&str) -> bool| log.lines().rev().find(|l| wanted(l));
+    let said = last(|l| {
+        ["HIP is ", "HIP works", "HIP does not"]
+            .iter()
+            .any(|w| l.contains(w))
+    });
+    let used = last(|l| l.contains("Configuring platform "));
+    [said, used]
+        .iter()
+        .flatten()
+        .map(|l| format!("{l}\n"))
+        .collect()
 }
 
 /// Whether the client says it belongs to an account.

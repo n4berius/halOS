@@ -1,5 +1,12 @@
 # What's new
 
+## 0.3.7
+
+- **Folding@home's download is tried again by itself.** Right after a restart the network may not be there yet, and the download then stayed failed until you pressed **Save**.
+- **A downloaded report says how Folding@home computes** (HIP or OpenCL), and has a **Second model** part, which **System** → **Logs** has too.
+- The second model's ordinary start and stop lines no longer show up as problems.
+- halOS's log says when an engine is stopped while still loading, so that this isn't taken for a crash.
+
 ## 0.3.6
 
 - **A voice or sound model can be the second model.** VoxCPM2, Cohere Transcribe and Halogen's music and sound models can stay loaded beside your chat model under **Engines** → **Second model**, instead of taking its place. Only tried on stand-ins, not yet on a real graphics chip.

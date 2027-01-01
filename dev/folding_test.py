@@ -19,10 +19,11 @@ TOKEN = "tOkEn-0123456789_abcdefghijklmnop"
 def main():
     state = tempfile.mkdtemp(prefix="halos-folding-")
     world = World()
-    run = Run(HALOS_DEV_DIR=state, FAKE_PULL_S="1", FAKE_LOAD_S="1", FAKE_TPS="50", HALOS_AGENTWORLD=world.url)
+    offline = os.path.join(state, "offline")
+    run = Run(HALOS_DEV_DIR=state, FAKE_PULL_FAIL=offline, FAKE_PULL_S="1", FAKE_LOAD_S="1", FAKE_TPS="50", HALOS_AGENTWORLD=world.url)
     try:
         run.start()
-        check_all(Test(run.base, run.hf, None), state, world)
+        check_all(Test(run.base, run.hf, None), state, world, offline)
         step("The account token is in nothing halOS wrote")
         check(TOKEN not in "".join(run.lines), "the token was logged")
         print("All good.")
@@ -35,7 +36,7 @@ def main():
         shutil.rmtree(state, ignore_errors=True)
 
 
-def check_all(t, state, world):
+def check_all(t, state, world, offline):
     a = t.admin
     t.setup()
     t.download()
@@ -63,8 +64,13 @@ def check_all(t, state, world):
     a.api("POST", "/engines/halogen/use", {"model": t.model["id"]})
     t.running()
 
-    step("Turned on, it starts once the machine is quiet, and is told what to do")
+    step("A download that didn't work is tried again by itself")
+    open(offline, "w").close()
     put(passkey=PASSKEY)
+    wait("the download to fail", lambda: get()["install_error"], 30)
+    os.remove(offline)
+
+    step("Turned on, it starts once the machine is quiet, and is told what to do")
     f = wait("folding", lambda: (x := get())["state"] == "folding" and x, 60)
     check(f["progress"] == 0.42 and f["has_passkey"] and f["user"] == "Ada" and f["team"] == 7, f)
     check(PASSKEY not in json.dumps(f), "the passkey came back")
