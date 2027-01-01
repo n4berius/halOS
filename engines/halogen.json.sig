@@ -1,4 +1,4 @@
 {
-  "text": "{\"type\":\"halOS engine file\",\"id\":\"halogen\",\"version\":\"0.27.1\",\"sha256\":\"7e0849d42ba5a47216debe83c6c8ad065b9ce60eb6d436dc776cb3438c8b0820\"}",
-  "signature": "3045022100c7632a5e8d10ab0ee1bed8a9492bccf49f0bb130503ec2d00bb3848a1ae7b21002207cd95c2494ae3882174204cb871534d1d217ec5ec1917dabef8f50e3a78c7222"
+  "text": "{\"type\":\"halOS engine file\",\"id\":\"halogen\",\"version\":\"0.27.1\",\"sha256\":\"3f74483b031e37519987b26a259cffc45714d0737ea0a83deb425a1b8eff8fd2\"}",
+  "signature": "304502206516567debc69128c5c72815be8eb93635c5c951b4142c9175030b9b1d60243f022100c5e67d9cc11a3c05b28eec8375f3f626080d0d8cdaddd49a6e2407a0112e4da6"
 }
