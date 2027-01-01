@@ -12,4 +12,5 @@ pub mod makers;
 pub mod mesh;
 pub mod sounds;
 pub mod speech;
+pub mod voices;
 pub mod websearch;

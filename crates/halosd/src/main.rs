@@ -19,7 +19,7 @@ mod storage;
 // Every module is known by its own name, whichever folder it is in.
 use addons::{
     agentworld, audio, audio_time, comfyui, docs, folding, images, made, makers, mesh, sounds,
-    speech, websearch,
+    speech, voices, websearch,
 };
 use alerts::{mail, outbox, phone, webhook};
 use api::{endpoints, gateway, idle, line, making, mcp, ollama, report, room, switch};
@@ -143,6 +143,14 @@ fn routes(app: Shared) -> Router {
                 .delete(projects::remove)
                 .layer(DefaultBodyLimit::max(projects::LARGEST)),
         )
+        .route(
+            "/voices",
+            get(voices::all)
+                .post(voices::add)
+                .layer(DefaultBodyLimit::max(voices::LARGEST)),
+        )
+        .route("/voices/{id}", delete(voices::remove))
+        .route("/voices/{id}/sound", get(voices::recording))
         .route(
             "/artifacts",
             get(artifacts::list)

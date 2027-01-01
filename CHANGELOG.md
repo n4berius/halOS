@@ -2,6 +2,8 @@
 
 ## 0.3.5
 
+- **Copy a voice.** With VoxCPM2 under **Chat** → **Speech**, add a short recording and have text read in that voice. Each person's voices are their own: nobody else can see or use them. Only tried on stand-ins, not yet on real hardware.
+- **Apps add no voices through the model API.** halOS keeps them itself, one set for each person.
 - **A search box in the sidebar**, with its Ctrl K shortcut.
 - **Downloads have a progress bar** on the Models page.
 - **Text to copy says where it goes**, such as the name of an app's settings file, with **Copy** at the top.

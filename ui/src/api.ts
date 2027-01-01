@@ -117,10 +117,21 @@ export interface Maker {
   id: string; name: string
   fields?: MakerField[]
   longest?: number // the most letters of text
+  clones?: boolean // it can speak in a voice copied from a recording: see Voices
   wav?: boolean // it reads only WAV recordings
   sizes?: string[]; custom?: boolean; new_pictures?: boolean; changes?: boolean // pictures
   loaded?: boolean; views?: boolean; back?: { engine: string; id: string; name: string } // 3D models: whether the engine is set to it, whether it takes several pictures, and the chat model before it
 }
+
+// GET /api/voices -> Voices: the signed-in person's own, and nobody else's.
+// POST /api/voices {name, words, allowed, sound: WAV in base64, one channel at 16,000} -> Voice
+// GET /api/voices/{id}/sound -> the recording     DELETE /api/voices/{id} -> {}
+export interface Voice {
+  id: string; name: string
+  seconds: number; added: number
+  words: boolean // what the recording says was typed
+}
+export interface Voices { voices: Voice[]; most: number }
 
 export interface Going { name: string; what: string; page: string; part: number | null /* how far it is, 0 to 1 */ }
 

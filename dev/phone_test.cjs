@@ -340,6 +340,37 @@ async function main() {
     await page.getByRole('button', { name: 'Copy' }).waitFor({ timeout: 60000 })
     await atEveryWidth('speech and words', (where) => look(page, where))
 
+    // A voice package in place of the chat model, with a copied voice under a long name, and the
+    // dialog that adds one.
+    const chatting = (await api('GET', '/engines/halogen')).config.model
+    const speaks = async () => (await api('GET', '/models')).recommended.find((m) => m.makes === 'Read aloud')
+    await until('the voice package', speaks)
+    const vox = (await speaks()).id
+    await api('POST', '/models/download', { catalog: vox })
+    await until('the download of the voice package', async () => (await overview()).jobs.every((j) => j.state !== 'running'))
+    await api('POST', '/engines/halogen/use', { model: vox })
+    await until('the voice package to run', async () => (await overview()).makers.some((m) => m.clones))
+    const wav = Buffer.alloc(44 + 32000 * 6)
+    wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22)
+    wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40)
+    await api('POST', '/voices', { name: 'Grandma_Longbottom_Worthington_at_home', words: '', allowed: true, sound: wav.toString('base64') })
+    await visit(page, base, 'dashboard')
+    await visit(page, base, 'chat/speech')
+    await page.getByRole('button', { name: 'Play recording of Grandma_Longbottom_Worthington_at_home' }).click()
+    await page.getByRole('combobox', { name: 'Voice', exact: true }).selectOption({ label: 'Grandma_Longbottom_Worthington_at_home' })
+    await atEveryWidth('a copied voice', (where) => look(page, where))
+    await page.getByRole('button', { name: 'Add a voice' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Add a voice' })
+    await dialog.locator('input[type=file]').setInputFiles({ name: 'grandma-at-her-ninetieth-birthday-party-in-the-garden-2026.wav', mimeType: 'audio/wav', buffer: wav })
+    await dialog.getByText('6 seconds').waitFor()
+    await atEveryWidth('adding a voice', (where) => look(page, where, true))
+    await dialog.getByLabel('Name').fill('Grandpa')
+    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('button', { name: 'Save voice' }).click()
+    await page.getByRole('button', { name: 'Remove Grandpa' }).waitFor()
+    await api('POST', '/engines/halogen/use', { model: chatting })
+    await until('the chat model again', async () => { const e = (await overview()).engines.find((x) => x.id === 'halogen'); return e.state === 'running' && !(await overview()).makers.some((m) => m.clones) })
+
     // Two of the packages that make 3D models. The third stays, so that its download can be looked at.
     const threed = () => api('GET', '/models').then((m) => m.recommended.filter((x) => x.makes === '3D models'))
     await until('the 3D packages', async () => (await threed()).length === 3)

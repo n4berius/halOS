@@ -705,6 +705,8 @@ class Handler(BaseHTTPRequestHandler):
                 return routes[path](self)
             if path == "/v1/audio/transcriptions":
                 return self.transcribe(raw)
+            if path == "/v1/audio/voices":
+                return self.voice_add(raw)
             try:
                 body = json.loads(raw)
                 if not isinstance(body, dict):
@@ -1091,12 +1093,31 @@ class Handler(BaseHTTPRequestHandler):
             raise Bad(400, "input is required")
         if "options" in body:  # the real one would hand it to the package, which doesn't know it
             raise Bad(400, "unknown field: options")
+        # A voice halOS lent for this one request has a name of 32 letters.
+        voice = body.get("voice")
+        if isinstance(voice, str) and re.fullmatch("[0-9a-f]{32}", voice) and voice not in VOICES:
+            raise Bad(400, "voice is not registered; upload a recording first")
+        LENT.append({"voice": "lent" if voice in VOICES else voice, "instructions": body.get("instructions")})
         seconds = min(float(body.get("seconds") or 8), 30)
         rate = 8000
         tone = b"".join(struct.pack("<h", int(6000 * math.sin(i * (2 + i // rate % 5) * 0.11))) for i in range(int(rate * seconds)))
         head = b"RIFF" + struct.pack("<I", 36 + len(tone)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(tone))
         time.sleep(float(ENV.get("FAKE_AUDIO_S", "1")))
         self.reply(200, head + tone, "audio/wav")
+
+    def voice_add(self, raw):
+        """A recording to copy a voice from, as a voice package takes it."""
+        named = re.search(rb'name="id"\r\n\r\n([^\r\n]+)', raw)
+        sound = raw.partition(b"Content-Type: audio/wav\r\n\r\n")[2]
+        if not named or not sound.startswith(b"RIFF"):
+            raise Bad(400, "id and a non-empty file are required")
+        VOICES[named.group(1).decode()] = len(sound)
+        self.reply(200, {"id": named.group(1).decode()})
+
+    def voice_remove(self, body):
+        if VOICES.pop(body.get("id"), None) is None:
+            raise Bad(400, "voice is not registered")
+        self.reply(200, {"id": body["id"], "removed": True})
 
     def transcribe(self, raw):
         named = re.search(rb'name="model"\r\n(?:[^\r\n]+\r\n)*\r\n([^\r\n]*)', raw)
@@ -1108,8 +1129,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, text + "\n" if plain else {"text": text}, "text/plain; charset=utf-8" if plain else "application/json")
 
 
+VOICES, LENT = {}, []
 GETS = {"/v1/models": Handler.models, "/metrics": Handler.metrics, "/cache": Handler.cache, "/slots": Handler.slots, "/props": Handler.props,
-        "/halogen/handles": lambda h: h.reply(200, {"handles": []})}
+        "/halogen/handles": lambda h: h.reply(200, {"handles": []}),
+        # Only the stand-in has this, for the tests: what it holds, and what it was asked to speak with.
+        "/v1/stand-in/voices": lambda h: h.reply(200, {"held": len(VOICES), "asked": LENT[-8:]})}
 def cube_glb():
     """A small real .glb: a cube with its picture inside the file, as the engine's are."""
     faces = [((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (-1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
@@ -1146,7 +1170,7 @@ def cube_glb():
 
 
 POSTS = {"/v1/chat/completions": Handler.chat, "/v1/completions": Handler.completions, "/v1/messages": Handler.messages, "/v1/messages/count_tokens": Handler.count_tokens, "/v1/responses": Handler.responses_api,
-         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/v1/images/generations": Handler.images, "/v1/3d/generations": Handler.mesh, "/tokenize": Handler.tokenize}
+         "/v1/embeddings": Handler.embeddings, "/v1/rerank": Handler.rerank, "/v1/audio/transcriptions": Handler.transcribe, "/v1/audio/speech": Handler.speech, "/v1/audio/voices": Handler.voice_add, "/v1/audio/voices/remove": Handler.voice_remove, "/v1/images/generations": Handler.images, "/v1/3d/generations": Handler.mesh, "/tokenize": Handler.tokenize}
 
 
 class Server(ThreadingHTTPServer):

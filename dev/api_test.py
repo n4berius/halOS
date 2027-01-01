@@ -184,7 +184,7 @@ ROUTES = {
     GET /endpoints, GET /making, GET /making/{id}, DELETE /making/{id}, GET /apps, POST /apps/code, PUT /apps/{id}, DELETE /apps/{id},
     POST /me/password, GET /me/factors, POST /me/passkeys, POST /me/passkeys/finish, POST /me/passkeys/{id}/remove, POST /me/totp,
     POST /me/totp/finish, POST /me/totp/remove, GET /usage/me, GET /made/me, GET /money, PUT /money, POST /usage/ask, GET /limits, GET /keys, POST /keys, DELETE /keys/{id}, GET /chats, DELETE /chats, GET /chats/{id},
-    PUT /chats/{id}, DELETE /chats/{id}, GET /projects, GET /projects/{id}, PUT /projects/{id}, DELETE /projects/{id}, GET /overview, GET /audio, GET /audio/progress, GET /images,
+    PUT /chats/{id}, DELETE /chats/{id}, GET /projects, GET /projects/{id}, PUT /projects/{id}, DELETE /projects/{id}, GET /voices, POST /voices, DELETE /voices/{id}, GET /voices/{id}/sound, GET /overview, GET /audio, GET /audio/progress, GET /images,
     GET /artifacts, POST /artifacts, DELETE /artifacts/{id}, GET /artifacts/{id}/file,
     GET /memories, POST /memories, DELETE /memories, GET /memories/download, PUT /memories/{id}, DELETE /memories/{id}, GET /websearch, GET /docs
     """,
@@ -1309,6 +1309,42 @@ class Test:
         r = a.raw("POST", "/v1/audio/speech", {**ask, "response_format": "mp3"}, {"x-halos-patient": "1"})
         said = r.read()
         check(b"gives WAV" in said, f"mp3: {said[:200]}")
+
+        step("A copied voice: kept by halOS for its owner alone, lent to the engine for one answer")
+        check(maker["clones"] is True, f"maker: {maker}")
+        wav = lambda seconds: base64.b64encode(b"RIFF" + struct.pack("<I", 36 + 32000 * seconds) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16) + b"data" + struct.pack("<I", 32000 * seconds) + bytes(32000 * seconds)).decode()
+        new = {"name": "Grandma", "words": 'She said "hello".', "allowed": True, "sound": wav(6)}
+        for wrong, why in (({"allowed": False}, "permission"), ({"sound": wav(1)}, "short"), ({"sound": wav(31)}, "long"), ({"name": "default"}, "uses that name"), ({"sound": "bm90IHNvdW5k"}, "read")):
+            a.api("POST", "/voices", {**new, **wrong}, expect=400)
+        kept = a.api("POST", "/voices", new)
+        check(kept["seconds"] == 6 and kept["words"] and a.api("GET", "/voices")["voices"] == [kept], f"kept: {kept}")
+        r = a.raw("GET", f"/api/voices/{kept['id']}/sound")
+        check(r.status == 200 and r.read()[:4] == b"RIFF", f"the recording: {r.status}")
+        asked = lambda: json.load(a.raw("GET", "/v1/stand-in/voices"))
+        for how, headers, told in ((kept["id"], {"x-halos-patient": "1"}, None), ("grandma", {}, None), (kept["id"], {"x-halos-patient": "1"}, "Slowly")):
+            r = a.raw("POST", "/v1/audio/speech", {**{k: v for k, v in ask.items() if k != "instructions"}, "voice": how, **({"instructions": told} if told else {})}, headers)
+            check(r.status == 200 and r.read()[:4] == b"RIFF", f"{how}: {r.status}")
+            got = asked()
+            want = told or json.dumps({"mode": "ultimate", "prompt_text": 'She said "hello".'}, separators=(",", ":"))
+            check(got["held"] == 0 and got["asked"][-1] == {"voice": "lent", "instructions": want}, f"lent: {got}")
+        # The engine's own addresses for voices, however they are written.
+        for path in ("/v1/audio/voices", "/v1/audio/voices/", "/v1/audio/voices/remove", "/v1/x/../audio/voices"):
+            r = a.raw("POST", path, {"id": "mine"})
+            check(r.status == 404 and b"halOS keeps voices itself" in r.read(), f"{path}: {r.status}")
+        # Another admin sees and uses none of it.
+        a.api("POST", "/users", {"name": "kim", "password": "a long password for kim", "role": "admin"})
+        other = Client(self.base)
+        other.api("POST", "/login", {"name": "kim", "password": "a long password for kim"})
+        check(other.api("GET", "/voices")["voices"] == [], f"kim: {other.api('GET', '/voices')}")
+        for method, path in (("GET", f"/voices/{kept['id']}/sound"), ("DELETE", f"/voices/{kept['id']}")):
+            r = other.raw(method, "/api" + path)
+            check(r.status == 404, f"kim: {method} {path}: {r.status}")
+        for how in (kept["id"], "Grandma"):
+            r = other.raw("POST", "/v1/audio/speech", {**ask, "voice": how}, {"x-halos-patient": "1"})
+            check(b"no voice of that name" in r.read(), f"kim: {how}")
+        a.api("DELETE", "/users/kim")
+        a.api("DELETE", f"/voices/{kept['id']}")
+        check(a.api("GET", "/voices")["voices"] == [], "removed")
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)

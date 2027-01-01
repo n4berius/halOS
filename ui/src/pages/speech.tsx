@@ -8,6 +8,7 @@ import { bodyOf, current, Fields, headersFor, makersFor, nothingPicked, Picker }
 import type { Maker } from '../api'
 import { isAdmin, signingOut, say, signedOut, useStore } from '../store'
 import { Wait } from '../ui'
+import { asWav, canRecord, useVoices, YourVoices } from './voices'
 import { Choose } from './sounds'
 
 interface Clip { id: number; title: string; url: string; file: string }
@@ -15,7 +16,7 @@ interface Words { id: number; title: string; text: string; file: string }
 // Kept outside the page, so that work goes on while you look at another one.
 const made = {
   owner: '', count: 0,
-  text: '', voicing: nothingPicked(), writer: nothingPicked(),
+  text: '', own: '' /* the copied voice to speak in, or none */, voicing: nothingPicked(), writer: nothingPicked(),
   speaking: null as null | AbortController, speakRef: '', speakError: '', clips: [] as Clip[],
   file: null as File | null, writing: null as null | AbortController, writeRef: '', writeError: '', words: [] as Words[],
   recorder: null as null | MediaRecorder, unkept: '',
@@ -26,7 +27,7 @@ function forget() {
   made.writing?.abort()
   stopRecording(false)
   made.clips.forEach((c) => URL.revokeObjectURL(c.url))
-  Object.assign(made, { clips: [], words: [], text: '', voicing: nothingPicked(), writer: nothingPicked(), file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
+  Object.assign(made, { clips: [], words: [], text: '', own: '', voicing: nothingPicked(), writer: nothingPicked(), file: null, speaking: null, writing: null, speakError: '', writeError: '', unkept: '' })
 }
 signingOut.add(forget)
 
@@ -45,7 +46,9 @@ async function speak(m: Maker) {
   const input = made.text.trim()
   if (!input || made.speaking) return
   const ref = newRef()
-  await spoken(ref, input, send(m, 'speak', '/v1/audio/speech', ref, input, JSON.stringify(bodyOf(made.voicing, m, input)), 'application/json'))
+  const body = bodyOf(made.voicing, m, input)
+  if (m.clones && made.own) body.voice = made.own
+  await spoken(ref, input, send(m, 'speak', '/v1/audio/speech', ref, input, JSON.stringify(body), 'application/json'))
 }
 
 /** Waits for the speech of a request and shows it. `ask` is null when the page didn't send it. */
@@ -82,9 +85,16 @@ async function write(m: Maker) {
   await written(ref, file.name, async (signal) => {
     const form = new FormData()
     form.append('model', m.id)
-    form.append('file', m.wav ? await asWav(file) : file)
+    form.append('file', m.wav ? await smallWav(file) : file)
     return send(m, 'transcribe', '/v1/audio/transcriptions', ref, file.name, form)(signal)
   })
+}
+
+/** For a model that reads only WAV, and not a large one. */
+async function smallWav(file: File) {
+  const wav = await asWav(file)
+  if (wav.size > 25 << 20) throw new Error('That recording is too long for this engine, which takes about 13 minutes. Choose another engine.')
+  return wav
 }
 
 /** Waits for the words of a recording and shows them. */
@@ -118,32 +128,6 @@ async function resume() {
   const writes = async () => { for (const w of await waiting('transcribe')) { if (made.writing) return; await written(w.id, w.about, null) } }
   await Promise.all([speaks(), writes()])
 }
-
-/** The sound of a file as a WAV, for a model that reads nothing else: one channel, 16,000 a second. */
-async function asWav(file: File) {
-  let sound: AudioBuffer
-  try {
-    sound = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer())
-  } catch {
-    throw new Error('This browser can’t read that file for this engine. Send a WAV file, or choose another engine.')
-  }
-  const channels = Array.from({ length: sound.numberOfChannels }, (_, i) => sound.getChannelData(i))
-  const size = 44 + sound.length * 2
-  if (size > 25 << 20) throw new Error('That recording is too long for this engine, which takes about 13 minutes. Choose another engine.')
-  const view = new DataView(new ArrayBuffer(size))
-  const text = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
-  text(0, 'RIFF'); view.setUint32(4, size - 8, true); text(8, 'WAVEfmt '); view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, sound.sampleRate, true); view.setUint32(28, sound.sampleRate * 2, true)
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true); text(36, 'data'); view.setUint32(40, size - 44, true)
-  for (let i = 0; i < sound.length; i++) {
-    const v = channels.reduce((sum, c) => sum + c[i], 0) / channels.length
-    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, v)) * 32767, true)
-  }
-  return new File([view.buffer], 'recording.wav', { type: 'audio/wav' })
-}
-
-/** A browser gives its microphone only to a page that came over HTTPS. */
-const canRecord = () => window.isSecureContext && !!navigator.mediaDevices?.getUserMedia && 'MediaRecorder' in window
 
 async function record() {
   made.writeError = ''
@@ -193,6 +177,10 @@ function saveText(w: Words) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+/** With a copied voice, the model is told only how to speak. */
+const manner = (m: Maker, words: boolean): Maker => ({ ...m, fields: m.fields?.map((f) => f.key !== 'instructions' ? f
+  : { ...f, label: 'Manner (optional)', placeholder: words ? 'Leave empty for the closest copy' : 'Slow and cheerful' }) })
+
 export function Speech() {
   const { overview, session } = useStore()
   // Someone else signed in on this tab: they must not see the last person's words.
@@ -207,6 +195,10 @@ export function Speech() {
   const writers = makersFor(overview.makers, 'transcribe')
   const voice = current(voices, made.voicing)
   const writer = current(writers, made.writer)
+  const { voices: mine, load } = useVoices(!!voice?.clones)
+  const own = voice?.clones ? mine?.voices.find((v) => v.id === made.own) : undefined
+  // One that was removed isn't asked for.
+  if (mine && made.own && !mine.voices.some((v) => v.id === made.own)) made.own = ''
   const set = <K extends keyof typeof made>(k: K, v: (typeof made)[K]) => { made[k] = v; tick(undefined as never) }
   return (
     <>
@@ -217,8 +209,12 @@ export function Speech() {
         <form class="c" onSubmit={(ev) => { ev.preventDefault(); speak(voice) }}>
           <Picker all={voices} now={voice} set={(engine, model) => set('voicing', { ...made.voicing, engine, model })} />
           <label class="f">Text<textarea class="in" rows={5} maxLength={voice.longest} required value={made.text} onInput={(ev) => set('text', ev.currentTarget.value)} /></label>
+          {voice.clones && mine && mine.voices.length > 0 && <label class="f">Voice<select class="in" value={made.own} onChange={(ev) => set('own', ev.currentTarget.value)}>
+            <option value="">A voice you describe</option>
+            {mine.voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select></label>}
           <Fields wide={false} p={made.voicing} m={voice} set={(values) => set('voicing', { ...made.voicing, values })} />
-          <Fields wide p={made.voicing} m={voice} set={(values) => set('voicing', { ...made.voicing, values })} />
+          <Fields wide p={made.voicing} m={own ? manner(voice, own.words) : voice} set={(values) => set('voicing', { ...made.voicing, values })} />
           <div class="r">
             <button class="b p" disabled={!made.text.trim() || !!made.speaking}>{made.speaking ? 'Making speech…' : 'Read aloud'}</button>
             {made.speaking && <button type="button" class="b" onClick={() => { drop(made.speakRef); made.speaking?.abort(); set('speaking', null) }}>Stop</button>}
@@ -226,6 +222,7 @@ export function Speech() {
           {made.speakError && <p class="err" role="alert">{made.speakError}</p>}
         </form>
       </section>}
+      {voice?.clones && mine && <YourVoices voices={mine} load={load} />}
       {made.clips.length > 0 && <section class="pn c">
         <h2>Read aloud</h2>
         <div class="rows">{made.clips.map((c) => (
