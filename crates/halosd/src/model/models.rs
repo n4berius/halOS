@@ -554,6 +554,7 @@ pub async fn remove(State(app): State<Shared>, _: Admin, Path(id): Path<String>)
         // First, so a delete that stops halfway doesn't leave a model that looks whole.
         let _ = fs::remove_file(halos::model::marker(&dir));
         crate::drives::delete(&app, &dir).map_err(anyhow::Error::from)?;
+        crate::pool::library::forget(&app, Some(&m.id));
         for e in &all {
             if uses(e) {
                 // Its settings stay, for when it is downloaded again.

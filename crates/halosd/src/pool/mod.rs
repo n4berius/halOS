@@ -6,6 +6,7 @@
 //! keep and what their own web pages ask for.
 
 pub(crate) mod code;
+pub mod library;
 pub mod link;
 pub mod route;
 pub(crate) mod tls;
@@ -904,7 +905,9 @@ async fn forget_lead(app: &Shared) -> Answer<()> {
         change(&done, |k| {
             k.lead = None;
             Ok(())
-        })
+        })?;
+        library::forget(&done, None);
+        Ok(())
     })
     .await?;
     settle(app).await;

@@ -672,7 +672,7 @@ pub fn sizes(hub: &Hub, m: &Model) -> Result<BTreeMap<String, u64>> {
     Ok(out)
 }
 
-fn on_models_disk(app: &Shared) -> Result<()> {
+pub(crate) fn on_models_disk(app: &Shared) -> Result<()> {
     fs::create_dir_all(&app.env.models)?;
     ensure!(
         app.env.dev() || halos::system::is_mounted(halos::system::MODELS),
