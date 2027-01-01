@@ -1,6 +1,6 @@
 # What's new
 
-## 0.4.0
+## 0.3.10
 
 - **halOS Nexus can keep a library of models** and copy them to a connected machine, which checks every file just like a download. Tried only on stand-ins.
 

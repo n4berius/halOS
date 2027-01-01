@@ -84,7 +84,7 @@ def as_lead(port, files, path):
     return ask(port, files, "GET", path)[0]
 
 
-def library(port, files, hub):
+def library(port, files, hub, models_dir):
     """halOS Nexus gives the machine a model it keeps, and only the model's own files stay."""
     models = json.loads(ask(port, files, "GET", "/api/library")[1])["models"]
     # A small one of those not there yet, so the test is quick.
@@ -111,6 +111,20 @@ def library(port, files, hub):
     check(status == 200, f"finish: {status} {answer}")
     models = json.loads(ask(port, files, "GET", "/api/library")[1])["models"]
     check(next(m for m in models if m["id"] == new["id"] and m["engine"] == new["engine"])["here"], "it doesn't count as here")
+    # Another version of it is left to the update, which keeps the old one to go back to.
+    mark = os.path.join(models_dir, new["id"], ".halos-complete")
+    with open(mark) as f:
+        revision = f.read()
+    with open(mark, "w") as f:
+        f.write("an-older-version")
+    status, answer = ask(port, files, "PUT", f"{base}/0?at=0&size=1", b"x")
+    check(status == 409 and b"Another version" in answer, f"written over an older version: {status} {answer}")
+    with open(mark, "w") as f:
+        f.write(revision)
+    # Half a file of another, for the disconnect to clear away.
+    other = min((m for m in models if not m["here"] and m["id"] != new["id"] and not any(f["github"] for f in m["files"])), key=lambda m: m["gib"])
+    ask(port, files, "PUT", f"/api/library/{other['engine']}/{other['id']}/0?at=0&size=100", b"x" * 10)
+    check(os.path.exists(os.path.join(models_dir, ".nexus", other["id"], "0")), "the part isn't kept apart")
     status, answer = ask(port, files, "GET", f"/api/library/{new['engine']}/no-such-model/0")
     check(status == 404, f"{status} {answer}")
 
@@ -317,7 +331,7 @@ def main():
             check(as_lead(link, lead_files, path) == 200, f"Nexus didn't get {path}")
 
         step("Nexus copies a model to it from its own storage")
-        library(link, lead_files, wr.hf)
+        library(link, lead_files, wr.hf, os.path.join(tmp, "worker", "models"))
         status, answer = chat(worker, name, own)
         check(status == 403 and "halOS Nexus" in answer["error"], f"its own key still works: {status} {answer}")
         status, answer = chat(lead, name, key)
@@ -337,6 +351,7 @@ def main():
         worker.api("POST", "/pool/leave", {"password": "not this one"}, expect=(400, 401, 403))
         worker.api("POST", "/pool/leave", {"password": PASSWORD})
         check(stranger(link, None) is None, "the worker still listens")
+        check(not os.path.exists(os.path.join(tmp, "worker", "models", ".nexus")), "what half arrived from Nexus stayed")
         wait("the lead to notice", lambda: not lead.api("GET", "/pool")["workers"][0]["online"], 30)
         status, answer = chat(worker, name, own)
         check(status == 200, f"its own keys again: {status} {answer}")

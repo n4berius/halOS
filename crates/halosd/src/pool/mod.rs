@@ -905,7 +905,9 @@ async fn forget_lead(app: &Shared) -> Answer<()> {
         change(&done, |k| {
             k.lead = None;
             Ok(())
-        })
+        })?;
+        library::forget(&done, None);
+        Ok(())
     })
     .await?;
     settle(app).await;

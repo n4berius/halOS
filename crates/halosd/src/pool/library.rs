@@ -6,8 +6,9 @@ use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use axum::Json;
@@ -16,7 +17,7 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use futures_util::StreamExt;
 use halos::engine::{Engine, Model, ModelFile};
-use halos::model::{folder_in, free_bytes, is_here, marker, sha256_of};
+use halos::model::{folder_in, free_bytes, is_complete, is_here, marker, sha256_of};
 use halos::system::as_owner;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,6 +25,24 @@ use tokio::sync::mpsc;
 
 use crate::Shared;
 use crate::app::{Answer, App, bad, blocking, lock, refuse};
+
+/// Where what hasn't arrived whole waits: beside the models, so that it never counts as one.
+const PARTS: &str = ".nexus";
+/// An upload that sends nothing for this long is given up.
+const SILENT: Duration = Duration::from_secs(60);
+
+fn waiting(models: &Path) -> PathBuf {
+    models.join(PARTS)
+}
+
+/// Deletes what arrived of one model, or of all: it was deleted, or Nexus was disconnected.
+pub fn forget(app: &App, model: Option<&str>) {
+    let mut dir = waiting(&app.env.models);
+    if let Some(m) = model {
+        dir.push(m);
+    }
+    let _ = as_owner(&app.env.models, || fs::remove_dir_all(dir));
+}
 
 /// The models being received, so that two can't write one file.
 static RECEIVING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
@@ -105,6 +124,14 @@ fn find(app: &App, engine: &str, id: &str) -> Answer<(Arc<Engine>, Model)> {
     if app.jobs.downloading(&m.id) {
         return refuse(StatusCode::CONFLICT, "It is downloading here already.");
     }
+    // An update keeps the version it replaces, to go back to. Writing over it wouldn't.
+    let dir = folder_in(&app.env.models, &e, &m);
+    if marker(&dir).is_file() && !is_complete(&dir, &m) {
+        return refuse(
+            StatusCode::CONFLICT,
+            "Another version of it is on this machine. Update it under Models instead.",
+        );
+    }
     Ok((e, m))
 }
 
@@ -114,8 +141,7 @@ fn places(app: &App, e: &Engine, m: &Model, n: usize) -> Answer<(PathBuf, PathBu
         return refuse(StatusCode::NOT_FOUND, "The model has no such file.");
     };
     let to = folder_in(&app.env.models, e, m).join(&f.path);
-    let name = to.file_name().context("no name").map_err(bad)?;
-    let part = to.with_file_name(format!("{}.nexus", name.to_string_lossy()));
+    let part = waiting(&app.env.models).join(&m.id).join(n.to_string());
     Ok((to, part, f.sha256.clone()))
 }
 
@@ -170,6 +196,7 @@ pub async fn receive(
         let take = || -> Result<()> {
             let folder = to.parent().context("no folder")?;
             fs::create_dir_all(folder)?;
+            fs::create_dir_all(part.parent().context("no folder")?)?;
             ensure!(
                 free_bytes(folder)? > (q.size - q.at) + (2 << 30),
                 "not enough space for {}",
@@ -207,7 +234,7 @@ pub async fn receive(
     });
     let reader = async move {
         let mut body = body.into_data_stream();
-        while let Some(Ok(piece)) = body.next().await {
+        while let Ok(Some(Ok(piece))) = tokio::time::timeout(SILENT, body.next()).await {
             // Nobody takes it any more: the writer says why.
             if to_write.send(piece).await.is_err() {
                 break;
