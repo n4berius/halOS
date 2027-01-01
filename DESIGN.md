@@ -4,6 +4,9 @@ How halOS looks, and how to build a new page that looks like the rest. It is for
 follows the nine-part [DESIGN.md](https://github.com/VoltAgent/awesome-design-md) format. The values here are
 copied from `ui/src/styles.css` and `ui/src/frame.css`. When they differ, the code is right: fix this file.
 
+This file in the [halOS repository](https://github.com/n4berius/halOS/blob/main/DESIGN.md) is the source. halOS's
+other apps keep word-for-word copies, so change it in halOS first. Paths such as `ui/...` are in halOS.
+
 ## 1. Visual theme
 
 A quiet tool for running AI models at home. Flat surfaces, thin lines, one blue accent, and room around things.
@@ -128,4 +131,4 @@ there is nothing yet, and check it at 360 px."
 - The Android screen around **Manage halOS** has colours of its own, a shade off `--bg`, `--ink` and `--ac`.
 - The parts in section 4 marked `CodeBox`, `Empty` and `Spark`, and the tinted states, are in the web page only.
 
-Where ideas came from: [ui/INSPIRATION.md](ui/INSPIRATION.md).
+Where ideas came from: [ui/INSPIRATION.md](https://github.com/n4berius/halOS/blob/main/ui/INSPIRATION.md).
