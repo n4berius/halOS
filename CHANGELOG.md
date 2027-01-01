@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.6
+
+- **Ajax 9B**, pewdsiepie's small model for searching the web and doing tasks with tools, is a recommended model for llama.cpp. It reads pictures. Its maker removed its refusals, so an admin has to accept the warning first. It has only been tried on a processor, not on a GPU.
+- Searching Hugging Face no longer offers an add-on file, such as `ajax-adapter`, as if it were a model.
+
 ## 0.3.5
 
 - **Copy a voice.** With VoxCPM2 under **Chat** → **Speech**, add a short recording and have text read in that voice. Each person's voices are their own: nobody else can see or use them. Only tried on stand-ins, not yet on real hardware.
