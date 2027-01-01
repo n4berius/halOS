@@ -4,6 +4,7 @@
 
 - **Clear the logs.** **Logs** has a **Clear logs** button for admins, and says how much room they take.
 - **Logs stay small.** halOS keeps at most 1 GB of them and 30 days, and the oldest go first.
+- **Memory for conversations can be set up to 4,194,304 tokens** on Halogen (before: 2,097,152). That much fits a 128 GB machine only with Qwen4-35B-A3B and **Compact conversation memory** on; the Engines page says whether your choice fits. Only tried on stand-ins, not yet on a real graphics chip.
 
 ## 0.3.7
 
