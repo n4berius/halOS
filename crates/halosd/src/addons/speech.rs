@@ -375,6 +375,16 @@ fn form(model: &str, language: Option<&str>, wav: &[u8]) -> (String, Vec<u8>) {
     (format!("multipart/form-data; boundary={edge}"), body)
 }
 
+/// The page's form for a package the engine runs, which knows its model by another name.
+pub(crate) async fn renamed(
+    content_type: &str,
+    body: Bytes,
+    model: &str,
+) -> Option<(String, Vec<u8>)> {
+    let r = recording(&fields(content_type, body).await?).ok()?;
+    Some(form(model, r.language.as_deref(), &r.sound))
+}
+
 /// The words, and how long the recording is in seconds.
 async fn written_down(
     app: &Shared,
@@ -599,5 +609,12 @@ mod tests {
         assert_eq!((r.language.as_deref(), r.form), (Some("de"), As::Json));
         assert!(ask("whisper-1").await.is_none());
         assert!(ask("supertonic-3").await.unwrap().1.is_err());
+        let (kind, body) = form("loom-x", Some("de"), b"RIFFsound");
+        let (kind, body) = renamed(&kind, Bytes::from(body), "wenis/x").await.unwrap();
+        let sent = fields(&kind, Bytes::from(body)).await.unwrap();
+        let value = |n: &str| sent.iter().find(|f| f.name == n).unwrap().value.clone();
+        assert_eq!(&value("model")[..], b"wenis/x");
+        assert_eq!(&value("language")[..], b"de");
+        assert_eq!(&value("file")[..], b"RIFFsound");
     }
 }

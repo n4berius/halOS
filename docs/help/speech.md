@@ -1,6 +1,6 @@
 # Speech
 
-halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also read aloud itself, with a voice package in place of the chat model.
+halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also do either one itself, with a community package in place of the chat model.
 
 ## Set it up
 
@@ -39,6 +39,18 @@ An app with your own API key can ask for one of your voices by its name: `"voice
 Under **Voice and manner**, say what the voice should be like, such as "A calm older narrator", or leave it empty. It takes at most 2,000 letters at a time, and fewer in Chinese or Japanese. It gives a WAV file.
 
 For a described voice, an app sends `input`, `"voice": "default"` and, if it likes, `instructions` for the voice to `/v1/audio/speech`, and gets WAV back.
+
+## Writing down that Halogen does
+
+**Cohere Transcribe 2.0** writes down recordings in 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. The community made it for Halogen 0.25 or newer, and halOS hasn't tried it on real hardware yet.
+
+1. Open **Models**, then **Find models**, and download **Cohere Transcribe 2.0**. It is about 4 GB.
+2. Use it. It takes the place of your chat model, so chat waits until you switch back.
+3. Open **Chat**, then **Speech**, and choose **Halogen, instead of chat** as the **Engine** under **Write down a recording**.
+
+The page takes about 13 minutes of recording at a time.
+
+An app sends the recording as `file` to `/v1/audio/transcriptions`, with `"model": "wenis/cohere-transcribe-2-0"`.
 
 ## Read text aloud
 

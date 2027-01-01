@@ -124,6 +124,8 @@ pub fn ready(app: &App) -> Vec<Value> {
     if let Some((e, m)) = crate::audio::package(app) {
         let job = if crate::speech::reads_aloud(&m) {
             "speak"
+        } else if crate::speech::transcribes(&m) {
+            "transcribe"
         } else if crate::audio::is_music(&m) {
             "music"
         } else {
@@ -248,13 +250,18 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
         .await
         .ok_or_else(|| Fail(StatusCode::BAD_REQUEST, "Say which model.".into()))?;
     let (app2, engine, wanted) = (app.clone(), asked_for.engine, model.clone());
-    let name = blocking(move || {
+    // A model on the NPU, or a package that the engine runs to write down recordings.
+    let (name, package) = blocking(move || {
         let on = helpers_on(&app2)
             .into_iter()
             .find(|(e, m, d)| e.id == engine && m.id == wanted && d.job == job);
-        match on {
-            Some((_, m, _)) => Ok(m.name),
-            None => refuse(
+        let package = crate::audio::package(&app2).filter(|(e, m)| {
+            e.id == engine && m.id == wanted && job == "transcribe" && crate::speech::transcribes(m)
+        });
+        match (on, package) {
+            (Some((_, m, _)), _) => Ok((m.name, None)),
+            (_, Some((e, m))) => Ok((m.name.clone(), Some((e, m)))),
+            _ => refuse(
                 StatusCode::NOT_FOUND,
                 "That model isn't turned on. An admin can turn it on under Engines.",
             ),
@@ -266,14 +273,27 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
     }
     let _inside = idle::enter(&app, &Method::POST, &asked_for.path);
     let app2 = app.clone();
-    let (port, key) = blocking(move || match engines::running(&app2) {
-        Some((e, key)) => Ok((e.port, key)),
+    let (port, key, served) = blocking(move || match engines::running(&app2) {
+        Some((e, key)) => {
+            let served = engines::summary(&app2, &e).model_name;
+            Ok((e.port, key, served))
+        }
         None => refuse(
             StatusCode::SERVICE_UNAVAILABLE,
             "No engine is running. An admin can start it under Engines.",
         ),
     })
     .await?;
+    let (content_type, body) = match &package {
+        Some(_) => {
+            let sent = crate::speech::renamed(&asked_for.content_type, asked_for.body, &served);
+            let (kind, body) = sent
+                .await
+                .ok_or_else(|| Fail(StatusCode::BAD_REQUEST, "Send the recording again.".into()))?;
+            (kind, Bytes::from(body))
+        }
+        None => (asked_for.content_type, asked_for.body),
+    };
     let made_kind = match job {
         "pictures" => made::Kind::Picture,
         "speak" => made::Kind::Speech,
@@ -287,9 +307,9 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
             .http
             .post(format!("http://127.0.0.1:{port}{}", asked_for.path))
             .bearer_auth(key)
-            .header(header::CONTENT_TYPE, asked_for.content_type)
+            .header(header::CONTENT_TYPE, content_type)
             .timeout(PATIENCE)
-            .body(asked_for.body)
+            .body(body)
             .send()
             .await
             .map_err(&failed)?;
@@ -315,16 +335,23 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
     };
     let took = timer.end(end);
     let body = result?;
-    let helpers = Named {
-        id: HELPERS.into(),
-        name: "Small models on the NPU".into(),
-        ..Default::default()
+    let asked_of = match package {
+        Some((_, m)) => Named {
+            id: m.id,
+            name: m.name,
+            repo: m.repo,
+        },
+        None => Named {
+            id: HELPERS.into(),
+            name: "Small models on the NPU".into(),
+            ..Default::default()
+        },
     };
     let one = Sum {
         requests: 1,
         ..Default::default()
     };
-    app.count(&who, &helpers, one);
+    app.count(&who, &asked_of, one);
     let (out, reference) = (body.clone(), asked_for.reference);
     blocking(move || {
         if let Some((kind, ending, files)) = kept(job, &out) {

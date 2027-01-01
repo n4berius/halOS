@@ -111,6 +111,9 @@ fn making_of(app: &App, path: &str) -> Option<(made::Kind, String)> {
         made::Kind::Speech if engines::makes_audio(app) => {
             engines::chosen(app).unwrap_or_default().name
         }
+        made::Kind::Transcript if engines::writes_down(app) => {
+            engines::chosen(app).unwrap_or_default().name
+        }
         _ => "Small models on the NPU".to_owned(),
     };
     Some((kind, model))
@@ -124,6 +127,7 @@ fn answering(app: &App, path: &str) -> Named {
     // one makes audio.
     if writes.iter().any(|w| rest.starts_with(w))
         || (rest == "audio/speech" && engines::makes_audio(app))
+        || (rest == "audio/transcriptions" && engines::writes_down(app))
         || rest == "3d/generations"
     {
         return engines::chosen(app).unwrap_or_default();
