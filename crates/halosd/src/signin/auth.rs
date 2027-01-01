@@ -191,6 +191,45 @@ fn yes() -> bool {
     true
 }
 
+/// The accounts and keys here, for halOS Nexus to take over if its admin asks for that. Passwords
+/// and keys go as the hashes kept here, never as themselves. halos_admin's password stays, and
+/// nothing of memories or chats goes. See pool/link.rs, which alone gives this out.
+pub fn for_nexus(app: &App) -> Answer<Value> {
+    // Read first: factors::read takes the same lock.
+    let users = app.web(|w| w.users.clone())?;
+    let mut shown = Vec::new();
+    for (name, u) in &users {
+        let factors = factors::read(app, name)?;
+        shown.push(json!({
+            "name": name,
+            "admin": u.role == Role::Admin,
+            "salt": u.password.salt,
+            "hash": u.password.hash,
+            // Nexus has no codes or passkeys yet, so it mustn't take a password without its second step.
+            "second_step": factors.wants_code() || factors.passkeys() > 0,
+        }));
+    }
+    app.web(|w| {
+        for u in &mut shown {
+            u["limited"] = json!(u["name"].as_str().is_some_and(|n| w.limits.contains_key(n)));
+        }
+        let keys: Vec<Value> = w
+            .keys
+            .iter()
+            .map(|k| {
+                json!({
+                    "id": k.id, "name": k.name, "owner": k.owner, "service": k.kind == "service",
+                    "scope": k.scope, "hint": k.hint, "hash": k.hash, "created": k.created,
+                    "expires": k.expires,
+                    "limited": k.limit.is_some()
+                        || (k.kind != "service" && w.limits.contains_key(&k.owner)),
+                })
+            })
+            .collect();
+        json!({ "users": shown, "keys": keys })
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Login {
     user: String,

@@ -28,6 +28,6 @@ While a machine is connected:
 - **API keys made on the machine are off**, and so is its own address for programs. Point them at halOS Nexus, with a key made there. This also means they stop while Nexus is down.
 - Nexus passes on chat, completions, embeddings and reranking. Pictures, speech, music, agent memories, web search, the Ollama address and metrics can't be used by programs while the machine is connected.
 
-Users, keys, limits, chats and memories on the machine are not moved to Nexus, and not deleted. To disconnect, sign in as halos_admin and press **Disconnect** under **Settings**, **Other machines**. It works also when Nexus is gone for good. Then everyone can sign in again, and their chats, memories, keys and apps are as before.
+When the first machine is connected, Nexus offers to copy its users and API keys, so that programs only need the new address. Passwords stay as they are. People who sign in with a code or passkey are not copied, and neither are limits, prices, chats or memories. Nothing on the machine is deleted. To disconnect, sign in as halos_admin and press **Disconnect** under **Settings**, **Other machines**. It works also when Nexus is gone for good. Then everyone can sign in again, and their chats, memories, keys and apps are as before.
 
 This has not yet been tried on two real machines.

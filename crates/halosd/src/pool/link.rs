@@ -188,6 +188,7 @@ fn routes(app: Shared) -> Router {
     let lead = Router::new()
         .route("/link/status", get(status))
         .route("/link/leave", post(leave))
+        .route("/link/accounts", get(accounts))
         .route("/api/models", get(models::get))
         .route("/api/models/download", post(models::download))
         .route("/api/models/accept", post(accept::accept))
@@ -409,6 +410,17 @@ pub fn mine(app: &App) -> Status {
         temp_c: crate::machine::temperature(),
         tokens_per_s: crate::machine::writing_now(app),
     }
+}
+
+/// Only halOS Nexus gets these: a lead never asks.
+async fn accounts(State(app): State<Shared>) -> Answer<Json<Value>> {
+    blocking(move || {
+        if super::nexus(&app).is_none() {
+            return refuse(StatusCode::FORBIDDEN, "Only halOS Nexus may ask for this.");
+        }
+        Ok(Json(crate::auth::for_nexus(&app)?))
+    })
+    .await
 }
 
 async fn leave(State(app): State<Shared>) -> Answer<Json<Value>> {
