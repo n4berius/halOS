@@ -217,6 +217,7 @@ fn routes(app: Shared) -> Router {
 
 /// What halOS Nexus may do besides: it manages all of a machine. A lead may not.
 fn for_nexus(app: Shared) -> Router<Shared> {
+    use super::library;
     use crate::{engines, installed, logs, machine, models, newer, selftest, updates};
     Router::new()
         .route("/link/accounts", get(accounts))
@@ -242,6 +243,14 @@ fn for_nexus(app: Shared) -> Router<Shared> {
         .route("/api/logs", get(logs::get).delete(logs::clear))
         .route("/api/logs/report", get(logs::report))
         .route("/api/self-test", get(selftest::get).post(selftest::start))
+        .route("/api/library", get(library::list))
+        .route("/api/library/{engine}/{model}", post(library::finish))
+        .route(
+            "/api/library/{engine}/{model}/{file}",
+            get(library::have)
+                .put(library::receive)
+                .layer(DefaultBodyLimit::disable()),
+        )
         .layer(middleware::from_fn_with_state(app, only_nexus))
 }
 

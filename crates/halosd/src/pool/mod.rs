@@ -6,6 +6,7 @@
 //! keep and what their own web pages ask for.
 
 pub(crate) mod code;
+pub mod library;
 pub mod link;
 pub mod route;
 pub(crate) mod tls;

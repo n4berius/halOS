@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import tempfile
 import base64
+import urllib.request
 import http.client
 
 from api_test import HERE, PASSWORD, Client, Failed, Run, check, free_port, step, wait
@@ -66,19 +67,56 @@ def identity(run_dir, folder):
     return files
 
 
-def as_lead(port, files, path):
-    """The status a worker answers its lead with, for a path that the lead's page never asks."""
+def ask(port, files, method, path, body=None):
+    """What a worker answers whoever holds these certificates."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     ctx.load_cert_chain(*files)
     c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=30)
-    c.request("GET", path)
-    return c.getresponse().status
+    c.request(method, path, body=body)
+    r = c.getresponse()
+    return r.status, r.read()
+
+
+def as_lead(port, files, path):
+    """The status a worker answers its lead with, for a path that the lead's page never asks."""
+    return ask(port, files, "GET", path)[0]
+
+
+def library(port, files, hub):
+    """halOS Nexus gives the machine a model it keeps, and only the model's own files stay."""
+    models = json.loads(ask(port, files, "GET", "/api/library")[1])["models"]
+    # A small one of those not there yet, so the test is quick.
+    new = min((m for m in models if not m["here"] and not any(f["github"] for f in m["files"])), key=lambda m: m["gib"])
+    base = f"/api/library/{new['engine']}/{new['id']}"
+    status, answer = ask(port, files, "POST", base)
+    check(status == 409, f"finished with no files: {status} {answer}")
+    for n, f in enumerate(new["files"]):
+        with urllib.request.urlopen(f"{hub}/{f['repo']}/resolve/{f['revision']}/{f['path']}", timeout=60) as r:
+            data = r.read()
+        url, size = f"{base}/{n}", len(data)
+        wrong = bytes([data[0] ^ 1]) + data[1:]
+        status, answer = ask(port, files, "PUT", f"{url}?at=0&size={size}", wrong)
+        check(status >= 400 and b"isn't the model's own" in answer, f"wrong bytes stayed: {status} {answer}")
+        half = size // 2
+        status, answer = ask(port, files, "PUT", f"{url}?at=0&size={size}", data[:half])
+        check(status >= 400, f"half a file counted: {status} {answer}")
+        have = json.loads(ask(port, files, "GET", url)[1])
+        check(have == {"done": False, "have": half}, f"{have}")
+        status, answer = ask(port, files, "PUT", f"{url}?at={half}&size={size}", data[half:])
+        check(status == 200, f"the rest: {status} {answer}")
+        check(json.loads(ask(port, files, "GET", url)[1])["done"], "not kept")
+    status, answer = ask(port, files, "POST", base)
+    check(status == 200, f"finish: {status} {answer}")
+    models = json.loads(ask(port, files, "GET", "/api/library")[1])["models"]
+    check(next(m for m in models if m["id"] == new["id"] and m["engine"] == new["engine"])["here"], "it doesn't count as here")
+    status, answer = ask(port, files, "GET", f"/api/library/{new['engine']}/no-such-model/0")
+    check(status == 404, f"{status} {answer}")
 
 
 # What halOS Nexus may ask and a lead may not.
-NEXUS_ONLY = ("/link/accounts", "/api/logs", "/api/engines", "/api/self-test", "/api/jobs")
+NEXUS_ONLY = ("/link/accounts", "/api/logs", "/api/engines", "/api/self-test", "/api/jobs", "/api/library")
 
 
 def certificate(folder):
@@ -277,6 +315,9 @@ def main():
         wait("its model", lambda: lead.api("GET", "/pool")["workers"][0]["state"] == "running", 90)
         for path in NEXUS_ONLY:
             check(as_lead(link, lead_files, path) == 200, f"Nexus didn't get {path}")
+
+        step("Nexus copies a model to it from its own storage")
+        library(link, lead_files, wr.hf)
         status, answer = chat(worker, name, own)
         check(status == 403 and "halOS Nexus" in answer["error"], f"its own key still works: {status} {answer}")
         status, answer = chat(lead, name, key)
