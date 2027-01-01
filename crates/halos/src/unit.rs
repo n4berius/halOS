@@ -587,6 +587,17 @@ mod tests {
     }
 
     #[test]
+    fn a_models_own_adapter_is_on_the_command_line() {
+        let e = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let c = choice("ajax-9b-gguf", &[]);
+        let m = chosen_model(&e, &c).unwrap();
+        let env = variables(&e, m, &c, "key", 128).unwrap();
+        let line = command(&e, m, &env, &[]).unwrap();
+        let file = "/models/ajax-9b-gguf/ajax-adapter-f32.gguf";
+        assert!(line.windows(2).any(|w| w == ["--lora", file]), "{line:?}");
+    }
+
+    #[test]
     fn values_the_engine_file_starts_with_give_way_to_the_users() {
         let e = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
         let env = |settings: &[(&str, &str)]| {

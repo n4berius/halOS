@@ -946,10 +946,16 @@ pub fn told_per_request(app: &App, e: &Engine) -> Option<Vec<(String, f64)>> {
     let conf = app.config().ok()?;
     let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
     let list = all(app).ok()?;
-    let on: Vec<(String, f64)> = store::on_for(&list, e, Some(m))
-        .iter()
-        .map(|a| (a.id.clone(), a.on.get(&m.id).copied().unwrap_or(1.0)))
-        .collect();
+    // The model's own adapters are given first, so llama.cpp counts them first. They have no name
+    // here: every request gets them.
+    let own = e.arguments.iter();
+    let own = own.filter(|(name, flag)| *flag == "--lora" && m.env.contains_key(*name));
+    let mut on = vec![(String::new(), 1.0); own.count()];
+    on.extend(
+        store::on_for(&list, e, Some(m))
+            .iter()
+            .map(|a| (a.id.clone(), a.on.get(&m.id).copied().unwrap_or(1.0))),
+    );
     (!on.is_empty()).then_some(on)
 }
 
@@ -967,7 +973,7 @@ pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<V
     let model = model.and_then(|m| serde_json::from_str::<String>(m.get()).ok());
     let named = model.and_then(|m| {
         let (base, name) = m.rsplit_once(':')?;
-        let at = on.iter().position(|a| a.0 == name)?;
+        let at = on.iter().position(|a| !a.0.is_empty() && a.0 == name)?;
         Some((base.to_owned(), at))
     });
     let Some((base, at)) = named else {
@@ -976,7 +982,13 @@ pub fn rewrite(body: &[u8], on: &[(String, f64)], chat: bool) -> Result<Option<V
     if !chat {
         bail!("With this engine an adapter works with chat completions and completions only");
     }
-    let lora = json!([{ "id": at, "scale": on[at].1 }]);
+    // llama.cpp leaves out whatever a request doesn't list.
+    let lora: Vec<Value> = on
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| *i == at || a.0.is_empty())
+        .map(|(id, a)| json!({ "id": id, "scale": a.1 }))
+        .collect();
     request.insert("model".into(), serde_json::value::to_raw_value(&base)?);
     request.insert("lora".into(), serde_json::value::to_raw_value(&lora)?);
     Ok(Some(serde_json::to_vec(&request)?))
@@ -990,7 +1002,7 @@ pub fn listed(mut list: Value, on: &[(String, f64)]) -> Value {
     if let Some(first) = data.first().cloned()
         && let Some(base) = first["id"].as_str()
     {
-        for (name, _) in on {
+        for (name, _) in on.iter().filter(|a| !a.0.is_empty()) {
             let mut entry = first.clone();
             entry["id"] = format!("{base}:{name}").into();
             data.push(entry);
@@ -1020,5 +1032,27 @@ mod tests {
         assert!(rewrite(br#"{"model":"m:a"}"#, &on, false).is_err());
         let list = listed(json!({"data": [{"id": "m"}]}), &on);
         assert_eq!(list["data"][2]["id"], "m:b");
+    }
+
+    #[test]
+    fn a_models_own_adapter_stays_on_beside_a_chosen_one() {
+        let on = [(String::new(), 1.0), ("a".to_owned(), 0.5)];
+        let out = |body: &str| {
+            let new = rewrite(body.as_bytes(), &on, true).unwrap()?;
+            Some(serde_json::from_slice::<Value>(&new).unwrap())
+        };
+        let both = json!([{"id": 0, "scale": 1.0}, {"id": 1, "scale": 0.5}]);
+        assert_eq!(
+            out(r#"{"model":"m:a"}"#),
+            Some(json!({"model": "m", "lora": both}))
+        );
+        // A request can't take it away, and it has no name to ask for.
+        assert_eq!(
+            out(r#"{"model":"m","lora":[{"id":0,"scale":0}]}"#),
+            Some(json!({"model": "m"}))
+        );
+        assert_eq!(out(r#"{"model":"m:"}"#), None);
+        let list = listed(json!({"data": [{"id": "m"}]}), &on);
+        assert_eq!(list["data"].as_array().unwrap().len(), 2);
     }
 }

@@ -407,8 +407,12 @@ pub fn refusals_removed(text: &str) -> bool {
         "jailbroken",
     ]
     .iter()
+    .chain(NOT_IN_THE_NAME)
     .any(|w| text.contains(w))
 }
+
+/// Models whose maker removed the refusals and says so only in the text about them.
+const NOT_IN_THE_NAME: &[&str] = &["ajax-9b"];
 
 /// Gives every engine that runs Loom packages the text models the others have in that form. The
 /// files are the same, in the same folder; only the variables that name them differ. What makes
@@ -1104,13 +1108,27 @@ pub fn load_all(dirs: &[PathBuf]) -> Vec<Engine> {
 pub mod tests {
     use super::*;
 
+    /// Ajax is not itself without its adapter: llama.cpp is given it at every start.
+    #[test]
+    fn a_models_own_adapter_is_downloaded_and_given_to_llama_cpp() {
+        let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
+        let m = llama.model("ajax-9b-gguf").unwrap();
+        let file = m.env["HALOS_OWN_ADAPTER"].strip_prefix("{dir}/").unwrap();
+        assert!(m.files.iter().any(|f| f.path == file));
+        assert_eq!(llama.arguments["HALOS_OWN_ADAPTER"], "--lora");
+        assert!(m.refusals_removed());
+        // Said in the file itself: a halOS from before this model reads the tag and not the list.
+        assert!(m.tags.iter().any(|t| t == REFUSALS_REMOVED));
+    }
+
     /// llama.cpp doesn't start when it is told to use a draft helper and has none. Copying repeated
     /// text needs no helper.
     #[test]
     fn only_llama_models_with_a_helper_start_with_one() {
         let llama = Engine::parse(include_str!("../../../engines/llama.json")).unwrap();
         for m in &llama.models {
-            let helper = m.env.contains_key("LLAMA_ARG_SPEC_DRAFT_MODEL");
+            // Ajax has its helper inside the model's own file.
+            let helper = m.env.contains_key("LLAMA_ARG_SPEC_DRAFT_MODEL") || m.id == "ajax-9b-gguf";
             for d in &m.memory_defaults {
                 let spec = d.settings.get("LLAMA_ARG_SPEC_TYPE");
                 assert!(
@@ -1245,6 +1263,9 @@ pub mod tests {
             "x/qwen_no_refusals",
             "Heretic v2",
             "base_model:a/b-Decensored",
+            // Its name doesn't say so.
+            "pewdsiepie/Ajax-9B",
+            "mradermacher/Ajax-9B-GGUF",
         ] {
             assert!(refusals_removed(yes), "{yes}");
         }
