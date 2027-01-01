@@ -1117,6 +1117,8 @@ pub mod tests {
         assert!(m.files.iter().any(|f| f.path == file));
         assert_eq!(llama.arguments["HALOS_OWN_ADAPTER"], "--lora");
         assert!(m.refusals_removed());
+        // Said in the file itself: a halOS from before this model reads the tag and not the list.
+        assert!(m.tags.iter().any(|t| t == REFUSALS_REMOVED));
     }
 
     /// llama.cpp doesn't start when it is told to use a draft helper and has none. Copying repeated
