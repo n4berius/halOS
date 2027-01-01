@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.9
+
+- **A machine can be connected to halOS Nexus**, a separate web app that looks after several halOS machines. Under **Settings** → **Other machines** choose **Connect to halOS Nexus**, and type the address and code in Nexus. While it is connected, an orange band says so and **only halos_admin can sign in on the machine**. Other people, their paired apps, invite links and the machine's API keys are refused until you disconnect: programs use the address of Nexus instead. Nothing on the machine is deleted. From Nexus you can manage its models, install and set up engines, update halOS and the engines, read and clear its logs, run the self-test and restart the machine. Whoever takes over your Nexus can manage every machine connected to it: its engine settings, versions, logs and power. Nexus itself isn't released yet. Only tried on stand-ins.
+
 ## 0.3.8
 
 - **Clear the logs.** **Logs** has a **Clear logs** button for admins, and says how much room they take.

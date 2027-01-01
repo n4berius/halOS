@@ -13,7 +13,7 @@ import { Account } from './pages/account'
 import { deleteChat, deleteChats, openChat, newChat } from './pages/chat'
 import { AutoBackupPanel, BackupPanel } from './pages/backup'
 import { HttpsPanel } from './pages/https'
-import { PoolPanel } from './pages/machines'
+import { NexusNote, PoolPanel } from './pages/machines'
 import { ProxyPanel } from './pages/proxy'
 import { MailPanel } from './pages/mail'
 import { NetworkPanel } from './pages/network'
@@ -108,7 +108,7 @@ export function Settings({ id, close }: { id: string; close: () => void }) {
           {list.map((s) => { const head = s.group !== group; group = s.group; return <>{head && <h3>{s.group}</h3>}<a key={s.id} href={'#/settings/' + s.id} aria-current={s === show ? 'page' : undefined}>{s.name}</a></> })}
           {!list.length && <p class="mut sm">Nothing matches.</p>}
         </nav>
-        <div class="scontent"><a class="back" href="#/settings">‹ All settings</a><Tour /><Body key={show.id} /></div>
+        <div class="scontent"><a class="back" href="#/settings">‹ All settings</a><NexusNote /><Tour /><Body key={show.id} /></div>
       </div>
       {/* The window lies over the page, so messages are said inside it too. */}
       <Toasts />

@@ -191,6 +191,54 @@ fn yes() -> bool {
     true
 }
 
+/// The accounts and keys here, for halOS Nexus to take over if its admin asks for that. Passwords
+/// and keys go as the hashes kept here, never as themselves. halos_admin's password stays, and
+/// nothing of memories or chats goes. See pool/link.rs, which alone gives this out.
+pub fn for_nexus(app: &App) -> Answer<Value> {
+    // Read first: factors::read takes the same lock.
+    let users = app.web(|w| w.users.clone())?;
+    let mut shown = Vec::new();
+    for (name, u) in &users {
+        let factors = factors::read(app, name)?;
+        // Nexus has no codes or passkeys yet, so a password that needs a second step stays here.
+        let second_step = factors.wants_code() || factors.passkeys() > 0;
+        let mut one = json!({
+            "name": name,
+            "admin": u.role == Role::Admin,
+            "second_step": second_step,
+        });
+        if !second_step {
+            one["salt"] = json!(u.password.salt);
+            one["hash"] = json!(u.password.hash);
+        }
+        shown.push(one);
+    }
+    app.web(|w| {
+        for u in &mut shown {
+            u["limited"] = json!(u["name"].as_str().is_some_and(|n| w.limits.contains_key(n)));
+        }
+        let keys: Vec<Value> = w
+            .keys
+            .iter()
+            .map(|k| {
+                json!({
+                    "id": k.id, "name": k.name, "owner": k.owner, "service": k.kind == "service",
+                    "scope": k.scope, "hint": k.hint, "hash": k.hash, "created": k.created,
+                    "expires": k.expires,
+                    "limited": k.limit.is_some()
+                        || (k.kind != "service" && w.limits.contains_key(&k.owner)),
+                })
+            })
+            .collect();
+        eprintln!(
+            "halosd: halOS Nexus asked for the users ({}) and API keys ({}) of this machine",
+            shown.len(),
+            keys.len()
+        );
+        json!({ "users": shown, "keys": keys })
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Login {
     user: String,
@@ -658,6 +706,21 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
 
 const SIGN_IN: Fail = Fail(StatusCode::UNAUTHORIZED, String::new());
 
+/// While halOS Nexus manages the machine, only halos_admin has a way in: by password, by passkey,
+/// with a sign-in from before, or with a paired app. API keys are refused too (see api_caller):
+/// programs go through Nexus. Nothing is removed, so all of it is back once the machine is
+/// disconnected.
+pub fn may_sign_in(app: &App, name: &str) -> Answer<()> {
+    if name == ADMIN || crate::pool::nexus(app).is_none() {
+        return Ok(());
+    }
+    refuse(
+        StatusCode::FORBIDDEN,
+        "halOS Nexus manages this machine. Only halos_admin can sign in here. Sign in at halOS \
+         Nexus.",
+    )
+}
+
 /// The one of `found` that counts. A browser can hold more than one sign-in by this name, since
 /// a page at another port of this address may set one too. One that halOS doesn't know is
 /// passed over. Two that are different people's are nobody's.
@@ -672,10 +735,15 @@ fn from_cookie(app: &App, headers: &HeaderMap) -> Answer<Caller> {
     if ids.is_empty() {
         return Err(SIGN_IN);
     }
+    let managed = crate::pool::nexus(app).is_some();
     let (caller, s) = app
         .web(|w| {
             let live = ids.iter().filter_map(|id| {
                 let s = w.sessions.get(id).filter(|s| s.until > now())?;
+                // See may_sign_in.
+                if managed && s.user != ADMIN {
+                    return None;
+                }
                 let caller = Caller {
                     name: s.user.clone(),
                     role: w.role(&s.user)?,
@@ -718,6 +786,14 @@ pub fn api_caller(app: &App, headers: &HeaderMap) -> Answer<Caller> {
         .filter(|(kind, _)| kind.eq_ignore_ascii_case("bearer"))
         .map(|(_, k)| k.trim())
         .or(text("x-api-key"));
+    // See may_sign_in. Also without a key, unless the browser's sign-in still counts.
+    if crate::pool::nexus(app).is_some() && (key.is_some() || from_cookie(app, headers).is_err()) {
+        return refuse(
+            StatusCode::FORBIDDEN,
+            "halOS Nexus manages this machine, so this machine's own address and API keys don't \
+             work for programs. Use halOS Nexus's address, with a key made there.",
+        );
+    }
     let Some(key) = key else {
         return from_cookie(app, headers).map_err(|f| match f.0 {
             StatusCode::UNAUTHORIZED => Fail(f.0, "Send an API key from halOS.".into()),
@@ -821,6 +897,8 @@ fn session_json(app: &App, user: Option<Caller>) -> Value {
         "passkey_at": factors::passkeys_at(app),
         "version": halos::version(),
         "works_for": crate::pool::works_for(app),
+        // Which Nexus it is, only for who is signed in.
+        "nexus": crate::pool::nexus(app).map(|n| if user.is_some() { n } else { String::new() }),
         "machines": crate::pool::leads(app),
         "hostname": crate::machine::hostname(),
         "user": user.map(|u| json!({ "name": u.name, "role": u.role })),
@@ -910,6 +988,8 @@ fn signed_in(app: &App, name: &str, role: Role, secret: &str) -> Response {
 
 /// A new sign-in: what the browser sends back, and the role it is for.
 fn new_login(app: &App, name: &str, open: bool, passkey: Option<String>) -> Answer<(String, Role)> {
+    // Every way of signing in ends here.
+    may_sign_in(app, name)?;
     let secret = random_hex(32)?;
     let password = if name == ADMIN {
         admin_password(app)?
@@ -1076,6 +1156,9 @@ pub async fn login(
     ConnectInfo(visitor): ConnectInfo<Visitor>,
     Body(b): Body<LoginForm>,
 ) -> Answer<Response> {
+    // Said before the password is looked at: it says nothing about the account.
+    let (a, name) = (app.clone(), b.name.clone());
+    blocking(move || may_sign_in(&a, &name)).await?;
     // From before the password is looked at.
     let (a, name) = (app.clone(), b.name.clone());
     let was = blocking(move || locks(&a, &name)).await?;

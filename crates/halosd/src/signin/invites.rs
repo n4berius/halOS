@@ -240,6 +240,9 @@ pub async fn accept(
     Body(b): Body<Accept>,
 ) -> Answer<Response> {
     set_up(&app).await?;
+    // Before the account is made: whoever it is for couldn't sign in.
+    let (a, name) = (app.clone(), b.name.clone());
+    blocking(move || auth::may_sign_in(&a, &name)).await?;
     let (a, code) = (app.clone(), b.code.clone());
     tried(visitor.from, &b.code, move || {
         a.web(|w| find(w, &code).map(drop))

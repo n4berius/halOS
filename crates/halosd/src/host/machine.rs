@@ -494,6 +494,11 @@ fn net() -> (f64, f64) {
     sum
 }
 
+/// Tokens the engine writes each second, as of the last reading.
+pub(crate) fn writing_now(app: &App) -> Option<f64> {
+    app.machine.now()?.decode_tps
+}
+
 pub(crate) fn gpu_busy() -> Option<f64> {
     (0..4).find_map(|n| number(format!("/sys/class/drm/card{n}/device/gpu_busy_percent")))
 }
@@ -1070,6 +1075,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "restarting": halos::update::restarting(),
             // Who this answer is for: a page that was left open may be somebody else's by now.
             "me": me.name,
+            "nexus": crate::pool::nexus(&app),
             "version": halos::version(),
         })))
     })

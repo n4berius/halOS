@@ -20,7 +20,7 @@ import { InvitePage } from './pages/invites'
 import { Halogen } from './pages/halogen'
 import { Help } from './pages/help'
 import { InstallPage, LivePanel } from './pages/live'
-import { MachinesPage, WorkerNote } from './pages/machines'
+import { MachinesPage, NexusNote, WorkerNote } from './pages/machines'
 import { ModelsPage } from './pages/models'
 import { keep } from './pages/network'
 import { MyAccess } from './pages/access'
@@ -235,6 +235,7 @@ function Frame() {
         </div>
       </nav>
       <main class="main">
+        <NexusNote />
         <div class="head">
           <h1 tabIndex={-1}>{inEngine && <><a href="#/engines">Engines</a><span class="mut"> / </span></>}{title}</h1>
           {page !== HELP && <a class="about" href={'#/help/' + helpFor([first, ...sub])} title={'Help about ' + title} aria-label={'Help about ' + title}>?</a>}
