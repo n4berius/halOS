@@ -4,6 +4,11 @@
 
 - **Ajax 9B**, pewdsiepie's small model for searching the web and doing tasks with tools, is a recommended model for llama.cpp. It reads pictures. Its maker removed its refusals, so an admin has to accept the warning first. It has only been tried on a processor, not on a GPU.
 - Searching Hugging Face no longer offers an add-on file, such as `ajax-adapter`, as if it were a model.
+- **Folding@home can compute with HIP**, AMD's faster way to its graphics, instead of OpenCL. halOS
+  first tries it on your graphics and keeps OpenCL if that fails. A piece of work already started
+  finishes with OpenCL, and HIP starts with the next. If a piece of work fails with HIP, halOS goes
+  back to OpenCL and stays there. This hasn't been tried on real graphics yet, so it isn't known
+  whether it works or how much faster it is.
 
 ## 0.3.5
 

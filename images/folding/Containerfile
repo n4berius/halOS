@@ -1,13 +1,26 @@
 # The Folding@home client for halOS, with what it needs to compute on AMD's Strix Halo (gfx1151).
 # The programs that do the science are not in here: the client downloads them from Folding@home
 # once an admin turns folding on. See crates/halos/src/folding.rs for how it is run.
+# Folding@home's science program can also compute with HIP, which should be faster, but only with
+# ROCm 6.4.4's, and Ubuntu has a newer ROCm. So that version's HIP is taken from AMD's own image of
+# it: the four libraries that differ. What lies below them (HSA and the compiler) is Ubuntu's. hip.sh
+# says when the science program gets them.
+FROM docker.io/rocm/dev-ubuntu-24.04:6.4.4@sha256:abca59c7122732bfebf17c93399d238f08196f0413179f513ace3de2297a0e44 AS hip
+COPY hip-probe.cpp /tmp/
+RUN set -e; r=/opt/rocm-6.4.4; mkdir /hip6; \
+    cp -L $r/lib/libamdhip64.so.6 $r/lib/libhiprtc.so.6 $r/lib/libhiprtc-builtins.so.6 \
+      $r/lib/librocprofiler-register.so.0 /hip6/; \
+    cp $r/share/doc/hip/LICENSE.txt /hip6/LICENSE.hip; \
+    cp $r/share/doc/rocprofiler-register/LICENSE /hip6/LICENSE.rocprofiler-register; \
+    g++ -O2 -D__HIP_PLATFORM_AMD__ -I$r/include /tmp/hip-probe.cpp -L$r/lib -lamdhip64 -lhiprtc \
+      -o /hip6/probe
+
 FROM docker.io/library/ubuntu:26.04
 
 ARG FAH_VERSION=8.5.6
 ARG FAH_SHA256=27de4698d2759f05e8f61642a4719417e1c2c9c8ead02ee2e668b02881600ec1
 
-# Ubuntu's own ROCm: its OpenCL is what the science programs compute with. Their HIP part wants an
-# older ROCm than Ubuntu has, so it doesn't load. libexpat is for the science programs too: without
+# Ubuntu's own ROCm: its OpenCL is what the science programs compute with where HIP can't. libexpat is for the science programs too: without
 # it they don't start. The OpenCL driver compiles their kernels on the machine, and needs clang's
 # headers (libclang-common) for that. test.sh tries both.
 RUN apt-get update && \
@@ -26,6 +39,10 @@ RUN wget -q -O /tmp/fah.tar.bz2 "https://download.foldingathome.org/releases/pub
     echo "Source: https://github.com/FoldingAtHome/fah-client-bastet/tree/v$FAH_VERSION" > /opt/fah/SOURCE && \
     rm -rf /tmp/fah.tar.bz2 /tmp/x && apt-get purge -y bzip2 wget && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 
+COPY --from=hip /hip6 /opt/hip6
+COPY hip.sh /usr/local/bin/halos-hip
+# Says which HIP parts these are, so that one turned off after a failure is tried again with others.
+RUN cat /opt/hip6/*.so.* /opt/hip6/probe /usr/local/bin/halos-hip | sha256sum > /opt/hip6/build
 COPY start.sh /usr/local/bin/halos-folding
 LABEL org.opencontainers.image.source=https://github.com/n4berius/halOS
 # Everything it keeps is here: work in progress and Folding@home's programs.

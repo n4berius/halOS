@@ -60,8 +60,8 @@ pub(crate) const TROUBLE: [&str; 17] = [
 const HARMLESS: [&str; 26] = [
     // halOS, about a community package it has no way to run yet.
     "isn't offered: this version of halos can't run it yet",
-    // Folding@home's science program looks for a way to the graphics that halOS doesn't ship, and
-    // computes with OpenCL instead.
+    // Folding@home's science program wasn't given HIP, the faster way to the graphics, and computes
+    // with OpenCL instead. Why, the log says a few lines earlier.
     "error loading plugin libopenmmhip.so",
     // Podman, stopping a container while the machine shuts down.
     ".scope/start is destructive",

@@ -3,7 +3,7 @@
   "name": "Folding@home",
   "about": "Lends the graphics chip to medical research while nobody uses the machine.",
   "version": "8.5.6",
-  "image": "ghcr.io/n4berius/halos-folding@sha256:413d2673a14a810458550fdec5f428e5cc71030ae8c74d871aa1e13d5ae6d703",
+  "image": "ghcr.io/n4berius/halos-folding@sha256:b5f198bc4d4fcbeb2f25b3238fa444d0b48d56b3ea2b0bcf00fa37c7855c1bee",
   "licence_url": "https://github.com/FoldingAtHome/fah-client-bastet/blob/v8.5.6/LICENSE",
   "docs_url": "https://foldingathome.org/faq",
   "notes_url": "https://github.com/FoldingAtHome/fah-client-bastet/blob/v8.5.6/CHANGELOG.md",
