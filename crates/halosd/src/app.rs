@@ -398,7 +398,11 @@ impl App {
             .into_iter()
             .map(|mut e| {
                 models::use_files_of(&mut e, &fake);
-                let added = run::added_models(&self.env.secure, &e.id);
+                let mut added = run::added_models(&self.env.secure, &e.id);
+                for m in &mut added {
+                    let folder = halos::model::folder_in(&self.env.models, &e, m);
+                    crate::loom::measure_again(&folder, m);
+                }
                 e.with_models(added)
             })
             .collect();

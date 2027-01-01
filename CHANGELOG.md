@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.8
+
+- **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro and DeepSeek-V4.1-Flash on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the limit that Loom keeps to. Agnes-3.1-Pro was also missing one of its files; if you downloaded it before, delete it and download it again. Only tried with the packages' file sizes, not yet on a real graphics chip.
+
 ## 0.3.7
 
 - **Folding@home's download is tried again by itself.** Right after a restart the network may not be there yet, and the download then stayed failed until you pressed **Save**.

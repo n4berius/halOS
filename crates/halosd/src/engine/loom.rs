@@ -2,6 +2,8 @@
 //! GitHub; its weights are on Hugging Face, sometimes in more than one version.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
@@ -67,7 +69,8 @@ fn belongs(path: &str) -> bool {
         || (root && path.contains("LICENSE"))
 }
 
-/// Weight files that the chat preset names.
+/// Weight files that the chat preset names: the model's, and those of whatever the package runs
+/// beside it, such as a part that reads pictures or a small model that drafts the answer.
 fn weights(card: &Value) -> Result<Vec<String>> {
     let preset = &card["presets"]["chat"];
     let (v, s) = (&preset["variant"], &preset["service"]);
@@ -75,12 +78,9 @@ fn weights(card: &Value) -> Result<Vec<String>> {
         anyhow::bail!("no chat preset");
     };
     let groups = &card["variants"][v]["services"][s]["parameters"];
+    ensure!(!groups["model"].is_null(), "no weights");
     let mut out = Vec::new();
-    for name in ["model", "vision"] {
-        let g = &groups[name];
-        if g.is_null() && name == "vision" {
-            continue;
-        }
+    for g in groups.as_object().into_iter().flatten().map(|g| g.1) {
         ensure!(
             g["origin"].is_null() || g["origin"] == "@prepared/",
             "its weights need work before they run"
@@ -88,7 +88,9 @@ fn weights(card: &Value) -> Result<Vec<String>> {
         for f in g["files"].as_array().context("no weights")? {
             let p = f["path"].as_str().context("no path")?;
             ensure!(plain_path(p), "bad path {p:?}");
-            out.push(p.to_owned());
+            if !out.iter().any(|o| o == p) {
+                out.push(p.to_owned());
+            }
         }
     }
     ensure!(!out.is_empty(), "no weights");
@@ -413,11 +415,32 @@ fn model(
     })
 }
 
-/// A table a package reads off the drive while it runs, such as the Engram tables of Hy4.1-Flash.
-/// It is downloaded like the weights and takes no memory. The package card doesn't say which files
-/// these are, so halOS goes by the name their maker gives them.
+/// A table a package reads off the drive while it runs: Engram tables (DeepSeek-V4.1-Flash,
+/// Hy4.1-Flash) and the per-layer embeddings, PLE, of Agnes-3.1-Pro. It is downloaded like the
+/// weights and takes no memory. The package card doesn't say which files these are, so halOS goes by
+/// the name their maker gives them.
 pub fn stays_on_drive(path: &str) -> bool {
-    path.starts_with("parameter/engram_") && path.ends_with(".safetensors")
+    ["parameter/engram_", "parameter/ple_ngram_"]
+        .iter()
+        .any(|start| path.starts_with(start))
+        && path.ends_with(".safetensors")
+}
+
+/// A model added by an earlier halOS can have counted such a table as memory. Counts it again, from
+/// the files in its folder. It stays as it was while one of them isn't there.
+pub fn measure_again(folder: &Path, m: &mut Model) {
+    if m.format != Format::Loom || !m.files.iter().any(|f| stays_on_drive(&f.path)) {
+        return;
+    }
+    let size: Option<u64> = m
+        .files
+        .iter()
+        .filter(|f| !stays_on_drive(&f.path))
+        .map(|f| fs::metadata(folder.join(&f.path)).ok().map(|d| d.len()))
+        .sum();
+    if let (Some(size), Some(memory)) = (size, m.memory.as_mut()) {
+        memory.weights_gib = loom_memory(size as f64 / (1u64 << 30) as f64).weights_gib;
+    }
 }
 
 /// A package says how large its weights are, and little else. Ten GiB more is what nemochonk, the
@@ -531,11 +554,39 @@ mod tests {
     }
 
     #[test]
-    fn engram_tables_take_no_memory() {
+    fn tables_read_from_the_drive_take_no_memory() {
         assert!(stays_on_drive("parameter/engram_11.safetensors"));
+        assert!(stays_on_drive("parameter/ple_ngram_3.safetensors"));
         for no in ["parameter/experts_01_10.safetensors", "program/engram.loom"] {
             assert!(!stays_on_drive(no), "{no}");
         }
+    }
+
+    #[test]
+    fn a_model_added_earlier_is_counted_again() {
+        let dir = std::env::temp_dir().join(format!("halos-drive-{}", std::process::id()));
+        fs::create_dir_all(dir.join("parameter")).unwrap();
+        let sizes = [
+            ("parameter/a", 2u64),
+            ("parameter/ple_ngram_0.safetensors", 100),
+        ];
+        let files = sizes.map(|(path, gib)| {
+            let f = fs::File::create(dir.join(path)).unwrap();
+            f.set_len(gib << 30).unwrap();
+            json!({ "path": path, "sha256": "0".repeat(64) })
+        });
+        let mut m: Model = serde_json::from_value(json!({ "id": "a", "name": "A", "about": "",
+            "min_memory_gib": 0, "download_gib": 102, "repo": "a/b", "revision": "0".repeat(40),
+            "format": "loom", "files": files }))
+        .unwrap();
+        m.memory = Some(loom_memory(102.0));
+        measure_again(&dir, &mut m);
+        assert_eq!(m.memory.as_ref().unwrap().weights_gib, 2.0);
+        fs::remove_file(dir.join("parameter/a")).unwrap();
+        m.memory = Some(loom_memory(102.0));
+        measure_again(&dir, &mut m);
+        assert_eq!(m.memory.unwrap().weights_gib, 102.0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

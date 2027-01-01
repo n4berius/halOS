@@ -14,6 +14,12 @@ const GIB: f64 = (1u64 << 30) as f64;
 const SLOT_GIB: f64 = 0.12;
 const IMAGES_GIB: f64 = 2.0;
 const SMALL_BATCH: u64 = 16384;
+/// What a Loom program can use on the graphics chip: the 110,000,000,000 bytes its runtime takes
+/// at most, for the weights, the conversations and the working memory together.
+const LOOM_POOL_GIB: f64 = 102.4;
+/// A package made for that limit can be a little larger and read the rest from the drive while it
+/// runs, as DeepSeek-V4.1-Flash does with about 5 GiB. Beyond this it isn't such a package.
+const LOOM_STREAMS_GIB: f64 = 8.0;
 const NATIVE_CONTEXT: u64 = 262144;
 const MAX_POOL: u64 = 1048576;
 const SIZES: [u64; 9] = [
@@ -134,6 +140,15 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
             .map_or(m.reserve_gib, |r| r as f64),
     };
     let talk = |pool: u64| pool as f64 * position / GIB + slots as f64 * SLOT_GIB;
+    // The card gives the weights as files, and the working memory is halOS's guess. Neither can
+    // take more than the runtime's limit.
+    let limited =
+        model.format == Format::Loom && n.model <= LOOM_POOL_GIB + LOOM_STREAMS_GIB + IMAGES_GIB;
+    if limited {
+        n.model = n.model.min(LOOM_POOL_GIB);
+        let left = LOOM_POOL_GIB - n.model - talk(num(&s.pool).unwrap_or(0));
+        n.work = n.work.min(left.max(0.0));
+    }
     n.pool = num(&s.pool).unwrap_or_else(|| {
         if s.per_slot {
             return context.saturating_mul(slots);
@@ -149,6 +164,9 @@ pub fn need(engine: &Engine, model: &Model, choice: &Choice, memory: u64) -> Opt
         most.min(fits).max(context)
     });
     n.talk = talk(n.pool);
+    if limited {
+        n.talk = n.talk.min(LOOM_POOL_GIB - n.model);
+    }
     Some(n)
 }
 
@@ -411,6 +429,30 @@ mod tests {
         assert_eq!(v("qwen3.8-27b", 125), "fits");
         assert_eq!(v("qwen3.8-27b", 62), "fits");
         assert_eq!(v("qwen3.8-flash-next", 62), "too_big");
+    }
+
+    #[test]
+    fn loom_packages_are_counted_within_their_runtime_limit() {
+        // The AMD packages come from the Loom engine's file.
+        let loom = Engine::parse(include_str!("../../../../engines/loom.json")).unwrap();
+        let mut all = [halogen(), loom];
+        halos::engine::share_loom(&mut all);
+        let e = &all[0];
+        let mut m = e.model("loom-qwen3-0.6b").unwrap().clone();
+        let mut at = |weights: f64, gib| {
+            m.memory = Some(crate::loom::loom_memory(weights));
+            estimate(e, Some(&m), &Choice::default(), gib)
+        };
+        // Agnes-3.1-Pro without its PLE tables, and DeepSeek-V4.1-Flash without its Engram tables.
+        for weights in [63.2, 105.3] {
+            let v = at(weights, 125);
+            assert_eq!(v["verdict"], "fits", "{v}");
+            assert!(v["used_gib"].as_f64().unwrap() <= 102.6, "{v}");
+        }
+        assert_eq!(at(63.2, 62)["verdict"], "too_big");
+        assert_eq!(at(105.3, 94)["verdict"], "too_big");
+        assert_eq!(at(158.5, 125)["verdict"], "too_big");
+        assert_eq!(at(120.0, 125)["verdict"], "too_big");
     }
 
     #[test]
