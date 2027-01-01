@@ -241,7 +241,7 @@ function check() {
 rmSync(OUT, { recursive: true, force: true })
 mkdirSync(join(OUT, 'images/ui'), { recursive: true })
 mkdirSync(join(OUT, 'fonts'))
-for (const f of readdirSync(join(ROOT, 'docs/images'), { recursive: true })) if (/\.(svg|webp|png)$/.test(f)) copyFileSync(join(ROOT, 'docs/images', f), join(OUT, 'images', f))
+for (const f of readdirSync(join(ROOT, 'docs/images'), { recursive: true })) if (/\.(svg|webp|png)$/.test(f)) mkdirSync(dirname(join(OUT, 'images', f)), { recursive: true }), copyFileSync(join(ROOT, 'docs/images', f), join(OUT, 'images', f))
 
 // The same fonts as halOS's own pages, served from here: a visitor's browser asks no other site.
 const fonts = []
