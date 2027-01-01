@@ -9,6 +9,7 @@
   <a href="https://n4berius.github.io/halOS/">Website</a> ·
   <a href="#features">Features</a> ·
   <a href="docs/ui.md">See the web UI</a> ·
+  <a href="#the-halos-family">Apps and Nexus</a> ·
   <a href="INSTALL.md">Install</a> ·
   <a href="https://github.com/n4berius/halOS/releases">Releases</a> ·
   <a href="https://github.com/n4berius/halOS/issues/new">Report an issue</a>
@@ -68,6 +69,15 @@ halOS is an operating system that turns an AMD Strix Halo machine into an LLM se
 **Planned, not there yet:** more engines.
 
 The encryption protects a disk that is removed, sold or returned. It does not protect a stolen machine, which unlocks itself. Anyone at the display can reset the `halos_admin` password and remove its passkeys. [SECURITY.md](SECURITY.md) has the other limits, and how to report a problem privately.
+
+## The halOS family
+
+halOS is the server. Two more projects use it:
+
+| [Apps for computer and phone](docs/apps.md) | [halOS Nexus](docs/nexus.md) |
+|---|---|
+| [<img src="docs/images/apps/chat.webp" alt="A chat in the halOS app on a computer" width="400">](docs/apps.md) | [<img src="docs/images/nexus/overview.webp" alt="Three machines on the page of halOS Nexus" width="400">](docs/nexus.md) |
+| Chat, projects and Code Mode. No downloads yet. [Code](https://github.com/n4berius/halOS-desktop) | One page and one address for several machines. At the very start. [Code](https://github.com/n4berius/halOS-nexus) |
 
 ## Try it
 
