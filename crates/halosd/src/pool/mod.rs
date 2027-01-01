@@ -5,6 +5,7 @@
 //! `link` is what a worker answers, `route` where a request goes, and this file what both machines
 //! keep and what their own web pages ask for.
 
+pub mod closed;
 pub(crate) mod code;
 pub mod library;
 pub mod link;
@@ -67,6 +68,9 @@ struct Lead {
     /// It is halOS Nexus, not another halOS: this machine goes on serving its own people.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     nexus: bool,
+    /// The port where Nexus passes downloads on, for a network without internet. See [`closed`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    closed: Option<u16>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -116,6 +120,9 @@ pub struct Status {
     temp_c: Option<f64>,
     #[serde(default)]
     tokens_per_s: Option<f64>,
+    /// Nexus passes on what it downloads.
+    #[serde(default)]
+    closed: bool,
 }
 
 struct Seen {
@@ -170,7 +177,10 @@ pub fn load(app: &Shared) {
         Err(e) => Err(e.into()),
     };
     match kept {
-        Ok(k) => *lock(&app.pool.kept) = k,
+        Ok(k) => {
+            *lock(&app.pool.kept) = k;
+            closed::sync(app);
+        }
         Err(e) => eprintln!("halosd: can't read the other machines: {e:#}"),
     }
 }
@@ -216,6 +226,7 @@ pub fn test_nexus(app: &App, on: bool) {
         name: "nexus".into(),
         address: std::net::Ipv4Addr::LOCALHOST.into(),
         nexus: true,
+        closed: None,
     });
 }
 
@@ -555,6 +566,7 @@ fn show(app: &App, me: &str) -> Value {
         "works_for": k.lead.as_ref().filter(|l| !l.nexus).map(|l| l.name.clone()),
         "nexus": k.lead.filter(|l| l.nexus).map(|l| l.name),
         "code": code,
+        "closed": closed::is_closed(app),
         "code_for_nexus": lock(&app.pool.join).as_ref().is_some_and(|j| j.nexus),
         "workers": workers,
     })
@@ -907,6 +919,7 @@ async fn forget_lead(app: &Shared) -> Answer<()> {
             Ok(())
         })?;
         library::forget(&done, None);
+        closed::sync(&done);
         Ok(())
     })
     .await?;

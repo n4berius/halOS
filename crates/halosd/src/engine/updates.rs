@@ -136,6 +136,13 @@ pub fn is_approved(file: &str, approval: &str) -> bool {
     approved(&keys(), file, approval).is_ok()
 }
 
+/// Where the engine files are: on GitHub, or passed on by halOS Nexus. Their approval is checked
+/// the same way from both.
+fn feed(app: &App) -> String {
+    crate::pool::closed::engine_feed(app)
+        .unwrap_or_else(|| std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into()))
+}
+
 /// What is at an address of the feed. Its host answers now and then that it is busy, or the line
 /// drops. That passes in a moment, and is no reason to say that nothing could be looked up, so
 /// halOS asks up to three times. A file that isn't there is an answer, and isn't asked for again.
@@ -162,7 +169,7 @@ fn read(agent: &ureq::Agent, url: &str) -> Result<String, ureq::Error> {
 pub fn look(app: &Shared) -> Result<()> {
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = lock(&ONE);
-    let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
+    let feed = feed(app);
     let agent = halos::model::agent();
     let mut failed = None;
     let keys = keys();
@@ -220,6 +227,9 @@ pub fn look(app: &Shared) -> Result<()> {
     *lock(&app.updates.checked) = Some(now());
     match failed {
         Some(e) if e.is::<update::NotApproved>() => Err(update::NotApproved.into()),
+        Some(e) if crate::pool::closed::is_closed(app) => Err(e.context(
+            "halOS couldn't look for updates. Check that halOS Nexus is running and reaches the internet",
+        )),
         Some(e) => Err(e.context("halOS couldn't look for updates. Check the internet connection")),
         None => Ok(()),
     }
@@ -250,9 +260,9 @@ fn versions_in(list: &str) -> Vec<String> {
 }
 
 /// Fetches one approved version of an engine.
-fn fetch_version(id: &str, version: &str) -> Result<Offer> {
+fn fetch_version(app: &App, id: &str, version: &str) -> Result<Offer> {
     ensure!(is_version(version), "that isn't a version");
-    let feed = std::env::var("HALOS_ENGINE_FEED").unwrap_or_else(|_| FEED.into());
+    let feed = feed(app);
     let address = format!("{feed}/versions/{id}/{version}.json");
     let agent = halos::model::agent();
     let read = |url: &str| {
@@ -715,7 +725,7 @@ pub async fn install(
                 }
             } else if let Some(v) = &w.version {
                 if app.engine(id)?.version != *v {
-                    change_to(app, id, &fetch_version(id, v)?)?;
+                    change_to(app, id, &fetch_version(app, id, v)?)?;
                 }
             } else if lock(&app.updates.found).contains_key(id) {
                 download_engine(app, id)?;

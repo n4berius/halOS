@@ -48,6 +48,7 @@ export interface Pool {
   nexus: string | null // connected to halOS Nexus of this name, and still serving its own people
   code: string | null // waiting for a lead or for halOS Nexus
   code_for_nexus: boolean
+  closed: boolean // halOS Nexus passes on what this machine downloads
   lead_address: string | null // on a worker: where its lead may call from
   new_address: string | null // the lead called from somewhere else. POST /api/pool/allow {address} -> Pool
   workers: Machine[]
@@ -851,7 +852,7 @@ export interface Folding {
   offered: boolean
   on: boolean
   // waiting: for the machine to be quiet. busy: something else uses the chip
-  state: 'off' | 'downloading' | 'paused' | 'busy' | 'waiting' | 'starting' | 'folding' | 'broken'
+  state: 'off' | 'offline' | 'downloading' | 'paused' | 'busy' | 'waiting' | 'starting' | 'folding' | 'broken'
   minutes: number
   user: string
   team: number // 0: none

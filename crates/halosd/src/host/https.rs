@@ -144,6 +144,10 @@ fn is_due(s: &Saved) -> bool {
 
 /// Now and then: a certificate that is missing or near its end is asked for.
 pub fn keep_fresh(app: &Shared) {
+    // Let's Encrypt is on the internet.
+    if crate::pool::closed::is_closed(app) {
+        return;
+    }
     match read(app) {
         Ok(Some(s)) if is_due(&s) => {
             if begin(app) {
@@ -646,6 +650,12 @@ pub async fn set(
     blocking(move || {
         if !may_change(&app, &me.name)? {
             return refuse(StatusCode::FORBIDDEN, HELD);
+        }
+        if crate::pool::closed::is_closed(&app) {
+            return refuse(
+                StatusCode::CONFLICT,
+                "Let's Encrypt needs the internet. halOS Nexus set this machine to a network without it.",
+            );
         }
         let name = w.name.trim().trim_end_matches('.').to_lowercase();
         check_name(&name).map_err(bad)?;

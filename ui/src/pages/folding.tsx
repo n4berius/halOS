@@ -151,6 +151,7 @@ function Account({ f, reload }: { f: Folding; reload: () => void }) {
 const Now = ({ f }: { f: Folding }) => {
   if (f.state === 'folding') return <><b>Folding now.</b> It stops when someone sends a request.</>
   if (f.state === 'paused') return <><b>Paused</b> until {new Date(f.paused_until * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</>
+  if (f.state === 'offline') return <><b>Off.</b> This machine is on a network without internet, as set in halOS Nexus.</>
   if (f.state === 'starting') return <><b>Getting ready.</b> Fetching a piece of work can take a few minutes.</>
   if (f.state === 'busy') return <><b>Waiting.</b> The machine is busy with something else.</>
   return <><b>Waiting</b> until nobody has used the machine for a while.</>

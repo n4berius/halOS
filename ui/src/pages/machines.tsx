@@ -168,6 +168,7 @@ function Connected({ to, data, reload }: { to: string; data: Pool; reload: () =>
     <section class="pn c">
       <h2>halOS Nexus</h2>
       <p class="mut">Connected to halOS Nexus on {to}. It can change the model here, and update and restart this machine. Only halos_admin can sign in here. Programs use the address of halOS Nexus, with keys made there. The users, keys, limits, chats and memories on this machine are set aside, not deleted: they work again when you disconnect. Nexus can copy the users and keys if its admin asks for that.</p>
+      {data.closed && <p class="note">This machine is set to a network without internet. halOS’s updates, engines and engine files come through Nexus and are checked here as always. Copy models from the Library in Nexus. Let’s Encrypt and Folding@home are off.</p>}
       {data.new_address && <div class="note er" role="alert">
         <p>{to} now calls from {data.new_address} instead of {data.lead_address}, so this machine doesn't answer it. Allow it if your router gave it a new address.</p>
         <Btn run={async () => { await post('/pool/allow', { address: data.new_address }); await reload() }}>Allow {data.new_address}</Btn>
