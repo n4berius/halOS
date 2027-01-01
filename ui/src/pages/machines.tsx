@@ -149,6 +149,7 @@ export function PoolPanel() {
         <p>On the lead or in halOS Nexus, choose "Add a machine" and type this machine's address and this code.</p>
         <p class="mono" style={{ fontSize: '32px', letterSpacing: '6px' }} aria-label="Code">{data.code.slice(0, 3)} {data.code.slice(3)}</p>
         <p class="mut sm">It works for 10 minutes. The lead can then change the model here, update and restart this machine.</p>
+        <p class="note wa sm"><b>Before you connect to halOS Nexus:</b> only halos_admin will be able to sign in here. Other people and their paired apps are signed out, and API keys made here stop working, so programs must use the address of Nexus with a new key from there. Users, keys, limits, chats and memories here are not moved to Nexus and not deleted. They come back when you disconnect.</p>
         <div class="r"><Btn run={async () => { await del('/pool/join'); await reload() }}>Cancel</Btn></div>
       </> : <>
         <div class="r nw"><div class="fill">Add other machines<div class="mut sm">Shows a Machines page.</div></div>
@@ -166,7 +167,7 @@ function Connected({ to, data, reload }: { to: string; data: Pool; reload: () =>
   return (
     <section class="pn c">
       <h2>halOS Nexus</h2>
-      <p class="mut">Connected to halOS Nexus on {to}. It can change the model here, and update and restart this machine. Your users, keys and chats here keep working.</p>
+      <p class="mut">Connected to halOS Nexus on {to}. It can change the model here, and update and restart this machine. Only halos_admin can sign in here. Programs use the address of halOS Nexus, with keys made there. The users, keys, limits, chats and memories on this machine are set aside, not deleted: they come back when you disconnect.</p>
       {data.new_address && <div class="note er" role="alert">
         <p>{to} now calls from {data.new_address} instead of {data.lead_address}, so this machine doesn't answer it. Allow it if your router gave it a new address.</p>
         <Btn run={async () => { await post('/pool/allow', { address: data.new_address }); await reload() }}>Allow {data.new_address}</Btn>
@@ -178,6 +179,20 @@ function Connected({ to, data, reload }: { to: string; data: Pool; reload: () =>
         </Form>
       </Dialog>}
     </section>
+  )
+}
+
+/** On every page, and at sign-in, while halOS Nexus manages this machine. */
+export function NexusNote() {
+  const { session, overview } = useStore()
+  const name = overview ? overview.nexus : session!.nexus
+  if (name == null) return null
+  return (
+    <p class="managed" role="status">
+      <b>This machine is managed by halOS Nexus{name && ' on ' + name}.</b> Only halos_admin can sign in here, and API keys made here are off.
+      {!session!.user && ' Everyone else signs in at halOS Nexus.'}
+      {session!.user?.name === 'halos_admin' && <> <a href="#/settings/machines">Disconnect</a></>}
+    </p>
   )
 }
 

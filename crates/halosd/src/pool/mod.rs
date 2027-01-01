@@ -206,6 +206,23 @@ pub fn works_for(app: &App) -> Option<String> {
     k.lead.as_ref().filter(|l| !l.nexus).map(|l| l.name.clone())
 }
 
+/// For tests elsewhere: as if halOS Nexus managed this machine, or no longer did.
+#[cfg(test)]
+pub fn test_nexus(app: &App, on: bool) {
+    lock(&app.pool.kept).lead = on.then(|| Lead {
+        cert: "cert".into(),
+        name: "nexus".into(),
+        address: std::net::Ipv4Addr::LOCALHOST.into(),
+        nexus: true,
+    });
+}
+
+/// The halOS Nexus that manages this machine. While one does, only halos_admin signs in here.
+pub fn nexus(app: &App) -> Option<String> {
+    let k = lock(&app.pool.kept);
+    k.lead.as_ref().filter(|l| l.nexus).map(|l| l.name.clone())
+}
+
 /// A lead or a halOS Nexus may give this machine orders.
 fn follows(app: &App) -> bool {
     lock(&app.pool.kept).lead.is_some()

@@ -1075,6 +1075,7 @@ pub async fn overview(State(app): State<Shared>, Someone(me): Someone) -> Answer
             "restarting": halos::update::restarting(),
             // Who this answer is for: a page that was left open may be somebody else's by now.
             "me": me.name,
+            "nexus": crate::pool::nexus(&app),
             "version": halos::version(),
         })))
     })

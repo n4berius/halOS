@@ -290,6 +290,8 @@ fn whose(app: &App, token: &str) -> Answer<Option<FromApp>> {
     if a.owner == ADMIN && auth::admin_password(app)? != a.password {
         return Ok(None);
     }
+    // Refused, and not as unknown: the app keeps its pairing for when Nexus is gone.
+    auth::may_sign_in(app, &a.owner)?;
     if a.last_used.is_none_or(|t| t + 600 < now()) {
         app.change_web(|w| {
             if let Some(kept) = w.apps.iter_mut().find(|k| k.id == a.id) {
@@ -768,6 +770,33 @@ mod tests {
         assert!(from.caller.role == Role::User && from.caller.key.is_none());
         assert!(whose(&app, "halapp_00").unwrap().is_none());
         assert!(pair(&app, &code, "cert").is_err());
+    }
+
+    #[test]
+    fn while_nexus_manages_only_halos_admin_gets_in() {
+        let app = ready("apps-nexus");
+        app.change_web(|w| {
+            w.admin = Some(auth::test_user().password);
+            Ok(())
+        })
+        .unwrap();
+        let pair_one = |who: &str| {
+            let code = new_code(&app, who, false).unwrap();
+            let paired = pair(&app, &code, "cert").unwrap();
+            paired["token"].as_str().unwrap().to_owned()
+        };
+        let (sam, admin) = (pair_one("sam"), pair_one(ADMIN));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-api-key", HeaderValue::from_static("hal_any"));
+        crate::pool::test_nexus(&app, true);
+        assert!(whose(&app, &sam).is_err_and(|f| f.0 == StatusCode::FORBIDDEN));
+        assert!(whose(&app, &admin).unwrap().is_some());
+        assert!(auth::sign_in_as(&app, "sam", false, None).is_err());
+        assert!(auth::sign_in_as(&app, ADMIN, false, None).is_ok());
+        assert!(auth::api_caller(&app, &headers).is_err_and(|f| f.0 == StatusCode::FORBIDDEN));
+        crate::pool::test_nexus(&app, false);
+        assert!(whose(&app, &sam).unwrap().is_some());
+        assert!(auth::sign_in_as(&app, "sam", false, None).is_ok());
     }
 
     #[test]

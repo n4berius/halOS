@@ -209,7 +209,11 @@ def main():
         worker.api("PUT", "/network/name", {"name": "attic"})
         wait("the new name", lambda: (x := lead.api("GET", "/pool")["workers"][0])["name"] == "attic" and x["online"], 60)
 
-        step("Connected to halOS Nexus instead, it goes on serving its own apps")
+        step("Connected to halOS Nexus instead, its own keys are refused")
+        worker.api("POST", "/users", {"name": "sam", "password": PASSWORD, "role": "admin"})
+        sam = Client(wr.base)
+        sam.api("POST", "/login", {"name": "sam", "password": PASSWORD})
+        invite = worker.api("POST", "/invites", {"days": 1})["code"]
         wr.stop()
         kept = os.path.join(tmp, "worker", "state", "link.json")
         with open(kept) as f:
@@ -231,9 +235,19 @@ def main():
         lead.api("POST", on(f"engines/{pick['engine']}/start"), {})
         wait("its model", lambda: lead.api("GET", "/pool")["workers"][0]["state"] == "running", 90)
         status, answer = chat(worker, name, own)
-        check(status == 200, f"its own apps: {status} {answer}")
+        check(status == 403 and "halOS Nexus" in answer["error"], f"its own key still works: {status} {answer}")
         status, answer = chat(lead, name, key)
         check(status == 200, f"and through the link: {status} {answer}")
+
+        step("While Nexus manages it, only halos_admin signs in")
+        sam.base = wr.base
+        sam.api("GET", "/chats", expect=401)
+        refused = sam.api("POST", "/login", {"name": "sam", "password": PASSWORD}, expect=403)
+        check("halOS Nexus" in refused["error"], f"{refused}")
+        sam.api("POST", "/invite/accept", {"code": invite, "name": "kim", "password": PASSWORD}, expect=403)
+        check("kim" not in str(worker.api("GET", "/users")), "the refused invite made an account")
+        check(sam.api("GET", "/session")["nexus"] == "", "a visitor is told which Nexus")
+        check(worker.api("GET", "/session")["nexus"] == socket.gethostname(), "halos_admin isn't told")
 
         step("It leaves, with its password")
         worker.api("POST", "/pool/leave", {"password": "not this one"}, expect=(400, 401, 403))
@@ -241,7 +255,9 @@ def main():
         check(stranger(link, None) is None, "the worker still listens")
         wait("the lead to notice", lambda: not lead.api("GET", "/pool")["workers"][0]["online"], 30)
         status, answer = chat(worker, name, own)
-        check(status == 200, f"its own apps again: {status} {answer}")
+        check(status == 200, f"its own keys again: {status} {answer}")
+        sam.api("GET", "/chats")
+        sam.api("POST", "/login", {"name": "sam", "password": PASSWORD})
 
         step("The lead removes it and turns the feature off")
         lead.api("PUT", "/pool", {"on": False}, expect=409)

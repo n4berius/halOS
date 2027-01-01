@@ -19,6 +19,15 @@ To remove a worker, open **Machines** on the lead, choose **Manage**, then **Rem
 
 ## Connect to halOS Nexus
 
-[halOS Nexus](https://github.com/n4berius/halOS-nexus) is a separate web app that looks after several halOS machines. It is early and not released yet. To connect a machine, turn on nothing first: choose **Join another halOS** under **Settings**, **Other machines**, and type the address and code in Nexus. A connected machine keeps working on its own: its users, keys and chats stay. To disconnect, press **Disconnect** there.
+[halOS Nexus](https://github.com/n4berius/halOS-nexus) is a separate web app that looks after several halOS machines. It is early and not released yet. To connect a machine, turn on nothing first: choose **Join another halOS** under **Settings**, **Other machines**, and type the address and code in Nexus. 
+
+While a machine is connected:
+
+- An orange band at the top says that halOS Nexus manages it.
+- **Only halos_admin can sign in on the machine.** Everyone else is signed out, their paired apps and invite links stop too, and they sign in at halOS Nexus instead. Nexus has no chat yet, and their chats stay on the machine.
+- **API keys made on the machine are off**, and so is its own address for programs. Point them at halOS Nexus, with a key made there. This also means they stop while Nexus is down.
+- Nexus passes on chat, completions, embeddings and reranking. Pictures, speech, music, agent memories, web search, the Ollama address and metrics can't be used by programs while the machine is connected.
+
+Users, keys, limits, chats and memories on the machine are not moved to Nexus, and not deleted. To disconnect, sign in as halos_admin and press **Disconnect** under **Settings**, **Other machines**. It works also when Nexus is gone for good. Then everyone can sign in again, and their chats, memories, keys and apps are as before.
 
 This has not yet been tried on two real machines.
