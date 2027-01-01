@@ -17,6 +17,16 @@ if [ -n "$(ip -6 route show default)" ]; then
   done
 fi
 
-exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- \
+# The science program finds HIP here, when hip.sh puts it there.
+export LD_LIBRARY_PATH=/run/hip
+
+# What follows runs without any capability. HIP is tried first, as the client may at once carry on
+# work that needs it. halOS stops this when something else wants the graphics, so that is heeded.
+exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- /bin/bash -c '
+  trap "exit 0" TERM
+  halos-hip check &
+  wait $!
+  halos-hip watch &
+  exec "$@"' halos-folding \
   /opt/fah/fah-client --http-addresses=0.0.0.0:7396 --allow=0/0 --cpus=0 --log-color=false \
   --log-to-screen=true --log-rotate-max=3 "$@"
