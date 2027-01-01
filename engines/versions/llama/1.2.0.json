@@ -503,6 +503,9 @@
       "advanced": true
     }
   ],
+  "arguments": {
+    "HALOS_OWN_ADAPTER": "--lora"
+  },
   "extra_prefix": "LLAMA_ARG_",
   "adapters": { "format": "gguf", "most": 8, "flag": "--lora-scaled", "off": ":0" },
   "memory": {
@@ -782,6 +785,69 @@
         {
           "path": "mtp-gemma-4-E4B-it-Q4_0.gguf",
           "sha256": "d19a11e4fd5019967d9296f77f4d3e139c8903909f70c3a9cf009c9af4b9b88d"
+        }
+      ]
+    },
+    {
+      "id": "ajax-9b-gguf",
+      "name": "Ajax 9B",
+      "about": "A small model by pewdsiepie for searching the web and doing tasks with tools. Made for the Odysseus app.",
+      "min_memory_gib": 15,
+      "download_gib": 7,
+      "repo": "pewdsiepie/Ajax-9B-GGUF",
+      "revision": "a6d5f595c758d272b5173f81e6d7f71c9454a8b9",
+      "env": {
+        "LLAMA_ARG_MODEL": "{dir}/ajax-base-Q4_K_M.gguf",
+        "LLAMA_ARG_ALIAS": "ajax-9b-gguf",
+        "LLAMA_ARG_MMPROJ": "{dir}/mmproj-ajax-f16.gguf",
+        "HALOS_OWN_ADAPTER": "{dir}/ajax-adapter-f32.gguf"
+      },
+      "memory_defaults": [
+        {
+          "max_memory_gib": 24,
+          "settings": {
+            "LLAMA_ARG_CACHE_RAM": "1024",
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "3"
+          }
+        },
+        {
+          "max_memory_gib": 1048576,
+          "settings": {
+            "LLAMA_ARG_SPEC_TYPE": "draft-mtp",
+            "LLAMA_ARG_SPEC_DRAFT_N_MAX": "3"
+          }
+        }
+      ],
+      "memory": {
+        "weights_gib": 6.6,
+        "position_bytes": 36864,
+        "position_bytes_compact": 21470,
+        "work_gib": 3.0,
+        "work_small_gib": 3.0,
+        "reserve_gib": 4,
+        "slots": 4
+      },
+      "reach": {
+        "native": 262144,
+        "most": 262144
+      },
+      "tags": [
+        "Reads images",
+        "Refusals removed"
+      ],
+      "files": [
+        {
+          "path": "ajax-base-Q4_K_M.gguf",
+          "sha256": "0484bdb9ce47c5ffc3f2bdee86c1a7a6a91ae3b31a1563baf73d707160b63723"
+        },
+        {
+          "path": "ajax-adapter-f32.gguf",
+          "sha256": "9829109f27c7cd01a9ab11e3e9a1a4d8ed1b000d776d373aad05aec43428184f"
+        },
+        {
+          "path": "mmproj-ajax-f16.gguf",
+          "sha256": "c8cdf77cfff9640da21570a7cd9a520eba6385d38f4fd825a3b1a9c6dde16ec9"
         }
       ]
     }
