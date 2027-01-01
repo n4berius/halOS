@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.9
+
+- **Talk with the model.** The microphone in **Chat** now starts a spoken conversation: halOS writes down what you say when you pause, and reads the answer aloud a sentence at a time. Talk over it to cut it off. It uses the two speech models, which now stay loaded together, and needs HTTPS. Only tried with stand-ins for the models and the microphone, not yet on a real graphics chip or by ear.
+
 ## 0.3.8
 
 - **Clear the logs.** **Logs** has a **Clear logs** button for admins, and says how much room they take.

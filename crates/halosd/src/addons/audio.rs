@@ -668,8 +668,12 @@ fn room_for(app: &App, e: &Engine, m: &Model) -> Answer<()> {
     if loaded(&m.id) {
         return Ok(());
     }
-    // The other one would leave for it anyway.
-    ask(e, "/v1/tasks/unload_all_models", true);
+    // The others leave for it, except that the two speech models stay together: live voice
+    // takes turns between them.
+    let resident = e.models.iter().filter(|x| loaded(&x.id));
+    if !stays_beside(m, resident) {
+        ask(e, "/v1/tasks/unload_all_models", true);
+    }
     let (Some(free), need) = (free_gib(), needs_gib(m)) else {
         return Ok(());
     };
@@ -684,6 +688,12 @@ fn room_for(app: &App, e: &Engine, m: &Model) -> Answer<()> {
         );
     }
     Ok(())
+}
+
+/// Whether the models in memory can stay while this one loads.
+fn stays_beside<'a>(m: &Model, mut resident: impl Iterator<Item = &'a Model>) -> bool {
+    let speech = |x: &Model| reads_aloud(x) || transcribes(x);
+    speech(m) && resident.all(speech)
 }
 
 // ---- Requests -------------------------------------------------------------------------------------
@@ -953,6 +963,7 @@ pub(crate) async fn keep(
 
 /// Makes the sound or the speech, counts that it was made, and keeps it when somebody made it on
 /// halOS's page.
+#[allow(clippy::too_many_arguments)]
 async fn counted(
     app: Shared,
     who: Caller,
@@ -961,9 +972,10 @@ async fn counted(
     format: speech::Format,
     reference: String,
     voice: Option<Voice>,
+    live: bool,
 ) -> Answer<Bytes> {
     // Only a sign-in: an app that uses somebody's key isn't their page.
-    let owner = who.key.is_none().then(|| who.name.clone());
+    let owner = (who.key.is_none() && !live).then(|| who.name.clone());
     let title = request["input"].as_str().unwrap_or_default().to_owned();
     let admin = who.role == Role::Admin;
     let (kind, made_kind) = if reads_aloud(&m) {
@@ -1022,6 +1034,7 @@ async fn counted(
 /// Answers a request for a sound. `patient`: halOS's own page asks. Making a song takes longer than
 /// a browser waits for an answer to begin, so it begins at once, and holds the sound or the reason
 /// there is none.
+#[allow(clippy::too_many_arguments)]
 pub async fn answer(
     app: Shared,
     who: Caller,
@@ -1030,6 +1043,8 @@ pub async fn answer(
     patient: bool,
     reference: String,
     turn: Turn,
+    // Said in a live conversation, which is kept as the chat and not as a recording.
+    live: bool,
 ) -> Response {
     if transcribes(&m) {
         let why = format!(
@@ -1091,7 +1106,7 @@ pub async fn answer(
             }
         }
     }
-    let work = counted(app, who, m, request, format, reference, voice);
+    let work = counted(app, who, m, request, format, reference, voice, live);
     // The caller's place is taken for as long as the work goes on, also when the answer is on
     // its way before the work is done.
     let made = async move {
@@ -1182,5 +1197,20 @@ mod tests {
         assert!(wanted(br#"{"model":"moss-soundeffect-v2","input":"a"}"#).is_some());
         assert!(wanted(br#"{"model":"kokoro","input":"a"}"#).is_none());
         assert!(wanted(b"not json").is_none());
+    }
+
+    #[test]
+    fn only_the_two_speech_models_stay_in_memory_together() {
+        let e = audio::engine();
+        let m = |id: &str| e.model(id).unwrap();
+        let (voice, ears) = (m("supertonic-3"), m("parakeet-tdt-0.6b-v3"));
+        let (music, effects) = (m("ace-music-v1-flash"), m("moss-soundeffect-v2"));
+        assert!(stays_beside(ears, [voice].into_iter()));
+        assert!(stays_beside(voice, [ears].into_iter()));
+        assert!(!stays_beside(voice, [music].into_iter()));
+        assert!(!stays_beside(music, [voice, ears].into_iter()));
+        assert!(!stays_beside(effects, [music].into_iter()));
+        // Nothing there: nothing to take out, and nothing to keep for.
+        assert!(stays_beside(voice, [].into_iter()));
     }
 }

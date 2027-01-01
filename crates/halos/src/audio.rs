@@ -78,7 +78,9 @@ pub fn settings(engine: &Engine, here: &[&Model], models: &str, host: &str) -> S
         .collect();
     let all = json!({
         "host": host, "port": engine.port, "backend": "vulkan", "lazy_load": true,
-        "max_loaded_models": 1, "idle_unload_ms": IDLE_MS, "models": models,
+        // Two, so that live voice keeps hearing and reading loaded together. halosd empties
+        // it before any other model loads.
+        "max_loaded_models": 2, "idle_unload_ms": IDLE_MS, "models": models,
         "max_request_body_bytes": LARGEST_BODY,
     });
     all.to_string()

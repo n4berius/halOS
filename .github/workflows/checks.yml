@@ -177,6 +177,10 @@ jobs:
         if: matrix.group == 'browser'
         timeout-minutes: 5
         run: node dev/tour_test.cjs
+      - name: Talk with the model through a pretend microphone
+        if: matrix.group == 'browser'
+        timeout-minutes: 5
+        run: node dev/voice_test.cjs
       - name: Every page at the width of a phone
         if: matrix.group == 'phone'
         timeout-minutes: 15

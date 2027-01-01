@@ -47,6 +47,8 @@ const SILENT: Duration = Duration::from_secs(60);
 const UPLOAD: Duration = Duration::from_secs(15 * 60);
 /// Tells a worker how far ahead a request goes when its model is busy.
 const RANK: &str = "x-halos-rank";
+/// On what halOS's own page sends for a live conversation, which isn't kept as recordings.
+const LIVE: &str = "x-halos-live";
 
 /// Headers that belong to one connection, or that the engine shouldn't see.
 fn is_private(name: &HeaderName) -> bool {
@@ -755,16 +757,17 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
     if req.method() == Method::POST && req.uri().path() == audio::PATH && is_json(req.headers()) {
         let patient = req.headers().contains_key("x-halos-patient");
         let reference = artifacts::reference(req.headers());
+        let live = req.headers().contains_key(LIVE);
         let (parts, body) = req.into_parts();
         let body: Bytes = read_body(body, audio::LARGEST, "That request is too long.", None)
             .await?
             .into();
         if let Some((m, request)) = audio::wanted(&body) {
-            return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
+            return Ok(audio::answer(app, who, m, request, patient, reference, turn, live).await);
         }
         if let Some((m, request)) = audio::wanted_package(app.clone(), body.clone(), patient).await
         {
-            return Ok(audio::answer(app, who, m, request, patient, reference, turn).await);
+            return Ok(audio::answer(app, who, m, request, patient, reference, turn, live).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
@@ -789,7 +792,8 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
         if let Some((m, asked)) = speech::wanted(kind, body.clone()).await {
             let reference = crate::artifacts::reference(&parts.headers);
             let held = (turn, body.clone());
-            return Ok(speech::answer(app, who, m, asked, patient, reference, held).await);
+            let live = parts.headers.contains_key(LIVE);
+            return Ok(speech::answer(app, who, m, asked, patient, reference, live, held).await);
         }
         req = Request::from_parts(parts, Body::from(body));
     }
