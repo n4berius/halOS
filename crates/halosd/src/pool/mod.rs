@@ -63,6 +63,9 @@ struct Lead {
     name: String,
     /// Where it called from when they paired, or the address allowed since.
     address: IpAddr,
+    /// It is halOS Nexus, not another halOS: this machine goes on serving its own people.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    nexus: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -96,6 +99,22 @@ pub struct Status {
     /// "running", "asleep", "starting", "stopped" and so on.
     state: String,
     watts: Option<f64>,
+    // For halOS Nexus. A lead of halOS doesn't read these.
+    /// This machine goes on serving its own people.
+    #[serde(default)]
+    shared: bool,
+    /// Bytes.
+    #[serde(default)]
+    memory_used: Option<f64>,
+    /// GiB.
+    #[serde(default)]
+    memory_total: Option<f64>,
+    #[serde(default)]
+    gpu_busy: Option<f64>,
+    #[serde(default)]
+    temp_c: Option<f64>,
+    #[serde(default)]
+    tokens_per_s: Option<f64>,
 }
 
 struct Seen {
@@ -115,7 +134,13 @@ struct Join {
     tries: u32,
     /// By the asking certificate: its name and the key agreed with it, until it proves it has
     /// the key. At most one for each try.
-    asked: HashMap<String, (String, Vec<u8>)>,
+    asked: HashMap<String, Asker>,
+}
+
+struct Asker {
+    name: String,
+    key: Vec<u8>,
+    nexus: bool,
 }
 
 #[derive(Default)]
@@ -175,9 +200,15 @@ fn identity(app: &App) -> Answer<tls::Identity> {
     })
 }
 
-/// The name of the lead, if this machine is a worker.
+/// The name of the lead, if this machine is a worker: it then answers no app itself.
 pub fn works_for(app: &App) -> Option<String> {
-    lock(&app.pool.kept).lead.as_ref().map(|l| l.name.clone())
+    let k = lock(&app.pool.kept);
+    k.lead.as_ref().filter(|l| !l.nexus).map(|l| l.name.clone())
+}
+
+/// A lead or a halOS Nexus may give this machine orders.
+fn follows(app: &App) -> bool {
+    lock(&app.pool.kept).lead.is_some()
 }
 
 /// Adding machines is turned on here, and it isn't a worker itself.
@@ -213,7 +244,7 @@ fn code_file(app: &App) -> PathBuf {
 /// Opens or closes the port and its listener as needed. Called at the start and after each change.
 pub async fn settle(app: &Shared) {
     let code = joining(app);
-    let want = app.env.open() && (code.is_some() || works_for(app).is_some());
+    let want = app.env.open() && (code.is_some() || follows(app));
     match &code {
         Some(c) => {
             let wrote = system::write_file(&code_file(app), c.as_bytes(), 0o600);
@@ -502,7 +533,8 @@ fn show(app: &App, me: &str) -> Value {
         "lead_address": lead_address,
         "new_address": *lock(&app.pool.moved),
         "on": k.on || k.lead.is_some() || !k.workers.is_empty(),
-        "works_for": k.lead.map(|l| l.name),
+        "works_for": k.lead.as_ref().filter(|l| !l.nexus).map(|l| l.name.clone()),
+        "nexus": k.lead.filter(|l| l.nexus).map(|l| l.name),
         "code": code,
         "workers": workers,
     })
@@ -549,7 +581,7 @@ pub async fn start_joining(
     Someone(me): Someone,
 ) -> Answer<Json<Value>> {
     only_halos_admin(&me.name)?;
-    if has_workers(&app) || works_for(&app).is_some() {
+    if has_workers(&app) || follows(&app) {
         return refuse(
             StatusCode::CONFLICT,
             "This machine already leads or follows another.",
@@ -669,7 +701,7 @@ pub async fn add(
     Body(b): Body<Add>,
 ) -> Answer<Json<Value>> {
     only_halos_admin(&me.name)?;
-    if works_for(&app).is_some() {
+    if follows(&app) {
         return refuse(
             StatusCode::CONFLICT,
             "A worker can't have workers of its own.",

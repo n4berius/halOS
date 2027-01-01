@@ -140,12 +140,13 @@ export function PoolPanel() {
   const { data, error, reload } = useGet<Pool>('/pool', '', 3000)
   if (!data) return <Wait error={error} retry={reload} />
   if (data.works_for || session!.user?.name !== 'halos_admin') return null
+  if (data.nexus) return <Connected to={data.nexus} data={data} reload={reload} />
   return (
     <section class="pn c">
       <h2>Other machines</h2>
-      <p class="mut">Advanced. Let this machine lead other halOS machines, or follow one. Requests to a worker pass through the lead, which can cost a little bandwidth. halOS sets up its own firewall.</p>
+      <p class="mut">Advanced. Let this machine lead other halOS machines, follow one, or connect to halOS Nexus. Requests to a worker pass through the lead, which can cost a little bandwidth. halOS sets up its own firewall.</p>
       {data.code ? <>
-        <p>On the lead, choose "Add a machine" and type this machine's address and this code.</p>
+        <p>On the lead or in halOS Nexus, choose "Add a machine" and type this machine's address and this code.</p>
         <p class="mono" style={{ fontSize: '32px', letterSpacing: '6px' }} aria-label="Code">{data.code.slice(0, 3)} {data.code.slice(3)}</p>
         <p class="mut sm">It works for 10 minutes. The lead can then change the model here, update and restart this machine.</p>
         <div class="r"><Btn run={async () => { await del('/pool/join'); await reload() }}>Cancel</Btn></div>
@@ -154,6 +155,28 @@ export function PoolPanel() {
           <Toggle on={data.on} label="Add other machines" disabled={data.workers.length > 0} set={(on) => { put('/pool', { on }).then(reload).then(again).catch((e) => say((e as Error).message, true)) }} /></div>
         {!data.workers.length && <div class="r"><Btn run={async () => { await post('/pool/join'); await reload() }}>Join another halOS</Btn></div>}
       </>}
+    </section>
+  )
+}
+
+/** Under Settings, while halOS Nexus manages this machine. */
+function Connected({ to, data, reload }: { to: string; data: Pool; reload: () => unknown }) {
+  const [leaving, setLeaving] = useState(false)
+  const [password, setPassword] = useState('')
+  return (
+    <section class="pn c">
+      <h2>halOS Nexus</h2>
+      <p class="mut">Connected to halOS Nexus on {to}. It can change the model here, and update and restart this machine. Your users, keys and chats here keep working.</p>
+      {data.new_address && <div class="note er" role="alert">
+        <p>{to} now calls from {data.new_address} instead of {data.lead_address}, so this machine doesn't answer it. Allow it if your router gave it a new address.</p>
+        <Btn run={async () => { await post('/pool/allow', { address: data.new_address }); await reload() }}>Allow {data.new_address}</Btn>
+      </div>}
+      <div class="r"><button type="button" class="b" onClick={() => setLeaving(true)}>Disconnect</button></div>
+      {leaving && <Dialog title={'Disconnect from ' + to + '?'} close={() => setLeaving(false)}>
+        <Form ok="Disconnect" danger onCancel={() => setLeaving(false)} run={async () => { await post('/pool/leave', { password }); setLeaving(false); await reload() }}>
+          <Field label="halos_admin password of this machine" type="password" value={password} set={setPassword} auto="current-password" focus />
+        </Form>
+      </Dialog>}
     </section>
   )
 }

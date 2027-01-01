@@ -17,4 +17,8 @@ Users, keys, limits and chats are on the lead. The lead can change a worker's mo
 
 To remove a worker, open **Machines** on the lead, choose **Manage**, then **Remove**. If halOS says the worker didn't confirm, press **Leave** under **Settings**, **Other machines** on the worker too.
 
+## Connect to halOS Nexus
+
+[halOS Nexus](https://github.com/n4berius/halOS-nexus) is a separate web app that looks after several halOS machines. It is early and not released yet. To connect a machine, turn on nothing first: choose **Join another halOS** under **Settings**, **Other machines**, and type the address and code in Nexus. A connected machine keeps working on its own: its users, keys and chats stay. To disconnect, press **Disconnect** there.
+
 This has not yet been tried on two real machines.

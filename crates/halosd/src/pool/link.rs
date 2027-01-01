@@ -25,8 +25,8 @@ use tokio_rustls::server::TlsStream;
 use tower::ServiceExt as _;
 
 use super::{
-    Lead, NAME_HEADER, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock, tidy_name,
-    tls,
+    Asker, Lead, NAME_HEADER, PROTOCOL, Status, TRIES, change, code, forget_lead, kept, lock,
+    tidy_name, tls,
 };
 use crate::app::{Answer, App, Fail, blocking, refuse};
 use crate::serve::{Most, Open};
@@ -292,6 +292,9 @@ fn no_code() -> Fail {
 struct Start {
     message: String,
     name: String,
+    /// halOS Nexus says so. A lead says nothing.
+    #[serde(default)]
+    nexus: bool,
 }
 
 /// Every start is one guess at the code.
@@ -316,7 +319,14 @@ async fn start(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
         .take(63)
         .collect();
-    j.asked.insert(peer, (name, key));
+    j.asked.insert(
+        peer,
+        Asker {
+            name,
+            key,
+            nexus: b.nexus,
+        },
+    );
     Ok(Json(json!({ "message": hex(&message) })))
 }
 
@@ -333,25 +343,26 @@ async fn finish(
     let address = peer.address;
     let peer = peer.cert.ok_or_else(no_code)?;
     let me = kept(&app).identity.ok_or_else(no_code)?.fingerprint();
-    let (name, key) = {
+    let Asker { name, key, nexus } = {
         let mut join = lock(&app.pool.join);
         let j = join
             .as_mut()
             .filter(|j| j.until > Instant::now())
             .ok_or_else(no_code)?;
         // Only what this caller started: nobody else can use it up.
-        let (name, key) = j.asked.remove(&peer).ok_or_else(no_code)?;
-        let expected = code::proof(&key, "lead", &peer, &me);
+        let asker = j.asked.remove(&peer).ok_or_else(no_code)?;
+        let expected = code::proof(&asker.key, "lead", &peer, &me);
         if !crate::auth::same(&b.proof, &expected) {
             return refuse(StatusCode::FORBIDDEN, "That code isn't right.");
         }
         *join = None;
-        (name, key)
+        asker
     };
     let lead = Lead {
         cert: peer.clone(),
         name,
         address,
+        nexus,
     };
     let done = app.clone();
     blocking(move || {
@@ -391,6 +402,12 @@ pub fn mine(app: &App) -> Status {
             .map_or(String::new(), |s| s.model_name.clone()),
         state: summary.map_or("stopped", |s| s.state).into(),
         watts: halos::power::status().watts,
+        shared: lock(&app.pool.kept).lead.as_ref().is_some_and(|l| l.nexus),
+        memory_used: crate::machine::memory_used(),
+        memory_total: Some(app.memory_gib() as f64),
+        gpu_busy: crate::machine::gpu_busy(),
+        temp_c: crate::machine::temperature(),
+        tokens_per_s: crate::machine::writing_now(app),
     }
 }
 

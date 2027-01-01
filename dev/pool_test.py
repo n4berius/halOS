@@ -209,6 +209,32 @@ def main():
         worker.api("PUT", "/network/name", {"name": "attic"})
         wait("the new name", lambda: (x := lead.api("GET", "/pool")["workers"][0])["name"] == "attic" and x["online"], 60)
 
+        step("Connected to halOS Nexus instead, it goes on serving its own apps")
+        wr.stop()
+        kept = os.path.join(tmp, "worker", "state", "link.json")
+        with open(kept) as f:
+            d = json.load(f)
+        # What pairing writes down when halOS Nexus asks, which has a test of its own.
+        d["lead"]["nexus"] = True
+        with open(kept, "w") as f:
+            json.dump(d, f)
+        wr = Run(**worker_env)
+        runs.append(wr)
+        wr.start()
+        worker = Client(wr.base)
+        worker.api("POST", "/login", {"name": "halos_admin", "password": PASSWORD})
+        shown = worker.api("GET", "/pool")
+        check(shown["works_for"] is None and shown["nexus"] == socket.gethostname(), f"{shown}")
+        check(worker.api("GET", "/session")["works_for"] is None, "it still calls itself a worker")
+        worker.api("POST", "/pool/join", expect=409)
+        wait("the lead to get through", lambda: lead.api("GET", "/pool")["workers"][0]["online"], 30)
+        lead.api("POST", on(f"engines/{pick['engine']}/start"), {})
+        wait("its model", lambda: lead.api("GET", "/pool")["workers"][0]["state"] == "running", 90)
+        status, answer = chat(worker, name, own)
+        check(status == 200, f"its own apps: {status} {answer}")
+        status, answer = chat(lead, name, key)
+        check(status == 200, f"and through the link: {status} {answer}")
+
         step("It leaves, with its password")
         worker.api("POST", "/pool/leave", {"password": "not this one"}, expect=(400, 401, 403))
         worker.api("POST", "/pool/leave", {"password": PASSWORD})

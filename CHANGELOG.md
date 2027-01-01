@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.9
+
+- **A machine can be connected to halOS Nexus**, a separate web app that looks after several halOS machines. Under **Settings** → **Other machines** choose **Join another halOS**, and type the address and code in Nexus. The machine keeps working on its own. Nexus itself isn't released yet. Only tried on stand-ins.
+
 ## 0.3.8
 
 - **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Hy4.1-flash-SPARK on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the memory Halogen gives a Loom model. Only tried with the packages' files, not yet on a real graphics chip.

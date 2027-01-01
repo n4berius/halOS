@@ -44,6 +44,7 @@ export interface GlanceShow { show: 'local' | 'everyone' | 'nobody' }
 export interface Pool {
   on: boolean
   works_for: string | null
+  nexus: string | null // connected to halOS Nexus of this name, and still serving its own people
   code: string | null // waiting for a lead
   lead_address: string | null // on a worker: where its lead may call from
   new_address: string | null // the lead called from somewhere else. POST /api/pool/allow {address} -> Pool
