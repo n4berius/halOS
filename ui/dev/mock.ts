@@ -36,7 +36,7 @@ const world = () => ({
   scene: 'first', sleep: 0, password: false, user: null as null | { name: string; role: 'admin' | 'user' },
   engine: { state: 'not_set_up' as EngineState, message: '', version: '0.24.1', since: null as number | null, at: 0 },
   config: { model: null, values: {}, extra: {}, mode: 'gpu', npu_models: [] } as Config,
-  jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false,
+  jobs: [] as Job[], installed: [] as InstalledModel[], hf: false, dismissed: [] as string[], image: false, tokens: 0, busy: false, logsCleared: false,
   invites: [{ id: 'a', label: 'Grandma with a rather long name to fit a phone', preset: 'Standard' as string | null, by: 'halos_admin', created: now(), expires: now() + 2 * 86400 }],
   users: [{ name: 'halos_admin', role: 'admin', main: true, tokens_month: 2.6e6, created: now(), last_login: now() - 60, limit: null }] as User[],
   keys: [] as Key[],
@@ -276,6 +276,7 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
   if ((m = r.match(/^POST \/jobs\/(.+)\/(pause|resume|cancel)$/))) { const j = w.jobs.find((x) => x.id === m![1])!; j.state = ({ pause: 'paused', resume: 'running', cancel: 'cancelled' } as const)[m[2] as 'pause']; j.rate = 0; return {} }
   if ((m = r.match(/^DELETE \/jobs\/(.+)$/))) { w.jobs = w.jobs.filter((x) => x.id !== m![1]); return {} }
   if (r === 'GET /system/drives') return { drives: [], spare: [] }
+  if (r === 'DELETE /logs') { w.logsCleared = true; return {} }
   if (r === 'GET /logs') {
     const debug = q.get('debug') === '1'
     const lines = [
@@ -286,7 +287,8 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     ]
     return {
       sources: [['halos', 'halOS'], ['engine', 'Engine'], ['audio', 'Music and sounds'], ['images', 'Pictures'], ['system', 'System'], ['kernel', 'Kernel'], ['updates', 'Updates']].map(([id, name]) => ({ id, name })),
-      text: (debug ? lines : lines.filter((l) => l.includes('didn'))).join('\n') + '\n',
+      size: w.logsCleared ? '8 MB' : '212 MB',
+      text: w.logsCleared ? (debug ? '2027-01-01T14:20:00+0000 halos halosd[812]: halos_admin cleared the logs\n' : '') : (debug ? lines : lines.filter((l) => l.includes('didn'))).join('\n') + '\n',
     }
   }
   if (r === 'GET /pool') return { on: false, works_for: null, code: null, lead_address: null, new_address: null, workers: [] }

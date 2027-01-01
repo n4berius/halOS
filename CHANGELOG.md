@@ -1,5 +1,10 @@
 # What's new
 
+## 0.3.8
+
+- **Clear the logs.** **Logs** has a **Clear logs** button for admins, and says how much room they take.
+- **Logs stay small.** halOS keeps at most 1 GB of them and 30 days, and the oldest go first.
+
 ## 0.3.7
 
 - **Folding@home's download is tried again by itself.** Right after a restart the network may not be there yet, and the download then stayed failed until you pressed **Save**.

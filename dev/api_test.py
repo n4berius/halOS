@@ -195,7 +195,7 @@ ROUTES = {
     DELETE /mail, POST /mail/test, GET /phone, PUT /phone, DELETE /phone, POST /phone/test, GET /webhook, PUT /webhook, DELETE /webhook, POST /webhook/test, GET /network, PUT /network, PUT /network/name, GET /proxy, PUT /proxy, POST /network/bond, POST /network/split, POST /network/undo, GET /ssh, PUT /ssh, GET /live, GET /live/disks, POST /live/begin, GET /system,
     POST /system/power, GET /system/drives, POST /system/drives, GET /power, PUT /power, GET /sleep, PUT /sleep, GET /switching, PUT /switching, GET /second, PUT /second, GET /iommu, PUT /iommu, GET /updates, POST /updates/check,
     PUT /updates/patches, POST /update-check, POST /updates/{id}/install, POST /updates/{id}/back, POST /updates/{id}/cancel, POST /alerts/{id}/dismiss, GET /metrics,
-    DELETE /audio/{id}, POST /audio/{id}/download, GET /comfyui, PUT /comfyui, POST /comfyui/install, POST /comfyui/start, POST /comfyui/stop, DELETE /comfyui/nodes/{name}, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /tune, POST /tune, DELETE /tune, POST /tune/stop, POST /tune/undo, GET /logs, GET /logs/report, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
+    DELETE /audio/{id}, POST /audio/{id}/download, GET /comfyui, PUT /comfyui, POST /comfyui/install, POST /comfyui/start, POST /comfyui/stop, DELETE /comfyui/nodes/{name}, DELETE /images/{id}, POST /images/{id}/download, GET /speed, POST /speed, DELETE /speed, GET /bench, POST /bench, DELETE /bench/{id}, POST /bench/{id}/{action}, GET /self-test, POST /self-test, GET /tune, POST /tune, DELETE /tune, POST /tune/stop, POST /tune/undo, GET /logs, GET /logs/report, DELETE /logs, POST /jobs/{id}/{action}, DELETE /jobs/{id}, GET /models, GET /models/from, PUT /models/from, POST /models/accept, GET /models/terms, GET /models/search,
     GET /models/makers, GET /models/popular, GET /models/repo, POST /models/download, POST /models/check, DELETE /models/{id}, POST /models/{id}/update,
     POST /models/{id}/back, DELETE /models/{id}/previous, GET /shares, PUT /shares, DELETE /shares/{id}, GET /shares/{id}/models,
     GET /adapters, POST /adapters, GET /adapters/search, GET /adapters/repo, PUT /adapters/{id}, DELETE /adapters/{id}, GET /shares/{id}/adapters, POST /shares/{id}/adapters,
@@ -425,6 +425,8 @@ class Test:
         text = "".join(stream(a, {"model": self.name, "messages": [{"role": "user", "content": "settings"}]})[0])
         check(f"HALOGEN_KV_SLOTS={new}" in text and f"{new} slots" in text, f"the engine did not start with {new} slots: {text[:600]}")
         check(a.api("GET", "/engines/halogen/logs?lines=50")["text"].strip(), "the engine log is empty")
+        check(a.api("GET", "/logs")["size"] == "56 MB", "the logs' size")
+        a.api("DELETE", "/logs")
         report = a.raw("GET", "/api/logs/report").read().decode()
         check("==== halOS" in report and "[address]" in report, f"the report: {report[:600]}")
         check("192.168.1.77" not in report and "hal_0123456789" not in report, f"the report gives away too much: {report[:900]}")
