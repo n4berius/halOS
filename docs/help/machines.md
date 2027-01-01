@@ -19,7 +19,7 @@ To remove a worker, open **Machines** on the lead, choose **Manage**, then **Rem
 
 ## Connect to halOS Nexus
 
-[halOS Nexus](https://github.com/n4berius/halOS-nexus) is a separate web app that looks after several halOS machines. It is early and not released yet. From its page you can download, change and delete a machine's models, update halOS and its engines, and restart it. To connect a machine, choose **Connect to halOS Nexus** under **Settings**, **Other machines**, and type the address and code in Nexus. Nexus can then manage the machine and copy its users and API keys, so only connect to a Nexus that is yours. If you go back to a halOS older than 0.3.9 while connected, it treats Nexus as a lead and everyone can sign in on the machine again. 
+[halOS Nexus](https://github.com/n4berius/halOS-nexus) is a separate web app that looks after several halOS machines. It is early and not released yet. From its page you can manage a machine's models and engines with their settings, update halOS and the engines, see its alerts and logs, run its self-test and restart it. To connect a machine, choose **Connect to halOS Nexus** under **Settings**, **Other machines**, and type the address and code in Nexus. Nexus can then manage the machine and copy its users and API keys, so only connect to a Nexus that is yours. If you go back to a halOS older than 0.3.9 while connected, it treats Nexus as a lead and everyone can sign in on the machine again. 
 
 While a machine is connected:
 

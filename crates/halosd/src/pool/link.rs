@@ -239,7 +239,7 @@ fn for_nexus(app: Shared) -> Router<Shared> {
             get(installed::preview).post(installed::uninstall_route),
         )
         .route("/api/alerts/{id}/dismiss", post(machine::dismiss))
-        .route("/api/logs", get(logs::get))
+        .route("/api/logs", get(logs::get).delete(logs::clear))
         .route("/api/logs/report", get(logs::report))
         .route("/api/self-test", get(selftest::get).post(selftest::start))
         .layer(middleware::from_fn_with_state(app, only_nexus))
