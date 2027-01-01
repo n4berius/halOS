@@ -200,14 +200,18 @@ pub fn for_nexus(app: &App) -> Answer<Value> {
     let mut shown = Vec::new();
     for (name, u) in &users {
         let factors = factors::read(app, name)?;
-        shown.push(json!({
+        // Nexus has no codes or passkeys yet, so a password that needs a second step stays here.
+        let second_step = factors.wants_code() || factors.passkeys() > 0;
+        let mut one = json!({
             "name": name,
             "admin": u.role == Role::Admin,
-            "salt": u.password.salt,
-            "hash": u.password.hash,
-            // Nexus has no codes or passkeys yet, so it mustn't take a password without its second step.
-            "second_step": factors.wants_code() || factors.passkeys() > 0,
-        }));
+            "second_step": second_step,
+        });
+        if !second_step {
+            one["salt"] = json!(u.password.salt);
+            one["hash"] = json!(u.password.hash);
+        }
+        shown.push(one);
     }
     app.web(|w| {
         for u in &mut shown {
@@ -226,6 +230,11 @@ pub fn for_nexus(app: &App) -> Answer<Value> {
                 })
             })
             .collect();
+        eprintln!(
+            "halosd: halOS Nexus asked for the users ({}) and API keys ({}) of this machine",
+            shown.len(),
+            keys.len()
+        );
         json!({ "users": shown, "keys": keys })
     })
 }

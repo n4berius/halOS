@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::body::to_bytes;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::system::{self, ADMIN, hex, random_hex};
@@ -130,6 +130,8 @@ struct Seen {
 
 struct Join {
     code: String,
+    /// The code is for halOS Nexus, not for a lead. Chosen here, by who asked for it.
+    nexus: bool,
     until: Instant,
     tries: u32,
     /// By the asking certificate: its name and the key agreed with it, until it proves it has
@@ -140,7 +142,6 @@ struct Join {
 struct Asker {
     name: String,
     key: Vec<u8>,
-    nexus: bool,
 }
 
 #[derive(Default)]
@@ -553,6 +554,7 @@ fn show(app: &App, me: &str) -> Value {
         "works_for": k.lead.as_ref().filter(|l| !l.nexus).map(|l| l.name.clone()),
         "nexus": k.lead.filter(|l| l.nexus).map(|l| l.name),
         "code": code,
+        "code_for_nexus": lock(&app.pool.join).as_ref().is_some_and(|j| j.nexus),
         "workers": workers,
     })
 }
@@ -591,11 +593,19 @@ pub async fn set(
     Ok(Json(show(&app, &me.name)))
 }
 
-/// Makes a code, and waits for a lead to use it.
+#[derive(Deserialize)]
+pub struct For {
+    /// "nexus" for halOS Nexus. Left out for a lead.
+    #[serde(default, rename = "for")]
+    who: String,
+}
+
+/// Makes a code, and waits for a lead or for halOS Nexus to use it.
 pub async fn start_joining(
     State(app): State<Shared>,
     _: Admin,
     Someone(me): Someone,
+    Query(For { who }): Query<For>,
 ) -> Answer<Json<Value>> {
     only_halos_admin(&me.name)?;
     if has_workers(&app) || follows(&app) {
@@ -610,6 +620,7 @@ pub async fn start_joining(
     let number = u32::from_str_radix(&random, 16).context("no random number")?;
     *lock(&app.pool.join) = Some(Join {
         code: format!("{:06}", number % 1_000_000),
+        nexus: who == "nexus",
         until: Instant::now() + CODE_LASTS,
         tries: 0,
         asked: HashMap::new(),

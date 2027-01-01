@@ -13,6 +13,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import base64
 import http.client
 
 from api_test import HERE, PASSWORD, Client, Failed, Run, check, free_port, step, wait
@@ -50,6 +51,34 @@ def stranger(port, certificate):
         return c.getresponse().status
     except (ssl.SSLError, ConnectionError, http.client.RemoteDisconnected):
         return None
+
+
+def identity(run_dir, folder):
+    """The certificate a halOS uses on its links, taken from what it wrote down."""
+    with open(os.path.join(run_dir, "state", "link.json")) as f:
+        kept = json.load(f)["identity"]
+    files = []
+    for name, label in (("cert", "CERTIFICATE"), ("key", "PRIVATE KEY")):
+        files.append(os.path.join(folder, f"lead-{name}.pem"))
+        text = base64.encodebytes(bytes(kept[name])).decode()
+        with open(files[-1], "w") as f:
+            f.write(f"-----BEGIN {label}-----\n{text}-----END {label}-----\n")
+    return files
+
+
+def as_lead(port, files, path):
+    """The status a worker answers its lead with, for a path that the lead's page never asks."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.load_cert_chain(*files)
+    c = http.client.HTTPSConnection("127.0.0.1", port, context=ctx, timeout=30)
+    c.request("GET", path)
+    return c.getresponse().status
+
+
+# What halOS Nexus may ask and a lead may not.
+NEXUS_ONLY = ("/link/accounts", "/api/logs", "/api/engines", "/api/self-test", "/api/jobs")
 
 
 def certificate(folder):
@@ -91,6 +120,13 @@ def main():
         for _ in range(5):
             pair(lead, address, wrong, expect=400)
         pair(lead, address, code, expect=(400, 502))
+
+        step("A code for halOS Nexus doesn't pair a lead")
+        code = worker.api("POST", "/pool/join?for=nexus")["code"]
+        check(worker.api("GET", "/pool")["code_for_nexus"], "the code doesn't say what it is for")
+        refused = pair(lead, address, code, expect=400)
+        check("halOS Nexus" in refused["error"], f"{refused}")
+        worker.api("DELETE", "/pool/join")
 
         step("Pair with a new code")
         code = worker.api("POST", "/pool/join")["code"]
@@ -209,6 +245,11 @@ def main():
         worker.api("PUT", "/network/name", {"name": "attic"})
         wait("the new name", lambda: (x := lead.api("GET", "/pool")["workers"][0])["name"] == "attic" and x["online"], 60)
 
+        step("A lead can't ask for what only halOS Nexus may")
+        lead_files = identity(os.path.join(tmp, "lead"), tmp)
+        for path in NEXUS_ONLY:
+            check(as_lead(link, lead_files, path) == 403, f"a lead got {path}")
+
         step("Connected to halOS Nexus instead, its own keys are refused")
         worker.api("POST", "/users", {"name": "sam", "password": PASSWORD, "role": "admin"})
         sam = Client(wr.base)
@@ -234,6 +275,8 @@ def main():
         wait("the lead to get through", lambda: lead.api("GET", "/pool")["workers"][0]["online"], 30)
         lead.api("POST", on(f"engines/{pick['engine']}/start"), {})
         wait("its model", lambda: lead.api("GET", "/pool")["workers"][0]["state"] == "running", 90)
+        for path in NEXUS_ONLY:
+            check(as_lead(link, lead_files, path) == 200, f"Nexus didn't get {path}")
         status, answer = chat(worker, name, own)
         check(status == 403 and "halOS Nexus" in answer["error"], f"its own key still works: {status} {answer}")
         status, answer = chat(lead, name, key)

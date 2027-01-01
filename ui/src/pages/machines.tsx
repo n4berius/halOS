@@ -146,15 +146,15 @@ export function PoolPanel() {
       <h2>Other machines</h2>
       <p class="mut">Advanced. Let this machine lead other halOS machines, follow one, or connect to halOS Nexus. Requests to a worker pass through the lead, which can cost a little bandwidth. halOS sets up its own firewall.</p>
       {data.code ? <>
-        <p>On the lead or in halOS Nexus, choose "Add a machine" and type this machine's address and this code.</p>
+        <p>{data.code_for_nexus ? 'In halOS Nexus' : 'On the lead'}, choose "Add a machine" and type this machine's address and this code.</p>
         <p class="mono" style={{ fontSize: '32px', letterSpacing: '6px' }} aria-label="Code">{data.code.slice(0, 3)} {data.code.slice(3)}</p>
-        <p class="mut sm">It works for 10 minutes. The lead can then change the model here, update and restart this machine.</p>
-        <p class="note wa sm"><b>Before you connect to halOS Nexus:</b> only halos_admin will be able to sign in here. Other people and their paired apps are signed out, and API keys made here stop working, so programs must use the address of Nexus with a new key from there. Whoever connects it can copy its users and API keys into Nexus. Limits, chats and memories stay here. Nothing is deleted, and it all works again when you disconnect.</p>
+        <p class="mut sm">It works for 10 minutes. {data.code_for_nexus ? 'Nexus then manages this machine: models, engines, updates and logs.' : 'The lead can then change the model here, update and restart this machine.'}</p>
+        {data.code_for_nexus && <p class="note wa sm"><b>Before you connect to halOS Nexus:</b> only halos_admin will be able to sign in here. Other people and their paired apps are signed out, and API keys made here stop working, so programs must use the address of Nexus with a new key from there. Whoever connects it can copy its users and API keys into Nexus. Limits, chats and memories stay here. Nothing is deleted, and it all works again when you disconnect.</p>}
         <div class="r"><Btn run={async () => { await del('/pool/join'); await reload() }}>Cancel</Btn></div>
       </> : <>
         <div class="r nw"><div class="fill">Add other machines<div class="mut sm">Shows a Machines page.</div></div>
           <Toggle on={data.on} label="Add other machines" disabled={data.workers.length > 0} set={(on) => { put('/pool', { on }).then(reload).then(again).catch((e) => say((e as Error).message, true)) }} /></div>
-        {!data.workers.length && <div class="r"><Btn run={async () => { await post('/pool/join'); await reload() }}>Join another halOS</Btn></div>}
+        {!data.workers.length && <div class="r"><Btn run={async () => { await post('/pool/join'); await reload() }}>Join another halOS</Btn><Btn run={async () => { await post('/pool/join?for=nexus'); await reload() }}>Connect to halOS Nexus</Btn></div>}
       </>}
     </section>
   )

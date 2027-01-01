@@ -10,7 +10,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{any, delete, get, post};
+use axum::routing::{any, delete, get, post, put};
 use axum::{Json, Router};
 use halos::system::hex;
 use hyper::body::Incoming;
@@ -184,35 +184,28 @@ pub fn allowed(method: &Method, path: &str) -> bool {
 
 /// The same handlers as the worker's own page uses, for the few things `allowed` lists.
 fn routes(app: Shared) -> Router {
-    use crate::{accept, engines, gateway, jobs, machine, models, newer, updates};
+    use crate::{accept, engines, gateway, jobs, machine, models, updates};
     let lead = Router::new()
         .route("/link/status", get(status))
         .route("/link/leave", post(leave))
-        .route("/link/accounts", get(accounts))
         .route("/api/models", get(models::get))
         .route("/api/models/download", post(models::download))
         .route("/api/models/accept", post(accept::accept))
         .route("/api/models/{id}", delete(models::remove))
         .route("/api/engines/{id}", get(engines::get))
         .route("/api/engines/{id}/use", post(engines::use_model))
+        .route("/api/engines/{id}/go-back", post(engines::go_back))
         .route("/api/engines/{id}/{action}", post(engines::act))
         .route("/api/updates", get(updates::get))
         .route("/api/updates/check", post(updates::check))
         .route("/api/updates/{id}/install", post(updates::install))
-        .route("/api/jobs", get(all_jobs))
         .route("/api/jobs/{id}/{action}", post(jobs::act))
-        // halOS Nexus asks for these too: it manages all of a machine's models and versions.
-        .route("/api/models/terms", get(models::terms))
-        .route("/api/models/check", post(newer::check))
-        .route("/api/models/{id}/update", post(newer::update))
-        .route("/api/models/{id}/back", post(newer::back))
-        .route("/api/updates/{id}/back", post(updates::back))
-        .route("/api/updates/{id}/cancel", post(updates::cancel))
         .route("/api/system/power", post(machine::power))
         .route(
             "/v1/{*path}",
             any(gateway::pass).layer(DefaultBodyLimit::disable()),
         )
+        .merge(for_nexus(app.clone()))
         .layer(middleware::from_fn_with_state(app.clone(), only_lead));
     Router::new()
         .route("/pair/start", post(start))
@@ -220,6 +213,60 @@ fn routes(app: Shared) -> Router {
         .layer(DefaultBodyLimit::max(PAIR_LARGEST))
         .merge(lead)
         .with_state(app)
+}
+
+/// What halOS Nexus may do besides: it manages all of a machine. A lead may not.
+fn for_nexus(app: Shared) -> Router<Shared> {
+    use crate::{engines, installed, logs, machine, models, newer, selftest, updates};
+    Router::new()
+        .route("/link/accounts", get(accounts))
+        .route("/api/jobs", get(all_jobs))
+        .route("/api/models/terms", get(models::terms))
+        .route("/api/models/check", post(newer::check))
+        .route("/api/models/{id}/update", post(newer::update))
+        .route("/api/models/{id}/back", post(newer::back))
+        .route("/api/updates/{id}/back", post(updates::back))
+        .route("/api/updates/{id}/cancel", post(updates::cancel))
+        .route("/api/engines", get(all_engines))
+        .route("/api/engines/{id}/estimate", post(engines::estimate_route))
+        .route("/api/engines/{id}/config", put(engines::set_config))
+        .route(
+            "/api/engines/{id}/install",
+            post(installed::install_route).delete(installed::cancel_route),
+        )
+        .route(
+            "/api/engines/{id}/uninstall",
+            get(installed::preview).post(installed::uninstall_route),
+        )
+        .route("/api/alerts/{id}/dismiss", post(machine::dismiss))
+        .route("/api/logs", get(logs::get))
+        .route("/api/logs/report", get(logs::report))
+        .route("/api/self-test", get(selftest::get).post(selftest::start))
+        .layer(middleware::from_fn_with_state(app, only_nexus))
+}
+
+async fn only_nexus(State(app): State<Shared>, req: Request, next: Next) -> Answer<Response> {
+    if super::nexus(&app).is_none() {
+        return refuse(StatusCode::FORBIDDEN, "Only halOS Nexus may ask this.");
+    }
+    Ok(next.run(req).await)
+}
+
+/// The engines and what is wrong. Not the whole overview: that also tells what people are doing.
+async fn all_engines(State(app): State<Shared>) -> Answer<Json<Value>> {
+    blocking(move || {
+        let engines: Vec<_> = app
+            .engines()
+            .iter()
+            .map(|e| crate::engines::summary(&app, e))
+            .collect();
+        Ok(Json(json!({
+            "engines": engines,
+            "alerts": crate::machine::alerts(&app),
+            "failed_start": crate::recall::failed_start(&app),
+        })))
+    })
+    .await
 }
 
 /// The same address, or for IPv6 the same network: a machine changes the rest of its own.
@@ -320,6 +367,18 @@ async fn start(
         .filter(|j| j.until > Instant::now() && j.tries < TRIES)
         .ok_or_else(no_code)?;
     j.tries += 1;
+    // What the machine's owner agreed to when they made the code, not what the caller says.
+    if b.nexus != j.nexus {
+        let is_for = if j.nexus {
+            "halOS Nexus"
+        } else {
+            "another halOS"
+        };
+        return refuse(
+            StatusCode::FORBIDDEN,
+            format!("That code is for {is_for}. Ask that machine for the other kind of code."),
+        );
+    }
     let (state, message) = code::worker(&j.code);
     let key = state.finish(&theirs).map_err(|_| no_code())?;
     let name: String = b
@@ -328,14 +387,7 @@ async fn start(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
         .take(63)
         .collect();
-    j.asked.insert(
-        peer,
-        Asker {
-            name,
-            key,
-            nexus: b.nexus,
-        },
-    );
+    j.asked.insert(peer, Asker { name, key });
     Ok(Json(json!({ "message": hex(&message) })))
 }
 
@@ -352,7 +404,7 @@ async fn finish(
     let address = peer.address;
     let peer = peer.cert.ok_or_else(no_code)?;
     let me = kept(&app).identity.ok_or_else(no_code)?.fingerprint();
-    let Asker { name, key, nexus } = {
+    let (Asker { name, key }, nexus) = {
         let mut join = lock(&app.pool.join);
         let j = join
             .as_mut()
@@ -360,12 +412,15 @@ async fn finish(
             .ok_or_else(no_code)?;
         // Only what this caller started: nobody else can use it up.
         let asker = j.asked.remove(&peer).ok_or_else(no_code)?;
-        let expected = code::proof(&asker.key, "lead", &peer, &me);
+        // The kind is part of the proof too.
+        let side = if j.nexus { "nexus" } else { "lead" };
+        let expected = code::proof(&asker.key, side, &peer, &me);
         if !crate::auth::same(&b.proof, &expected) {
             return refuse(StatusCode::FORBIDDEN, "That code isn't right.");
         }
+        let nexus = j.nexus;
         *join = None;
-        asker
+        (asker, nexus)
     };
     let lead = Lead {
         cert: peer.clone(),
