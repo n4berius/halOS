@@ -22,6 +22,8 @@ const read = (file) => readFileSync(join(ROOT, file), 'utf8')
 // The repository's files that are pages of the site.
 const PAGES = {
   'README.md': 'index.html',
+  'docs/apps.md': 'apps.html',
+  'docs/nexus.md': 'nexus.html',
   'docs/ui.md': 'screenshots.html',
   'INSTALL.md': 'install.html',
   'docs/hardware.md': 'hardware.html',
@@ -69,6 +71,12 @@ function markdown(text, from, page) {
     .replace(/(href|src|srcset)="([^"]*)"/g, (_, attr, url) => `${attr}="${link(url.replace(/&amp;/g, '&'), from, page).replace(/&/g, '&amp;')}"`)
 }
 
+// The three products, each with its own front page. halOS has more pages under it.
+const PRODUCTS = [
+  ['index.html', 'halOS', 'The server'],
+  ['apps.html', 'Apps', 'Computer and phone'],
+  ['nexus.html', 'Nexus', 'All your machines'],
+]
 const NAV = [
   ['index.html#features', 'Features'],
   ['screenshots.html', 'Screenshots'],
@@ -80,6 +88,8 @@ const NAV = [
 
 function write(page, title, body, { wide = false } = {}) {
   const to = (url) => posix.relative(posix.dirname(page), url.split('#')[0]) + (url.includes('#') ? '#' + url.split('#')[1] : '')
+  const product = page === 'apps.html' || page === 'nexus.html' ? page : 'index.html'
+  const tabs = PRODUCTS.map(([url, name, what]) => `<a href="${to(url)}"${url === product ? ' aria-current="true"' : ''}><b>${name}</b><span>${what}</span></a>`).join('')
   const nav = NAV.map(([url, name]) => {
     const here = url === page || (url.startsWith('help/') && page.startsWith('help/'))
     return `<a href="${to(url)}"${here ? ' aria-current="page"' : ''}>${name}</a>`
@@ -99,8 +109,10 @@ function write(page, title, body, { wide = false } = {}) {
 <body>
 <header class="top"><div>
 <a class="brand" href="${to('index.html')}"><img src="${to('images/logo-dark.svg')}" alt="" width="30" height="30">halOS</a>
-<nav aria-label="Pages">${nav}<a href="${REPO}">GitHub</a></nav>
+<nav class="products" aria-label="Products">${tabs}</nav>
+<a class="source" href="${product === 'apps.html' ? REPO + '-desktop' : product === 'nexus.html' ? REPO + '-nexus' : REPO}">GitHub</a>
 </div></header>
+${product === 'index.html' ? `<nav class="pages" aria-label="halOS pages"><div>${nav}</div></nav>` : ''}
 <main${wide ? ' class="wide"' : ''}>
 ${body}
 </main>
@@ -183,6 +195,12 @@ ${shot('system', 'The Settings window, showing the hardware', 'Hardware, updates
 </div>
 <p class="center"><a class="button" href="screenshots.html">All screenshots</a></p>
 
+<h2 id="family">Also part of halOS</h2>
+<div class="shots family">
+<figure><a href="apps.html"><img src="images/apps/chat.webp" alt="A chat in the app on a computer" loading="lazy" width="2400" height="1520"></a><figcaption><a href="apps.html">Apps for computer and phone</a><span>Chat, projects and Code Mode. No downloads yet.</span></figcaption></figure>
+<figure><a href="nexus.html"><img src="images/nexus/overview.webp" alt="Three machines on the page of halOS Nexus" loading="lazy" width="2560" height="1440"></a><figcaption><a href="nexus.html">halOS Nexus</a><span>One page and one address for several machines. Just started.</span></figcaption></figure>
+</div>
+
 <h2 id="features">Features</h2>
 <div class="cards">${cards.join('\n')}</div>
 ${markdown(rest.join('\n\n'), 'README.md', page)}
@@ -260,7 +278,7 @@ for (const [file, page] of Object.entries(PAGES)) {
   const text = file === 'CHANGELOG.md' ? changelog() : read(file)
   const title = text.match(/^# (.+)$/m)?.[1] ?? 'halOS'
   // The tour of the pages ends its introduction with a way back to the README, which is the front page here.
-  write(page, `${title} · halOS`, markdown(text.replace('[Back to the README](../README.md)\n', ''), file, page), { wide: page === 'screenshots.html' || page === 'hardware.html' })
+  write(page, title.startsWith('halOS') ? title : `${title} · halOS`, markdown(text.replace('[Back to the README](../README.md)\n', ''), file, page), { wide: ['screenshots.html', 'hardware.html', 'apps.html', 'nexus.html'].includes(page) })
 }
 helpPages()
 console.log(`${check()} pages in site/dist`)
