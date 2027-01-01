@@ -38,6 +38,7 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 
 - **For users:** add a line to `CHANGELOG.md` under the version in the root `Cargo.toml`.
 - **Text people read** (web UI, help, menus, errors, `CHANGELOG.md`): plain words, for someone who doesn't know Linux.
+- **`DESIGN.md`:** halOS's other apps keep word-for-word copies, such as [halOS Desktop](https://github.com/n4berius/halOS-desktop/blob/main/DESIGN.md). Change it here first, then copy the whole file to them.
 - **A page or feature:** update its article in `docs/help/`. Keep the `data-tour` attributes the tour points at.
 - **A new page or dialog:** it has to fit a phone. Add it to the list in `dev/phone_test.cjs`, with long names in its data, and look at the pictures (`E2E_SHOTS=DIR`).
 - **Where features go:** halOS is an inference server first. Extras, such as pictures or speech, belong with Chat.
