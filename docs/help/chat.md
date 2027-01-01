@@ -4,6 +4,19 @@ Write a message and press Enter. Shift and Enter starts a new line. **Stop** end
 
 On a wide screen, the chat also stays open beside the other pages.
 
+## Talk with the model
+
+Press the microphone under the message box, then speak. When you pause, halOS writes down what you said, sends it to your chat model, and reads the answer aloud. Both sides stay in the chat as ordinary messages. Talk over an answer, or press **Stop**, to cut it off. **End** brings the message box back.
+
+- **Two small speech models** do the hearing and the reading, beside your chat model. The first time, an admin is offered both to download. More under [Speech](speech.md).
+- **HTTPS is needed.** A browser gives its microphone only to a page that came over https, so on `http://halos.local` it can't start. An admin can turn it on under **Settings**, **HTTPS**.
+- **Voices.** Choose one of ten under **Voice**. Answers are read in your browser's language, if the voices know it.
+- **It is a turn at a time,** with a short wait before each answer. Spoken answers are asked to be short, and without thinking.
+- **If it stops itself mid-answer,** the microphone is hearing the speaker. Use headphones, or turn the sound down.
+- Music or a sound being made on the machine comes first, and the conversation waits for it.
+
+Live voice is new, and has only been tried with stand-ins for the models and the microphone.
+
 ## The picture on a new chat
 
 Above the question, a new chat shows the running model as a ball of light, the same as the sign-in page does. While Folding@home works, a protein folds there.

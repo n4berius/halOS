@@ -11,6 +11,7 @@ import { activeJobs, ask, explain, go, isAdmin, leaving, say, signedOut, state, 
 import { Bar, Btn, copyText, RemovedBanner, RemovedMark, Wait, left, part } from '../ui'
 import { MyLimit } from './limits'
 import { ChatCore } from './core'
+import { unlock, Voice } from './voice'
 
 interface Message { role: 'user' | 'assistant'; text: string; thinking: string; images?: string[]; files?: Attached[]; speed?: number; error?: string; stopped?: boolean; cut?: boolean; count?: Count }
 /** Tokens. The ones of earlier tries at the same reply count too, except in `used`: what the model had in its context at the end. */
@@ -59,6 +60,8 @@ async function unsent(owner: string) {
 
 // A file that is still being read when another chat opens doesn't go into that one.
 let opened = 0
+// Goes up when another chat is shown, so that a spoken conversation stops saying the last one.
+let chats = 0
 
 const words = (e: unknown): string => typeof e === 'string' ? e : (e as { message?: string })?.message ?? ''
 
@@ -73,9 +76,21 @@ async function send(model: string, sees: boolean) {
   talk.files = []
   await answer(model, sees)
 }
+/** Hears a reply as it is written: all of it so far, and at the end why there is none, if so. */
+export type Spoken = (text: string, done: boolean, error?: string) => void
+const SPOKEN = 'This is a spoken conversation. Your answers are read aloud, so keep them short and say them as you would speak: plain sentences, with no lists, headings, code or symbols.'
+/** Sends what was said as the person's message. What they are typing stays. */
+async function sayInChat(text: string, model: string, sees: boolean, spoken: Spoken) {
+  if (talk.abort) stop()
+  talk.list.push({ role: 'user', text, thinking: '' })
+  await answer(model, sees, NONE, undefined, spoken)
+}
 // `was`: a reply that halOS went on writing while this page was away. It is taken up, not asked for.
-async function answer(model: string, sees: boolean, earlier = NONE, was?: string) {
-  const messages = talk.list.filter(has).map((m) => ({ role: m.role, content: content(m, sees) }))
+async function answer(model: string, sees: boolean, earlier = NONE, was?: string, spoken?: Spoken) {
+  const messages: { role: string; content: unknown }[] = talk.list.filter(has).map((m) => ({ role: m.role, content: content(m, sees) }))
+  // A spoken answer is short, has nothing to read with the eyes, and doesn't wait for thinking.
+  const manner = spoken ? { chat_template_kwargs: { enable_thinking: false } } : {}
+  if (spoken) messages.unshift({ role: 'system', content: SPOKEN })
   talk.id ||= newId()
   // Until the engine tells the real numbers, and if the reply is stopped before that: one token for each part, and four letters a token.
   const asked = talk.list.at(-1)
@@ -105,7 +120,7 @@ async function answer(model: string, sees: boolean, earlier = NONE, was?: string
       if (d.error) throw new Error(words(d.error) || 'The engine stopped with an error.')
       const c = d.choices?.[0]
       if (c?.delta?.reasoning_content) me.thinking += c.delta.reasoning_content
-      if (c?.delta?.content) me.text += c.delta.content
+      if (c?.delta?.content) { me.text += c.delta.content; if (!again) spoken?.(me.text, false) }
       if (c?.finish_reason === 'length') me.cut = true
       if (c?.delta?.content || c?.delta?.reasoning_content) {
         parts++
@@ -135,7 +150,7 @@ async function answer(model: string, sees: boolean, earlier = NONE, was?: string
   try {
     // The question is kept before the reply, so that the chat is there when the page loads again.
     if (!was) await save({ ...kept, list: kept.list.slice(0, -1) })
-    await answered(ref, was ? null : (signal) => fetch('/v1/chat/completions', { method: 'POST', signal, headers: { ...OWN, ...named('chat', ref, kept.id), 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }) }), abort.signal, read)
+    await answered(ref, was ? null : (signal) => fetch('/v1/chat/completions', { method: 'POST', signal, headers: { ...OWN, ...named('chat', ref, kept.id), 'content-type': 'application/json' }, body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true }, ...manner }) }), abort.signal, read)
   } catch (e) {
     if (abort.signal.aborted) me.stopped = true
     else {
@@ -144,12 +159,14 @@ async function answer(model: string, sees: boolean, earlier = NONE, was?: string
   }
   if (!me.count && earlier !== NONE) me.count = { ...earlier, used: 0 }
   if (talk.abort === abort) talk.abort = null
+  // Stopped: nothing more of it is said.
+  spoken?.(abort.signal.aborted ? '' : me.text, true, me.error)
   redraw()
   await save(kept)
 }
 const stop = () => { if (talk.abort) drop(talk.ref); talk.abort?.abort() }
 /** Takes the conversation off the page. Its reply stops, unless halOS is to go on with it. */
-export const clear = (stopping = true) => { if (stopping) stop(); else talk.abort?.abort(); talk.abort = null; talk.reading = ''; opened++; talk.id = ''; talk.list = []; redraw() }
+export const clear = (stopping = true) => { if (stopping) stop(); else talk.abort?.abort(); talk.abort = null; talk.reading = ''; opened++; chats++; talk.id = ''; talk.list = []; redraw() }
 
 /** The reply that was being written when the page was loaded again, or closed. */
 async function resume(owner: string) {
@@ -258,6 +275,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
   if (session?.user && talk.owner !== session.user.name) { clear(false); talk.draft = ''; talk.images = []; talk.files = []; talk.owner = session.user.name; resume(talk.owner) }
   const [, tick] = useReducer((n: number) => n + 1, 0)
   const [past, setPast] = useState(false)
+  const [voice, setVoice] = useState(false)
   const box = useRef<HTMLTextAreaElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -321,7 +339,8 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
       {audio && !mesh && <section class="pn c"><h2>{e!.model!.name} can’t chat</h2><p class="mut">It {e!.model!.makes === 'Transcription' ? 'writes down recordings' : 'makes audio'}{e!.audio ? '' : ', which ' + e!.name + ' can’t do yet'}. {isAdmin() ? <>To chat, switch to another model under <a href="#/models/installed">Models</a>.</> : 'Ask an admin to switch back to a chat model.'}</p>{e!.model!.makes === 'Read aloud' || e!.model!.makes === 'Transcription' ? <a class="b p" href="#/chat/speech">Open Speech</a> : (isAdmin() || overview.audio.some((m) => m.makes === 'Music' || m.makes === 'Sound effects')) && <a class="b p" href="#/chat/sounds">Open Music &amp; sounds</a>}</section>}
       {!ready && !audio && (!dock ? <NotReady e={e} /> : <div class={talk.list.length ? 'ask' : 'rest'}>{e && !e.model && isAdmin() ? <Steps e={e} /> : <NotReady e={e} />}</div>)}
       {!ready && talk.list.length > 0 && <Use most={null} />}
-      {ready && <div class="ask" data-tour="chat">
+      {ready && voice && <Voice send={(text, spoken) => sayInChat(text, e.model_name, e.images, spoken)} stop={stop} chat={chats} model={e.model!.name} close={() => setVoice(false)} />}
+      {ready && !voice && <div class="ask" data-tour="chat">
         <MyLimit busy={busy} />
         {e.state === 'asleep' && !busy && <p class="mut sm">The model is asleep. Your message wakes it, which takes {wakeTime(e)}.</p>}
         {talk.images.length > 0 && <div class="pics">{talk.images.map((u, n) => <button key={n} type="button" aria-label={'Remove picture ' + (n + 1)} title="Remove" onClick={() => { talk.images = talk.images.filter((_, i) => i !== n); tick(undefined as never) }}><img src={u} alt="" /><span aria-hidden="true">×</span></button>)}</div>}
@@ -342,7 +361,7 @@ export function Chat({ dock }: { sub?: string[]; dock?: { hide: () => void } }) 
             </Menu>
             <ModelPick />
             <span class="sp" />
-            <button type="button" class="cbtn icon" aria-label="Use your voice" title="Use your voice" onClick={() => go('/chat/speech')}><Ico d={P.mic} s={18} /></button>
+            <button type="button" class="cbtn icon" aria-label="Talk with the model" title="Talk with the model" onClick={() => { unlock(); setVoice(true) }}><Ico d={P.mic} s={18} /></button>
             {busy ? <button type="button" class="send" aria-label="Stop" title="Stop (Esc)" onClick={stop}><Ico d={P.stop} /></button> : <button class="send" aria-label="Send" title="Send (Enter)" disabled={!waits || !!talk.reading}><Ico d={P.up} s={18} /></button>}
           </div>
         </form>
