@@ -1,6 +1,6 @@
 # Speech
 
-halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also do either one itself, with a community package: as the [second model](engine.md) beside your chat model, or in place of it.
+halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also do either one itself, with a community package: as the second model beside your chat model, or in place of it.
 
 ## Set it up
 
