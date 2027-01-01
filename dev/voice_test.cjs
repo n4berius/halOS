@@ -101,6 +101,13 @@ async function main() {
     const chat = JSON.parse(asked.find((a) => a.to === '/v1/chat/completions').body)
     check(chat.messages[0].role === 'system' && chat.chat_template_kwargs.enable_thinking === false, 'a spoken answer is asked for without thinking')
 
+    // Answering has the most buttons: they have to fit the narrowest phone, and not lie on each other.
+    await page.setViewportSize({ width: 360, height: 800 })
+    await state('Answering')
+    const boxes = await page.locator('.voicebar button').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().toJSON()))
+    check(boxes.every((a, i) => a.left >= 0 && a.right <= 360 && boxes.slice(i + 1).every((b) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)), 'the buttons fit a narrow phone')
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(process.env.E2E_SHOTS, 'talking-answering-at-360.png') })
+
     console.log('Talking over the answer stops it, and is the next message')
     await until('a second message', async () => await said() >= 2)
     check(await page.evaluate(() => window.cut) >= 1, 'the answer that was being read stopped')
