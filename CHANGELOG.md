@@ -1,5 +1,9 @@
 # What's new
 
+## 0.3.8
+
+- **Memory for conversations can be set up to 4,194,304 tokens** on Halogen (before: 2,097,152). That much fits a 128 GB machine only with Qwen4-35B-A3B and **Compact conversation memory** on; the Engines page says whether your choice fits. Only tried on stand-ins, not yet on a real graphics chip.
+
 ## 0.3.7
 
 - **Folding@home's download is tried again by itself.** Right after a restart the network may not be there yet, and the download then stayed failed until you pressed **Save**.
