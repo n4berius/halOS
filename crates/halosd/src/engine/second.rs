@@ -57,9 +57,15 @@ fn placed(e: &Engine) -> Engine {
     at
 }
 
+/// Whether the second place can hold it: a model that chats, or one that makes or writes down
+/// sound, where the engine can run it.
+fn holds(app: &App, e: &Engine, m: &Model) -> bool {
+    m.writes() || (m.makes_audio() && engines::can_make_audio(app, e))
+}
+
 fn chosen<'a>(app: &App, want: &Worked, e: &'a Engine) -> Option<&'a Model> {
     let m = e.model(want.choice.model.as_deref()?).ok()?;
-    models::installed(app, e, m).then_some(m)
+    (models::installed(app, e, m) && holds(app, e, m)).then_some(m)
 }
 
 /// What a model takes with these settings, and what its engine wants left free, in GiB.
@@ -317,6 +323,13 @@ pub fn serving(app: &App) -> Option<Serving> {
     })
 }
 
+/// The second model, when it answers and makes or writes down sound.
+pub fn package(app: &App) -> Option<(Arc<Engine>, Model, String)> {
+    let s = serving(app)?;
+    let m = s.engine.model(&s.model.id).ok()?.clone();
+    m.makes_audio().then_some((s.engine, m, s.name))
+}
+
 /// Whether an app that writes `wanted` means the second model: while it answers, or while it
 /// loads.
 pub fn means(app: &App, wanted: &str) -> Option<bool> {
@@ -340,23 +353,24 @@ fn view(app: &App) -> Answer<Value> {
     let mut choices = Vec::new();
     for e in app.engines() {
         for m in &e.models {
-            if !m.writes() || !models::installed(app, &e, m) || !engines::has_image(app, &e) {
+            if !holds(app, &e, m) || !models::installed(app, &e, m) || !engines::has_image(app, &e)
+            {
                 continue;
             }
             let context = want
                 .filter(|w| w.engine == e.id && w.choice.model.as_ref() == Some(&m.id))
                 .and_then(|w| second::context(&e, &w.choice))
                 .unwrap_or(second::CONTEXTS[0]);
-            let choice = second::choice(&e, &m.id, context);
+            let choice = second::choice(&e, m, context);
             let (_, mine, fits) = room(app, &e, m, &choice);
             let reach = m.reach.unwrap_or_default().most;
             let contexts: Vec<u64> = second::CONTEXTS
                 .into_iter()
-                .filter(|c| *c <= reach)
+                .filter(|c| m.writes() && *c <= reach)
                 .collect();
             choices.push(json!({
                 "engine": e.id, "engine_name": e.name, "model": m.id, "name": m.name,
-                "gib": mine.ceil(), "fits": fits, "contexts": contexts,
+                "gib": mine.ceil(), "fits": fits, "contexts": contexts, "makes": m.makes(),
             }));
         }
     }
@@ -398,13 +412,17 @@ pub async fn set(State(app): State<Shared>, _: Admin, Body(b): Body<Set>) -> Ans
                 let e = app.engine(&b.engine).map_err(crate::app::bad)?;
                 let m = e.model(id).map_err(crate::app::bad)?;
                 accept::check(&app, m)?;
-                if !m.writes() || !models::installed(&app, &e, m) {
-                    return refuse(StatusCode::BAD_REQUEST, "Download that chat model first.");
+                if !holds(&app, &e, m) || !models::installed(&app, &e, m) {
+                    return refuse(
+                        StatusCode::BAD_REQUEST,
+                        "Download that model first: one that chats, speaks, listens or makes \
+                         music and sounds.",
+                    );
                 }
-                if !second::CONTEXTS.contains(&b.context) {
+                if m.writes() && !second::CONTEXTS.contains(&b.context) {
                     return refuse(StatusCode::BAD_REQUEST, "Choose a length from the list.");
                 }
-                let choice = second::choice(&e, id, b.context);
+                let choice = second::choice(&e, m, b.context);
                 if !room(&app, &e, m, &choice).2 {
                     return refuse(
                         StatusCode::CONFLICT,

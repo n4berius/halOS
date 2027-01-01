@@ -75,9 +75,11 @@ A request never downloads anything. You choose which models can be loaded this w
 
 ## A second model
 
-Under **Second model** on the Engines page you can keep one more chat model loaded. Apps then use either by its name, with no waiting. A request that names the second model goes to it. Every other request still goes to the first.
+Under **Second model** on the Engines page you can keep one more model loaded beside your chat model. Apps then use either by its name, with no waiting. A request that names the second model goes to it. Every other request still goes to the first.
 
-Both share the machine's memory, so halOS checks that there is room. A large first model leaves little: then only a small second model fits, or none. The second one keeps short conversations, two at a time, and you choose how long they may be. Settings, adapters and helpers on the NPU belong to the first model only.
+It can be another chat model, or a Halogen community package that [speaks or writes down recordings](speech.md) or [makes music and sound effects](sounds.md). It holds one model at a time. The pages under **Chat** use it while chat goes on.
+
+Both share the machine's memory, so halOS checks that there is room. A large first model leaves little: then only a small second model fits, or none. A second chat model keeps short conversations, two at a time, and you choose how long they may be. For a voice or sound model halOS guesses the memory from the size of its files. Settings, adapters and helpers on the NPU belong to the first model only.
 
 The first model comes first. halOS stops the second one while the first starts, and starts it again afterwards. It doesn't run while the first one is stopped, or during a speed test, **Tune for me**, a benchmark or the self-test. If the memory runs out, the second one is ended before the first.
 

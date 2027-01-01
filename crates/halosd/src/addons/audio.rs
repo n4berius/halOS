@@ -165,27 +165,62 @@ fn downloaded<'a>(app: &App, e: &'a Engine) -> Vec<&'a Model> {
     e.models.iter().filter(here).collect()
 }
 
-/// The package that makes audio which the engine is set to run, if it can run it.
-pub(crate) fn package(app: &App) -> Option<(Arc<Engine>, Model)> {
-    let conf = app.config().ok()?;
-    let e = app.engine(conf.active.as_deref()?).ok()?;
-    let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
-    let usable =
-        m.makes_audio() && engines::can_make_audio(app, &e) && models::installed(app, &e, m);
-    let m = m.clone();
-    usable.then_some((e, m))
+/// A package of the engine's that makes audio, or writes down what is said, and can be asked now.
+pub(crate) struct Package {
+    /// With the port it answers at.
+    pub engine: Arc<Engine>,
+    pub model: Model,
+    /// It is the second model, so chat goes on beside it.
+    pub beside: bool,
+}
+
+/// The second model if it is one, then the one the engine is set to run, if it can run it.
+pub(crate) fn packages(app: &App) -> Vec<Package> {
+    let second = crate::second::package(app).map(|(engine, model, _)| Package {
+        engine,
+        model,
+        beside: true,
+    });
+    let first = || {
+        let conf = app.config().ok()?;
+        let e = app.engine(conf.active.as_deref()?).ok()?;
+        let m = e.model(conf.engines.get(&e.id)?.model.as_deref()?).ok()?;
+        let usable =
+            m.makes_audio() && engines::can_make_audio(app, &e) && models::installed(app, &e, m);
+        let model = m.clone();
+        usable.then_some(Package {
+            engine: e,
+            model,
+            beside: false,
+        })
+    };
+    second.into_iter().chain(first()).collect()
+}
+
+/// What apps call a package: what its engine says, once it answers.
+fn called(app: &App, p: &Package) -> String {
+    match p.beside {
+        true => crate::second::package(app).map_or(String::new(), |(_, _, name)| name),
+        false => engines::summary(app, &p.engine).model_name,
+    }
 }
 
 /// The models that are ready to make something, for the pages. `engine` names the engine that
-/// makes it itself, in place of the chat model: the others are audio.cpp's, which run beside it.
+/// makes it itself, in place of the chat model: the others run beside it, audio.cpp's and the
+/// second model.
 pub fn ready(app: &App) -> Vec<Value> {
     let e = audio::engine();
     let mut all: Vec<Value> = downloaded(app, &e)
         .into_iter()
         .map(|m| json!({ "id": m.id, "name": m.name, "makes": makes(m) }))
         .collect();
-    if let Some((e, m)) = package(app) {
-        all.push(json!({ "id": m.id, "name": m.name, "makes": makes(&m), "engine": e.name }));
+    for p in packages(app) {
+        let m = &p.model;
+        let mut one = json!({ "id": m.id, "name": m.name, "makes": makes(m) });
+        if !p.beside {
+            one["engine"] = p.engine.name.clone().into();
+        }
+        all.push(one);
     }
     all
 }
@@ -205,14 +240,13 @@ pub async fn wanted_package(
         return None;
     }
     blocking(move || {
-        let Some((e, m)) = package(&app) else {
-            return Ok(None);
-        };
         let name = request.get("model").and_then(Value::as_str);
-        let meant = name.is_some_and(|n| {
-            n == m.id || (!n.is_empty() && n == engines::summary(&app, &e).model_name)
+        let meant = packages(&app).into_iter().find(|p| {
+            name.is_some_and(|n| n == p.model.id || (!n.is_empty() && n == called(&app, p)))
         });
-        Ok((meant && (as_here || m.id == voices::CLONES)).then_some((m, request)))
+        let m = meant.map(|p| p.model);
+        let m = m.filter(|m| as_here || m.id == voices::CLONES);
+        Ok(m.map(|m| (m, request)))
     })
     .await
     .ok()?
@@ -328,23 +362,36 @@ async fn ask_engine(
     request: &Value,
     voice: Option<Voice>,
 ) -> Answer<(StatusCode, Bytes)> {
-    if idle::must_wait(app) {
-        idle::wake(app).await?;
-    }
     let (app2, wanted) = (app.clone(), m.id.clone());
-    let (port, key, name) = blocking(move || {
-        let running = engines::running(&app2);
-        match (running, package(&app2)) {
-            (Some((e, key)), Some((_, m))) if m.id == wanted => {
-                Ok((e.port, key, engines::summary(&app2, &e).model_name))
-            }
-            _ => refuse(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The engine isn't running this model. An admin can start it under Models.",
-            ),
-        }
+    let beside = blocking(move || {
+        let found = crate::second::package(&app2).filter(|(_, m, _)| m.id == wanted);
+        let key = app2.config()?.api_key;
+        Ok(found.map(|(e, _, name)| (e.port, key, name)))
     })
     .await?;
+    let (port, key, name) = match beside {
+        // It is loaded already, whether the chat model sleeps or not.
+        Some(at) => at,
+        None => {
+            if idle::must_wait(app) {
+                idle::wake(app).await?;
+            }
+            let (app2, wanted) = (app.clone(), m.id.clone());
+            blocking(move || {
+                let first = packages(&app2).into_iter().find(|p| !p.beside);
+                match (engines::running(&app2), first) {
+                    (Some((e, key)), Some(p)) if p.model.id == wanted => {
+                        Ok((e.port, key, called(&app2, &p)))
+                    }
+                    _ => refuse(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "The engine isn't running this model. An admin can start it under Models.",
+                    ),
+                }
+            })
+            .await?
+        }
+    };
     let request = in_package_words(request, &name);
     if let Some(voice) = voice {
         // On its own, so that the voice is taken back also when the caller goes away.

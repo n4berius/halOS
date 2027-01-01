@@ -84,5 +84,6 @@ export function bodyOf(p: Picked, m: Maker, input: string) {
 
 /** What tells halOS to ask a small model on the NPU. */
 // A recording for a package goes by the engine too: halOS keeps the words, as for one on the NPU.
-export const headersFor = (m: Maker): Record<string, string> => m.how === 'npu' || (m.how === 'instead' && m.job === 'transcribe') ? { 'x-halos-engine': m.engine } : {}
+// `audio` is audio.cpp, which isn't asked this way.
+export const headersFor = (m: Maker): Record<string, string> => m.how === 'npu' || (m.job === 'transcribe' && m.engine !== 'audio') ? { 'x-halos-engine': m.engine } : {}
 

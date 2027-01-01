@@ -1286,6 +1286,25 @@ class Test:
         check(r.status == 200, f"{path}: {r.status} {text[:300]}")
         return base64.b64decode(json.loads(text)["data"][0]["b64_json"])
 
+    def beside(self, model, makes):
+        """Makes a sound model the second model, and gives the name its engine has for it."""
+        a = self.admin
+        choice = next(c for c in a.api("GET", "/second")["choices"] if c["model"] == model)
+        check(choice["makes"] == makes and choice["contexts"] == [] and choice["fits"], f"choice: {choice}")
+        a.api("PUT", "/second", {"model": model, "engine": "halogen"})
+        now = wait("the second model", lambda: (lambda v: v["state"] == "running" and v)(a.api("GET", "/second")), 90)
+        return now["call"]
+
+    def chat_goes_on(self, beside):
+        """The first model still chats, and the list of models names both."""
+        a = self.admin
+        main = self.engine()["model_name"]
+        r = a.raw("POST", "/v1/chat/completions", {"model": main, "max_tokens": 5, "messages": [{"role": "user", "content": "Good morning"}]}, {}, timeout=60)
+        got = json.loads(r.read())
+        check(r.status == 200 and got.get("model") == main and main != beside, f"chat: {r.status} {got}")
+        listed = [m["id"] for m in json.loads(a.raw("GET", "/v1/models").read())["data"]]
+        check(main in listed and beside in listed, f"the list: {listed}")
+
     def voices(self):
         a = self.admin
         step("A voice package: its prepared files, under Speech, and apps ask the engine")
@@ -1348,6 +1367,19 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
+        step("The same voice as the second model: chat goes on, and speech goes to it")
+        name = self.beside(voice["id"], "Read aloud")
+        maker = next(m for m in a.api("GET", "/overview")["makers"] if m["job"] == "speak" and m["engine"] == "halogen")
+        check(maker["how"] == "beside" and maker["id"] == voice["id"], f"maker: {maker}")
+        mine = a.api("POST", "/voices", new)
+        for headers, said, how in (({"x-halos-patient": "1"}, voice["id"], "default"), ({}, name, "default"), ({}, voice["id"], "default"), ({"x-halos-patient": "1"}, voice["id"], mine["id"])):
+            # The stand-in refuses a copied voice that it wasn't lent.
+            r = a.raw("POST", "/v1/audio/speech", {**ask, "model": said, "voice": how}, headers)
+            sound = r.read()
+            check(r.status == 200 and sound[:4] == b"RIFF", f"{said}, {how}: {r.status} {sound[:200]}")
+        a.api("DELETE", f"/voices/{mine['id']}")
+        self.chat_goes_on(name)
+        a.api("PUT", "/second", {"model": None})
 
     def recognition(self):
         a = self.admin
@@ -1378,6 +1410,17 @@ class Test:
         t = int(time.time())
         a.api("POST", "/engines/halogen/use", {"model": before})
         self.running(after=t)
+        step("As the second model: recordings go to it, and chat goes on")
+        name = self.beside(model["id"], "Transcription")
+        maker = next(m for m in a.api("GET", "/overview")["makers"] if m["job"] == "transcribe" and m["engine"] == "halogen")
+        check(maker["how"] == "beside", f"maker: {maker}")
+        for said, headers in ((maker["id"], {"x-halos-engine": "halogen"}), (maker["id"], {}), (name, {})):
+            body, kind = recording(said)
+            r = a.raw("POST", "/v1/audio/transcriptions", body, {"content-type": kind, **headers})
+            got = r.read()
+            check(r.status == 200 and b"made-up transcript" in got, f"{said} {headers}: {r.status} {got[:200]}")
+        self.chat_goes_on(name)
+        a.api("PUT", "/second", {"model": None})
 
     def threed(self):
         a = self.admin

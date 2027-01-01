@@ -1,6 +1,6 @@
 # Speech
 
-halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also do either one itself, with a community package in place of the chat model.
+halOS reads text aloud, and writes down what a recording says. audio.cpp does this beside your chat model, so chat keeps working. Halogen can also do either one itself, with a community package: as the [second model](engine.md) beside your chat model, or in place of it.
 
 ## Set it up
 
@@ -17,8 +17,8 @@ Halogen can do both on the NPU as well. Turn on one of its speech models under *
 **VoxCPM2** reads text aloud in 30 languages, in a voice you describe. The community made it for Halogen 0.25 or newer, and halOS hasn't tried it on real hardware yet.
 
 1. Open **Models**, then **Find models**, and download **VoxCPM2**. It is about 5 GB.
-2. Use it. It takes the place of your chat model, so chat waits until you switch back.
-3. Open **Chat**, then **Speech**, and choose **Halogen, instead of chat** as the **Engine**.
+2. Choose it under **Engines** → **Second model**, so that chat goes on. If there isn't room, use it instead: it takes the place of your chat model, and chat waits until you switch back.
+3. Open **Chat**, then **Speech**, and choose **Halogen** as the **Engine**.
 
 ## Copy a voice
 
@@ -45,8 +45,8 @@ For a described voice, an app sends `input`, `"voice": "default"` and, if it lik
 **Cohere Transcribe 2.0** writes down recordings in 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. The community made it for Halogen 0.25 or newer, and halOS hasn't tried it on real hardware yet.
 
 1. Open **Models**, then **Find models**, and download **Cohere Transcribe 2.0**. It is about 4 GB.
-2. Use it. It takes the place of your chat model, so chat waits until you switch back.
-3. Open **Chat**, then **Speech**, and choose **Halogen, instead of chat** as the **Engine** under **Write down a recording**.
+2. Choose it under **Engines** → **Second model**, so that chat goes on. If there isn't room, use it instead: it takes the place of your chat model, and chat waits until you switch back.
+3. Open **Chat**, then **Speech**, and choose **Halogen** as the **Engine** under **Write down a recording**.
 
 The page takes about 13 minutes of recording at a time.
 
