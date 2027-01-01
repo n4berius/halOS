@@ -8,15 +8,15 @@ use std::process::{Command, Stdio};
 
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use halos::{audio, images, iommu, second, unit};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Shared;
-use crate::app::{Answer, App, blocking};
-use crate::auth::Admin;
+use crate::app::{Answer, App, blocking, refuse};
+use crate::auth::{Admin, Someone};
 use crate::engines;
 
 const HIDDEN: &str = "[hidden]";
@@ -116,6 +116,27 @@ fn journal(lines: usize, what: &[&str]) -> String {
         .arg(lines.to_string())
         .args(what);
     output(&mut c)
+}
+
+/// How much of the drive the journal takes, as "56 MB".
+fn size() -> Option<String> {
+    let said = output(Command::new("journalctl").arg("--disk-usage"));
+    size_in(&said)
+}
+
+/// journalctl says it in a sentence: "... take up 56.0M in the file system."
+fn size_in(said: &str) -> Option<String> {
+    let amount = said.split_once("take up ")?.1.split_whitespace().next()?;
+    let (number, unit) = amount.split_at(amount.find(|c: char| c.is_ascii_alphabetic())?);
+    let number = number.strip_suffix(".0").unwrap_or(number);
+    let unit = match unit {
+        "B" => "bytes",
+        "K" => "KB",
+        "M" => "MB",
+        "G" => "GB",
+        _ => return None,
+    };
+    Some(format!("{number} {unit}"))
 }
 
 /// A container of the engine account: what it wrote, and what was said about its service.
@@ -537,8 +558,34 @@ pub async fn get(
             .collect();
         Ok(Json(json!({
             "sources": sources,
+            "size": size(),
             "text": without_secrets(&text, &kept(&app)),
         })))
+    })
+    .await
+}
+
+/// Deletes what the journal holds, which is every log of this page and the engines' pages. The
+/// journal can only throw away files it has finished with, so it is made to start a new one first.
+pub async fn clear(
+    State(_app): State<Shared>,
+    _: Admin,
+    Someone(who): Someone,
+) -> Answer<Json<Value>> {
+    blocking(move || {
+        let done = Command::new("journalctl")
+            .args(["--rotate", "--vacuum-time=1s"])
+            .stdin(Stdio::null())
+            .output();
+        if !done.is_ok_and(|o| o.status.success()) {
+            return refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "halOS couldn't clear the logs. Try again.",
+            );
+        }
+        // The first line of the new log, so that an empty one is no riddle.
+        eprintln!("halosd: {} cleared the logs", who.name);
+        Ok(Json(json!({})))
     })
     .await
 }
@@ -600,6 +647,14 @@ pub fn engine_page(app: &App, lines: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_journal_says_its_size_in_a_sentence() {
+        let said = "Archived and active journals take up 56.0M in the file system.\n";
+        assert_eq!(size_in(said).as_deref(), Some("56 MB"));
+        assert_eq!(size_in("take up 1.2G in").as_deref(), Some("1.2 GB"));
+        assert_eq!(size_in("No journal files were found."), None);
+    }
 
     #[test]
     fn a_harmless_error_is_not_shown_as_trouble() {

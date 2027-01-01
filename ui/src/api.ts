@@ -325,7 +325,8 @@ export interface Drive {
 // DELETE /api/engines/{id}/install        -> {}            calls that off
 // GET  /api/engines/{id}/uninstall        -> UninstallPreview
 // POST /api/engines/{id}/uninstall        -> {freed}       removes every version of it. Models and settings stay
-// GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], text}  admins; keys taken out
+// GET  /api/logs?source=halos&debug=0      -> {sources: [{id, name}], size, text}  admins; keys taken out
+// DELETE /api/logs                          -> {}   admins; deletes what the journal holds
 // GET  /api/logs/report                     -> a text file to pass on: also without addresses and names
 // GET  /api/engines/{id}/logs?lines=300   -> {text}
 // GET  /api/engines/{id}/command          -> {text}        the podman command halOS runs, to read only

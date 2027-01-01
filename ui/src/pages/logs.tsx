@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { useGet } from '../store'
+import { del } from '../api'
+import { ask, say, useGet } from '../store'
 import { Copy, Toggle } from '../ui'
 
-interface Logs { sources: { id: string; name: string }[]; text: string }
+interface Logs { sources: { id: string; name: string }[]; size: string | null; text: string }
 
 export function LogsPanel() {
   const [source, setSource] = useState('halos')
@@ -15,6 +16,13 @@ export function LogsPanel() {
   const follow = useRef(true)
   useEffect(() => { follow.current = true }, [source, debug])
   useEffect(() => { const b = box.current; if (b && follow.current) b.scrollTop = b.scrollHeight }, [log.data?.text])
+  const clear = () => ask({
+    title: 'Clear all logs?',
+    text: 'Every log on this page and on the engine pages is deleted for good. If something went wrong and you may want to report it, download the report first.',
+    ok: 'Clear logs',
+    danger: true,
+    run: async () => { await del('/logs'); say('Logs cleared'); log.reload() },
+  })
   return (
     <>
       <section class="pn c">
@@ -33,6 +41,12 @@ export function LogsPanel() {
           ? <pre ref={box} class="log" tabIndex={0} onScroll={(e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40 }}>{log.data.text}</pre>
           : <p class="mut">{debug ? 'This log is empty.' : 'No warnings or errors here.'}</p>
           : <p class={log.error ? 'err' : 'mut'}>{log.error || 'Loading'}</p>}
+      </section>
+      <section class="pn c">
+        <div class="r">
+          <div class="grow"><h2>Space and clearing</h2><p class="mut sm lead">{log.data?.size && <>Logs take up {log.data.size}. </>}halOS keeps at most 1 GB and 30 days, and the oldest go first.</p></div>
+          <button type="button" class="b d" onClick={clear}>Clear logs</button>
+        </div>
       </section>
       <section class="pn c">
         <div class="r">
