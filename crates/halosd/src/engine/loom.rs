@@ -2,13 +2,18 @@
 //! GitHub; its weights are on Hugging Face, sometimes in more than one version.
 
 use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
+use halos::adapters::gguf_index;
 use halos::engine::{
     Engine, Format, MemoryDefaults, Model, ModelFile, ModelMemory, REFUSALS_REMOVED, Source,
     refusals_removed,
 };
+use halos::loom::for_other_hardware;
 use halos::system::hex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -67,7 +72,8 @@ fn belongs(path: &str) -> bool {
         || (root && path.contains("LICENSE"))
 }
 
-/// Weight files that the chat preset names.
+/// Weight files that the chat preset names: the model's, and those of whatever the package runs
+/// beside it, such as a part that reads pictures or a small model that drafts the answer.
 fn weights(card: &Value) -> Result<Vec<String>> {
     let preset = &card["presets"]["chat"];
     let (v, s) = (&preset["variant"], &preset["service"]);
@@ -75,12 +81,9 @@ fn weights(card: &Value) -> Result<Vec<String>> {
         anyhow::bail!("no chat preset");
     };
     let groups = &card["variants"][v]["services"][s]["parameters"];
+    ensure!(!groups["model"].is_null(), "no weights");
     let mut out = Vec::new();
-    for name in ["model", "vision"] {
-        let g = &groups[name];
-        if g.is_null() && name == "vision" {
-            continue;
-        }
+    for g in groups.as_object().into_iter().flatten().map(|g| g.1) {
         ensure!(
             g["origin"].is_null() || g["origin"] == "@prepared/",
             "its weights need work before they run"
@@ -88,7 +91,9 @@ fn weights(card: &Value) -> Result<Vec<String>> {
         for f in g["files"].as_array().context("no weights")? {
             let p = f["path"].as_str().context("no path")?;
             ensure!(plain_path(p), "bad path {p:?}");
-            out.push(p.to_owned());
+            if !out.iter().any(|o| o == p) {
+                out.push(p.to_owned());
+            }
         }
     }
     ensure!(!out.is_empty(), "no weights");
@@ -413,11 +418,104 @@ fn model(
     })
 }
 
-/// A table a package reads off the drive while it runs, such as the Engram tables of Hy4.1-Flash.
-/// It is downloaded like the weights and takes no memory. The package card doesn't say which files
-/// these are, so halOS goes by the name their maker gives them.
+/// A table a package reads off the drive while it runs: Engram tables (DeepSeek-V4.1-Flash,
+/// Hy4.1-Flash) and the per-layer embeddings, PLE, of Agnes-3.1-Pro. It is downloaded like the
+/// weights and takes no memory. The package card doesn't say which files these are, so halOS goes by
+/// the name their maker gives them.
 pub fn stays_on_drive(path: &str) -> bool {
-    path.starts_with("parameter/engram_") && path.ends_with(".safetensors")
+    ["parameter/engram_", "parameter/ple_ngram_"]
+        .iter()
+        .any(|start| path.starts_with(start))
+        && path.ends_with(".safetensors")
+}
+
+/// Whether a package's programs read files while they run. One that only loads its tables needs the
+/// memory for them. Programs made for other hardware don't count.
+fn reads_the_drive<R: Read>(files: &[(&str, u64)], open: &impl Fn(&str) -> Option<R>) -> bool {
+    let mut programs: Vec<&str> = files
+        .iter()
+        .map(|f| f.0)
+        .filter(|p| p.starts_with("program/") && p.ends_with(".loom") && !for_other_hardware(p))
+        .collect();
+    // Where it usually is, so that the rest needn't be fetched.
+    programs.sort_by_key(|p| {
+        !["ple", "engram", "control", "storage"]
+            .iter()
+            .any(|w| p.contains(w))
+    });
+    programs.iter().any(|path| {
+        let mut text = Vec::new();
+        open(path).is_some_and(|f| f.take(4 << 20).read_to_end(&mut text).is_ok())
+            && text.windows(13).any(|w| w == b"read_indirect")
+    })
+}
+
+/// A Loom package smaller than this fits whatever it leaves on the drive, so its files aren't
+/// opened to find out.
+const LARGE: u64 = 48 << 30;
+
+/// The bytes of a GGUF file that stay on the drive: the table of per-layer embeddings (PLE), which
+/// GGUF files also keep Engram's tables in. Loom reads the rows it needs while it runs. `size` is the
+/// whole file's. None: it isn't a GGUF file that can be read.
+pub fn table_in_gguf(file: impl Read, size: u64) -> Option<u64> {
+    let index = gguf_index(file).ok()?;
+    let Some(&at) = index.offsets.get("per_layer_token_embd.weight") else {
+        return Some(0);
+    };
+    let end = index.offsets.values().copied().filter(|o| *o > at).min();
+    // The last one ends with the file; the header before the numbers is small beside it.
+    Some(end.unwrap_or(size).min(size).saturating_sub(at))
+}
+
+/// The bytes of a package's files that take memory: all but the tables that stay on the drive, some
+/// in files of their own and some inside GGUF files, if its programs read those. `open` gives the
+/// start of a file.
+pub fn in_memory<R: Read>(files: &[(&str, u64)], open: impl Fn(&str) -> Option<R>) -> u64 {
+    let all = files
+        .iter()
+        .filter(|f| !stays_on_drive(f.0))
+        .map(|f| f.1)
+        .sum::<u64>();
+    if all <= LARGE {
+        return all;
+    }
+    let tables: u64 = files
+        .iter()
+        .filter(|f| f.0.ends_with(".gguf"))
+        .filter_map(|f| table_in_gguf(open(f.0)?, f.1))
+        .sum();
+    if tables == 0 || !reads_the_drive(files, &open) {
+        return all;
+    }
+    all.saturating_sub(tables)
+}
+
+/// A model added by an earlier halOS can have counted such a table as memory. Counts it again, from
+/// the files in its folder. It stays as it was while one of them isn't there.
+pub fn measure_again(folder: &Path, m: &mut Model) {
+    let large = m.memory.as_ref().is_some_and(|x| x.weights_gib > 48.0);
+    if m.format != Format::Loom || !large {
+        return;
+    }
+    let Some(sizes) = m
+        .files
+        .iter()
+        .map(|f| {
+            // A table in a file of its own doesn't have to be measured.
+            let size = match stays_on_drive(&f.path) {
+                true => 0,
+                false => fs::metadata(folder.join(&f.path)).ok()?.len(),
+            };
+            Some((f.path.as_str(), size))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return;
+    };
+    let size = in_memory(&sizes, |path| fs::File::open(folder.join(path)).ok());
+    if let Some(memory) = m.memory.as_mut() {
+        memory.weights_gib = loom_memory(size as f64 / (1u64 << 30) as f64).weights_gib;
+    }
 }
 
 /// A package says how large its weights are, and little else. Ten GiB more is what nemochonk, the
@@ -531,11 +629,95 @@ mod tests {
     }
 
     #[test]
-    fn engram_tables_take_no_memory() {
+    fn tables_read_from_the_drive_take_no_memory() {
         assert!(stays_on_drive("parameter/engram_11.safetensors"));
+        assert!(stays_on_drive("parameter/ple_ngram_3.safetensors"));
         for no in ["parameter/experts_01_10.safetensors", "program/engram.loom"] {
             assert!(!stays_on_drive(no), "{no}");
         }
+    }
+
+    /// The start of a GGUF file with tensors at these places.
+    fn gguf(tensors: &[(&str, u64)]) -> Vec<u8> {
+        let mut out = b"GGUF".to_vec();
+        out.extend(3u32.to_le_bytes());
+        out.extend((tensors.len() as u64).to_le_bytes());
+        out.extend(0u64.to_le_bytes());
+        for (name, at) in tensors {
+            out.extend((name.len() as u64).to_le_bytes());
+            out.extend(name.as_bytes());
+            out.extend(1u32.to_le_bytes());
+            out.extend(8u64.to_le_bytes());
+            out.extend(0u32.to_le_bytes());
+            out.extend(at.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn a_table_inside_a_gguf_file_takes_no_memory() {
+        let table = "per_layer_token_embd.weight";
+        // In the middle of one file, as in Hy4.1-flash-SPARK, and alone in the last part, as in
+        // Qwen3.8-Flash-Next.
+        let middle = gguf(&[("a", 0), (table, 10 << 30), ("z", 70 << 30)]);
+        assert_eq!(table_in_gguf(&middle[..], 100 << 30), Some(60 << 30));
+        let last = gguf(&[(table, 0)]);
+        let files = [
+            ("parameter/1.gguf", 80 << 30),
+            ("parameter/2.gguf", 27 << 30),
+            ("program/llm.loom", 0),
+            ("program/r9700/control.loom", 0),
+            ("program/ple_control.loom", 0),
+        ];
+        let open = |reader: &'static str| {
+            let last = last.clone();
+            move |p: &str| {
+                Some(std::io::Cursor::new(match p {
+                    "parameter/2.gguf" => last.clone(),
+                    p if p == reader => b"call @read_indirect".to_vec(),
+                    p if p.ends_with(".loom") => b"command.parameter".to_vec(),
+                    _ => gguf(&[("a", 0)]),
+                }))
+            }
+        };
+        assert_eq!(
+            in_memory(&files, open("program/ple_control.loom")),
+            80 << 30
+        );
+        // A package that loads the table needs the memory, whatever its other presets do.
+        for other in ["program/r9700/control.loom", "none"] {
+            assert_eq!(in_memory(&files, open(other)), 107 << 30);
+        }
+        // A small package isn't opened at all.
+        let never = |_: &str| -> Option<&[u8]> { panic!("opened") };
+        assert_eq!(in_memory(&[("parameter/s.gguf", 5 << 30)], never), 5 << 30);
+    }
+
+    #[test]
+    fn a_model_added_earlier_is_counted_again() {
+        let dir = std::env::temp_dir().join(format!("halos-drive-{}", std::process::id()));
+        fs::create_dir_all(dir.join("parameter")).unwrap();
+        let sizes = [
+            ("parameter/a", 60u64),
+            ("parameter/ple_ngram_0.safetensors", 100),
+        ];
+        let files = sizes.map(|(path, gib)| {
+            let f = fs::File::create(dir.join(path)).unwrap();
+            f.set_len(gib << 30).unwrap();
+            json!({ "path": path, "sha256": "0".repeat(64) })
+        });
+        let mut m: Model = serde_json::from_value(json!({ "id": "a", "name": "A", "about": "",
+            "min_memory_gib": 0, "download_gib": 160, "repo": "a/b", "revision": "0".repeat(40),
+            "format": "loom", "files": files }))
+        .unwrap();
+        m.memory = Some(loom_memory(160.0));
+        measure_again(&dir, &mut m);
+        assert_eq!(m.memory.as_ref().unwrap().weights_gib, 60.0);
+        fs::remove_file(dir.join("parameter/a")).unwrap();
+        m.memory = Some(loom_memory(160.0));
+        measure_again(&dir, &mut m);
+        assert_eq!(m.memory.unwrap().weights_gib, 160.0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
