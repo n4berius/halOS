@@ -1096,7 +1096,7 @@ export interface Switching {
 export interface Second {
   chosen: { engine: string; model: string; context: number | null } | null
   memory: { first: number; second: number; total: number } | null // GB, about
-  choices: { engine: string; engine_name: string; model: string; name: string; gib: number; fits: boolean; contexts: number[] }[]
+  choices: { engine: string; engine_name: string; model: string; name: string; gib: number; fits: boolean; contexts: number[]; makes: Makes | null /* null: it chats */ }[]
   state: 'off' | 'waiting' | 'starting' | 'running' | 'no_room' | 'failed'
   why: string
   call: string | null // the name apps use, once it answers

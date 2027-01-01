@@ -1,6 +1,6 @@
 # Music and sound effects
 
-halOS makes songs and sound effects from a description. There are two ways. A separate program, audio.cpp, does it beside your chat model, so chat keeps working. Or Halogen (0.25.0 or newer) does it in place of the chat model.
+halOS makes songs and sound effects from a description. There are two ways. A separate program, audio.cpp, does it beside your chat model, so chat keeps working. Or Halogen (0.25.0 or newer) does it with a community package: as the second model beside your chat model, or in place of it.
 
 ## Set it up with audio.cpp
 

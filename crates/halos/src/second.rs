@@ -26,10 +26,11 @@ const BATCH: u64 = 16384;
 const OOM_SCORE: &str = "800";
 
 /// The settings the second model runs with: short conversations and few at a time, so that it
-/// takes little memory. They are its own, not the ones the model has when it is the first.
-pub fn choice(engine: &Engine, model: &str, context: u64) -> Choice {
+/// takes little memory. They are its own, not the ones the model has when it is the first. A
+/// model that makes or writes down sound has no conversations to set.
+pub fn choice(engine: &Engine, model: &Model, context: u64) -> Choice {
     let mut settings = BTreeMap::new();
-    if let Some(m) = &engine.memory {
+    if let Some(m) = engine.memory.as_ref().filter(|_| model.writes()) {
         let mut set = |name: &str, value: u64| {
             if let Ok(s) = engine.setting(name)
                 && s.check_value(&value.to_string()).is_ok()
@@ -48,7 +49,7 @@ pub fn choice(engine: &Engine, model: &str, context: u64) -> Choice {
         }
     }
     Choice {
-        model: Some(model.to_owned()),
+        model: Some(model.id.clone()),
         settings,
         ..Default::default()
     }
@@ -173,7 +174,7 @@ mod tests {
         for id in ["halogen", "llama"] {
             let e = shipped(id);
             let m = e.models.iter().find(|m| m.writes()).unwrap();
-            let c = choice(&e, &m.id, 32768);
+            let c = choice(&e, m, 32768);
             assert_eq!(context(&e, &c), Some(32768), "{id}");
             let env = variables(&e, m, &c, "key", 128).unwrap();
             assert_eq!(env["GPU_MAX_HW_QUEUES"], "2");
@@ -184,5 +185,14 @@ mod tests {
             let oom = u.find("PodmanArgs=--oom-score-adj=800\n").unwrap();
             assert!(oom < u.find("[Service]").unwrap(), "{u}");
         }
+    }
+
+    #[test]
+    fn a_voice_has_no_conversations_to_set() {
+        let e = shipped("halogen");
+        let mut m = e.models[0].clone();
+        m.format = crate::engine::Format::Loom;
+        m.tags = vec![crate::engine::SPEECH.to_owned()];
+        assert!(choice(&e, &m, 32768).settings.is_empty());
     }
 }

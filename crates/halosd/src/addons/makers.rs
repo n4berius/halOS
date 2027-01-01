@@ -121,7 +121,8 @@ fn helpers_on(app: &App) -> Vec<(std::sync::Arc<Engine>, Model, &'static Maker)>
 /// package somebody switched the engine to, then the programs beside it, then the NPU.
 pub fn ready(app: &App) -> Vec<Value> {
     let mut all = Vec::new();
-    if let Some((e, m)) = crate::audio::package(app) {
+    for p in crate::audio::packages(app) {
+        let (e, m) = (p.engine, p.model);
         let job = if crate::speech::reads_aloud(&m) {
             "speak"
         } else if crate::speech::transcribes(&m) {
@@ -131,7 +132,8 @@ pub fn ready(app: &App) -> Vec<Value> {
         } else {
             "sounds"
         };
-        let mut c = choice(job, (&e.id, &e.name), "instead", &m);
+        let how = if p.beside { "beside" } else { "instead" };
+        let mut c = choice(job, (&e.id, &e.name), how, &m);
         if let Some(Value::Object(more)) = DECLARED.packages.get(job) {
             c.extend(more.clone());
         }
@@ -255,12 +257,15 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
         let on = helpers_on(&app2)
             .into_iter()
             .find(|(e, m, d)| e.id == engine && m.id == wanted && d.job == job);
-        let package = crate::audio::package(&app2).filter(|(e, m)| {
-            e.id == engine && m.id == wanted && job == "transcribe" && crate::speech::transcribes(m)
+        let package = crate::audio::packages(&app2).into_iter().find(|p| {
+            p.engine.id == engine
+                && p.model.id == wanted
+                && job == "transcribe"
+                && crate::speech::transcribes(&p.model)
         });
         match (on, package) {
             (Some((_, m, _)), _) => Ok((m.name, None)),
-            (_, Some((e, m))) => Ok((m.name.clone(), Some((e, m)))),
+            (_, Some(p)) => Ok((p.model.name.clone(), Some(p))),
             _ => refuse(
                 StatusCode::NOT_FOUND,
                 "That model isn't turned on. An admin can turn it on under Engines.",
@@ -268,20 +273,29 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
         }
     })
     .await?;
-    if idle::must_wait(&app) {
+    // The second model is loaded already, whether the chat model sleeps or not.
+    let beside = package.as_ref().is_some_and(|p| p.beside);
+    if !beside && idle::must_wait(&app) {
         idle::wake(&app).await?;
     }
-    let _inside = idle::enter(&app, &Method::POST, &asked_for.path);
+    let _inside = (!beside).then(|| idle::enter(&app, &Method::POST, &asked_for.path));
     let app2 = app.clone();
-    let (port, key, served) = blocking(move || match engines::running(&app2) {
-        Some((e, key)) => {
-            let served = engines::summary(&app2, &e).model_name;
-            Ok((e.port, key, served))
+    let (port, key, served) = blocking(move || {
+        let found = match beside {
+            true => {
+                let key = app2.config()?.api_key;
+                crate::second::package(&app2).map(|(e, _, name)| (e.port, key, name))
+            }
+            false => engines::running(&app2)
+                .map(|(e, key)| (e.port, key, engines::summary(&app2, &e).model_name)),
+        };
+        match found {
+            Some(at) => Ok(at),
+            None => refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "No engine is running. An admin can start it under Engines.",
+            ),
         }
-        None => refuse(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "No engine is running. An admin can start it under Engines.",
-        ),
     })
     .await?;
     let (content_type, body) = match &package {
@@ -336,7 +350,7 @@ async fn made(app: Shared, who: Caller, asked_for: Asked) -> Answer<Bytes> {
     let took = timer.end(end);
     let body = result?;
     let asked_of = match package {
-        Some((_, m)) => Named {
+        Some(crate::audio::Package { model: m, .. }) => Named {
             id: m.id,
             name: m.name,
             repo: m.repo,

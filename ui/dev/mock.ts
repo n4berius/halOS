@@ -231,8 +231,10 @@ function answer(method: string, path: string, q: URLSearchParams, b: Body): unkn
     { at: now() - 280, kind: 'heard', who: 'Juniper', text: 'The mill needs one more pair of hands.' },
   ] }
   if (r === 'GET /folding') return { account: 'no', machine_name: 'halos', offered: true, on: true, state: 'folding', minutes: 15, user: 'Ada', team: 0, has_passkey: true, paused_until: 0, progress: 0.42, ppd: 1288660, watts: 131, month_wh: 31000, month_units: 12, per_kwh: 0.3, currency: 'USD', no_gpu: false, no_program: false, failed: '', sleeps: true, installed: true, installing: false, install_error: '' }
-  if (r === 'GET /second') return { chosen: { engine: 'llama', model: 'qwen3-8b', context: 32768 }, memory: { first: 88, second: 12, total: 128 }, state: 'running', why: '', call: 'qwen3-8b',
-    choices: [{ engine: 'llama', engine_name: 'llama.cpp', model: 'qwen3-8b', name: 'Qwen3 8B', gib: 12, fits: true, contexts: [32768, 65536, 131072] }] }
+  if (r === 'GET /second') return { chosen: { engine: 'halogen', model: 'voxcpm2', context: null }, memory: { first: 88, second: 8, total: 128 }, state: 'running', why: '', call: 'loom-wenis-voxcpm2',
+    choices: [{ engine: 'llama', engine_name: 'llama.cpp', model: 'qwen3-8b', name: 'Qwen3 8B', gib: 12, fits: true, contexts: [32768], makes: null },
+      { engine: 'halogen', engine_name: 'Halogen', model: 'voxcpm2', name: 'VoxCPM2', gib: 8, fits: true, contexts: [], makes: 'Read aloud' },
+      { engine: 'halogen', engine_name: 'Halogen', model: 'cohere', name: 'Cohere Transcribe', gib: 7, fits: true, contexts: [], makes: 'Transcription' }] }
   if (r === 'GET /sleep') return { minutes: w.sleep }
   if (r === 'PUT /sleep') { w.sleep = Number(b.minutes); return {} }
   if (r === 'GET /usage') {

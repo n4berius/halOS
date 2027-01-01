@@ -95,17 +95,25 @@ fn for_worker(from: &HeaderMap) -> HeaderMap {
 /// Stands for the small models on the NPU, which count together.
 pub const HELPERS: &str = "helpers";
 
-/// What a request at this address makes beside text, and who to say made it. Only those that
-/// reach the engine as they are: halOS counts its own page's and the other makers' where it
-/// asks them.
-fn making_of(app: &App, path: &str) -> Option<(made::Kind, String)> {
-    let kind = match path {
+/// What a request at this address makes, when that isn't text.
+fn made_by(path: &str) -> Option<made::Kind> {
+    Some(match path {
         mesh::PATH => made::Kind::Mesh,
         "/v1/images/generations" | "/v1/images/edits" => made::Kind::Picture,
         "/v1/audio/speech" => made::Kind::Speech,
         "/v1/audio/transcriptions" | "/v1/audio/translations" => made::Kind::Transcript,
         _ => return None,
-    };
+    })
+}
+
+/// Where apps send a recording.
+const RECORDINGS: [&str; 2] = [speech::PATH, "/v1/audio/translations"];
+
+/// What a request at this address makes beside text, and who to say made it. Only those that
+/// reach the engine as they are: halOS counts its own page's and the other makers' where it
+/// asks them.
+fn making_of(app: &App, path: &str) -> Option<(made::Kind, String)> {
+    let kind = made_by(path)?;
     let model = match kind {
         made::Kind::Mesh => engines::chosen(app).unwrap_or_default().name,
         made::Kind::Speech if engines::makes_audio(app) => {
@@ -829,16 +837,30 @@ async fn answer_for(app: Shared, req: Request) -> Answer<Response> {
             return Ok(r);
         }
         let small = length(req.headers()).is_none_or(|l| l <= route::LARGEST);
-        if req.method() == Method::POST && switch::writes(path) && is_json(req.headers()) && small {
+        // A request that names a model: to chat, or for sound.
+        let json = (switch::writes(path) || path == audio::PATH) && is_json(req.headers()) && small;
+        let form = RECORDINGS.contains(&path) && is_form(req.headers());
+        if req.method() == Method::POST && (json || form) {
             let (mut parts, body) = req.into_parts();
             let (share, said) = (who.share(), length(&parts.headers));
-            let body = match idle::whole(&app, Some(&share), body, said).await {
-                Ok(read) => read,
-                Err(refused) => return Ok(refused),
+            let body = if form {
+                let too_large = "That recording is too large.";
+                read_upload(&app, &who, body, speech::LARGEST, too_large).await?
+            } else {
+                match idle::whole(&app, Some(&share), body, said).await {
+                    Ok(read) => read,
+                    Err(refused) => return Ok(refused),
+                }
             };
-            let wanted = serde_json::from_slice::<Wanted>(&body)
-                .ok()
-                .and_then(|w| w.model);
+            let wanted = if form {
+                let kind = parts.headers.get(header::CONTENT_TYPE);
+                let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
+                speech::named(kind, body.clone()).await
+            } else {
+                serde_json::from_slice::<Wanted>(&body)
+                    .ok()
+                    .and_then(|w| w.model)
+            };
             match wanted.and_then(|w| Some((second::means(&app, &w)?, w))) {
                 // Beside the first model: nothing that is about that one holds it up.
                 Some((true, w)) => {
@@ -1211,11 +1233,29 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
             .get::<switch::Asked>()
             .and_then(|asked| switch::engines_name(&app, asked)),
     };
+    // What a renamed form says it is.
+    let mut form = None;
     if let Some(name) = renamed {
-        let Ok(read) = axum::body::to_bytes(body, route::LARGEST).await else {
+        let upload = is_form(&parts.headers);
+        let largest = if upload {
+            speech::LARGEST
+        } else {
+            route::LARGEST
+        };
+        let Ok(read) = axum::body::to_bytes(body, largest).await else {
             return refuse(StatusCode::PAYLOAD_TOO_LARGE, "That request is too long.");
         };
-        let new = switch::renamed(&read, &name);
+        let new = if upload {
+            let kind = parts.headers.get(header::CONTENT_TYPE);
+            let kind = kind.and_then(|k| k.to_str().ok()).unwrap_or_default();
+            let new = speech::renamed(kind, read.clone(), &name).await;
+            new.map(|(kind, new)| {
+                form = Some(kind);
+                new
+            })
+        } else {
+            switch::renamed(&read, &name)
+        };
         // It isn't as long as the app said.
         length = new.as_ref().map(Vec::len);
         body = new.map_or_else(|| Body::from(read), Body::from);
@@ -1248,7 +1288,11 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         None => answering(&app, to.path()),
     };
     let counts = parts.method == Method::POST;
-    let making = counts.then(|| making_of(&app, to.path())).flatten();
+    let making = match &beside {
+        Some((second, _)) => made_by(to.path()).map(|kind| (kind, second.model.name.clone())),
+        None => making_of(&app, to.path()),
+    };
+    let making = making.filter(|_| counts);
     let near = near(&app, who.as_ref(), &parts.method);
     // The engine takes requests in the order they come, so the ones it has no room for wait here.
     // Helpers on the NPU have a line of their own.
@@ -1280,6 +1324,9 @@ async fn forward(app: Shared, who: Option<Caller>, req: Request, held: Held) -> 
         headers.remove(header::CONTENT_LENGTH);
     } else if let Some(length) = length {
         headers.insert(header::CONTENT_LENGTH, length.into());
+    }
+    if let Some(kind) = form.and_then(|k| HeaderValue::from_str(&k).ok()) {
+        headers.insert(header::CONTENT_TYPE, kind);
     }
     let bearer = HeaderValue::from_str(&format!("Bearer {key}"))
         .map_err(|_| Fail(StatusCode::INTERNAL_SERVER_ERROR, "Bad engine key.".into()))?;

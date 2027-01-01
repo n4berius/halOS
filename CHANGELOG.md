@@ -2,6 +2,7 @@
 
 ## 0.3.6
 
+- **A voice or sound model can be the second model.** VoxCPM2, Cohere Transcribe and Halogen's music and sound models can stay loaded beside your chat model under **Engines** → **Second model**, instead of taking its place. Only tried on stand-ins, not yet on a real graphics chip.
 - **Ajax 9B**, pewdsiepie's small model for searching the web and doing tasks with tools, is a recommended model for llama.cpp. It reads pictures. Its maker removed its refusals, so an admin has to accept the warning first. It has only been tried on a processor, not on a GPU.
 - Searching Hugging Face no longer offers an add-on file, such as `ajax-adapter`, as if it were a model.
 - **Folding@home can compute with HIP**, AMD's faster way to its graphics, instead of OpenCL. halOS

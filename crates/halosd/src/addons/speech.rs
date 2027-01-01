@@ -334,6 +334,13 @@ fn recording(fields: &[Field]) -> Result<Recording, String> {
     })
 }
 
+/// The model a form names.
+pub async fn named(content_type: &str, body: Bytes) -> Option<String> {
+    let fields = fields(content_type, body).await?;
+    let name = fields.iter().find(|f| f.name == "model")?;
+    String::from_utf8(name.value.to_vec()).ok()
+}
+
 /// The transcription model a form is for, if it is for one.
 pub async fn wanted(content_type: &str, body: Bytes) -> Option<(Model, Result<Recording, String>)> {
     let fields = fields(content_type, body).await?;
