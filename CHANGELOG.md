@@ -2,6 +2,8 @@
 
 ## 0.3.8
 
+- **Clear the logs.** **Logs** has a **Clear logs** button for admins, and says how much room they take.
+- **Logs stay small.** halOS keeps at most 1 GB of them and 30 days, and the oldest go first.
 - **Large Loom models with parts that stay on the drive are no longer called too big**, such as Agnes-3.1-Pro, DeepSeek-V4.1-Flash, Qwen3.8-Flash-Next and Hy4.1-flash-SPARK on a 128 GB machine. halOS now leaves out what the model reads from the drive, and counts within the memory Halogen gives a Loom model. Only tried with the packages' files, not yet on a real graphics chip.
 - Agnes-3.1-Pro was missing one of its files. If you downloaded it before, delete it and download it again.
 - A Loom package whose weights have to be converted on a computer first now says so, instead of downloading without them.

@@ -24,6 +24,10 @@ See [Signing in safely](sign-in.md).
 
 Open **Logs**. Pick what you want to look at, such as halOS, the engine or music and sounds. You see warnings and errors. Turn on **Debug** to see every line. Only admins see this page.
 
+## Clearing the logs
+
+halOS keeps at most 1 GB of logs and 30 days, and the oldest go first. **Clear logs**, on the same page, deletes them all for good, the engine pages' logs too. Download the report first if something went wrong and you may want to report it.
+
 ## Report a problem
 
 **Report an issue** in the menu opens a form on GitHub. Everyone can read it, so leave out passwords, keys and names.
