@@ -151,6 +151,7 @@ async fn ask(app: &Shared, req: &Parts) -> Result<Response> {
     let (Some(me), Some(lead)) = (me, lead.filter(|l| l.nexus && l.closed.is_some())) else {
         return Ok(no(StatusCode::FORBIDDEN, "halOS Nexus passes nothing on"));
     };
+    // Only the path goes on. What podman and bootc ask needs no query, so one is dropped.
     let to = std::net::SocketAddr::new(lead.address, lead.closed.unwrap_or_default());
     // The very Nexus that was paired with, and nobody else at its address.
     let client = tls::client(&me, tls::Pin::to(&lead.cert))?;
@@ -159,7 +160,7 @@ async fn ask(app: &Shared, req: &Parts) -> Result<Response> {
             req.method.clone(),
             format!("https://{to}{}", req.uri.path()),
         )
-        // Between two pieces of an answer. The whole of a large one takes as long as it takes.
+        // For the whole of an answer, a layer of several GB included.
         .timeout(Duration::from_secs(6 * 3600));
     for name in [header::ACCEPT, header::RANGE] {
         for value in req.headers.get_all(&name) {
