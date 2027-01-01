@@ -458,6 +458,7 @@ async fn counted(
     m: Model,
     r: Recording,
     reference: String,
+    live: bool,
 ) -> Answer<(String, f64)> {
     let admin = who.role == Role::Admin;
     let mut timer = Timer::new(&app, &who, made::Kind::Transcript, &m.name, String::new());
@@ -479,7 +480,7 @@ async fn counted(
     };
     app.count(&who, &named, one);
     // Kept when somebody asked on halOS's page, not an app with a key.
-    if who.key.is_none() && !out.0.is_empty() {
+    if who.key.is_none() && !live && !out.0.is_empty() {
         let text = Bytes::from(out.0.clone() + "\n");
         let title = if r.name.is_empty() {
             "Recording".to_owned()
@@ -505,6 +506,7 @@ async fn counted(
 /// Answers a recording. `patient`: halOS's own page asks. A long one takes longer than a browser
 /// waits for an answer to begin, so it begins at once, and holds the words or the reason there are
 /// none.
+#[allow(clippy::too_many_arguments)]
 pub async fn answer(
     app: Shared,
     who: Caller,
@@ -512,6 +514,8 @@ pub async fn answer(
     asked: Result<Recording, String>,
     patient: bool,
     reference: String,
+    // Said in a live conversation: it isn't kept on its own.
+    live: bool,
     // The caller's turn, and what was sent, which takes room until it is written down.
     held: (Turn, Bytes),
 ) -> Response {
@@ -523,7 +527,7 @@ pub async fn answer(
         }
     };
     let (form, language) = (r.form, r.language.clone());
-    let work = counted(app, who, m, r, reference);
+    let work = counted(app, who, m, r, reference, live);
     // The caller's place is taken for as long as the work goes on, also when the answer is on
     // its way before the work is done.
     let made = async move {

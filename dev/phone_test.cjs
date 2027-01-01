@@ -213,7 +213,8 @@ async function main() {
   let browser, code = 1
   const problems = []
   try {
-    browser = await chromium.launch()
+    // A pretend microphone, for the bar that talking shows.
+    browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })
     // Wider than a phone, it is looked at as with a mouse: PHONE_WIDTHS=1024,1440.
     const touch = WIDTHS[0] < 700
     const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: HEIGHT }, hasTouch: touch, isMobile: touch, colorScheme: process.env.PHONE_DARK ? 'dark' : 'light' })
@@ -327,10 +328,20 @@ async function main() {
     await page.getByRole('button', { name: 'Send' }).click()
     await page.locator('.msg.bot').nth(1).getByText(/tokens per second/).waitFor({ timeout: 60000 })
     await atEveryWidth('a chat with a file that was sent', (where) => look(page, where))
+    // Talking with the model: first without the speech models.
+    await page.getByRole('button', { name: 'Talk with the model' }).click()
+    await page.getByText('Live voice needs two small speech models').waitFor()
+    await atEveryWidth('talking, the speech models are missing', (where) => look(page, where))
+    await page.getByRole('button', { name: 'Not now' }).click()
     // Speech and words, which stay on their page only until it is left.
     await api('POST', '/models/accept', { repo: 'terms:Supertone/supertonic-3' })
     for (const id of ['supertonic-3', 'parakeet-tdt-0.6b-v3', 'qwen3-asr-1.7b']) await api('POST', '/audio/' + id + '/download')
     await until('the speech models', async () => (await overview()).audio.length === 3)
+    await visit(page, base, 'chat')
+    await page.getByRole('button', { name: 'Talk with the model' }).click()
+    await page.locator('.voicebar b').getByText('Listening').waitFor()
+    await atEveryWidth('talking, listening', (where) => look(page, where))
+    await page.getByRole('button', { name: 'End' }).click()
     await visit(page, base, 'chat/speech')
     await page.getByLabel('Text', { exact: true }).fill('Read me huggingface.co/johnlockejrr/Qwen3.8-Flash-Next-HGN-Uncensored-Heretic-v2')
     await page.getByRole('button', { name: 'Read aloud' }).click()
