@@ -4,13 +4,13 @@
 
 **[Report it privately on GitHub](https://github.com/n4berius/halOS/security/advisories/new).** Please don't open a public issue for it, so that nobody can use the problem before there is a fix.
 
-Say what someone could do, how to repeat it, and which version of halOS you have. The **System** page shows the version. Leave out passwords, API keys and recovery keys.
+Say what someone could do, how to repeat it, and which version of halOS you have. **Settings**, **About** shows the version. Leave out passwords, API keys and recovery keys.
 
 If the problem is in an engine or a model, not in how halOS runs it, report it to its makers.
 
 ## Which versions get fixes
 
-Only the latest [release](https://github.com/n4berius/halOS/releases). Fixes come as a new release, which halOS offers under **System**. [What's new](CHANGELOG.md) marks them with **Security**.
+Only the latest [release](https://github.com/n4berius/halOS/releases). Fixes come as a new release, which halOS offers under **Settings**, **Updates**. [What's new](CHANGELOG.md) marks them with **Security**.
 
 ## Where updates come from
 

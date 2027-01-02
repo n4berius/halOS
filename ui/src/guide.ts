@@ -23,7 +23,8 @@ export function helpFor([page, sub]: string[]): string {
   if ((page === 'connect' || page === 'settings') && sub === 'docs') return 'library-docs'
   const by: Record<string, string> = {
     dashboard: 'first-steps', chat: 'chat', engines: 'engine', models: 'models', storage: 'monitoring', credentials: 'people',
-    benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', access: 'sign-in', install: 'first-steps',
+    benchmarks: 'benchmarks', connect: 'apps', machines: 'machines', reporting: 'monitoring', logs: 'problems', selftest: 'monitoring',
+    access: 'sign-in', install: 'first-steps',
   }
   return own(by, page) ?? 'first-steps'
 }

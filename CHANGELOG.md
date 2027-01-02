@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- The **?** help link on **Logs** and **Self-test** now opens the matching help article instead of the first page of help.
 - **halOS Nexus can keep a library of models** and copy them to a connected machine, which checks every file just like a download. Tried only on stand-ins.
 - **A machine can be on a network without internet,** when halOS Nexus manages it. In Nexus, press **Send downloads through Nexus** on the machine. halOS’s updates, engines and engine files then come through Nexus, and the machine checks every approval and download itself, as before. Let’s Encrypt and Folding@home are off on such a machine, and models come from the Library in Nexus. This changes only where halOS, containers and engine files come from. It is not a firewall: it doesn’t block the machine’s other connections. Update the machine to this version while it still has internet. Only tried on stand-ins.
 

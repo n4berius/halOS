@@ -422,6 +422,10 @@ fn from_other_port(headers: &HeaderMap) -> bool {
 }
 
 /// The pages load nothing from elsewhere, and no script that isn't one of their files.
+/// `connect-src` allows `http:` only so the Network page can poll halOS at a new LAN address
+/// (`ui/src/pages/network.tsx`, `Moving`) before navigating there to keep an address change, and
+/// `blob:` so the 3D viewer can read locally created object URLs (`ui/src/turn3d.tsx`). Over HTTPS
+/// the Network page skips that `http:` probe.
 const POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; \
      media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' http: blob:; object-src 'none'; \
      base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

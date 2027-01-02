@@ -219,6 +219,10 @@ jobs:
         if: "!cancelled()"
         working-directory: ui
         run: npm audit
+      - name: The packages of the website
+        if: "!cancelled()"
+        working-directory: site
+        run: npm audit
 
   # One name for all of the above, so that a rule or a person has one thing to look at.
   passed:

@@ -94,8 +94,10 @@ is at most 1240 px wide, text-heavy pages 920 px, a chat 780 px.
 | A view of one thing | A tab on that thing's page | An engine's Loom tab |
 | An action on one thing | A button on its row or in its header | A new key |
 
-A sidebar group holds at most five lines, and a page at most five tabs. A sixth means splitting. The menus and
-Ctrl K are built from the same lists, so a new page or setting shows up in both.
+Keep sidebar groups short — aim for about five lines in `PLACES` and `SECTIONS`, and split before a group grows
+hard to scan. Extras in Chat's `SIDE` list appear as they are turned on, and tab rows fade and scroll sideways
+when a page has more than five tabs. The menus and Ctrl K are built from the same lists, so a new page or
+setting shows up in both.
 
 ## 6. Depth
 

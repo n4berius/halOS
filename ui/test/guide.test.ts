@@ -29,8 +29,10 @@ test('pages and tour steps lead to an article, and steps point at something a pa
     assert.ok(ids.includes(s.help), s.id + ': ' + s.help)
     assert.ok(code.includes(`data-tour="${s.target}"`), s.id + ': no page has data-tour="' + s.target + '"')
   }
-  for (const route of [['dashboard'], ['chat'], ['system'], ['system', 'updates'], ['engines', 'halogen'], ['credentials'], ['nowhere'], []]) assert.ok(ids.includes(helpFor(route)), route.join('/'))
+  for (const route of [['dashboard'], ['chat'], ['system'], ['system', 'updates'], ['engines', 'halogen'], ['credentials'], ['logs'], ['selftest'], ['nowhere'], []]) assert.ok(ids.includes(helpFor(route)), route.join('/'))
   assert.equal(helpFor(['chat', 'sounds']), 'sounds')
+  assert.equal(helpFor(['logs']), 'problems')
+  assert.equal(helpFor(['selftest']), 'monitoring')
 })
 
 test('only the help turns a file name into a link', () => {
