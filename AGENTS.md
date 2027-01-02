@@ -45,13 +45,9 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 
 ## Version numbers
 
-Three numbers, such as `0.4.0`. halOS, halOS Desktop and halOS Nexus each have their own.
+A version is `A.B.C`, and each part is a single digit, 0 to 9: never two digits. Counting carries over: after `0.3.9` comes `0.4.0`, and after `0.9.9` comes `1.0.0`.
 
-- **A release with new features** raises the middle number and sets the last to 0: `0.3.9` to `0.4.0`, not `0.3.10`.
-- **A release with only fixes** raises the last number: `0.4.0` to `0.4.1`.
-- **`1.0.0`** is the maintainer's decision.
-
-The whole release counts: if a feature joins a version that was meant for fixes only, renumber it (`0.4.1` becomes `0.5.0`). Released versions keep their numbers. A security patch adds a fourth number, such as `0.4.0.1`. The **Patch** workflow gives it; don't set one by hand. [Engine files](#engine-files) have versions of their own.
+halOS, halOS Desktop and halOS Nexus each have their own number. Versions already released keep theirs. The **Patch** workflow adds a fourth number to a security patch, such as `0.4.0.1`; don't set one by hand. [Engine files](#engine-files) have versions of their own.
 
 ## Engine files
 
