@@ -708,6 +708,14 @@ fn wait_for_stand_in(app: &Shared) {
 mod tests {
     use super::*;
 
+    /// A version is A.B.C, each part one digit: after 0.3.9 comes 0.4.0.
+    #[test]
+    fn version_parts_have_one_digit() {
+        let parts: Vec<&str> = env!("CARGO_PKG_VERSION").split('.').collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|p| p.len() == 1), "{parts:?}");
+    }
+
     #[test]
     fn only_the_own_page_changes_something() {
         let from = |with: &[(&'static str, &str)]| {
