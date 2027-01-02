@@ -43,6 +43,12 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 - **A new page or dialog:** it has to fit a phone. Add it to the list in `dev/phone_test.cjs`, with long names in its data, and look at the pictures (`E2E_SHOTS=DIR`).
 - **Where features go:** halOS is an inference server first. Extras, such as pictures or speech, belong with Chat.
 
+## Version numbers
+
+A version is `A.B.C`, and each part is a single digit, 0 to 9: never two digits. Counting carries over: after `0.3.9` comes `0.4.0`, and after `0.9.9` comes `1.0.0`.
+
+halOS, halOS Desktop and halOS Nexus each have their own number. Versions already released keep theirs. The **Patch** workflow adds a fourth number to a security patch, such as `0.4.0.1`; don't set one by hand. [Engine files](#engine-files) have versions of their own.
+
 ## Engine files
 
 - A change to `engines/*.json` reaches released machines without a release, once the maintainer approves it. It must work with halOS versions already out there: they ignore fields they don't know.
@@ -60,7 +66,7 @@ The rules below are for any agent. **Approvals and keys** and **Getting to main*
 ## Getting to main
 
 - Work on a branch and open a pull request. An agent working for the maintainer may merge its own pull request without a review once **Checks** passed on a recent `main` and there is no conflict.
-- If the version in `Cargo.toml` is already released, your change is the first of the next one: raise the version (`Cargo.lock` too) and start its heading in `CHANGELOG.md`.
+- If the version in `Cargo.toml` is already released, your change is the first of the next one: raise the version as [Version numbers](#version-numbers) says (`Cargo.lock` too) and start its heading in `CHANGELOG.md`.
 - Whoever runs the release decides what goes into which version. While a version is being tested, or is kept to fixes, hold back anything else. If you can't tell, ask before merging. In a Claude project, ask the release thread.
 
 ## Pull requests and issues from others
